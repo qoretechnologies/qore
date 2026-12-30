@@ -12,8 +12,8 @@
           "message": "Katana cloud manufacturing and inventory (MRP) integration"
         },
         "app.S2F0YW5h.desc": {
-          "source": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and native webhook and polling event triggers.",
-          "message": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and native webhook and polling event triggers."
+          "source": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and event triggers, which ask Katana for changes every 120 seconds by default.",
+          "message": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and event triggers, which ask Katana for changes every 120 seconds by default."
         },
         "app.S2F0YW5h.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -492,48 +492,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -1356,48 +1356,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -2092,48 +2092,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -2676,48 +2676,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -3384,48 +3384,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -4312,48 +4312,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -4784,48 +4784,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -5312,48 +5312,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -5940,48 +5940,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -6464,48 +6464,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -7148,48 +7148,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -7632,48 +7632,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8088,48 +8088,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8240,48 +8240,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8468,48 +8468,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8892,48 +8892,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9016,48 +9016,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9176,48 +9176,48 @@
           "message": "Created at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Only return records created on/after this UTC timestamp"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Only return records created on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Created at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Only return records created on/before this UTC timestamp"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Only return records created on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Only return records created on or before this UTC timestamp"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Updated at (min)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Only return records updated on/after this UTC timestamp"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Only return records updated on/after this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Only return records updated on or after this UTC timestamp"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Updated at (max)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Only return records updated on/before this UTC timestamp"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Only return records updated on/before this timestamp"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Only return records updated on or before this UTC timestamp"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9876,8 +9876,32 @@
           "message": "Trigger when a sales order is created"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.desc": {
-          "source": "Fires when a new sales order is created in Katana (native webhook)",
-          "message": "Fires when a new sales order is created in Katana (native webhook)"
+          "source": "Fires when a new sales order is created in Katana (via polling)",
+          "message": "Fires when a new sales order is created in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.display_name": {
           "source": "Sales order updated",
@@ -9888,8 +9912,32 @@
           "message": "Trigger when a sales order is updated"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.desc": {
-          "source": "Fires when a sales order is updated in Katana (native webhook)",
-          "message": "Fires when a sales order is updated in Katana (native webhook)"
+          "source": "Fires when a sales order is updated in Katana (via polling)",
+          "message": "Fires when a sales order is updated in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.display_name": {
           "source": "Sales order deleted",
@@ -9900,8 +9948,32 @@
           "message": "Trigger when a sales order is deleted"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.desc": {
-          "source": "Fires when a sales order is deleted in Katana (native webhook)",
-          "message": "Fires when a sales order is deleted in Katana (native webhook)"
+          "source": "Fires when a sales order is deleted in Katana (via polling)",
+          "message": "Fires when a sales order is deleted in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.display_name": {
           "source": "Sales order packed",
@@ -9912,8 +9984,32 @@
           "message": "Trigger when a sales order is packed"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.desc": {
-          "source": "Fires when a sales order is packed in Katana (native webhook)",
-          "message": "Fires when a sales order is packed in Katana (native webhook)"
+          "source": "Fires when a sales order is packed in Katana (via polling)",
+          "message": "Fires when a sales order is packed in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.display_name": {
           "source": "Sales order delivered",
@@ -9924,8 +10020,32 @@
           "message": "Trigger when a sales order is delivered"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.desc": {
-          "source": "Fires when a sales order is delivered in Katana (native webhook)",
-          "message": "Fires when a sales order is delivered in Katana (native webhook)"
+          "source": "Fires when a sales order is delivered in Katana (via polling)",
+          "message": "Fires when a sales order is delivered in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.display_name": {
           "source": "Purchase order created",
@@ -9936,8 +10056,32 @@
           "message": "Trigger when a purchase order is created"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.desc": {
-          "source": "Fires when a new purchase order is created in Katana (native webhook)",
-          "message": "Fires when a new purchase order is created in Katana (native webhook)"
+          "source": "Fires when a new purchase order is created in Katana (via polling)",
+          "message": "Fires when a new purchase order is created in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.display_name": {
           "source": "Purchase order updated",
@@ -9948,8 +10092,32 @@
           "message": "Trigger when a purchase order is updated"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.desc": {
-          "source": "Fires when a purchase order is updated in Katana (native webhook)",
-          "message": "Fires when a purchase order is updated in Katana (native webhook)"
+          "source": "Fires when a purchase order is updated in Katana (via polling)",
+          "message": "Fires when a purchase order is updated in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.display_name": {
           "source": "Purchase order deleted",
@@ -9960,8 +10128,32 @@
           "message": "Trigger when a purchase order is deleted"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.desc": {
-          "source": "Fires when a purchase order is deleted in Katana (native webhook)",
-          "message": "Fires when a purchase order is deleted in Katana (native webhook)"
+          "source": "Fires when a purchase order is deleted in Katana (via polling)",
+          "message": "Fires when a purchase order is deleted in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.display_name": {
           "source": "Purchase order partially received",
@@ -9972,8 +10164,32 @@
           "message": "Trigger when a purchase order is partially received"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.desc": {
-          "source": "Fires when a purchase order is partially received in Katana (native webhook)",
-          "message": "Fires when a purchase order is partially received in Katana (native webhook)"
+          "source": "Fires when a purchase order is partially received in Katana (via polling)",
+          "message": "Fires when a purchase order is partially received in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.display_name": {
           "source": "Purchase order received",
@@ -9984,8 +10200,32 @@
           "message": "Trigger when a purchase order is received"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.desc": {
-          "source": "Fires when a purchase order is fully received in Katana (native webhook)",
-          "message": "Fires when a purchase order is fully received in Katana (native webhook)"
+          "source": "Fires when a purchase order is fully received in Katana (via polling)",
+          "message": "Fires when a purchase order is fully received in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.display_name": {
           "source": "Purchase order row created",
@@ -9996,8 +10236,32 @@
           "message": "Trigger when a purchase order row is created"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.desc": {
-          "source": "Fires when a purchase order row is created in Katana (native webhook)",
-          "message": "Fires when a purchase order row is created in Katana (native webhook)"
+          "source": "Fires when a purchase order row is created in Katana (via polling)",
+          "message": "Fires when a purchase order row is created in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.display_name": {
           "source": "Purchase order row updated",
@@ -10008,8 +10272,32 @@
           "message": "Trigger when a purchase order row is updated"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.desc": {
-          "source": "Fires when a purchase order row is updated in Katana (native webhook)",
-          "message": "Fires when a purchase order row is updated in Katana (native webhook)"
+          "source": "Fires when a purchase order row is updated in Katana (via polling)",
+          "message": "Fires when a purchase order row is updated in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.display_name": {
           "source": "Purchase order row deleted",
@@ -10020,8 +10308,32 @@
           "message": "Trigger when a purchase order row is deleted"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.desc": {
-          "source": "Fires when a purchase order row is deleted in Katana (native webhook)",
-          "message": "Fires when a purchase order row is deleted in Katana (native webhook)"
+          "source": "Fires when a purchase order row is deleted in Katana (via polling)",
+          "message": "Fires when a purchase order row is deleted in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.display_name": {
           "source": "Purchase order row received",
@@ -10032,8 +10344,32 @@
           "message": "Trigger when a purchase order row is received"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.desc": {
-          "source": "Fires when a purchase order row is received in Katana (native webhook)",
-          "message": "Fires when a purchase order row is received in Katana (native webhook)"
+          "source": "Fires when a purchase order row is received in Katana (via polling)",
+          "message": "Fires when a purchase order row is received in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.display_name": {
           "source": "New products",
@@ -10047,6 +10383,30 @@
           "source": "Fires when a new product is detected in Katana (via polling)",
           "message": "Fires when a new product is detected in Katana (via polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.display_name": {
           "source": "Updated products",
           "message": "Updated products"
@@ -10058,6 +10418,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.desc": {
           "source": "Fires when a product is updated in Katana (via polling)",
           "message": "Fires when a product is updated in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.display_name": {
           "source": "New materials",
@@ -10071,6 +10455,30 @@
           "source": "Fires when a new material is detected in Katana (via polling)",
           "message": "Fires when a new material is detected in Katana (via polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.display_name": {
           "source": "Updated materials",
           "message": "Updated materials"
@@ -10082,6 +10490,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.desc": {
           "source": "Fires when a material is updated in Katana (via polling)",
           "message": "Fires when a material is updated in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.display_name": {
           "source": "New manufacturing orders",
@@ -10095,6 +10527,30 @@
           "source": "Fires when a new manufacturing order is detected in Katana (via polling)",
           "message": "Fires when a new manufacturing order is detected in Katana (via polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.display_name": {
           "source": "Updated manufacturing orders",
           "message": "Updated manufacturing orders"
@@ -10107,6 +10563,30 @@
           "source": "Fires when a manufacturing order is updated in Katana (via polling)",
           "message": "Fires when a manufacturing order is updated in Katana (via polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.display_name": {
           "source": "New sales orders (polling)",
           "message": "New sales orders (polling)"
@@ -10116,8 +10596,32 @@
           "message": "Trigger when new sales orders are created (via polling)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.desc": {
-          "source": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` webhook event",
-          "message": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` webhook event"
+          "source": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` event",
+          "message": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` event"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.display_name": {
           "source": "Updated sales orders (polling)",
@@ -10128,8 +10632,32 @@
           "message": "Trigger when sales orders are updated (via polling)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.desc": {
-          "source": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` webhook event",
-          "message": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` webhook event"
+          "source": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` event",
+          "message": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` event"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.display_name": {
           "source": "New purchase orders (polling)",
@@ -10140,8 +10668,32 @@
           "message": "Trigger when new purchase orders are created (via polling)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.desc": {
-          "source": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` webhook event",
-          "message": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` webhook event"
+          "source": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` event",
+          "message": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` event"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.display_name": {
           "source": "Updated purchase orders (polling)",
@@ -10152,8 +10704,32 @@
           "message": "Trigger when purchase orders are updated (via polling)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.desc": {
-          "source": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` webhook event",
-          "message": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` webhook event"
+          "source": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` event",
+          "message": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` event"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.display_name": {
           "source": "New customers",
@@ -10167,6 +10743,30 @@
           "source": "Fires when a new customer is detected in Katana (via polling)",
           "message": "Fires when a new customer is detected in Katana (via polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.display_name": {
           "source": "Updated customers",
           "message": "Updated customers"
@@ -10178,6 +10778,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.desc": {
           "source": "Fires when a customer is updated in Katana (via polling)",
           "message": "Fires when a customer is updated in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.display_name": {
           "source": "New suppliers",
@@ -10191,6 +10815,30 @@
           "source": "Fires when a new supplier is detected in Katana (via polling)",
           "message": "Fires when a new supplier is detected in Katana (via polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.display_name": {
           "source": "Updated suppliers",
           "message": "Updated suppliers"
@@ -10202,6 +10850,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.desc": {
           "source": "Fires when a supplier is updated in Katana (via polling)",
           "message": "Fires when a supplier is updated in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.display_name": {
           "source": "Inventory updated",
@@ -10215,6 +10887,30 @@
           "source": "Fires when an inventory entry's stock level changes in Katana (via polling)",
           "message": "Fires when an inventory entry's stock level changes in Katana (via polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.display_name": {
           "source": "New stock adjustments",
           "message": "New stock adjustments"
@@ -10226,6 +10922,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.desc": {
           "source": "Fires when a new stock adjustment is detected in Katana (via polling)",
           "message": "Fires when a new stock adjustment is detected in Katana (via polling)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Polling interval in seconds (minimum `60`, default `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         }
       }
     }

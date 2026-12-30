@@ -63,12 +63,12 @@ public class SquarespaceWatchProductsDataProvider inherits SquarespaceWatchDataP
         return new SquarespaceProductDataType();
     }
 
-    #! Fetches records modified since the given date
-    /** @param since the date to fetch records modified after
+    #! Fetches the records that were modified at or after the given date
+    /** @param since the start of the records
     */
     private list<hash<auto>> fetchRecords(date since) {
         return fetchAllPages("v2/commerce/products", "products",
-            {"modifiedAfter": formatDateTime(since)});
+            getWatchParams(since));
     }
 
     #! Returns fake example data for products

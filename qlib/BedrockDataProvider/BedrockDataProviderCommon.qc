@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore BedrockDataProvider common base class
 
-/** BedrockDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
+/* BedrockDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -225,7 +225,7 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        *hash<auto> call_opts = getActiveCallOptions();
+        *hash<auto> call_opts = getPendingCallOptions();
         return call_opts
             ? c.restDoRequestWithOptions(method, path, body, hdr, call_opts)
             : c.restDoRequest(method, path, body, hdr);
@@ -598,8 +598,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
     #! Accepts a LoggerInterface object for logging (or clears it)
     /** @param logger logger to use, or @ref nothing to clear logging */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Makes a REST call against the Bedrock runtime with retry on transient errors
@@ -611,11 +610,13 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 return rest.restDoRawRequest(method.upr(), path, exists body ? binary(make_json(body)) : NOTHING,
                     {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson} + (hdr ?? {}));
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && ++retries < MaxIoRetries) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex) && ++retries < MaxIoRetries) {
                     warn("Bedrock transient error: %s; retrying", log_get_masked_exception_summary(ex));
                     continue;
                 }
                 if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex)
                         && !DataProviderRetryUtil::retriesSuppressed() && ++retries < MaxIoRetries) {
                     int wait_secs = 1 << retries;
                     warn("Bedrock rate-limited; waiting %ds before retry %d", wait_secs, retries);

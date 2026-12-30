@@ -30,15 +30,15 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) UnbounceRestClient
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module UnbounceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.5";
     desc = "User module providing a data provider API for Unbounce landing pages and leads";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -693,6 +693,9 @@ module UnbounceDataProvider {
                 "detected via polling",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_LEAD_ADDED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                UnbounceEventsDataProvider::ChildMap{EVENT_LEAD_ADDED},
+                UnbounceEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -718,6 +721,18 @@ module UnbounceDataProvider {
       the data provider factory for Unbounce
 
     @section unbouncedataproviderrelnotes Release Notes
+
+    @subsection unbouncedataproviderv1_5 UnbounceDataProvider v1.5
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
+
+    @subsection unbouncedataproviderv1_4 UnbounceDataProvider v1.4
+    - the event action declares the options of its event, and the values that are set on it reach the event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).  The page is required, as
+      before; the action did not say so
+    - a saved position belongs to the page, so that an event with another page starts anew.  A position
+      that was saved by an earlier version stays valid
+    - an event whose page is given only when it is started, after its position was restored without the page, is refused
+      with \c UNBOUNCE-ERROR, as its saved position could be used for another page
 
     @subsection unbouncedataproviderv1_2 UnbounceDataProvider v1.2
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

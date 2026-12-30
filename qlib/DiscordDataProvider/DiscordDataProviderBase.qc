@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DiscordDataProvider module definition
 
-/** DiscordDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* DiscordDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -117,8 +117,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Sleeps on the calling thread for the given interval
@@ -172,6 +171,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
                 # handle rate limit errors immediately; nothing is retried while a data provider requests example
                 # data in this thread (see DataProviderRetryUtil::runWithoutRetries())
                 if (resp.status_code == 429
+                    && RestClientIo::RestClientIo::canRepeatRequest(method, ex)
                     && (resp.headers."x-ratelimit-remaining" == "0")
                     && !DataProviderRetryUtil::retriesSuppressed()
                     && (*softfloat r = resp.headers."x-ratelimit-reset")) {
@@ -189,7 +189,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
                     }
                     continue;
                 }
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, method)) {
                     continue;
                 }
                 # only append response info that is actually present; on non-response errors (ex: OAuth2 token
@@ -214,8 +214,9 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method) {
+        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                && RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("maximum retries exceeded (%d)", retries);
                 return False;

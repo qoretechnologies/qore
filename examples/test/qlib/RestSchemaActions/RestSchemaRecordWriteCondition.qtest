@@ -159,6 +159,9 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
             "name": "a",
             "number": 20,
             "numbers": (5, 20),
+            "none": (),
+            "yes": True,
+            "no": False,
             "null": NULL,
             "gap": (5, NOTHING),
             "hash": {"a": 1},
@@ -171,11 +174,13 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
     constructor() : Test("RestSchemaRecordWriteConditionTest", "1.0", \ARGV) {
         addTestCase("a filter of the service", \serviceFilterTest());
         addTestCase("comparisons with something else than a value", \otherFormTest());
+        addTestCase("functions of fields in a condition", \functionTest());
         addTestCase("records without a value", \missingValueTest());
         addTestCase("a search and an update with the same condition", \searchedAndChangedTest());
         addTestCase("a filter for a value inside of an object", \recordFieldTest());
         addTestCase("words with a meaning of their own", \specialWordTest());
         addTestCase("values of template references", \templateTest());
+        addTestCase("lists in operators that stand for their argument", \argumentOperatorTest());
         addTestCase("numbers for a boolean field", \booleanTest());
         addTestCase("conditions and records that cannot be compared", \refusedTest());
         addTestCase("one record by its identity", \identityTest());
@@ -346,6 +351,8 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         foreach list<string> row in ((
             # the field on either side
             ('@count == 0', "z"),
+            ('@count in (0, 5)', "az"),
+            ('@count not in (0, 5)', "bc"),
             ('0 == @count', "z"),
             ('@count < 10', "az"),
             ('10 > @count', "az"),
@@ -410,12 +417,32 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         check("bc", parse('@created > 2026-03-02T00:00:00Z'), "without the key: a date", NOTHING, NOTHING, records);
     }
 
+    functionTest() {
+        foreach list<string> row in ((
+            ('split(@id, "_") && @name != "b"', "acd"),
+            ('is_blank(@status) || @name == "a"', "ad"),
+            ('!is_blank(@status) && @name != "a"', "bc"),
+            ('coalesce(@ready, true) || @name == "b"', "abd"),
+        )) {
+            hash<DataProviderExpression> cond = parse(row[0]);
+            RestSchemaTableDataProvider t = table(new StoreClient(Records));
+            assertEq(row[1], (map $1.id, t.searchRecords(cond)).join(""), row[0] + ": search");
+            string path = check(row[1], cond, row[0]);
+            assertRegex("^GET /api/items\\?per_page=100&page=1$", path, row[0]);
+        }
+    }
+
     # a search can take a missing value as 0, as False or as empty text; an update and a delete do not
     searchedAndChangedTest() {
         # "d" has no values; "z" has 0, False and empty text
         list<hash<auto>> records = Records + {"id": "z", "name": "z", "status": "",
             "created": "2026-03-01T12:00:00Z", "changed": "2026-03-02T12:00:00Z", "count": 0, "ready": False};
         hash<DataProviderFieldReference> changed = <DataProviderFieldReference>{"field": "changed"};
+        hash<DataProviderFieldReference> count = <DataProviderFieldReference>{"field": "count"};
+        foreach string op in (DP_SEARCH_OP_IN, DP_OP_NOT_IN) {
+            checkRefused("WHERE-ERROR.*in its list", RestSchemaRecordWriteConditionTest::exp(op, count, (5, NULL)),
+                op + " with NULL", 0, NOTHING, NOTHING, records);
+        }
         # the condition, the records that the search finds, and the ones that are changed
         foreach list<auto> row in ((
             (parse('@ready == false'), "bcdz", "bcz"),
@@ -520,6 +547,18 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         # the option of a service does not take a template reference, also in a search
         checkRefused("TYPE-VALUE-ERROR.*status", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, status,
             RestSchemaRecordWriteConditionTest::ref("state")), "a filter of the service");
+        # a list as a condition: refused as one that is written there, before a record is read
+        foreach string op in (DP_OP_AND, "AND") {
+            hash<DataProviderExpression> list_cond = RestSchemaRecordWriteConditionTest::exp(op,
+                RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, count, 5),
+                RestSchemaRecordWriteConditionTest::ref("numbers"));
+            checkRefused("INVALID-OPERATION: a list cannot be evaluated as a condition", list_cond, "a list in " + op);
+            checkRefused("INVALID-OPERATION: a list cannot be evaluated as a condition",
+                RestSchemaRecordWriteConditionTest::exp(DP_OP_OR, False, list_cond), "a list in or and " + op);
+            checkRefused("WHERE-ERROR.*template reference.*no value", RestSchemaRecordWriteConditionTest::exp(op,
+                RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, count, 5),
+                RestSchemaRecordWriteConditionTest::ref("missing")), "no value in " + op);
+        }
         # a word with a meaning of its own
         foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
             checkRefused("WHERE-ERROR.*meaning of its own", RestSchemaRecordWriteConditionTest::exp(op, status,
@@ -558,6 +597,88 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         }
         assertTrue(exists text);
         assertFalse((text ?? "4711").contains("4711"));
+    }
+
+    # "value" and "template" stand for their argument: a list in them is refused like one that is written there
+    argumentOperatorTest() {
+        AbstractDataProvider::clearTemplateCallbacks();
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string name, *hash<auto> info) {
+            return RestSchemaRecordWriteConditionTest::TemplateValues{name};
+        });
+        # the names of an application for the definitions of the two operators, and another operator with two arguments
+        *hash<auto> before = get_app_registry("dp-custom-expressions");
+        on_exit set_app_registry("dp-custom-expressions", before);
+        code impl = auto sub (hash<auto> rec, hash<DataProviderExpression> e, *hash<auto> tc) {
+            return AbstractDataProvider::evalGenericExpressionValue(rec, e.args[0], tc);
+        };
+        hash<DataProviderExpressionInfo> two = AbstractDataProvider::GenericExpressions{DP_EXPR_VALUE};
+        push two.args, two.args[0];
+        set_app_registry("dp-custom-expressions", (before ?? {}) + {
+            "VALUE": {"exp": AbstractDataProvider::GenericExpressions{DP_EXPR_VALUE}, "impl": impl},
+            "TEMPLATE": {"exp": AbstractDataProvider::GenericExpressions{DP_EXPR_TEMPLATE}, "impl": impl},
+            "test-two": {"exp": two, "impl": impl},
+        });
+        code op = hash<DataProviderExpression> sub (string name, list<auto> args) {
+            return <DataProviderExpression>{"exp": name, "args": args};
+        };
+        hash<DataProviderExpression> five = RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ,
+            <DataProviderFieldReference>{"field": "count"}, 5);
+        string refused = "INVALID-OPERATION: a list cannot be evaluated as a condition";
+        foreach string name in (DP_EXPR_TEMPLATE, DP_EXPR_VALUE, "VALUE", "TEMPLATE") {
+            # a list with elements and an empty one, from a template reference and written
+            foreach auto value in ((RestSchemaRecordWriteConditionTest::ref("numbers"),
+                RestSchemaRecordWriteConditionTest::ref("none"), (5, 20), ())) {
+                hash<DataProviderExpression> part = op(name, (value,));
+                foreach hash<DataProviderExpression> cond in ((
+                    op(DP_OP_AND, (five, part)),
+                    op("AND", (part, five)),
+                    # these selected every record
+                    op(DP_OP_AND, (part,)),
+                    op(DP_OP_OR, (five, part)),
+                    op("OR", (part, five)),
+                    op(DP_SEARCH_OP_NOT, (part,)),
+                    op(DP_OP_AND, (five, op("NOT", (part,)))),
+                    op(DP_OP_OR, (five, op(DP_OP_AND, (five, part)))),
+                    op(DP_OP_OR, (five, op(DP_EXPR_VALUE, (part,)))),
+                    op(DP_OP_OR, (five, op(DP_EXPR_TEMPLATE, (part,)))),
+                )) {
+                    string label = sprintf("%s with %y, form %d", name, value, $#);
+                    checkRefused(refused, cond, label);
+                    StoreClient client(Records);
+                    assertThrows("UPDATE-RECORDS-ERROR", refused, sub () {
+                        table(client).updateSingleRecord({"name": "new"}, cond);
+                    }, NOTHING, label + ": single update");
+                    assertEq((), client.requests, label + ": single update: requests");
+                    # a search does not know the value of a template reference
+                    if (value.typeCode() == NT_LIST) {
+                        assertThrows("INVALID-OPERATION", "^a list cannot be evaluated", sub () {
+                            table(client).searchRecords(cond);
+                        }, NOTHING, label + ": search");
+                        assertEq((), client.requests, label + ": search: requests");
+                    }
+                }
+                # the table does not have these operators, so as the whole condition they are refused before that
+                checkRefused("There is no operation", part, sprintf("%s with %y alone", name, value));
+            }
+            # other values, and a list as an operand of a comparison
+            check("a", op(DP_OP_AND, (five, op(name, (RestSchemaRecordWriteConditionTest::ref("yes"),)))),
+                name + ": yes");
+            check("", op(DP_OP_AND, (five, op(name, (RestSchemaRecordWriteConditionTest::ref("no"),)))),
+                name + ": no");
+            check("a", op(DP_OP_AND, (five, op(name, (True,)))), name + ": True");
+            check("a", op(DP_OP_OR, (False, op(name, (five,)))), name + ": a condition");
+        }
+        # the same in DPQL
+        checkRefused("There is no operation \"template\"", parse('$static:numbers'), "a reference alone");
+        hash<DataProviderExpression> dpql = parse('template($static:numbers) || @count == 5');
+        assertEq(DP_EXPR_TEMPLATE, dpql.args[0].exp);
+        checkRefused(refused, dpql, "DPQL: template");
+        dpql = parse('VALUE((5, 20)) || @count == 5');
+        assertEq("VALUE", dpql.args[0].exp);
+        checkRefused(refused, dpql, "DPQL: VALUE");
+        # an operator with two arguments is another one, whatever its definition is called
+        check("a", op(DP_OP_AND, (five, op("test-two", ((5, 20), 1)))), "two arguments");
     }
 
     booleanTest() {

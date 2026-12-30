@@ -2362,21 +2362,22 @@ int sub decision_of(code c) {
         list<auto> l = host_box_list(6000);
         int tid = gettid();
         int hook_calls = 0;
+        *string wait_err;
         # the check runs the hook with the first object whose members it has read: the hook has another thread
-        # cancel this one, and waits until it has
+        # cancel this one, and waits until the request ends the wait; an exception that the hook raises is not given
+        # to the caller, so the result of the wait is checked after the call
         call_function("dbg_registration_check_hook", sub (object o) {
             if (++hook_calls == 1) {
-                Counter done(1);
+                # nothing counts it down: only the request ends the wait before its time limit
+                Counter never(1);
                 code canceller = sub () {
-                    on_exit done.dec();
                     cancel_thread(tid, "registration-cancel-test");
                 };
                 background canceller();
                 try {
-                    done.waitForZero();
+                    never.waitForZero(60s);
                 } catch (hash<ExceptionInfo> ex) {
-                    # the wait is a cancellation point, which can raise the request once it is made: it stays set
-                    assertEq("THREAD-CANCELLED", ex.err);
+                    wait_err = ex.err;
                 }
             }
         });
@@ -2390,6 +2391,7 @@ int sub decision_of(code c) {
             clear_thread_cancel();
         }
         assertGt(0, hook_calls, "the hook ran");
+        assertEq("THREAD-CANCELLED", wait_err, "the wait in the hook");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .*: the check of the value was stopped: .*; nothing was "
             "registered [|] THREAD-CANCELLED$", rv);
         # nothing was registered or marked

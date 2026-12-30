@@ -44,6 +44,7 @@ public class FirecrawlWebhookDataType inherits HashDataType {
                 "short_desc": "Custom webhook headers",
                 "desc": "Custom HTTP headers sent with each webhook request",
                 "type": AutoHashOrNothingType,
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "metadata": {
                 "display_name": "Metadata",

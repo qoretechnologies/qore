@@ -71,6 +71,9 @@ public class ServerSentEventConnection {
 
         #! AsyncAPI channel name for validation
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective override
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
     }
 
     private:internal {
@@ -82,8 +85,12 @@ public class ServerSentEventConnection {
     /** Called from
         @ref ServerSentEventHandler::ServerSentEventHandler::getConnectionImpl() "ServerSentEventHandler::getConnectionImpl()", which
         can be overridden in subclasses to allow a subclass of this class to be used as the connection object
+
+        @throw SSE-HANDLER-ERROR the class of the object is of a restricted %Program, and the class of the handler is
+        not
     */
     constructor(ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(handler, self, "SSE-HANDLER-ERROR");
         self.handler := handler;
         self.cx = cx;
         self.hdr = hdr;
@@ -199,10 +206,19 @@ public class ServerSentEventConnection {
     #! Sets an AsyncAPI validator for outbound SSE event data
     /** @param validator the AsyncAPI schema validator
         @param channel the channel name to use for validation
+        @param perspective optional explicit perspective (\c "client" or \c "server", see
+        @ref asyncapi_perspective); if not given, the schema's \c x-qore-perspective mark or \c "server" is used
+
+        @throw SERVERSENTEVENTHANDLER-OPTION-ERROR invalid \a perspective value
     */
-    setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel) {
+    setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel, *string perspective) {
+        *enum<AsyncApi::AsyncApiPerspective> parsed_perspective = exists perspective
+            ? AsyncApi::AsyncApi3Schema::parsePerspective(perspective, "SERVERSENTEVENTHANDLER-OPTION-ERROR",
+                "asyncapi_perspective")
+            : NOTHING;
         asyncapi_validator = validator;
         asyncapi_channel = channel;
+        asyncapi_perspective = parsed_perspective;
     }
 
     #! Returns the current AsyncAPI validator, if any
@@ -215,10 +231,18 @@ public class ServerSentEventConnection {
         return asyncapi_channel;
     }
 
+    #! Returns the explicit AsyncAPI perspective override, if set
+    /** @since %ServerSentEventHandler 1.9
+    */
+    *enum<AsyncApi::AsyncApiPerspective> getAsyncApiPerspective() {
+        return asyncapi_perspective;
+    }
+
     #! Clears the AsyncAPI validator
     clearAsyncApiValidator() {
         delete asyncapi_validator;
         delete asyncapi_channel;
+        delete asyncapi_perspective;
     }
 
     #! Validates an outgoing SSE event payload against the AsyncAPI schema
@@ -226,7 +250,8 @@ public class ServerSentEventConnection {
         if (asyncapi_validator && asyncapi_channel) {
             auto payload = exists event.data ? event.data : NOTHING;
             hash<auto> headers = getAsyncApiHeaders(event);
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \payload, \headers);
+            asyncapi_validator.validateServerOutgoingMessage(asyncapi_channel, \payload, \headers,
+                asyncapi_perspective);
             if (exists event.data) {
                 # the validated data is set in an "auto!" local: a caller's literal may be narrowed (e.g.
                 # hash<string, hash<string, date>> for {"data": {"when": now()}}), and the validator serializes

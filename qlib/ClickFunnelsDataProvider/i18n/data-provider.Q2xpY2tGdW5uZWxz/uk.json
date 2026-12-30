@@ -3231,6 +3231,42 @@
           "source": "Fires when a new contact is created in ClickFunnels",
           "message": "Спрацьовує, коли в ClickFunnels створюється новий контакт"
         },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
         "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "Контакт оновлено"
@@ -3242,6 +3278,42 @@
         "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Fires when a contact is updated in ClickFunnels",
           "message": "Спрацьовує, коли контакт оновлюється в ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.display_name": {
           "source": "Order created",
@@ -3255,6 +3327,42 @@
           "source": "Fires when a new order is created in ClickFunnels",
           "message": "Спрацьовує, коли в ClickFunnels створюється нове замовлення"
         },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.display_name": {
           "source": "Order updated",
           "message": "Замовлення оновлено"
@@ -3267,6 +3375,42 @@
           "source": "Fires when an order is updated in ClickFunnels",
           "message": "Спрацьовує, коли замовлення оновлюється в ClickFunnels"
         },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.display_name": {
           "source": "Order completed",
           "message": "Замовлення виконано"
@@ -3276,8 +3420,44 @@
           "message": "Запускати, коли замовлення завершено"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "Спрацьовує, коли замовлення завершено в ClickFunnels"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "Спрацьовує один раз для кожного замовлення, коли його статус обслуговування стає `completed`: коли разове замовлення оплачено або коли закінчився період обслуговування замовлення за підпискою. Про замовлення, виконані до запуску тригера, не повідомляється"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect orders completed after this date",
+          "message": "Виявляти лише замовлення, виконані після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect orders completed after this date/time",
+          "message": "Виявляти лише замовлення, виконані після цієї дати й часу"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",
@@ -3291,6 +3471,54 @@
           "source": "Fires when a form is submitted in ClickFunnels",
           "message": "Спрацьовує, коли в ClickFunnels надсилається форма"
         },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.Zm9ybV9pZA.display_name": {
+          "source": "Form ID",
+          "message": "ID форми"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.Zm9ybV9pZA.short_desc": {
+          "source": "The form to watch for submissions",
+          "message": "Форма для відстеження надсилань"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.option.Zm9ybV9pZA.desc": {
+          "source": "The ID of the form to watch for new submissions",
+          "message": "ID форми для відстеження нових надсилань"
+        },
         "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.display_name": {
           "source": "Enrollment created",
           "message": "Запис створено"
@@ -3303,6 +3531,54 @@
           "source": "Fires when a new course enrollment is created in ClickFunnels",
           "message": "Спрацьовує, коли в ClickFunnels створюється новий запис на курс"
         },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.Y291cnNlX2lk.display_name": {
+          "source": "Course ID",
+          "message": "Ідентифікатор курсу"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.Y291cnNlX2lk.short_desc": {
+          "source": "The course to watch for enrollments",
+          "message": "Курс, за зарахуваннями на який слід стежити"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZW5yb2xsbWVudC1jcmVhdGVk.option.Y291cnNlX2lk.desc": {
+          "source": "The ID of the course to watch for new enrollments",
+          "message": "ID курсу, за новими зарахуваннями на який слід стежити"
+        },
         "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.display_name": {
           "source": "Fulfillment created",
           "message": "Виконання створено"
@@ -3314,6 +3590,42 @@
         "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.desc": {
           "source": "Fires when a new fulfillment is created in ClickFunnels",
           "message": "Спрацьовує, коли в ClickFunnels створюється нове виконання"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.d29ya3NwYWNlX2lk.display_name": {
+          "source": "Workspace ID",
+          "message": "ID робочого простору"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.d29ya3NwYWNlX2lk.short_desc": {
+          "source": "ClickFunnels workspace ID",
+          "message": "ID робочої області ClickFunnels"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.d29ya3NwYWNlX2lk.desc": {
+          "source": "The ClickFunnels workspace ID for workspace-scoped endpoints. You can find the workspace ID in the ClickFunnels admin panel URL or by calling the `GET /teams/{team_id}/workspaces` endpoint",
+          "message": "ID робочої області ClickFunnels для кінцевих точок на рівні робочої області. Ви можете знайти ID робочої області в URL-адресі панелі адміністратора ClickFunnels або викликавши кінцеву точку `GET /teams/{team_id}/workspaces`"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Q2xpY2tGdW5uZWxz.action.ZnVsZmlsbG1lbnQtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         }
       }
     }

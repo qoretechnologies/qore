@@ -1,0 +1,19 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%enable-all-warnings
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%include TypeInfoLimit.qc
+
+%exec-class TypeInfoLimitPart9
+
+#! runs part 9 of 9 of the cases of TypeInfoLimitBase: expressions, events and messages in an answer
+class TypeInfoLimitPart9 inherits TypeInfoLimitBase {
+    constructor() : TypeInfoLimitBase("TypeInfoLimitPart9", 9) {
+    }
+}

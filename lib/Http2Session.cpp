@@ -172,7 +172,7 @@ public:
 private:
     DLLLOCAL void closeIoLocked() {
         if (sock->isOpen()) {
-            sock->shutdown_direct();
+            sock->shutdownForClose();
             sock->close();
         }
     }
@@ -493,6 +493,10 @@ Http2Session::~Http2Session() {
     // skip delivery for expired sessions.
     // Release any remaining half-read body InputStreams so they are not left assigned to
     // the I/O thread after the session is destroyed (qore#8547).
+    if (!deferred_io_arg.isNothing()) {
+        ExceptionSink xsink;
+        deferred_io_arg.discard(&xsink);
+    }
     cleanupStreamInputStreams();
     {
         ExceptionSink xsink;
@@ -1205,9 +1209,18 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
 
 int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
-    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, false, xsink)) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1;
+    // allow_pseudo = true so callers can provide :authority (and :scheme) explicitly (RFC 9113 section 8.3.1), while
+    // rejecting other pseudo-headers such as :method, :path, and :protocol
+    if (q_check_http_fields(headers, true, xsink)) {
         return -1;
+    }
+    for (const auto& h : headers) {
+        if (!h.first.empty() && h.first[0] == ':' && h.first != ":authority" && h.first != ":scheme") {
+            xsink->raiseException("HTTP-HEADER-ERROR",
+                "pseudo-header '%s' is not allowed in push promise headers", h.first.c_str());
+            return -1;
+        }
     }
     std::lock_guard<std::recursive_mutex> lg(m);
     if (!is_server) {
@@ -1217,12 +1230,38 @@ int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
 
     // Build push promise headers
     std::vector<nghttp2_nv> nva;
-    nva.reserve(headers.size() + 3);
+    nva.reserve(headers.size() + 4);
 
-    // Add pseudo-headers
+    // Add pseudo-headers (all pseudo-headers must precede regular headers per RFC 9113 section 8.3)
     std::string method_str("GET");
     std::string path_str(path ? path : "");
     std::string scheme_str(scheme);  // Use stored scheme for h2c support
+    std::string authority_str;
+
+    for (const auto& h : headers) {
+        if (h.first == ":scheme" && !h.second.empty()) {
+            scheme_str = h.second;
+        } else if (h.first == ":authority") {
+            authority_str = h.second;
+        } else if (!qore_ascii_strcasecmp(h.first.c_str(), "host") && authority_str.empty()) {
+            // RFC 9113 section 8.3.1: promote Host to :authority in the pseudo-header block
+            authority_str = h.second;
+        }
+    }
+
+    // If neither :authority nor Host was given by the caller, inherit :authority (or Host) from the parent stream
+    if (authority_str.empty()) {
+        if (Http2StreamInfo* parent = getStream(stream_id)) {
+            if (!parent->authority.empty()) {
+                authority_str = parent->authority;
+            } else {
+                auto it = parent->headers.find("host");
+                if (it != parent->headers.end() && !it->second.empty() && !it->second[0].empty()) {
+                    authority_str = it->second[0];
+                }
+            }
+        }
+    }
 
     nghttp2_nv nv_method = {
         reinterpret_cast<uint8_t*>(const_cast<char*>(":method")),
@@ -1245,10 +1284,20 @@ int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
     };
     nva.push_back(nv_scheme);
 
-    // Add regular headers; HTTP/2 field names are lower case, and hop-by-hop headers are forbidden
+    if (!authority_str.empty()) {
+        nghttp2_nv nv_authority = {
+            reinterpret_cast<uint8_t*>(const_cast<char*>(":authority")),
+            reinterpret_cast<uint8_t*>(const_cast<char*>(authority_str.c_str())),
+            10, authority_str.size(), NGHTTP2_NV_FLAG_NONE
+        };
+        nva.push_back(nv_authority);
+    }
+
+    // Add regular headers; HTTP/2 field names are lower case, hop-by-hop headers are forbidden, and Host is skipped
+    // because :authority carries it in the pseudo-header block (RFC 9113 section 8.3.1)
     std::vector<std::string> lowered_names;
     lowered_names.reserve(headers.size());
-    buildRegularHeaders(nva, lowered_names, headers, false /* skip_host */);
+    buildRegularHeaders(nva, lowered_names, headers, true /* skip_host */);
 
     int32_t promised_stream_id = nghttp2_submit_push_promise(session, NGHTTP2_FLAG_NONE,
         stream_id, nva.data(), nva.size(), nullptr);
@@ -1334,7 +1383,8 @@ int Http2Session::submitGoaway(uint32_t error_code, const char* opaque_data,
 int Http2Session::submitShutdownGoaway(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
     // before the server's connection preface (SETTINGS) no other frame may be sent (RFC 9113 section 3.4)
-    if (goaway_sent || !connection_preface_submitted) {
+    // a session inherited from the parent process is the parent's too: the peer is not told that it ends (qore#10143)
+    if (goaway_sent || !connection_preface_submitted || isInherited()) {
         return 0;
     }
     return submitGoaway(NGHTTP2_NO_ERROR, nullptr, 0, xsink) ? -1 : 0;
@@ -1361,10 +1411,20 @@ bool Http2Session::isSessionDone() const {
             || send_offset < send_buffer.size()) {
         return false;
     }
-    // after the GOAWAY of a connection error, the session is dead (nghttp2 reads and writes nothing more); otherwise
-    // a stream that nghttp2 has closed can still have work in the server (a request body that its handler has not
-    // read yet, a handler still running), which ends first, as for a drain (isDrainComplete())
-    return goaway_error_sent >= 0 || streams.empty();
+    // after the GOAWAY of a connection error, the session is dead (nghttp2 reads and writes nothing more); on the
+    // client, nghttp2 also wants neither read nor write only once every accepted stream has ended (on the server, a
+    // stream that nghttp2 has closed can still have work in the server: a request body that its handler has not read
+    // yet, or a handler still running, which ends first, as for isDrainComplete())
+    return !is_server || goaway_error_sent >= 0 || streams.empty();
+}
+
+std::string Http2Session::getGoawayErrorSentDescription() const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (goaway_error_sent < 0) {
+        return std::string();
+    }
+    uint32_t code = static_cast<uint32_t>(goaway_error_sent);
+    return std::string(nghttp2_http2_strerror(code)) + " (" + std::to_string(code) + ")";
 }
 
 //! Returns the name of an HTTP/2 frame type (RFC 9113 section 6, RFC 7838 and RFC 9218)
@@ -1461,6 +1521,10 @@ void Http2Session::logErrorFrame(const nghttp2_frame* frame, bool sent) const {
 
 int Http2Session::sendShutdownGoaway(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    // what an inherited session has still to send is sent by the parent process (qore#10143)
+    if (isInherited()) {
+        return 0;
+    }
     if (submitShutdownGoaway(xsink)) {
         return -1;
     }
@@ -1564,7 +1628,8 @@ bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) {
         return false;
     }
     // the I/O thread sends the credit of its own socket itself when the deferral ends
-    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash) && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
+    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash)
+            && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
         st.hashes.push_back(sock_hash);
     }
     return true;
@@ -1935,8 +2000,59 @@ int Http2Session::submitPriority(int32_t stream_id, int32_t dependency, int32_t 
     return 0;
 }
 
+Http2Session::KeepOpenOnPeerEofGuard::KeepOpenOnPeerEofGuard(qore_socket_private* s, bool enable)
+        : sock(enable ? s : nullptr), prev(sock ? sock->getKeepOpenOnPeerEof() : false) {
+    if (sock && !prev) {
+        sock->setKeepOpenOnPeerEof(true);
+    }
+}
+
+Http2Session::KeepOpenOnPeerEofGuard::~KeepOpenOnPeerEofGuard() {
+    if (sock && !prev) {
+        sock->setKeepOpenOnPeerEof(false);
+    }
+}
+
+void Http2Session::recordDeferredIoError(ExceptionSink* xsink) {
+    if (!xsink || !*xsink) {
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (!deferred_io_err.empty()) {
+        return;
+    }
+    const QoreValue err_val = xsink->getExceptionErr();
+    if (err_val.getType() == NT_STRING) {
+        QoreStringNodeValueHelper err(err_val);
+        deferred_io_err = err->c_str();
+    } else {
+        deferred_io_err = "HTTP2-ERROR";
+    }
+    const QoreValue desc_val = xsink->getExceptionDesc();
+    if (desc_val.getType() == NT_STRING) {
+        QoreStringNodeValueHelper desc(desc_val);
+        deferred_io_desc = desc->c_str();
+    } else {
+        deferred_io_desc = "deferred HTTP/2 I/O error";
+    }
+    const QoreValue arg_val = xsink->getExceptionArg();
+    if (!arg_val.isNothing()) {
+        deferred_io_arg = arg_val.refSelf();
+    }
+}
+
+void Http2Session::recordDeferredPeerEof() {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    deferred_peer_eof = true;
+}
+
 int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    if (!deferred_io_err.empty()) {
+        xsink->raiseExceptionArg(deferred_io_err.c_str(), deferred_io_arg.refSelf(), "%s",
+            deferred_io_desc.c_str());
+        return -1;
+    }
     // report watched responses whose END_STREAM frame has been written on every exit, after the lock is acquired
     // and before it is released
     struct ResponseSendWatchUpdater {
@@ -2179,9 +2295,12 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
                             rc == SOCK_POLLIN ? "POLLIN" : "POLLOUT", send_buffer.size() - send_offset);
                         return rc;  // Return actual poll direction needed
                     }
-                    // rc < 0 but no exception - shouldn't happen
-                    printd(5, "sendPendingData() SSL unexpected: rc=%zd (breaking)\n", rc);
-                    break;
+                    // the TLS layer returns an error code only with an exception
+                    // (SSLSocketHelper::doNonBlockingIo()); the unsent data must never be reported as sent
+                    assert(!"the TLS layer returned an error code without an exception");
+                    xsink->raiseException("SOCKET-SSL-ERROR", "error in sendPendingData(): the TLS layer returned "
+                        "code %zd without an exception", rc);
+                    return -1;
                 } else {
                     // Non-SSL: use regular send
                     rc = ::send(io_use.getDescriptor(), send_buffer.data() + send_offset, to_send, 0);
@@ -2258,6 +2377,26 @@ int Http2Session::receiveData(int timeout_ms, ExceptionSink* xsink, int* poll_ev
     }
     if (session_closed_.load(std::memory_order_acquire)) {
         return 1;  // connection closed — matches the EOF return value
+    }
+    bool hit_deferred_eof = false;
+    {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        if (!deferred_io_err.empty()) {
+            xsink->raiseExceptionArg(deferred_io_err.c_str(), deferred_io_arg.refSelf(), "%s",
+                deferred_io_desc.c_str());
+            return -1;
+        }
+        hit_deferred_eof = deferred_peer_eof;
+    }
+    if (hit_deferred_eof) {
+        // Close the socket on recorded peer EOF outside m when keep_open_on_eof is not set,
+        // matching SocketRecvSomePollState's normal EOF close so callers that do not close
+        // the socket themselves never leave a descriptor open (qore#9967).
+        if (sock && !sock->getKeepOpenOnPeerEof() && !sock->getSsl()) {
+            sock->prepareForClose();
+            sock->close();
+        }
+        return 1;
     }
 
     // Do NOT hold Http2Session::m during the blocking controller receive.
@@ -2413,7 +2552,7 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
         return nullptr;
     }
 
-    BinaryNode* rv = new BinaryNode();
+    SimpleRefHolder<BinaryNode> rv(new BinaryNode());
     rv->append(it->second->body.data(), take);
     it->second->body.erase(it->second->body.begin(), it->second->body.begin() + take);
     // a caller that hands the data to its consumer directly (not through a Channel or Queue with a consume hook)
@@ -2432,7 +2571,7 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
         boundTunnelResetLocked(stream_id);
         streams.erase(it);
     }
-    return rv;
+    return rv.release();
 }
 
 void Http2Session::sendStreamCredit(const std::string& route_key) {
@@ -2588,6 +2727,13 @@ std::unique_ptr<Http2StreamInfo> Http2Session::takeCompletedStream() {
 void Http2Session::setHeadersOnlyMode(bool v) {
     std::lock_guard<std::recursive_mutex> lg(m);
     headers_only_mode = v;
+    if (v && is_server) {
+        for (auto& [sid, stream] : streams) {
+            if (stream && !stream->dispatched) {
+                stream->credit_on_consume = true;
+            }
+        }
+    }
 }
 
 
@@ -2852,7 +2998,7 @@ bool Http2Session::isStreamEndStreamReceived(int32_t stream_id) const {
 bool Http2Session::isStreamReset(int32_t stream_id) const {
     std::lock_guard<std::recursive_mutex> lg(m);
     auto it = streams.find(stream_id);
-    return it != streams.end() && it->second->reset;
+    return (it != streams.end() && it->second->reset) || bound_ended_streams.count(stream_id);
 }
 
 void Http2Session::cleanupStream(int32_t stream_id) {
@@ -2918,6 +3064,7 @@ void Http2Session::cleanupStream(int32_t stream_id) {
     // a tunnel, which is still served: its next send reports the reset, also if the stream closed before this
     if (std::find(tunnel_resets.begin(), tunnel_resets.end(), stream_id) == tunnel_resets.end()) {
         peer_reset_streams.erase(stream_id);
+        bound_ended_streams.erase(stream_id);
     }
     // a tunnel whose stream closed before its request was handed over
     ws_close_records->remove(stream_id);
@@ -2963,18 +3110,21 @@ void Http2Session::releaseTunnelConsumer(int32_t stream_id) {
 }
 
 void Http2Session::boundTunnelResetLocked(int32_t stream_id) {
-    if (!peer_reset_streams.count(stream_id)) {
+    if (!peer_reset_streams.count(stream_id) && !bound_ended_streams.count(stream_id)) {
         return;
     }
     try {
         tunnel_resets.push_back(stream_id);
     } catch (const std::bad_alloc&) {
         peer_reset_streams.erase(stream_id);
+        bound_ended_streams.erase(stream_id);
         return;
     }
     if (tunnel_resets.size() > MaxTunnelResets) {
         // no effect if a send has reported the reset and removed its record
-        peer_reset_streams.erase(tunnel_resets.front());
+        int32_t oldest = tunnel_resets.front();
+        peer_reset_streams.erase(oldest);
+        bound_ended_streams.erase(oldest);
         tunnel_resets.pop_front();
     }
 }
@@ -2982,6 +3132,7 @@ void Http2Session::boundTunnelResetLocked(int32_t stream_id) {
 void Http2Session::releaseStream(int32_t stream_id) {
     std::lock_guard<std::recursive_mutex> lg(m);
     peer_reset_streams.erase(stream_id);
+    bound_ended_streams.erase(stream_id);
     // a reset of a stream that is still open is not recorded when it arrives (onStreamCloseCallback())
     Http2StreamInfo* stream = getStream(stream_id);
     if (stream) {
@@ -3799,6 +3950,9 @@ int Http2Session::onDataChunkRecvCallback(nghttp2_session* session, uint8_t flag
         printd(5, "onDataChunkRecvCallback: discarding %zu bytes of oversized body on stream %d\n", len, stream_id);
     } else if (stream) {
         stream->body.insert(stream->body.end(), data, data + len);
+        if (h2->is_server && stream->is_connect && len) {
+            stream->last_data_us = q_get_monotonic_us();
+        }
         if (!h2->is_server && !stream->is_connect) {
             stream->client_recv_body_bytes += static_cast<int64_t>(len);
         }
@@ -3951,19 +4105,22 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
         stream->state = Http2StreamState::Closed;
         stream->error_code = error_code;
         if (error_code != 0) {
-            stream->reset = true;
-            // Record the peer-initiated reset in a standalone map so that
-            // sendStreamData() can still surface HTTP2-STREAM-RESET after
-            // the stream is erased from `streams` below (mirrors
-            // QuicSession::peer_reset_streams_); not for a stream that the
-            // application has released or whose handler is done, which nothing
-            // sends on any more after its record is removed below
-            if (!stream->released && !stream->handler_done) {
-                h2->peer_reset_streams[stream_id] = error_code;
+            if (!h2->bound_ended_streams.count(stream_id)) {
+                stream->reset = true;
+                // Record the peer-initiated reset in a standalone map so that
+                // sendStreamData() can still surface HTTP2-STREAM-RESET after
+                // the stream is erased from `streams` below (mirrors
+                // QuicSession::peer_reset_streams_); not for a stream that the
+                // application has released or whose handler is done, which nothing
+                // sends on any more after its record is removed below
+                if (!stream->released && !stream->handler_done) {
+                    h2->peer_reset_streams[stream_id] = error_code;
+                }
             }
             // One-shot report so the H2 server poll operation can tear down a
             // persistent dedicated handler thread bound to this connection when
-            // the client abandons a stream.  Runs under m (held during mem_recv).
+            // the stream ends (either by peer reset or by a server send bound).
+            // Runs under m (held during mem_recv / send).
             // Only a server's poll operation drains the reports.
             if (h2->is_server) {
                 h2->pending_peer_reset_reports.push_back(stream_id);
@@ -4002,6 +4159,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                             h2->boundTunnelResetLocked(stream_id);
                         } else {
                             h2->peer_reset_streams.erase(stream_id);
+                            h2->bound_ended_streams.erase(stream_id);
                         }
                     }
                     // the dispatch of a tunnel has returned; for one that was not dispatched, cleanupStream() does this
@@ -4451,7 +4609,15 @@ int Http2Session::onBeginHeadersCallback(nghttp2_session* session,
         } else if (h2->is_server) {
             // For server: Create stream for incoming request
             // For client: Stream already exists for our request
-            h2->getOrCreateStream(frame->hd.stream_id);
+            Http2StreamInfo* stream = h2->getOrCreateStream(frame->hd.stream_id);
+            // In headers-only mode, defer stream flow-control credit from the first DATA frame on
+            // (before the stream is dispatched), so unread request bodies arriving while the main
+            // poll op is paused at REQUEST_READY are bounded by the stream's initial window (qore#9967).
+            // onDataChunkRecvCallback() still credits the connection window so one undispatched stream
+            // cannot hold up other streams on the connection.
+            if (stream && h2->headers_only_mode) {
+                stream->credit_on_consume = true;
+            }
         }
         // the header list of each header block counts from zero (qore#6867)
         if (Http2StreamInfo* stream = h2->getStream(frame->hd.stream_id)) {
@@ -4540,6 +4706,16 @@ int Http2Session::sendStreamData(int32_t stream_id, const void* data, size_t len
         fflush(stderr);
     }
     printd(5, "sendStreamData() stream_id=%d len=%zu end_stream=%d isServer=%d\n", stream_id, len, end_stream, is_server);
+    // a stream ended by the server's own send bound (minimum rate or stall timeout) reports STREAM-SEND-TIMEOUT
+    // rather than HTTP2-STREAM-RESET ("reset by peer"), even if the handler was not yet registered in
+    // send_rate_waiters when endBoundBody() reset the stream
+    {
+        auto bit = bound_ended_streams.find(stream_id);
+        if (bit != bound_ended_streams.end()) {
+            xsink->raiseException("STREAM-SEND-TIMEOUT", "%s", bit->second.c_str());
+            return -1;
+        }
+    }
     // a stream that the application has reset is closed for its sends, also before its RST_STREAM is sent
     // (releaseResetStream()): a stream that it tracks reports the reset, as it does after the stream closes, and
     // another reports a closed stream
@@ -4779,6 +4955,7 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
     set("streams", streams.size());
     set("stream_data_holds", stream_data_holds.load(std::memory_order_acquire));
     set("peer_reset_streams", peer_reset_streams.size());
+    set("bound_ended_streams", bound_ended_streams.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports.size());
     set("response_send_watches", response_send_watches.size());
     set("response_send_results", response_send_results.size());
@@ -5226,6 +5403,17 @@ int64_t Http2Session::streamTakenBytes(int32_t stream_id) {
     return taken;
 }
 
+int64_t Http2Session::streamLastDataUs(int32_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // as for streamTakenBytes()
+    if (isSessionClosed() || !session || !nghttp2_session_find_stream(session, stream_id)
+            || app_reset_unsent_streams.find(stream_id) != app_reset_unsent_streams.end()) {
+        return -1;
+    }
+    auto it = streams.find(stream_id);
+    return it == streams.end() ? -1 : it->second->last_data_us;
+}
+
 int64_t Http2Session::streamBufferedBytes(int32_t stream_id) {
     std::lock_guard<std::recursive_mutex> lg(m);
     // as for streamTakenBytes()
@@ -5435,10 +5623,11 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
         }
         info.source_waiting = false;
         SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-        chunk->preallocate(65536);
-        int64 count = info.input_stream->readNonBlock(
-            const_cast<void*>(chunk->getPtr()), 65536, xsink);
-        // a negative count comes with an exception (InputStream::readNonBlock())
+        if (chunk->preallocate(65536, xsink)) {
+            return;
+        }
+        int64 count = info.input_stream->checkCount(info.input_stream->readNonBlock(
+            const_cast<void*>(chunk->getPtr()), 65536, xsink), 65536, xsink);
         if (*xsink) {
             return;
         }
@@ -5920,7 +6109,8 @@ int Http2Session::getInputStreamPollTimeoutMs() const {
     return rv < 1 ? 1 : (rv > INT_MAX ? INT_MAX : static_cast<int>(rv));
 }
 
-void Http2Session::endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink) {
+void Http2Session::endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink,
+        const char* send_timeout_desc) {
     auto i = bound_bodies.find(stream_id);
     if (i == bound_bodies.end()) {
         return;
@@ -5934,6 +6124,18 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
         if (iit != stream_input_streams_.end()) {
             iit->second.eof = true;
         }
+        // Record the server-initiated send-bound termination reason under m before submitRstStream() so
+        // onStreamCloseCallback() does not treat the CANCEL as a peer reset and sendStreamData() raises
+        // STREAM-SEND-TIMEOUT instead of HTTP2-STREAM-RESET.
+        Http2StreamInfo* stream = getStream(stream_id);
+        if (!stream || (!stream->released && !stream->handler_done)) {
+            if (send_timeout_desc) {
+                bound_ended_streams[stream_id] = send_timeout_desc;
+            } else {
+                QoreStringMaker desc("HTTP/2 stream %d: %s", stream_id, reason);
+                bound_ended_streams[stream_id] = desc.c_str();
+            }
+        }
         bool rst_failed;
 #ifdef DEBUG
         // tests simulate a reset that nghttp2 cannot submit (out of memory)
@@ -5942,6 +6144,7 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
         rst_failed = submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
 #endif
         if (rst_failed) {
+            bound_ended_streams.erase(stream_id);
             // without the reset, the data provider would end the body without its data: the connection is ended
             bound_bodies.erase(stream_id);
             updateActiveInputStreams();
@@ -5999,7 +6202,9 @@ void Http2Session::endRateEndedBodiesWithoutBufferedEnd() {
             continue;
         }
         ExceptionSink end_xsink;
-        endBoundBody(stream_id, reason.c_str(), &end_xsink);
+        QoreStringMaker timeout_desc("HTTP/2 stream %d: the peer took less than the minimum rate of %lld bytes/s on "
+            "its connection", stream_id, (long long)pump_send_rate.getMinRate());
+        endBoundBody(stream_id, reason.c_str(), &end_xsink, timeout_desc.c_str());
         if (end_xsink) {
             // the RST_STREAM could not be submitted: the connection's operation ends the connection
             QoreStringValueHelper desc(end_xsink.getExceptionDesc());
@@ -6090,8 +6295,14 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     }
     int64_t now = sendRateNowMs();
     uint64_t written = send_buffer_base + send_offset;
-    // the bodies that a bound ends, with the reason, which are ended after the iterations
-    std::vector<std::pair<int32_t, std::string>> ended;
+    // the bodies that a bound ends, with both the log reason and the STREAM-SEND-TIMEOUT description,
+    // which are ended after the iterations
+    struct BoundEnd {
+        int32_t stream_id;
+        std::string reason;
+        std::string send_timeout_desc;
+    };
+    std::vector<BoundEnd> ended;
     // the no-progress bound of each body
     for (auto& [stream_id, b] : bound_bodies) {
         if (!isBoundBodyWaiting(stream_id)) {
@@ -6122,7 +6333,8 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
         }
         if (now - b.bound_progress_ms >= pump_stall_ms) {
             QoreStringMaker reason("the client took no data for %lld ms", (long long)(now - b.bound_progress_ms));
-            ended.emplace_back(stream_id, reason.c_str());
+            QoreStringMaker timeout_desc("HTTP/2 stream %d: %s", stream_id, reason.c_str());
+            ended.push_back({stream_id, reason.c_str(), timeout_desc.c_str()});
         }
     }
     // the minimum rate of the connection, across its streams, while a body or a send of a handler thread waits for
@@ -6136,18 +6348,20 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
         for (int32_t stream_id : rate_ended) {
             bool found = false;
             for (auto& e : ended) {
-                if (e.first == stream_id) {
+                if (e.stream_id == stream_id) {
                     found = true;
                     break;
                 }
             }
             if (!found && bound_bodies.count(stream_id)) {
-                ended.emplace_back(stream_id, reason.c_str());
+                QoreStringMaker timeout_desc("HTTP/2 stream %d: the peer took less than the minimum rate of %lld "
+                    "bytes/s on its connection", stream_id, (long long)pump_send_rate.getMinRate());
+                ended.push_back({stream_id, reason.c_str(), timeout_desc.c_str()});
             }
         }
     }
     for (auto& e : ended) {
-        endBoundBody(e.first, e.second.c_str(), xsink);
+        endBoundBody(e.stream_id, e.reason.c_str(), xsink, e.send_timeout_desc.c_str());
     }
 #ifdef DEBUG
     qore_dbg_http2_bound_checked();

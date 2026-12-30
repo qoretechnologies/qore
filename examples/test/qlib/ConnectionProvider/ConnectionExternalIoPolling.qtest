@@ -6,6 +6,8 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# the cloud clients that are loaded here find credentials by themselves: removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
 %requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires FsUtil

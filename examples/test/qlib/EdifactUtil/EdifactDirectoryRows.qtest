@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - legacy code page conversion with iconv and file-backed directory caching
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires EdifactUtil
+%requires FsUtil
+
+%exec-class EdifactDirectoryRows
+
+class EdifactDirectoryRows inherits QUnit::Test {
+    constructor() : Test("EdifactDirectoryRows", "1.0") {
+        addTestCase("marked definitions, fixed lengths and continuation lines", \definitions());
+        addTestCase("nested tables and encodings", \tables());
+        addTestCase("invalid records and stale caches", \errorCases());
+        set_return_value(main());
+    }
+
+    private write(string path, auto text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+    }
+
+    definitions() {
+        TmpDir t();
+        write(t.path + "/EDED.77Z", "     9001  Town\n     Repr: an..35\n"
+            "*    9002  Area\n     Repr: a3\n +   9003  Reference\n     Repr: n8\n");
+        write(t.path + "/EDCD.77Z", " X   C987  DESTINATION\n010 * 9002  Destination\n"
+            "           area    M a3\n020  9001 Town C an..35\n");
+        write(t.path + "/EDSD.77Z", " +   XYZ  ROUTE\n010  C987 Destination M 2\n"
+            "020 X 9003 Shipment\n           reference C 1 n8\n");
+        write(t.path + "/UNCL.77Z", "     9002  Area\n +   AB   North\n"
+            "              1234 bays\n **  987  East\n     X    West\n");
+        EdifactSchema s = (new EdifactDirectoryLoader()).loadFromFlatDir(t.path, "D77Z", {});
+        assertEq("East", s.codelists.uncl{"9002"}.codes{"987"});
+        assertEq("North 1234 bays", s.codelists.uncl{"9002"}.codes.AB);
+        assertEq("West", s.codelists.uncl{"9002"}.codes.X);
+        assertEq(35, s.element_defs{"9001"}.max_length);
+        assertEq(3, s.element_defs{"9002"}.min_length);
+        assertEq("a", s.element_defs{"9002"}.type);
+        assertEq(8, s.element_defs{"9003"}.max_length);
+        assertEq("Destination area", s.composite_defs.C987.components[0].desc);
+        assertEq(2, s.composite_defs.C987.components.size());
+        assertEq(2, s.segment_defs.XYZ.segment_elements[0].max);
+        assertEq("Shipment reference", s.segment_defs.XYZ.segment_elements[1].desc);
+    }
+
+    tables() {
+        TmpDir t();
+        string text = "Message Type : VOYAGE\r\n4.1 Segment clarification\r\n"
+            "00010   ABC, First\r\n4.3.1 Segment table\r\nPos Tag Name S R\r\n"
+            "00010   ABC First M 1\r\n00020 + ── Segment group 1 ── M 3─┐\r\n"
+            "00030   DEF Second │\r\n           stop C 10 │\r\n00040   ── Segment group 2 ── C 4─┐│\r\n"
+            "00050 X GHI Third M 2─┴┘\r\n00060   JKL Fourth C 1\r\n";
+        foreach string encoding in ("UTF-8", "CP850") {
+            write(t.path + "/VOYAGE_D.77Z", binary(convert_encoding(text, encoding)));
+            EdifactSchema s = (new EdifactDirectoryLoader()).loadFromFlatDir(t.path, "D77Z", {});
+            auto nodes = s.message_defs.VOYAGE.structure;
+            assertEq(3, nodes.size());
+            assertEq("00020", nodes[1].pos);
+            assertEq("M", nodes[1].status);
+            assertEq(3, nodes[1].max);
+            assertEq("Second stop", nodes[1].children[0].name);
+            assertEq(10, nodes[1].children[0].max);
+            assertEq("GHI", nodes[1].children[1].children[0].id);
+            assertEq(2, nodes[1].children[1].children[0].max);
+            assertEq("JKL", nodes[2].id);
+        }
+    }
+
+    errorCases() {
+        TmpDir t();
+        EdifactDirectoryCache cache(t.path + "/cache");
+        hash<auto> opts = {"dir": t.path, "cache_dir": t.path + "/cache", "reload": True};
+        assertThrows("EDIFACT-DIR-ERROR", \EdifactSchemaRegistry::loadRelease(), ("D77Z", opts));
+        assertNothing(cache.loadSchema("D77Z"));
+        string path = t.path + "/EDED.77Z";
+        write(path, "     9001  Town\n     Repr: n?\n");
+        assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*line 2", \EdifactSchemaRegistry::loadRelease(),
+            ("D77Z", opts));
+        assertNothing(cache.loadSchema("D77Z"));
+        write(path, "     9001  Town\n");
+        assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*line 1", \EdifactSchemaRegistry::loadRelease(),
+            ("D77Z", opts));
+        # Both byte ranges on either side of the LF decode separately, but the file has odd length.
+        write(path, <41000a4200>);
+        opts.loader_opts = {"encoding": "UTF-16LE"};
+        assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*invalid directory encoding",
+            \EdifactSchemaRegistry::loadRelease(), ("D77Z", opts));
+        opts.loader_opts = {};
+        write(path, <c4c40a> + binary("     9001  Town") + <820a> + binary("     Repr: an..16\n"));
+        assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*line 2", \EdifactSchemaRegistry::loadRelease(),
+            ("D77Z", opts));
+        assertEq("Towné", (new EdifactDirectoryLoader()).loadFromFlatDir(t.path, "D77Z",
+            {"encoding": "CP850"}).element_defs{"9001"}.name);
+        write(path, binary("     9001  Town\n") + <ff>);
+        assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*line 2", \EdifactSchemaRegistry::loadRelease(),
+            ("D77Z", opts));
+        write(path, "     9001  Town\n     Repr: an..16\n");
+        EdifactSchema s = EdifactSchemaRegistry::loadRelease("D77Z", opts);
+        assertEq(16, s.element_defs{"9001"}.max_length);
+        write(cache.getSchemaPath("D77Z"), '{"release"="D77Z","meta"={"source"="flat-dir","parsed"=true}}');
+        assertNothing(cache.loadSchema("D77Z"));
+        opts.dir = t.path + "/missing";
+        assertThrows("EDIFACT-DIR-ERROR", "directory not found.*missing", \EdifactSchemaRegistry::loadRelease(),
+            ("D77Z", opts));
+        opts.dir = t.path;
+        assertEq(16, EdifactSchemaRegistry::loadRelease("D77Z", opts).element_defs{"9001"}.max_length);
+        opts.skip_cache_read = True;
+        write(t.path + "/EDSD.77Z", "     XYZ  ROUTE\n010  9001 Town C ?\n");
+        assertThrows("EDIFACT-DIR-ERROR", "EDSD.77Z.*line 2", \EdifactSchemaRegistry::loadRelease(),
+            ("D77Z", opts));
+    }
+}

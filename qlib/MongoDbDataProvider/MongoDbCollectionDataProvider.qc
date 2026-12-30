@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MongoDbCollectionDataProvider class definition
 
-/** MongoDbCollectionDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* MongoDbCollectionDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -51,9 +51,11 @@ bool sub is_data_provider_condition_value(hash<auto> val) {
 }
 
 #! Recursively validates a MongoDB filter node
-/** Unset values (\c NOTHING), vacuous \c $and and \c $or clauses, and template references are refused
+/** Unset values (\c NOTHING), template references and provider operators are refused. Query
+    predicates require non-empty \c $and and \c $or lists. Mutations also refuse empty condition hashes.
 */
-sub validate_mongo_filter_node(auto node, string key_path, string err_code, string op_name) {
+sub validate_mongo_filter_node(auto node, string key_path, string err_code, string op_name,
+        bool mutation = True, bool predicate = True) {
     if (!exists node) {
         throw err_code, sprintf("%s filter contains unset value (NOTHING) for key %y; use NULL to match null",
             op_name, key_path);
@@ -61,7 +63,12 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
     int tc = node.typeCode();
     if (tc == NT_HASH) {
         if (is_data_provider_condition_value(node)) {
-            throw err_code, sprintf("%s filter contains a template reference or a data provider operator for key %y, "
+            if (node.hasKey("op") || node.hasKey("exp")) {
+                throw err_code, sprintf("%s filter contains data provider operator %y for key %y, which is not "
+                    "evaluated in a MongoDB filter; use a MongoDB operator", op_name,
+                    node.hasKey("op") ? node.op : node.exp, key_path);
+            }
+            throw err_code, sprintf("%s filter contains a template reference for key %y, "
                 "which is not evaluated in a MongoDB filter; use its value or a MongoDB operator", op_name, key_path);
         }
         foreach hash<auto> kv in (node.pairIterator()) {
@@ -69,7 +76,13 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
                 throw err_code, sprintf("%s filter contains unset value (NOTHING) for key %y; use NULL to match null",
                     op_name, kv.key);
             }
-            if (kv.key == "$and" || kv.key == "$or") {
+            # Logical query predicates take a non-empty list. The same names inside an aggregation
+            # expression ($expr) or a literal document have different semantics.
+            bool logical = kv.key == "$and" || kv.key == "$or";
+            if (!mutation && predicate && logical && kv.value.typeCode() == NT_LIST && !kv.value.size()) {
+                throw err_code, sprintf("%s filter %y requires a non-empty list of conditions", op_name, kv.key);
+            }
+            if (mutation && logical) {
                 if (kv.value.typeCode() != NT_LIST || !kv.value.size()) {
                     throw err_code, sprintf("%s filter %y must be a non-empty list of condition hashes",
                         op_name, kv.key);
@@ -90,7 +103,8 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
                     }
                 }
             } else {
-                validate_mongo_filter_node(kv.value, kv.key, err_code, op_name);
+                validate_mongo_filter_node(kv.value, kv.key, err_code, op_name, mutation,
+                    (predicate && (logical || kv.key == "$nor")) || kv.key == "$elemMatch");
             }
         }
     } else if (tc == NT_LIST) {
@@ -101,7 +115,7 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
             }
             int etc = elem.typeCode();
             if (etc == NT_HASH || etc == NT_LIST) {
-                validate_mongo_filter_node(elem, key_path, err_code, op_name);
+                validate_mongo_filter_node(elem, key_path, err_code, op_name, mutation, predicate);
             }
         }
     }
@@ -158,6 +172,10 @@ hash<auto> sub validate_mongo_mutation_filter(auto filter, bool allow_match_all,
 }
 
 #! MongoDB collection data provider - provides access to documents in a collection
+/** Searches use native MongoDB filters, including their rules for missing fields and \c NULL.
+    Use <tt>{"a": {"$gt": 50}}</tt> for a range condition. A data provider operator or an unset value
+    (\c NOTHING) or an empty \c $and or \c $or list in a query predicate raises \c WHERE-ERROR before the search.
+*/
 public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataProvider {
     public {
         #! Provider info
@@ -371,6 +389,9 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(
             *hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond) {
+            validate_mongo_filter_node(where_cond, "", "WHERE-ERROR", "searchRecords", False);
+        }
         return new MongoDbRecordIterator(coll, where_cond, search_options);
     }
 
@@ -384,6 +405,60 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         hash<auto> result = coll.insertOne(rec);
         # Return a new hash with _id to avoid type conflicts
         return {"_id": result.insertedId} + rec;
+    }
+
+    #! Returns a buffered inserter for ordered batches of up to 1000 documents
+    /** A full block is sent by queueData(), flush() writes the remainder and discard() drops unsent rows.
+        Neither discard() nor an error undoes an earlier write. getRecordCount() counts completed blocks only.
+        On error the inserter discards the failed block to prevent a later flush() from replaying it.
+
+        Each block uses MongoCollection::insertMany() in order. A write error such as a duplicate key leaves
+        the documents before the failing document in the collection and stops the block there. The driver
+        does not report the failed index through this API. A lost reply can also leave the outcome unknown.
+        Check the collection before retrying. The provider generates an ObjectId on a copy for each missing
+        \c _id and returns the IDs with the other columns from createRecordsBulk().
+    */
+    AbstractDataProviderBulkOperation getBulkInserter(*int block_size) {
+        return new MongoDbBulkInserter(self, block_size);
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        list<hash<auto>> docs;
+        list<auto> ids;
+        foreach hash<auto> doc in (recs.contextIterator()) {
+            if (doc._id.typeCode() == NT_NOTHING) {
+                doc._id = new ObjectId();
+            }
+            push ids, doc._id;
+            push docs, doc;
+            if (docs.size() == AbstractDataProviderBulkOperation::DefaultBlockSize) {
+                insertBlock(docs, ids.size() - docs.size());
+                docs = ();
+            }
+        }
+        if (docs) {
+            insertBlock(docs, ids.size() - docs.size());
+        }
+        # A scalar in a column block supplies the same value to every document.
+        hash<auto!> written = {"_id": ids};
+        foreach string field in (keys recs) {
+            if (field != "_id") {
+                written{field} = recs{field}.typeCode() == NT_LIST ? recs{field}
+                    : AbstractDataProcessor::repeatValue(recs{field}, ids.size());
+            }
+        }
+        return written;
+    }
+
+    private insertBlock(list<hash<auto>> docs, int completed) {
+        on_error {
+            if ($1.err == "MONGODB-COLLECTION-ERROR") {
+                rethrow "CREATE-RECORD-ERROR", sprintf("ordered insert after %d completed documents in this call: "
+                    "a write error leaves the prefix before the failed document inserted, the exact count is "
+                    "unknown; check the collection before retrying: %s", completed, $1.desc), $1.arg;
+            }
+        }
+        coll.insertMany(docs);
     }
 
     #! Updates zero or more records matching the search options
@@ -451,6 +526,31 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             "deleteRecords", "WHERE-ERROR");
         hash<auto> result = coll.deleteMany(filter);
         return result.deletedCount;
+    }
+}
+
+#! Buffers documents with the same fields together so omitted fields stay absent
+class MongoDbBulkInserter inherits DataProvider::DefaultBulkInserter {
+    constructor(AbstractDataProvider provider, *int block_size)
+            : DefaultBulkInserter(provider, min(block_size ?? DefaultBlockSize, DefaultBlockSize)) {
+        if (self.block_size <= 0) {
+            throw "CREATE-RECORD-ERROR", "the block size must be positive";
+        }
+    }
+
+    private bool groupByFieldSet() {
+        return True;
+    }
+
+    # Empty documents are inserted individually and can also leave a successful prefix.
+    private flushEmptyRecordsImpl(int count) {
+        on_error discard();
+        AbstractDataProviderBulkOperation::flushEmptyRecordsImpl(count);
+    }
+
+    private flushImpl() {
+        on_error discard();
+        DefaultBulkInserter::flushImpl();
     }
 }
 }

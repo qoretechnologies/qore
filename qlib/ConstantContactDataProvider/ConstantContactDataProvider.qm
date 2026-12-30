@@ -30,15 +30,15 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) ConstantContactRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module ConstantContactDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.9";
     desc = "User module providing a data provider API for Constant Contact email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -203,6 +203,9 @@ module ConstantContactDataProvider {
             "short_desc": "Update an existing contact",
             "desc": "Update an existing contact in Constant Contact.\n\n"
                 "Fields that are left out keep their values, and a field that is filled in as empty is emptied. "
+                "A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list "
+                "of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of "
+                "them. "
                 "The contact is read first and then sent back with the changes, so a change that is made to it "
                 "between the two requests can be lost",
             "action_code": DPAT_API,
@@ -740,6 +743,26 @@ module ConstantContactDataProvider {
 
         # ========== CUSTOM FIELD ACTIONS ==========
 
+        hash<ActionOptionInfo> custom_field_type = <ActionOptionInfo>{
+            "display_name": "Type",
+            "short_desc": "Custom field type",
+            "type": AbstractDataProviderTypeMap."string",
+            "required": True,
+            "desc": "The type of the custom field",
+            "allowed_values": (
+                <AllowedValueInfo>{
+                    "value": "string",
+                    "display_name": "String",
+                    "desc": "String field",
+                },
+                <AllowedValueInfo>{
+                    "value": "date",
+                    "display_name": "Date",
+                    "desc": "Date field",
+                },
+            ),
+        };
+
         # Create a Custom Field
         push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
@@ -758,25 +781,7 @@ module ConstantContactDataProvider {
                     "required": True,
                     "desc": "The label for the custom field",
                 },
-                "type": <ActionOptionInfo>{
-                    "display_name": "Type",
-                    "short_desc": "Custom field type",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The type of the custom field",
-                    "allowed_values": (
-                        <AllowedValueInfo>{
-                            "value": "string",
-                            "display_name": "String",
-                            "desc": "String field",
-                        },
-                        <AllowedValueInfo>{
-                            "value": "date",
-                            "display_name": "Date",
-                            "desc": "Date field",
-                        },
-                    ),
-                },
+                "type": custom_field_type,
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactCustomFieldDataType(); },
         };
@@ -806,6 +811,7 @@ module ConstantContactDataProvider {
                     "required": True,
                     "desc": "The new label for the custom field",
                 },
+                "type": custom_field_type,
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactCustomFieldDataType(); },
         };
@@ -1495,15 +1501,9 @@ module ConstantContactDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ConstantContactEventsDataProvider::ChildMap{EVENT_NEW_CONTACT},
+                ConstantContactEventsDataProvider::ConnectionOptions),
         };
 
         # New Email Campaign
@@ -1518,15 +1518,9 @@ module ConstantContactDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_EMAIL_CAMPAIGN,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ConstantContactEventsDataProvider::ChildMap{EVENT_NEW_EMAIL_CAMPAIGN},
+                ConstantContactEventsDataProvider::ConnectionOptions),
         };
 
         # New Contact List
@@ -1541,15 +1535,9 @@ module ConstantContactDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT_LIST,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ConstantContactEventsDataProvider::ChildMap{EVENT_NEW_CONTACT_LIST},
+                ConstantContactEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -1575,6 +1563,18 @@ module ConstantContactDataProvider {
       the data provider factory for Constant Contact
 
     @section constantcontactdataproviderrelnotes Release Notes
+
+    @subsection constantcontactdataproviderv1_8 ConstantContactDataProvider v1.8
+    - the Update a custom field action now offers the required type of the field
+      (<a href="https://github.com/qoretechnologies/qore/issues/10353">issue 10353</a>)
+
+    @subsection constantcontactdataproviderv1_7 ConstantContactDataProvider v1.7
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval, also if another one was set
+    - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with
+      a shorter interval sends more requests, and these count against the daily limit of the account
+    - the description of the action "Update a contact" says which lists replace the ones of the contact
 
     @subsection constantcontactdataproviderv1_6 ConstantContactDataProvider v1.6
     - the action "Update a contact" keeps the values of the fields that are left out; before, the service emptied the

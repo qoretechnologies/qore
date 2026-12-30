@@ -77,9 +77,10 @@ public:
         @param data_sock the data socket (ref'd by caller, ownership transferred)
         @param connect_op the in-progress connect operation (ref'd by caller, ownership transferred)
         @param secure_data true to upgrade data channel to TLS after connect
+        @param max_recv_size the maximum size in bytes of the data to receive into memory, 0 = no limit
     */
     DLLLOCAL FtpDataPollOperationPriv(QoreObject* self, QoreSocketObject* data_sock,
-        SocketPollOperationBase* connect_op, bool secure_data);
+        SocketPollOperationBase* connect_op, bool secure_data, int64 max_recv_size = 0);
 
     //! Creates a send (STOR) data poll operation
     /** @param self the QoreObject wrapping this private data
@@ -120,9 +121,11 @@ public:
         @param self the QoreObject wrapping this private data
         @param data_sock the already-connected data socket (not ref'd — raw pointer)
         @param secure_data true to upgrade to TLS before transfer
+        @param recv_mode always true; tells this constructor from the others
+        @param max_recv_size the maximum size in bytes of the data to receive into memory, 0 = no limit
     */
     DLLLOCAL FtpDataPollOperationPriv(QoreObject* self, QoreSocketObject* data_sock,
-        bool secure_data, bool recv_mode);
+        bool secure_data, bool recv_mode, int64 max_recv_size);
 
     //! Creates a send data poll operation on an already-connected socket (adopt-socket)
     /** @param self the QoreObject wrapping this private data
@@ -184,6 +187,8 @@ private:
     // Receive buffer (RETR/LIST)
     SimpleRefHolder<BinaryNode> recv_data;
     SimpleRefHolder<OutputStream> recv_output_stream;
+    //! the maximum size in bytes of the data in recv_data, 0 = no limit (qore#10296)
+    int64 max_recv_size = 0;
 
     // Send buffer (STOR)
     SimpleRefHolder<BinaryNode> send_data;
@@ -209,8 +214,12 @@ private:
     DLLLOCAL QoreHashNode* handleSending(ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* handleFinishing(ExceptionSink* xsink);
 
-    //! Start receiving data (creates a SocketRecvDataPollOperation)
-    DLLLOCAL int startRecvData(ExceptionSink* xsink);
+    //! Start receiving data (creates a SocketRecvAvailablePollOperation, or a SocketRecvOutputStreamPollOperation)
+    /** @param xsink errors are raised here
+        @param received the size of the data that was received into memory in this call of continuePoll(); the operation
+        receives no more than is left of the turn of this connection
+    */
+    DLLLOCAL int startRecvData(ExceptionSink* xsink, size_t received = 0);
     //! Start sending data (creates a SocketSendPollOperation)
     DLLLOCAL int startSendData(ExceptionSink* xsink);
     //! Ends the data connection after all data was sent: closes it, or with TLS starts a lingering close

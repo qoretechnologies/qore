@@ -840,8 +840,8 @@
           "message": "既存の連絡先を更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
-          "message": "Constant Contactの既存の連絡先を更新します。\n\n省略したフィールドの値はそのまま残り、空として入力したフィールドは空になります。連絡先は最初に読み取られ、変更を加えて送り返されるため、2 つのリクエストの間に行われた変更は失われることがあります"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of them. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Constant Contactの既存の連絡先を更新します。\n\n省略したフィールドの値はそのまま残り、空として入力したフィールドは空になります。電話番号、住所、連絡先リスト、またはタグのリストを入力すると、連絡先のリスト全体が置き換えられます。入力したリストにないカスタムフィールドはそのまま残り、空のリストを指定するとすべてのカスタムフィールドが削除されます。連絡先は最初に読み取られ、変更を加えて送り返されるため、2 つのリクエストの間に行われた変更は失われることがあります"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -1906,6 +1906,34 @@
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.bGFiZWw.desc": {
           "source": "The new label for the custom field",
           "message": "カスタムフィールドの新しいラベル"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "タイプ"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.short_desc": {
+          "source": "Custom field type",
+          "message": "カスタムフィールドのタイプ"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.desc": {
+          "source": "The type of the custom field",
+          "message": "カスタムフィールドのタイプ"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "String",
+          "message": "String"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.desc": {
+          "source": "String field",
+          "message": "文字列フィールド"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "Date",
+          "message": "日付"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.desc": {
+          "source": "Date field",
+          "message": "日付フィールド"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.display_name": {
           "source": "Delete a custom field",
@@ -3248,12 +3276,24 @@
           "message": "ポーリング間隔"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "ポーリング間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "新しいレコードを確認する頻度（最小30秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.display_name": {
           "source": "New email campaign",
@@ -3272,12 +3312,24 @@
           "message": "ポーリング間隔"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "ポーリング間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "新しいレコードを確認する頻度（最小30秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.display_name": {
           "source": "New contact list",
@@ -3296,12 +3348,24 @@
           "message": "ポーリング間隔"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "ポーリング間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "新しいレコードを確認する頻度（最小30秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         }
       }
     }

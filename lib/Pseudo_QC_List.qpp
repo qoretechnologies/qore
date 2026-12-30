@@ -155,7 +155,11 @@ auto e = l.last();
     @since %Qore 0.8.5
  */
 auto <list>::last() [flags=CONSTANT] {
-   return l->getReferencedEntry((size_t)(l->size() - 1));
+    int64 index = -1;
+    int64 size;
+    QoreValue rv;
+    qore_list_private::get(*l)->getReferencedEntryAt(index, true, size, rv);
+    return rv;
 }
 
 //! Returns the element at the given index, raising an exception if the list has no element there
@@ -200,15 +204,14 @@ string target = ARGV.at(-1);
     @since %Qore 3.0
  */
 auto <list>::at(int index) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    const int64 size = static_cast<int64>(l->size());
-    // no overflow: size is never negative
-    const int64 offset = index < 0 ? index + size : index;
-    if (offset < 0 || offset >= size) {
+    int64 offset = index;
+    int64 size;
+    QoreValue rv;
+    if (!qore_list_private::get(*l)->getReferencedEntryAt(offset, true, size, rv)) {
         xsink->raiseException("LIST-INDEX-ERROR", "list index " QLLD " is out of range for a list of size " QLLD
             " (normalized index: " QLLD ")", index, size, offset);
-        return QoreValue();
     }
-    return l->getReferencedEntry(static_cast<size_t>(offset));
+    return rv;
 }
 
 //! Returns the element at the given index, or the given default value if the list has no element there
@@ -255,13 +258,12 @@ auto <list>::get(int index, auto default_value) [flags=RET_VALUE_ONLY,NAMED_ARGS
             "NOTHING explicitly for no default value");
         return QoreValue();
     }
-    const int64 size = static_cast<int64>(l->size());
-    // no overflow: size is never negative
-    const int64 offset = index < 0 ? index + size : index;
-    if (offset < 0 || offset >= size) {
+    int64 size;
+    QoreValue rv;
+    if (!qore_list_private::get(*l)->getReferencedEntryAt(index, true, size, rv)) {
         return default_value.refSelf();
     }
-    return l->getReferencedEntry(static_cast<size_t>(offset));
+    return rv;
 }
 
 //! Creates a string from the list and a separator string given as an argument

@@ -252,6 +252,19 @@ public:
     //! Pushes the encoding assumed for text response bodies down to the socket of the H2 session
     DLLEXPORT void setAssumedEncodingHook(const QoreEncoding* enc) override;
 
+    //! Returns the socket of the connection with a new reference, or nullptr if there is none (qore#9702)
+    /** The socket is set when the connection is submitted and does not change before the connection is destroyed; the
+        caller holds a reference to the connection.
+    */
+    DLLLOCAL QoreSocketObject* getReferencedSocket() const;
+
+#ifdef DEBUG
+    //! Returns the poll operation object pointer (compared only, never dereferenced) for dbg_http_hold_at()
+    DLLLOCAL const void* dbgPollOpKey() const {
+        return poll_op_obj;
+    }
+#endif
+
 protected:
     DLLLOCAL QoreHashNode* getReferencedErrorInfo() override;
 

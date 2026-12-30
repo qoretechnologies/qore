@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MewsRestDataProvider module definition
 
-/** MewsRestTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* MewsRestTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -253,6 +253,15 @@ public class MewsRestTableDataProvider inherits MewsRestDataProviderBase {
         }
         if (where_cond) {
             processSearchArgs(\req, where_cond);
+        }
+        # the conditions given as search options, as the actions give them
+        foreach hash<auto> i in (search_options.pairIterator()) {
+            if (exists i.value && searchAcceptsForeignField(i.key)) {
+                processEqualityArgs(\req, {
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderFieldReference>{"field": i.key}, i.value),
+                });
+            }
         }
         if (config.default_extent && !req.Extent) {
             req.Extent = config.default_extent;

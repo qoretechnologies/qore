@@ -27,14 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
+%requires RestClientIo >= 1.42
 %requires(reexport) KitRestClient
 %requires Logger >= 1.12
 
 module KitDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.7";
     desc = "User module providing a data provider API for Kit email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -830,6 +831,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber is activated in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_ACTIVATE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_ACTIVATE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Subscriber Unsubscribe
@@ -843,6 +847,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber unsubscribes in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_UNSUBSCRIBE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_UNSUBSCRIBE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Subscriber Bounce
@@ -853,9 +860,15 @@ module KitDataProvider {
             "groups": "Events",
             "display_name": "Subscriber bounced",
             "short_desc": "Watch for subscriber bounces",
-            "desc": "Triggers when a subscriber's email bounces in Kit",
+            "desc": "Triggers when a subscriber's email bounces in Kit. The service gives no time for it, so each poll "
+                "compares the list of all bounced subscribers with the one before: the first poll reports nothing, and "
+                "only what comes after it is reported. With more than 10,000 bounced subscribers, a later "
+                "change of one who bounced before may be reported as a new bounce.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_BOUNCE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_BOUNCE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Subscriber Complain
@@ -866,9 +879,15 @@ module KitDataProvider {
             "groups": "Events",
             "display_name": "Subscriber complained",
             "short_desc": "Watch for subscriber complaints",
-            "desc": "Triggers when a subscriber marks an email as spam in Kit",
+            "desc": "Triggers when a subscriber marks an email as spam in Kit. The service gives no time for it, so "
+                "each poll compares the list of all such subscribers with the one before: the first poll reports "
+                "nothing, and only what comes after it is reported. With more than 10,000 such subscribers, a "
+                "later change of one who complained before may be reported as a new complaint.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_COMPLAIN,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_COMPLAIN},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Form Subscribe
@@ -882,6 +901,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber signs up through a form in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_FORM_SUBSCRIBE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_FORM_SUBSCRIBE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Course Subscribe
@@ -895,6 +917,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber enrolls in a course in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_COURSE_SUBSCRIBE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_COURSE_SUBSCRIBE},
+                KitEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -919,6 +944,28 @@ module KitDataProvider {
       the factory class for creating Kit data providers
 
     @section kitdataproviderrelnotes Release Notes
+
+    @subsection kitdataproviderv1_7 KitDataProvider v1.7
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
+
+    @subsection kitdataproviderv1_6 KitDataProvider v1.6
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+    - the events have the option \c start_date, which they read before but did not declare; the events for bounces and
+      complaints do not have it
+    - the event for unsubscribes reports them again, in the order of their time, which the subscriber has in the new
+      field \c canceled_at; it looked for a field that the subscribers do not have, and so reported nothing
+    - the triggers for bounces and complaints compare the complete list of these subscribers with the one of the last
+      look, as the API gives no date for them; before, they reported nothing.  A subscriber who is active again for at
+      least two looks in a row and then bounces again is reported again.  A look counts for this only if at most 10 of
+      the known subscribers, or at most half of them, are missing in the list, so that an empty answer of Kit does not
+      make all of them new.  With more than 10,000 such subscribers, only the changed ones are read, and a
+      later change of one who is known for long may be reported as a new bounce or complaint.
+      A trigger that has reported nothing so far starts at the time of the update; older records are not reported
+    - the triggers for new subscribers, forms, courses, and unsubscribes report a subscriber six minutes after the event
+      at the earliest, because Kit can list it up to five minutes late; before, it was not reported if a later one was
+      listed first
 
     @subsection kitdataproviderv1_4 KitDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

@@ -95,7 +95,7 @@ public class MailgunRoutesDataProvider inherits MailgunDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: with search options: %y", (keys search_options) ?? ()));
 
         list<hash<auto>> records = fetchAllPagesSkip(ApiV3 + "/routes", NOTHING, where_cond, search_options,
             recordType.getFields());

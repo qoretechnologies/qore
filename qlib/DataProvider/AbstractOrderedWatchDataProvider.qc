@@ -235,6 +235,22 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
         AbstractWatchDataProviderBase::useItemCommits();
     }
 
+    #! Creates the object with the polling interval of its options
+    /** @param options the options that the provider was created with; the \c poll_interval option is used, or, if
+        there is none, the value of the action that the provider is made for
+        @param default_interval_secs the polling interval in seconds if neither the options nor the action have one
+        @param min_interval_secs the shortest polling interval in seconds
+
+        @see @ref AbstractWatchDataProviderBase::constructor()
+
+        @since DataProvider 3.70
+    */
+    constructor(*hash<auto> options, int default_interval_secs, int min_interval_secs)
+            : AbstractWatchDataProviderBase(options, default_interval_secs, min_interval_secs) {
+        # the checkpoint of an item is committed only while its cursor is advanced (qore#7032)
+        AbstractWatchDataProviderBase::useItemCommits();
+    }
+
     #! Returns @ref True if the provider collapses a backlog to the latest item per group
     /** @since DataProvider 3.6
     */

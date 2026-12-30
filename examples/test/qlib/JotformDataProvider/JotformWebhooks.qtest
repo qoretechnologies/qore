@@ -1,0 +1,1651 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires JotformRestClient
+%requires JotformDataProvider
+%requires Logger
+%requires Mime
+%requires RestHandler
+%requires json
+%requires reflection
+
+%exec-class JotformWebhooksTest
+
+#! A trigger that gives the data of a payment to the test
+class PaymentReader inherits JotformPaymentEventDataProvider {
+    constructor(JotformRestClientIo rest) : JotformPaymentEventDataProvider(rest) {
+    }
+
+    *hash<auto> read(hash<auto> submission) {
+        return getEventFields(submission);
+    }
+}
+
+#! The JotForm API, with one form and its webhooks and submissions
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the addresses of the webhooks of the form
+        list<string> hooks = ();
+        #! the submissions that the account has
+        hash<auto> submissions;
+        #! the path of each request, with its method
+        list<string> requests = ();
+        #! True if the webhooks are returned as a hash, as they are while there are gaps in the list
+        bool as_hash = True;
+        #! called once before a webhook is registered
+        *code on_register;
+        #! called once after the answer with the list of the webhooks was made
+        *code after_list;
+        #! the addresses of the webhooks of the second form
+        list<string> other_hooks = ();
+        #! the content of the list of the webhooks after the next deletion, if it is not the list
+        *hash<auto> content;
+        #! what the server does once instead of the deletion of a webhook: the answer, or no answer
+        *code<*hash<HttpResponseInfo>(string)> on_delete;
+        #! the status of the next answer for a submission, if it is an error, and the one in its body
+        *list<int> submission_error;
+        #! the body of that answer, if it is not one of the API
+        *data error_body;
+        #! more headers of that answer
+        *hash<auto> error_headers;
+        #! called once with the next request for a submission
+        *code on_read;
+        #! called once with the next request for the form
+        *code on_form;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string path = (hdr.path =~ x/^\/?([^?]*)/)[0];
+        requests += hdr.method + " " + path;
+        if (path == "form/" + JotformWebhooksTest::Form || path == "form/2") {
+            if (*code call = remove on_form) {
+                if (*hash<HttpResponseInfo> reply = call()) {
+                    return reply;
+                }
+            }
+            return makeReply(200, {"id": JotformWebhooksTest::Form, "title": "Contact form"});
+        }
+        if (path =~ /^form\/2\/webhooks/) {
+            if (hdr.method == "POST") {
+                other_hooks += decode_url((body.toString() =~ x/^webhookURL=(.+)$/)[0]);
+            } else if (hdr.method == "DELETE") {
+                splice other_hooks, 0, 1;
+            }
+            return makeReply(200, other_hooks);
+        }
+        if (path == "form/" + JotformWebhooksTest::Form + "/webhooks") {
+            if (hdr.method == "GET" && content && requests[requests.size() - 2] =~ /^DELETE/) {
+                return makeReply(content.code, content.value);
+            }
+            if (hdr.method == "POST") {
+                # only a form field is accepted
+                *string address = hdr."content-type" =~ /^application\/x-www-form-urlencoded/
+                    ? decode_url((body.toString() =~ x/^webhookURL=(.+)$/)[0])
+                    : NOTHING;
+                if (!address) {
+                    return makeReply(400, "webhookURL is required");
+                }
+                if (*code call = remove on_register) {
+                    if (*hash<HttpResponseInfo> reply = call()) {
+                        return reply;
+                    }
+                }
+                hooks += address;
+            }
+            hash<HttpResponseInfo> reply = makeReply(200, as_hash ? (map {$#.toString(): $1}, hooks) : hooks);
+            if (hdr.method == "GET" && (*code call = remove after_list)) {
+                call();
+            }
+            return reply;
+        }
+        if (exists (*string id = (path =~ x/^form\/[0-9]+\/webhooks\/([0-9]+)$/)[0])) {
+            if (*code<*hash<HttpResponseInfo>(string)> call = remove on_delete) {
+                if (*hash<HttpResponseInfo> reply = call(id)) {
+                    return reply;
+                }
+            }
+            splice hooks, id.toInt(), 1;
+            return makeReply(200, {});
+        }
+        if (exists (*string id = (path =~ x/^submission\/([0-9]+)$/)[0])) {
+            if (*code c = remove on_read) {
+                c();
+            }
+            if (*list<int> error = remove submission_error) {
+                hash<HttpResponseInfo> reply = makeReply(error[1], "note-4711");
+                reply.code = error[0];
+                reply.hdr += remove error_headers;
+                if (*data text = remove error_body) {
+                    reply.body = text;
+                }
+                return reply;
+            }
+            return submissions{id} ? makeReply(200, submissions{id}) : makeReply(404, "not found");
+        }
+        return makeReply(404, "not found");
+    }
+
+    hash<HttpResponseInfo> makeReply(int code, auto content) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({
+                "responseCode": code,
+                "message": code == 200 ? "success" : content,
+                "content": code == 200 ? content : "",
+            }),
+        };
+    }
+}
+
+#! The webhook, in a REST handler like the one of an integration server: a form becomes a hash
+class WebhookClass inherits AbstractRestClass {
+    public {
+        *hash<auto> config;
+    }
+
+    string name() {
+        return "hook";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        config.callback(cx.body);
+        return RestHandler::makeResponse(200, "ok");
+    }
+}
+
+#! A client whose next request finds a certificate of the service that it refuses
+class JotformClient inherits JotformRestClientIo {
+    public {
+        #! True if the certificate is refused
+        bool refused = False;
+        #! the code of the exception of the next request
+        *string error;
+        #! the options of each request that had some
+        list<auto> options = ();
+    }
+
+    constructor(hash<auto> opts) : JotformRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
+            *hash<auto> hdr, *hash<auto> call_opts) {
+        options += call_opts;
+        if (*string err = remove error) {
+            throw err, "invented-4711";
+        }
+        if (refused) {
+            refused = False;
+            throw "SOCKET-SSL-ERROR", "invented-4711: certificate has expired", {"arg": {"ssl_verify_error": 10}};
+        }
+        return JotformRestClientIo::restDoRequestWithOptions(method, path, body, hdr, call_opts);
+    }
+}
+
+#! Keeps the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m\n")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! The state of a trigger that lets the test do something once, right after a stop has emptied it
+class GatedState inherits WebhookTriggerState {
+    public {
+        *code after_stop;
+    }
+
+    hash<auto> stop(bool last = False) {
+        hash<auto> rv = WebhookTriggerState::stop(last);
+        if (*code call = remove after_stop) {
+            call(rv);
+        }
+        return rv;
+    }
+}
+
+#! A trigger whose stop can be halted before and after its state is emptied
+class GatedJotformTrigger inherits JotformSubmissionEventDataProvider {
+    public {
+        #! called once when the logger is read
+        *code on_logger;
+    }
+
+    constructor(JotformRestClientIo client, *hash<auto> options) : JotformSubmissionEventDataProvider(client, options) {
+        state = new GatedState();
+    }
+
+    #! Sets what is called once right after a stop has emptied the state
+    setAfterStop(code call) {
+        cast<GatedState>(state).after_stop = call;
+    }
+
+    #! Deletes the client, as code that has it can
+    deleteClient() {
+        delete rest;
+    }
+
+    *LoggerInterface getLogger() {
+        *LoggerInterface rv = JotformSubmissionEventDataProvider::getLogger();
+        if (*code call = remove on_logger) {
+            call();
+        }
+        return rv;
+    }
+}
+
+#! The triggers of forms: the registration of the webhook, and what is taken from a delivery
+class JotformWebhooksTest inherits QUnit::Test {
+    public {
+        const Form = "251234567890123";
+        const Submission = "6246813579000012345";
+    }
+
+    private {
+        const Address = "https://hooks.example.invalid/7f3a9c random/part?a=1&b=2";
+        const OtherAddress = "https://other.example.invalid/hook";
+
+        HttpServer api_server(<HttpServerOptionInfo>{});
+        HttpServer webhook_server(<HttpServerOptionInfo>{});
+        ApiHandler api();
+        WebhookClass webhook();
+        string api_url;
+        #! the address of the next webhook
+        string address = Address;
+        #! called once with the next webhook that is made in the infrastructure
+        *code on_create;
+        #! called once with the next webhook that is deleted in the infrastructure
+        *code on_delete;
+        #! the addresses of the webhooks that the infrastructure deleted
+        list<string> deleted = ();
+        HTTPClient sender;
+
+        DelayedObservable provider;
+        EventCounter observer;
+        MemoryAppender log;
+        #! the client of the trigger
+        *JotformClient client;
+    }
+
+    constructor() : Test("JotformWebhooks test", "1.0") {
+        api_url = start(api_server, api);
+        RestHandler handler();
+        handler.addClass(webhook);
+        sender = new HTTPClient({"url": start(webhook_server, handler), "timeout": 30s, "connect_timeout": 30s});
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            if (*code call = remove on_create) {
+                call();
+            }
+            webhook.config = asked;
+            return {"url": address};
+        }, sub (hash<auto> info) {
+            if (*code call = remove on_delete) {
+                call();
+            }
+            deleted += info.url;
+            remove webhook.config;
+        });
+        foreach string name in ((EVENT_NEW_SUBMISSION, EVENT_NEW_PAYMENT)) {
+            addTestCase(name + ": the registration of the webhook", \registrationTest(), (name,));
+            addTestCase(name + ": the webhook that is deleted is the trigger's own", \deletionTest(), (name,));
+            addTestCase(name + ": two triggers of a form end at the same time", \parallelDeletionTest(), (name,));
+            addTestCase(name + ": a deletion that fails", \failedDeletionTest(), (name,));
+            addTestCase(name + ": the list of the webhooks is missing after the deletion", \noListTest(), (name,));
+            addTestCase(name + ": one request if the deletion is not confirmed", \oneRequestTest(), (name,));
+            addTestCase(name + ": triggers of two forms do not wait for each other", \twoFormsTest(), (name,));
+            addTestCase(name + ": another client deletes a webhook too", \otherDeletionTest(), (name,));
+            addTestCase(name + ": the event has the submission of the API", \eventTest(), (name,));
+            addTestCase(name + ": a delivery without a submission of the form is refused", \refusedTest(), (name,));
+        }
+        addTestCase("a submission that cannot be read for a moment", \temporaryErrorTest());
+        foreach string name in ((EVENT_NEW_SUBMISSION, EVENT_NEW_PAYMENT)) {
+            addTestCase(name + ": an infrastructure with a queue", \queueTest(), (name,));
+        }
+        addTestCase("errors of an infrastructure with a queue", \queueErrorTest());
+        addTestCase("a thread that is cancelled", \cancelTest());
+        addTestCase("a stop in a cancelled thread", \cancelledStopTest());
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            addTestCase("a stop after " + limit, \limitTest(), (limit,));
+            addTestCase("the end of a trigger after " + limit, \limitedEndTest(), (limit,));
+        }
+        addTestCase("the end of a trigger whose service does not answer after a limit", \limitedEndSlowTest());
+        addTestCase("a trigger that is stopped", \stopTest());
+        addTestCase("a trigger that is stopped during its start", \stopDuringStartTest());
+        addTestCase("a trigger that is stopped or deleted before there is a webhook", \earlyStopTest());
+        addTestCase("a trigger that is stopped and started again during its start", \restartTest());
+        addTestCase("a trigger that is deleted during its start", \deletedTest());
+        addTestCase("a trigger that is deleted during its stop", \deletedDuringStopTest());
+        addTestCase("a webhook that the infrastructure cannot delete at first", \keptWebhookTest());
+        addTestCase("a deletion and a stop at any time", \deletionAndStopTest());
+        addTestCase("a service that repeats the API key", \loginTest());
+        addTestCase("a start while the trigger is deleted", \startInDestructorTest());
+        addTestCase("a sandboxed caller and the logger of the host", \sandboxTest());
+        addTestCase("a client that returns errors as answers", \passthruTest());
+        addTestCase("answers with a status in their body, and without a form", \bodyStatusTest());
+        addTestCase("the payment of a submission", \paymentTest());
+        addTestCase("details of a payment that are too large for a sandbox", \largePaymentTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        api_server.stop();
+        webhook_server.stop();
+    }
+
+    tearDown() {
+        if (provider) {
+            provider.stopEvents();
+            delete provider;
+        }
+        remove observer;
+        remove log;
+    }
+
+    registrationTest(string name) {
+        makeTrigger(name);
+        assertEq((OtherAddress, Address), api.hooks);
+        assertTrue(exists webhook.config);
+        provider.stopEvents();
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+        # nothing is left to delete
+        int size = api.requests.size();
+        provider.stopEvents();
+        assertEq(size, api.requests.size());
+
+        # the API returns the webhooks as a list or as a hash
+        api.as_hash = False;
+        on_exit api.as_hash = True;
+        provider.observersReady();
+        assertEq((OtherAddress, Address), api.hooks);
+        provider.stopEvents();
+        assertEq((OtherAddress,), api.hooks);
+
+        # a registration that is refused leaves no webhook
+        DelayedObservable other = getProvider(name, "1");
+        assertThrows("REST-RESPONSE-ERROR", \other.observersReady());
+        assertNothing(webhook.config);
+    }
+
+    deletionTest(string name) {
+        makeTrigger(name);
+        # the place of the trigger's webhook changes when another one is deleted
+        api.hooks = (Address, "https://third.example.invalid/hook");
+        provider.stopEvents();
+        assertEq(("https://third.example.invalid/hook",), api.hooks);
+
+        provider.observersReady();
+        # somebody else has deleted it
+        api.hooks = (OtherAddress,);
+        provider.stopEvents();
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+        assertRegex("no longer has the webhook", log.text);
+
+        # another client deletes a webhook between the two requests: the trigger notices it and deletes its own, too
+        provider.observersReady();
+        api.hooks = (OtherAddress, Address, "https://third.example.invalid/hook");
+        api.after_list = sub () { splice api.hooks, 0, 1; };
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertRegex("another client changed the webhooks", log.text);
+    }
+
+    #! What the trigger does and logs if the server answers the deletion with an error
+    failedDeletionTest(string name) {
+        # the server refuses it: the webhook stays, and no second request is sent
+        makeTrigger(name);
+        api.hooks = (OtherAddress, Address);
+        api.requests = ();
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { return api.makeReply(500, "invented trouble"); };
+        provider.stopEvents();
+        assertEq((OtherAddress, Address), api.hooks);
+        assertEq(1, (select api.requests, $1 =~ /^DELETE/).size());
+        assertRegex("JotForm still has the webhook", log.text);
+        assertRegex("did not confirm its deletion", log.text);
+        assertRegex("invented trouble", log.text);
+        assertEq(-1, log.text.find("7f3a9c"), log.text);
+
+        # the server deletes it, and answers with an error
+        log.text = "";
+        provider.observersReady();
+        api.hooks = (OtherAddress, Address, "https://third.example.invalid/hook");
+        api.requests = ();
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+            splice api.hooks, id.toInt(), 1;
+            return api.makeReply(500, "invented trouble");
+        };
+        provider.stopEvents();
+        assertEq((OtherAddress, "https://third.example.invalid/hook"), api.hooks);
+        assertEq(1, (select api.requests, $1 =~ /^DELETE/).size());
+        assertRegex("deleted the JotForm webhook", log.text);
+        assertEq(-1, log.text.find("lost webhooks"), log.text);
+    }
+
+    #! Without a list after the deletion, nothing is said about the webhooks
+    noListTest(string name) {
+        makeTrigger(name);
+        on_exit remove api.content;
+        foreach hash<auto> value in (({"code": 200, "value": ""}, {"code": 200}, {"code": 500, "value": "trouble"})) {
+            provider.stopEvents();
+            provider.observersReady();
+            api.hooks = (OtherAddress, Address);
+            api.requests = ();
+            log.text = "";
+            api.content = value;
+            provider.stopEvents();
+            remove api.content;
+            assertEq((OtherAddress,), api.hooks);
+            assertEq(1, (select api.requests, $1 =~ /^DELETE/).size());
+            assertRegex("did not confirm its deletion", log.text);
+            assertEq(-1, log.text.find("lost webhooks"), log.text);
+            assertEq(-1, log.text.find("deleted the JotForm webhook"), log.text);
+        }
+
+        # the last webhook of the form
+        provider.observersReady();
+        api.hooks = (Address,);
+        log.text = "";
+        api.content = {"code": 200, "value": ""};
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertRegex("deleted the JotForm webhook", log.text);
+    }
+
+    #! A second request is sent only if the first one is known to have deleted another webhook
+    oneRequestTest(string name) {
+        makeTrigger(name);
+        foreach bool confirmed in ((True, False)) {
+            provider.stopEvents();
+            provider.observersReady();
+            string address = Address;
+            api.hooks = (OtherAddress, address, "https://third.example.com/z");
+            api.requests = ();
+            log.text = "";
+            api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+                if (confirmed) {
+                    # the request is accepted, but the webhooks are the same
+                    return api.makeReply(200, {});
+                }
+                # the request fails, and another webhook is gone, so that the trigger's own one has another ID
+                splice api.hooks, 0, 1;
+                return api.makeReply(500, "trouble");
+            };
+            provider.stopEvents();
+            assertEq(1, (select api.requests, $1 =~ /^DELETE/).size(), sprintf("confirmed: %y", confirmed));
+            assertTrue(inlist(address, api.hooks));
+            assertRegex("did not confirm its deletion", log.text);
+        }
+    }
+
+    #! A trigger of another form ends while the first one deletes its webhook
+    twoFormsTest(string name) {
+        makeTrigger(name);
+        DelayedObservable second = getProvider(name, "2");
+        second.observersReady();
+        assertEq(1, api.other_hooks.size());
+        int waiting = -1;
+        api.after_list = sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                second.stopEvents();
+            }();
+            waiting = done.waitForZero(30s);
+        };
+        provider.stopEvents();
+        assertEq(0, waiting);
+        assertEq((), api.other_hooks);
+        assertEq((OtherAddress,), api.hooks);
+    }
+
+    #! The log names a webhook of somebody else that is gone after the deletion
+    otherDeletionTest(string name) {
+        # the IDs change after the list was read, so another webhook is deleted in place of the trigger's own
+        makeTrigger(name);
+        api.hooks = (OtherAddress, Address, "https://third.example.invalid/hook/4711");
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { splice api.hooks, 0, 1; };
+        provider.stopEvents();
+        assertEq((), api.hooks, "the trigger's own webhook is deleted with a second request");
+        assertRegex("lost webhooks that are not the trigger's own", log.text);
+        assertRegex("https://other.example.invalid", log.text);
+        assertRegex("https://third.example.invalid", log.text);
+        assertEq(-1, log.text.find("4711"), log.text);
+
+        # the trigger's own webhook is deleted at the same time by another client: its ID is that of the next one
+        log.text = "";
+        provider.observersReady();
+        api.hooks = (Address, OtherAddress);
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { splice api.hooks, 0, 1; };
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertRegex("lost webhooks that are not the trigger's own", log.text);
+        assertRegex("https://other.example.invalid", log.text);
+    }
+
+    #! Two triggers of a form that end at the same time delete only their own webhooks
+    parallelDeletionTest(string name) {
+        makeTrigger(name);
+        DelayedObservable second = getProvider(name, Form);
+        address = Address + "&second=1";
+        on_exit address = Address;
+        second.observersReady();
+        string third = "https://third.example.invalid/hook";
+        # the webhook of the second trigger is the first one: its deletion changes the IDs of the other ones
+        api.hooks = (address, Address, third);
+
+        # the second trigger ends when the first one knows its ID; it has a second to delete its webhook first
+        Counter done(1);
+        api.after_list = sub () {
+            background sub () {
+                on_exit done.dec();
+                second.stopEvents();
+            }();
+            done.waitForZero(1s);
+        };
+        provider.stopEvents();
+        assertEq(0, done.waitForZero(60s));
+        assertEq((third,), api.hooks);
+        assertEq(-1, log.text.find("another client"), log.text);
+        # nothing is kept for a form when no trigger deletes its webhook
+        assertEq({}, Class::forName("JotformFormWebhooks").getStaticMember("form_locks").getValue());
+    }
+
+    eventTest(string name) {
+        makeTrigger(name);
+        # all other fields of a delivery are ignored
+        deliver({
+            "formID": "1",
+            "submissionID": Submission,
+            "formTitle": "false title",
+            "ip": "203.0.113.9",
+            "answers": "false answer",
+            "paymentStatus": "false status",
+            "total": "1000000",
+            "rawRequest": "{\"q3_name\":\"false answer\"}",
+        });
+        assertEq(1, observer.events.size());
+        hash<auto> event = observer.events[0];
+        assertEq(Submission, event.submissionID);
+        assertEq(Form, event.formID);
+        assertEq("Contact form", event.formTitle);
+        assertEq("192.0.2.7", event.ip);
+        assertEq("2026-12-28 21:00:00", event.createdAt);
+        assertEq(api.submissions{Submission}.answers, event.answers);
+        assertEq(api.submissions{Submission}, event.rawRequest);
+        assertEq(-1, sprintf("%y", event).find("false"));
+        assertEq(-1, log.text.find("false"));
+        if (name == EVENT_NEW_PAYMENT) {
+            assertEq({
+                "paymentType": "paypal",
+                "paymentAmount": "12.50",
+                "paymentCurrency": "EUR",
+                "paymentStatus": NOTHING,
+                "transactionID": "TX-1",
+            }, event{"paymentType", "paymentAmount", "paymentCurrency", "paymentStatus", "transactionID"});
+        }
+        # the event has the type that the action declares
+        AbstractDataProviderType type = cast<AbstractDataProvider>(provider).getEventTypes(){name}.type;
+        assertEq(event.submissionID, type.acceptsValue(event).submissionID);
+
+        # the other name of the field
+        deliver({"submission_id": Submission});
+        assertEq(2, observer.events.size());
+        assertEq(event, observer.events[1]);
+    }
+
+    refusedTest(string name) {
+        makeTrigger(name);
+        list<auto> forged = (
+            {},
+            {"submissionID": ""},
+            {"submissionID": Submission + "/webhooks"},
+            {"submissionID": "../form/" + Form},
+            {"submissionID": Submission + "?a=b"},
+            {"submissionID": Submission + "\n"},
+            {"submissionID": "forged-number"},
+        );
+        foreach hash<auto> fields in (forged) {
+            int size = api.requests.size();
+            log.text = "";
+            deliver(fields + {"note": "forged"});
+            assertEq(0, observer.events.size(), sprintf("%y", fields));
+            assertEq(size, api.requests.size(), sprintf("no request for %y", fields));
+            assertRegex("does not have the number of a submission", log.text);
+            assertEq(-1, log.text.find("forged"));
+        }
+        # bodies that are no form
+        deliver("[1, 2]", MimeTypeJson);
+        deliver(make_json({"submissionID": (Submission, "2")}), MimeTypeJson);
+        deliver(make_json({"submissionID": {"a": Submission}}), MimeTypeJson);
+        assertEq(0, observer.events.size());
+
+        # a submission of another form of the account
+        log.text = "";
+        deliver({"submissionID": "2", "formID": Form});
+        assertEq(0, observer.events.size());
+        assertRegex("is not one of form " + Form, log.text);
+        assertEq(-1, log.text.find("secret answer"));
+
+        # a submission that does not exist
+        log.text = "";
+        deliver({"submissionID": "3"});
+        assertEq(0, observer.events.size());
+        assertRegex("error reading submission 3", log.text);
+
+        # an answer of the API for another submission
+        log.text = "";
+        deliver({"submissionID": "4"});
+        assertEq(0, observer.events.size());
+        assertRegex("is not one of form", log.text);
+
+        # the trigger goes on
+        deliver({"submissionID": Submission});
+        assertEq(1, observer.events.size());
+    }
+
+    #! JotForm gets an error for the delivery, unless the error stays the same
+    temporaryErrorTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        foreach list<int> error in (((500, 500), (503, 503), (503, 200), (200, 500), (200, 429))) {
+            api.submission_error = error;
+            log.text = "";
+            try {
+                webhook.config.callback({"submissionID": Submission});
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("JOTFORM-WEBHOOK-ERROR", ex.err, ex.desc);
+                assertEq("the submission of a delivery could not be read from the JotForm API", ex.desc);
+                assertNothing(ex.arg);
+            }
+            assertEq(0, observer.events.size());
+            assertRegex("error reading submission " + Submission + " .*: the answer has the status "
+                + (error[0] == 200 ? error[1] : error[0]), log.text);
+            assertEq(-1, log.text.find("note-4711"), log.text);
+            webhook.config.callback({"submissionID": Submission});
+            assertEq(1, observer.events.size());
+            observer.events = ();
+        }
+        # the certificate can be right again soon
+        client.refused = True;
+        log.text = "";
+        assertThrows("JOTFORM-WEBHOOK-ERROR", "the submission of a delivery could not be read", webhook.config.callback,
+            {"submissionID": Submission});
+        assertEq(0, observer.events.size());
+        assertRegex("error reading submission " + Submission + " .*SOCKET-SSL-ERROR", log.text);
+        assertEq(-1, log.text.find("4711"), log.text);
+        webhook.config.callback({"submissionID": Submission});
+        assertEq(1, observer.events.size());
+        observer.events = ();
+
+        # a used up time is no error of the service; one answer can be too large for the limit of the memory
+        log.text = "";
+        client.error = "SANDBOX-TIMEOUT";
+        assertThrows("SANDBOX-TIMEOUT", webhook.config.callback, {"submissionID": Submission});
+        assertEq(-1, log.text.find("SANDBOX"), log.text);
+        client.error = "SANDBOX-MEMORY-LIMIT";
+        webhook.config.callback({"submissionID": Submission});
+        assertRegex("error reading submission " + Submission + " .*SANDBOX-MEMORY-LIMIT", log.text);
+        assertEq(0, observer.events.size());
+
+        foreach list<int> error in (((404, 404), (401, 401), (200, 404))) {
+            api.submission_error = error;
+            webhook.config.callback({"submissionID": Submission});
+            assertEq(0, observer.events.size());
+        }
+
+        # the status decides, whatever the body is
+        foreach data body in (("{\"err\": \"secret-4711\", \"desc\": \"dd\"}", "{\"err\"", "[1]",
+                <7b2234373131223a22e97a227d>)) {
+            foreach int status in (503, 404) {
+                api.submission_error = (status, status);
+                api.error_body = body;
+                log.text = "";
+                string err = "";
+                try {
+                    webhook.config.callback({"submissionID": Submission});
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq(status == 404 ? "" : "JOTFORM-WEBHOOK-ERROR", err, sprintf("%y", body));
+                assertEq(0, observer.events.size());
+                assertRegex(": the answer has the status " + status, log.text);
+                assertEq(-1, log.text.find("4711"), log.text);
+            }
+        }
+    }
+
+    #! What an infrastructure with a queue calls: nothing is read before it stores the delivery, and no event is raised
+    #! while it is read
+    queueTest(string name) {
+        makeTrigger(name);
+        hash<auto> queue = webhook.config.delivery_queue;
+        assertEq(("accept", "read", "process"), keys queue);
+        hash<auto> delivery = {"submissionID": Submission, "note": "note-4711"};
+
+        api.requests = ();
+        assertNothing(queue.accept(delivery));
+        assertEq((), api.requests);
+        # it can be read again
+        foreach int i in (1, 2) {
+            auto data = queue.read(delivery);
+            assertEq(Submission, data.id);
+            assertEq(i, api.requests.size());
+            assertEq((), observer.events);
+            assertGt(0, client.options.last().timeout);
+            assertGe(client.options.last().timeout, 60000);
+        }
+        queue.process(delivery, queue.read(delivery));
+        webhook.config.callback(delivery);
+        assertEq(2, observer.events.size());
+        assertEq(observer.events[1], observer.events[0]);
+
+        # what has no number is refused, without its content in the reason
+        api.requests = ();
+        observer.events = ();
+        foreach auto value in (("note-4711", NOTHING, {}, {"submissionID": "note-4711"},
+                {"submissionID": "1/../4711"})) {
+            auto reason = queue.accept(value);
+            assertEq(NT_STRING, reason.typeCode());
+            assertEq(-1, reason.find("4711"), reason);
+            assertThrows("WEBHOOK-READ-ERROR", "number of a submission", queue.read, value);
+        }
+        assertEq((), api.requests);
+        # a submission of another form, one with another number, and one that is not there
+        foreach string id in (("2", "4", "9")) {
+            assertNothing(queue.accept({"submissionID": id}));
+            assertThrows("WEBHOOK-READ-ERROR", "submission " + id, queue.read, {"submissionID": id});
+        }
+
+        # a submission without a payment is no error
+        if (name == EVENT_NEW_PAYMENT) {
+            api.submissions."5" = {"id": "5", "form_id": Form, "answers": {}};
+            queue.process({"submissionID": "5"}, queue.read({"submissionID": "5"}));
+        }
+        assertEq((), observer.events);
+
+        # a delivery that waited while the trigger was started again is still processed, but no new one is accepted
+        provider.stopEvents();
+        assertRegex("the trigger was stopped", queue.accept(delivery));
+        queue.process(delivery, queue.read(delivery));
+        assertEq(1, observer.events.size());
+    }
+
+    queueErrorTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        hash<auto> queue = webhook.config.delivery_queue;
+        hash<auto> delivery = {"submissionID": Submission};
+        foreach list<auto> i in ((
+            ((200, 408), "RETRY", {}, NOTHING),
+            ((429, 429), "RETRY", {}, NOTHING),
+            ((429, 429), "RETRY", {"Retry-After": "17"}, 17),
+            ((200, 429), "RETRY", {}, NOTHING),
+            ((500, 500), "RETRY", {}, NOTHING),
+            ((503, 200), "RETRY", {"Retry-After": "17"}, NOTHING),
+            ((200, 500), "RETRY", {}, NOTHING),
+            ((200, 700), "ERROR", {}, NOTHING),
+            ((400, 400), "ERROR", {}, NOTHING),
+            ((401, 401), "ERROR", {}, NOTHING),
+            ((200, 404), "ERROR", {}, NOTHING),
+        )) {
+            api.requests = ();
+            api.submission_error = i[0];
+            api.error_headers = i[2];
+            try {
+                queue.read(delivery);
+                fail(sprintf("no exception: %y", i));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("WEBHOOK-READ-" + i[1], ex.err, sprintf("%y: %s", i, ex.desc));
+                assertRegex("submission " + Submission, ex.desc);
+                assertEq(-1, ex.desc.find("note-4711"), ex.desc);
+                assertEq(exists i[3] ? {"retry_after": i[3]} : NOTHING, ex.arg);
+            }
+            assertEq(1, api.requests.size(), sprintf("%y", i));
+        }
+
+        # a certificate does not become right by itself
+        client.refused = True;
+        assertThrows("WEBHOOK-READ-ERROR", "SOCKET-SSL-ERROR", queue.read, delivery);
+
+        # a used up limit of the sandbox goes out as it is
+        foreach string err in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            client.error = err;
+            assertThrows(err, queue.read, delivery);
+        }
+
+        # a cancelled thread is no error of the service
+        Queue tids();
+        Queue results();
+        api.on_read = sub () { cancel_thread(tids.get(60s), "test"); };
+        background sub () {
+            tids.push(gettid());
+            try {
+                queue.read(delivery);
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                results.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", results.get(60s));
+        assertEq((), observer.events);
+    }
+
+    #! A stopped trigger has no event, also for a delivery that is being read
+    stopTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        hash<auto> delivery = {"submissionID": Submission};
+        code callback = webhook.config.callback;
+
+        # while the submission is read; the new start does not take the old delivery
+        foreach bool again in ((False, True)) {
+            log.text = "";
+            callback = webhook.config.callback;
+            api.on_read = sub () {
+                provider.stopEvents();
+                if (again) {
+                    provider.observersReady();
+                }
+            };
+            callback(delivery);
+            assertEq(0, observer.events.size());
+            assertRegex("the trigger was stopped while submission " + Submission, log.text);
+            provider.stopEvents();
+            provider.observersReady();
+            # a delivery to the webhook of the earlier start: nothing is read
+            api.requests = ();
+            callback(delivery);
+            assertEq((), api.requests);
+            assertEq(0, observer.events.size());
+        }
+        callback = webhook.config.callback;
+
+        # while the webhook is deleted, and later: nothing is read
+        api.requests = ();
+        log.text = "";
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { callback(delivery); };
+        provider.stopEvents();
+        assertNothing(api.on_delete);
+        callback(delivery);
+        assertEq(0, observer.events.size());
+        assertEq((), (select api.requests, $1 =~ /submission/));
+        assertEq(2, (log.text =~ x/(the trigger was stopped)/g).size(), log.text);
+
+        # a start that fails while a delivery is read, which came before the answer to the registration
+        Queue reading();
+        Queue failed();
+        Queue done();
+        api.on_read = sub () {
+            reading.push(True);
+            failed.get(30s);
+        };
+        api.on_form = sub () {
+            callback = webhook.config.callback;
+            background sub () {
+                on_exit done.push(True);
+                callback(delivery);
+            }();
+            reading.get(30s);
+            throw "TEST-ERROR", "invented";
+        };
+        *hash<ExceptionInfo> error;
+        try {
+            provider.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        failed.push(True);
+        assertEq(True, done.get(30s));
+        assertTrue(exists error);
+        assertEq(0, observer.events.size());
+        # a delivery after it
+        callback(delivery);
+        assertEq(0, observer.events.size());
+
+        provider.observersReady();
+        webhook.config.callback(delivery);
+        assertEq(1, observer.events.size());
+    }
+
+    #! A stop while the infrastructure makes the webhook: nothing is registered
+    earlyStopTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        provider.stopEvents();
+        foreach bool gone in ((False, True)) {
+            api.requests = ();
+            deleted = ();
+            on_create = sub () {
+                if (gone) {
+                    delete provider;
+                } else {
+                    provider.stopEvents();
+                }
+            };
+            provider.observersReady();
+            assertNothing(on_create);
+            assertEq((Address,), deleted);
+            assertEq((), api.requests);
+            assertEq((OtherAddress,), api.hooks);
+        }
+    }
+
+    #! Each webhook is deleted once, by the start that made it or by the stop
+    restartTest() {
+        const string Second = "https://hooks.example.invalid/4e5f607-second";
+        on_exit address = Address;
+        foreach bool refuse in ((False, True)) {
+            makeTrigger(EVENT_NEW_SUBMISSION);
+            provider.stopEvents();
+            assertEq((OtherAddress,), api.hooks);
+            deleted = ();
+            address = Address;
+            api.on_register = *hash<HttpResponseInfo> sub () {
+                provider.stopEvents();
+                address = Second;
+                provider.observersReady();
+                if (refuse) {
+                    hash<HttpResponseInfo> reply = api.makeReply(400, "no");
+                    reply.code = 400;
+                    return reply;
+                }
+            };
+            try {
+                provider.observersReady();
+                assertFalse(refuse);
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(refuse, ex.desc);
+            }
+            # the first webhook is gone and the second one is there
+            assertEq((Address,), deleted);
+            assertEq((OtherAddress, Second), api.hooks);
+            webhook.config.callback({"submissionID": Submission});
+            assertEq(1, observer.events.size());
+            provider.stopEvents();
+            assertEq((Address, Second), deleted);
+            assertEq((OtherAddress,), api.hooks);
+        }
+    }
+
+    #! The deletion of a trigger stops it, also while its webhook is registered
+    deletedTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        provider.stopEvents();
+        deleted = ();
+        api.on_register = sub () { delete provider; };
+        provider.observersReady();
+        assertEq((Address,), deleted);
+        assertEq((OtherAddress,), api.hooks);
+
+        # before the registration, while the title of the form is read
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        provider.stopEvents();
+        deleted = ();
+        api.requests = ();
+        api.on_form = sub () { delete provider; };
+        provider.observersReady();
+        assertEq((Address,), deleted);
+        assertEq((), (select api.requests, $1 =~ /^POST/));
+
+        # the reason is not lost if the registration is refused then
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        provider.stopEvents();
+        deleted = ();
+        api.on_register = hash<HttpResponseInfo> sub () {
+            delete provider;
+            hash<HttpResponseInfo> reply = api.makeReply(400, "too many webhooks");
+            reply.code = 400;
+            return reply;
+        };
+        assertThrows("REST-RESPONSE-ERROR", "too many webhooks", \provider.observersReady());
+        assertEq((Address,), deleted);
+        assertEq((OtherAddress,), api.hooks);
+    }
+
+    private GatedJotformTrigger startGated() {
+        api.hooks = (OtherAddress,);
+        deleted = ();
+        GatedJotformTrigger rv(new JotformRestClientIo({"apikey": "invented-key", "url": api_url}), {"formID": Form});
+        rv.observersReady();
+        assertEq((OtherAddress, Address), api.hooks);
+        assertTrue(exists webhook.config);
+        return rv;
+    }
+
+    #! Another thread deletes the trigger while it is stopped: each webhook is deleted once, whoever has it
+    deletedDuringStopTest() {
+        # the thread that stops the trigger has the webhooks when the trigger is deleted
+        GatedJotformTrigger trigger = startGated();
+        *hash<auto> taken;
+        trigger.setAfterStop(sub (hash<auto> stopped) {
+            taken = stopped;
+            deleteInThread(trigger);
+        });
+        trigger.stopEvents();
+        assertEq(Address, taken.registration);
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq((OtherAddress,), api.hooks);
+        assertEq((Address,), deleted);
+        assertNothing(webhook.config);
+
+        # the trigger is deleted before that: its destructor has them, and nothing is left for the stop
+        trigger = startGated();
+        trigger.on_logger = sub () {
+            deleteInThread(trigger);
+            assertEq((OtherAddress,), api.hooks);
+            assertEq((Address,), deleted);
+        };
+        trigger.stopEvents();
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq((OtherAddress,), api.hooks);
+        assertEq((Address,), deleted);
+
+        # what fails at the service does not keep the webhook of the infrastructure
+        trigger = startGated();
+        log = new MemoryAppender();
+        Logger logger("jotform", LoggerLevel::getLevelAll());
+        logger.addAppender(log);
+        cast<AbstractDataProvider>(trigger).setLogger(logger);
+        trigger.deleteClient();
+        trigger.stopEvents();
+        assertEq((Address,), deleted);
+        assertNothing(webhook.config);
+        # the log says that the webhook is left, without its address, which lets anybody send events
+        assertRegex("the webhook https://hooks\\.example\\.invalid/<masked> may be left at the service: ", log.text);
+        assertEq(-1, log.text.find("7f3a9c"), log.text);
+    }
+
+    #! A webhook that the infrastructure cannot delete at first is deleted later, also after a refused registration
+    keptWebhookTest() {
+        code refuse = sub () { throw "TEST-ERROR", "invented"; };
+        GatedJotformTrigger trigger = startGated();
+        on_delete = refuse;
+        assertThrows("TEST-ERROR", "invented", \trigger.stopEvents());
+        assertEq((OtherAddress,), api.hooks);
+        assertEq((), deleted);
+        trigger.stopEvents();
+        assertEq((Address,), deleted);
+
+        # the API has no form with this number
+        DelayedObservable other = getProvider(EVENT_NEW_SUBMISSION, "1");
+        deleted = ();
+        on_delete = refuse;
+        assertThrows("REST-RESPONSE-ERROR", "the webhook could not be deleted: TEST-ERROR: invented",
+            \other.observersReady());
+        assertEq((), deleted);
+        delete other;
+        assertEq((Address,), deleted);
+    }
+
+    #! Deletes the object in another thread and returns when this is done
+    private deleteInThread(object trigger) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            delete trigger;
+        }();
+        done.waitForZero();
+    }
+
+    #! In addition to the fixed orders: each webhook is deleted once in each order that happens
+    deletionAndStopTest() {
+        for (int i = 0; i < 100; ++i) {
+            object trigger = startGated();
+            # the variable of the thread that deletes the object has nothing any more then
+            object other = trigger;
+            Counter ready(2);
+            Counter done(2);
+            code run = sub (code call) {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero();
+                call();
+            };
+            background run(sub () {
+                try {
+                    trigger.stopEvents();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the stop came too late
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
+            });
+            background run(sub () { delete other; });
+            done.waitForZero();
+            if (api.hooks != (OtherAddress,) || deleted != (Address,)) {
+                fail(sprintf("round %d: %y, %y", i, api.hooks, deleted));
+            }
+        }
+    }
+
+    #! The error has nothing of the API key that the service repeats
+    loginTest() {
+        api.hooks = (OtherAddress,);
+        JotformSubmissionEventDataProvider trigger(new JotformRestClientIo({"apikey": "zq7x4711-key", "url": api_url}),
+            {"formID": Form});
+        api.on_register = hash<HttpResponseInfo> sub () {
+            hash<HttpResponseInfo> reply = api.makeReply(401, "no access with zq7x4711-key");
+            reply.code = 401;
+            return reply;
+        };
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("no access with", ex.desc);
+            string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+            assertEq(-1, text.find("zq7x"), text);
+        }
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! A sandboxed caller can start and stop a trigger that has the logger of the host
+    sandboxTest() {
+        foreach *bool tenant in ((NOTHING, False, True)) {
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+            foreach string name in (("DataProvider", "JotformDataProvider")) {
+                p.loadModule(name);
+            }
+            if (exists tenant) {
+                SandboxManager sm();
+                if (tenant) {
+                    sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+                    sm.setIsolationDomain("invented");
+                }
+                sm.setNetworkDefaultPolicy(True);
+                sm.setFilesystemDefaultPolicy(True);
+                p.setSandboxManager(sm);
+            }
+            p.parse("sub start(object o) { o.observersReady(); } sub stop(object o) { o.stopEvents(); }", "sandbox");
+            foreach bool host in ((False, True)) {
+                makeTrigger(EVENT_NEW_SUBMISSION);
+                if (!host) {
+                    provider.stopEvents();
+                    assertEq((OtherAddress,), api.hooks);
+                    p.callFunction("start", provider);
+                }
+                assertEq((OtherAddress, Address), api.hooks);
+                p.callFunction("stop", provider);
+                assertEq((OtherAddress,), api.hooks);
+                assertNothing(webhook.config);
+            }
+        }
+    }
+
+    #! A client that returns an answer that is an error, instead of an exception
+    passthruTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        provider.stopEvents();
+        JotformSubmissionEventDataProvider trigger(new JotformRestClientIo({
+            "apikey": "invented-key",
+            "url": api_url,
+            "error_passthru": True,
+        }), {"formID": Form});
+        # the status is only in the answer itself
+        api.on_register = hash<HttpResponseInfo> sub () {
+            return <HttpResponseInfo>{
+                "code": 400,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"message": "too many webhooks"}),
+            };
+        };
+        assertThrows("JOTFORM-API-ERROR", "^too many webhooks", \trigger.observersReady());
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! An answer 200 whose body has the status of an error, and one whose content is no form
+    bodyStatusTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        provider.stopEvents();
+        code getReply = hash<HttpResponseInfo> sub (hash<auto> body) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(body),
+            };
+        };
+        api.on_register = hash<HttpResponseInfo> sub () {
+            return getReply({"responseCode": 401, "message": "not allowed here"});
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("JOTFORM-API-ERROR", ex.err);
+            assertEq(401, ex.arg.status_code);
+            assertEq(-1, ex.desc.find("may be left"), ex.desc);
+        }
+        assertNothing(webhook.config);
+        # an answer that is not one of the API can come after JotForm made the webhook
+        api.on_register = hash<HttpResponseInfo> sub () {
+            return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": "[1]"};
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("a webhook may be left at the service", ex.desc);
+        }
+        assertNothing(webhook.config);
+        # there is no webhook before JotForm was asked for one
+        api.on_form = hash<HttpResponseInfo> sub () {
+            return <HttpResponseInfo>{"code": 502, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(502, ex.arg.status_code);
+            assertEq(-1, ex.desc.find("may be left"), ex.desc);
+        }
+        assertNothing(webhook.config);
+        # the status of the answer goes first
+        api.on_form = hash<HttpResponseInfo> sub () {
+            hash<HttpResponseInfo> reply = getReply({"responseCode": 200, "content": {"title": "a form"}});
+            reply.code = 503;
+            return reply;
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(503, ex.arg.status_code);
+        }
+        assertNothing(webhook.config);
+        # the status is a text, or none
+        hash<string, *int> texts = {"401": 401, "no status": NOTHING};
+        foreach hash<auto> i in (texts.pairIterator()) {
+            api.on_register = hash<HttpResponseInfo> sub () {
+                return getReply({"responseCode": i.key, "message": "not allowed here"});
+            };
+            try {
+                provider.observersReady();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("JOTFORM-API-ERROR", ex.err);
+                assertEq(i.value, ex.arg.status_code);
+            }
+            assertNothing(webhook.config);
+        }
+
+        # the title is not needed for the webhook
+        foreach auto content in ((), "", "text", NOTHING) {
+            api.on_form = hash<HttpResponseInfo> sub () {
+                return getReply({"responseCode": 200, "content": content});
+            };
+            provider.observersReady();
+            assertEq((OtherAddress, Address), api.hooks);
+            provider.stopEvents();
+            assertEq((OtherAddress,), api.hooks);
+        }
+    }
+
+    #! A trigger that is being deleted cannot be started
+    startInDestructorTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        bool called;
+        # the member has no object any more while the destructor runs
+        DelayedObservable other = provider;
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+            called = True;
+            api.requests = ();
+            other.observersReady();
+        };
+        delete provider;
+        assertTrue(called);
+        assertEq((), (select api.requests, $1 =~ /^POST/));
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! Nothing is deleted in a cancelled thread; the next stop deletes the webhook at JotForm, whose ID can be another
+    cancelledStopTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertEq((OtherAddress, Address), api.hooks);
+        Queue results();
+        int tid = background sub () {
+            string rv = "stopped";
+            try {
+                (new Queue()).get(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    provider.stopEvents();
+                } catch (hash<ExceptionInfo> ex1) {
+                    rv = ex1.err;
+                }
+            }
+            clear_thread_cancel();
+            results.push(rv);
+        }();
+        cancel_thread(tid, "test");
+        assertEq("THREAD-CANCELLED", results.get(60s));
+        assertEq((OtherAddress, Address), api.hooks);
+        # another client deletes the first webhook, so the ID changes
+        api.hooks = (Address,);
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! Runs a function in a sandbox whose limit was reached before; returns the exception that it raised
+    /** @param limit \c "SANDBOX-TIMEOUT" or \c "SANDBOX-MEMORY-LIMIT"
+        @param call the function, which is called by code of the sandbox
+    */
+    private *hash<ExceptionInfo> runLimited(string limit, code call) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("our string held;
+sub hold() { held = strmul('x', 1000000); }
+sub use_up(string limit) {
+    try {
+        while (limit == 'SANDBOX-TIMEOUT') {
+            usleep(1000);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != limit) {
+            rethrow;
+        }
+    }
+}
+sub run(string limit, code call) { use_up(limit); call(); }
+", "sandbox");
+        p.run();
+        if (limit == "SANDBOX-TIMEOUT") {
+            sm.setWallTimeLimit(20);
+        } else {
+            # memory is counted only with a limit
+            sm.setMemoryLimit(100000000);
+            p.callFunction("hold");
+            # less than what the sandbox holds already
+            sm.setMemoryLimit(500000);
+        }
+        on_exit {
+            sm.setWallTimeLimit(0);
+            sm.setMemoryLimit(0);
+        }
+        try {
+            p.callFunction("run", limit, call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! Nothing is deleted when a limit of the sandbox was reached; the next stop does it
+    limitTest(string limit) {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        *hash<ExceptionInfo> ex = runLimited(limit, \provider.stopEvents());
+        assertEq(limit, ex.err);
+        assertEq((OtherAddress, Address), api.hooks);
+        provider.stopEvents();
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! The end of a trigger is the last try: the destructor is trusted code, which has time after a limit of its caller
+    limitedEndTest(string limit) {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertNothing(runLimited(limit, sub () { delete provider; }));
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! The time of a destructor after a limit ends too: the error tells of a webhook that a slow service still has
+    limitedEndSlowTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        string name = provider.className();
+        Counter held(1);
+        on_exit held.dec();
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+            held.waitForZero(60s);
+            return api.makeReply(500, "too late");
+        };
+        *hash<ExceptionInfo> ex = runLimited("SANDBOX-TIMEOUT", sub () { delete provider; });
+        assertEq("SANDBOX-TIMEOUT", ex.err);
+        assertRegex("; " + name + ": the webhook https?://[^/]+/<masked> may be left at the service: delete it",
+            ex.desc);
+        assertEq(-1, ex.desc.find(Address), ex.desc);
+        assertEq((OtherAddress, Address), api.hooks);
+    }
+
+    #! The stop does not know the webhook that is being registered; the start deletes it
+    stopDuringStartTest() {
+        api.on_register = sub () {
+            provider.stopEvents();
+            assertNothing(webhook.config);
+        };
+        list<string> before = (OtherAddress,);
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertEq(before, api.hooks);
+        assertNothing(webhook.config);
+        provider.stopEvents();
+        assertEq(before, api.hooks);
+        # a start that fails after the stop has no address in its error
+        api.on_register = hash<HttpResponseInfo> sub () {
+            provider.stopEvents();
+            hash<HttpResponseInfo> reply = api.makeReply(400, "bad webhook " + Address);
+            reply.code = 400;
+            return reply;
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            string text = sprintf("%s %y", ex.desc, ex.arg);
+            assertEq(-1, text.find(Address), text);
+            assertRegex("masked", text);
+        }
+        assertEq(before, api.hooks);
+        assertNothing(webhook.config);
+        # the trigger can be started again
+        provider.observersReady();
+        assertEq(before + Address, api.hooks);
+        assertEq(True, exists webhook.config);
+        # another start of a trigger that is active does nothing
+        provider.observersReady();
+        assertEq(before + Address, api.hooks);
+        provider.stopEvents();
+        assertEq(before, api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! The caller gets the cancellation
+    cancelTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        Queue tids();
+        Queue results();
+        api.on_read = sub () { cancel_thread(tids.get(), "test"); };
+        code callback = webhook.config.callback;
+        background sub () {
+            tids.push(gettid());
+            try {
+                callback({"submissionID": Submission});
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                results.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", results.get());
+        assertEq(0, observer.events.size());
+    }
+
+    paymentTest() {
+        makeTrigger(EVENT_NEW_PAYMENT);
+        foreach hash<auto> i in ((
+            # no payment
+            {"answers": {"1": {"type": "control_textbox", "answer": "transactionid"}}},
+            {"answers": {"1": {"type": "control_fullname", "answer": {"first": "a", "total": "1"}}}},
+            {"answers": {"1": {"type": "control_paypal"}}},
+            {"answers": {"1": "x"}},
+            {"answers": ()},
+            {},
+        )) {
+            api.submissions."5" = {"id": "5", "form_id": Form} + i;
+            deliver({"submissionID": "5", "total": "10", "transactionID": "TX-2"});
+            assertEq(0, observer.events.size(), sprintf("%y", i));
+        }
+        # what JotForm does not say about a payment is not in the event
+        list<auto> payments = (
+            ({"paymentArray": "{\"total\":\"3.00\",\"currency\":\"USD\"}"}, "3.00", "USD", NOTHING, NOTHING),
+            ({"paymentArray": {"total": 3}}, "3", NOTHING, NOTHING, NOTHING),
+            ({"paymentArray": "no JSON", "total": "4.00"}, "4.00", NOTHING, NOTHING, NOTHING),
+            ({"transactionid": "TX-3"}, NOTHING, NOTHING, NOTHING, "TX-3"),
+        );
+        foreach list<auto> i in (payments) {
+            observer.events = ();
+            api.submissions."5" = {
+                "id": "5",
+                "form_id": Form,
+                "answers": {"1": {"type": "control_textbox", "answer": "x"}, "7": {"type": "control_square",
+                    "answer": i[0]}},
+            };
+            deliver({"submissionID": "5"});
+            assertEq(1, observer.events.size(), sprintf("%y", i[0]));
+            hash<auto> event = observer.events[0];
+            assertEq("square", event.paymentType);
+            assertEq(i[1], event.paymentAmount);
+            assertEq(i[2], event.paymentCurrency);
+            assertEq(i[3], event.paymentStatus);
+            assertEq(i[4], event.transactionID);
+        }
+    }
+
+    #! Details that are too large for the memory limit are so each time: the event comes without them
+    largePaymentTest() {
+        MemoryAppender appender();
+        Logger logger("test", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        PaymentReader reader(new JotformClient({"url": "http://127.0.0.1:1", "apikey": "invented"}));
+        reader.setLogger(logger);
+        # each number has two bytes in the text, and more in the list that is made of it
+        string details = "{\"total\":\"3.00\",\"items\":[" + strmul("1,", 200000) + "1]}";
+        hash<auto> submission = {"answers": {"7": {"type": "control_square",
+            "answer": {"paymentArray": details, "transactionid": "TX-4"}}}};
+        *hash<auto> payment;
+        # with enough memory
+        assertNothing(runWithMemory(100000000, sub () { payment = reader.read(submission); }));
+        assertEq("3.00", payment.paymentAmount);
+        assertEq("", appender.text);
+        remove payment;
+        assertNothing(runWithMemory(1000000, sub () { payment = reader.read(submission); }));
+        assertEq({"paymentType": "square", "transactionID": "TX-4"}, map {$1.key: $1.value}, payment.pairIterator(),
+            exists $1.value);
+        assertRegex("cannot read the details of a payment", appender.text);
+        assertEq(-1, appender.text.find("1,1"), appender.text);
+    }
+
+    #! Runs a function in a sandbox with a memory limit; returns the exception that it raised
+    private *hash<ExceptionInfo> runWithMemory(int bytes, code call) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("sub run(code call) { call(); }", "sandbox");
+        sm.setMemoryLimit(bytes);
+        on_exit sm.setMemoryLimit(0);
+        try {
+            p.callFunction("run", call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! Sends a delivery in the form that JotForm uses
+    private deliver(hash<auto> fields) {
+        MultiPartFormDataMessage msg();
+        foreach hash<auto> i in (fields.pairIterator()) {
+            msg.addPart(i.value, i.key);
+        }
+        hash<auto> h = msg.getMsgAndHeaders();
+        deliver(h.body, h.hdr."Content-Type");
+    }
+
+    #! Sends any body
+    private deliver(data body, string content_type) {
+        hash<auto> info;
+        sender.send(body, "POST", "/hook", {"Content-Type": content_type, "Accept": "*/*"}, False, \info);
+    }
+
+    private makeTrigger(string name) {
+        api.hooks = (OtherAddress,);
+        hash<auto> answers = {
+            "3": {"name": "name", "type": "control_fullname", "answer": {"first": "Ada", "last": "Lovelace"}},
+            "7": {
+                "name": "myProducts",
+                "type": "control_paypal",
+                "answer": {
+                    "paymentArray": "{\"product\":[\"Book\"],\"currency\":\"EUR\",\"total\":\"12.50\","
+                        "\"transactionid\":\"TX-1\"}",
+                },
+            },
+        };
+        api.submissions = {
+            Submission: {
+                "id": Submission,
+                "form_id": Form,
+                "ip": "192.0.2.7",
+                "created_at": "2026-12-28 21:00:00",
+                "status": "ACTIVE",
+                "answers": answers,
+            },
+            "2": {"id": "2", "form_id": "2", "answers": answers + {"4": {"answer": "secret answer"}}},
+            "4": {"id": "2", "form_id": Form, "answers": answers},
+        };
+        provider = getProvider(name, Form);
+        log = new MemoryAppender();
+        Logger logger("jotform", LoggerLevel::getLevelAll());
+        logger.addAppender(log);
+        cast<AbstractDataProvider>(provider).setLogger(logger);
+        observer = new EventCounter();
+        provider.registerObserver(observer);
+        provider.observersReady();
+    }
+
+    private DelayedObservable getProvider(string name, string form) {
+        client = new JotformClient({"apikey": "invented-key", "url": api_url});
+        return name == EVENT_NEW_PAYMENT
+            ? new JotformPaymentEventDataProvider(client, {"formID": form})
+            : new JotformSubmissionEventDataProvider(client, {"formID": form});
+    }
+
+    private string start(HttpServer server, AbstractHttpRequestHandler handler) {
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+}

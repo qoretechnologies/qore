@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GeminiDataProvider module definition
 
-/** GeminiDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GeminiDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -288,7 +288,9 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
                     default: return rest.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                # Counting tokens is a read. Repeating an embedding or generation can incur a second charge.
+                bool read_only = method == "POST" && path.endsWith(":countTokens");
+                if (retry(ex, \retries, method, read_only)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -389,9 +391,11 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method,
+            bool read_only = False) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, read_only)) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
@@ -415,6 +419,19 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
             return True;
         }
         return False;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

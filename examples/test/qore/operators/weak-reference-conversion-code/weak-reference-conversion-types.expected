@@ -1,0 +1,47 @@
+assignment, Plain, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+assignment, Plain, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+assignment, Coded, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+assignment, Coded, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+push, Plain, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+push, Plain, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+push, Coded, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+push, Coded, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+unshift, Plain, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+unshift, Plain, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+unshift, Coded, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+unshift, Coded, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+splice, Plain, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+splice, Plain, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+splice, Coded, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+splice, Coded, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+list assignment, Plain, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+list assignment, Plain, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+list assignment, Coded, source kept: OK OK in the target: {l: [7, 8]} {l: [9, 2]}
+list assignment, Coded, source removed: LIST-ERROR OK in the target: {l: [7, 8]} {l: [9, 2]}
+Plain, other members: OK OK OK in the target: {l: [7, 8]} [[7, 8]] [{p: 1}]
+Plain, a weak reference to a hash of the value: OK in the target: {m: {l: [9, 8]}, w: {l: [9, 8]}}
+Coded, other members: OK OK OK in the target: {l: [7, 8]} [[7, 8]] [{p: 1}]
+Coded, a weak reference to a hash of the value: OK in the target: {m: {l: [9, 8]}, w: {l: [9, 8]}}
+a list below a typed hash, taken after the store: OK in the source: {a: 1, m: {l: [9, 8]}, h: {p: [1, 2]}, s: [3, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a list below a typed hash, taken during the store: OK in the source: {a: 1, m: {l: [9, 8]}, h: {p: [1, 2]}, s: [3, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a typed hash, taken after the store: OK in the source: {a: 1, m: {l: [7, 8], new_key: [9]}, h: {p: [1, 2]}, s: [3, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a typed hash, taken during the store: OK in the source: {a: 1, m: {l: [7, 8], new_key: [9]}, h: {p: [1, 2]}, s: [3, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a hash, taken after the store: OK in the source: {a: 1, m: {l: [7, 8]}, h: {p: [1, 2], new_key: [9]}, s: [3, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a hash, taken during the store: OK in the source: {a: 1, m: {l: [7, 8]}, h: {p: [1, 2], new_key: [9]}, s: [3, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a list, taken after the store: OK in the source: {a: 1, m: {l: [7, 8]}, h: {p: [1, 2]}, s: [9, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a list, taken during the store: OK in the source: {a: 1, m: {l: [7, 8]}, h: {p: [1, 2]}, s: [9, 4], x: {l: [5, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a list below a hash, taken after the store: OK in the source: {a: 1, m: {l: [7, 8]}, h: {p: [1, 2]}, s: [3, 4], x: {l: [9, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [5, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+a list below a hash, taken during the store: OK in the source: {a: 1, m: {l: [7, 8]}, h: {p: [1, 2]}, s: [3, 4], x: {l: [9, 6]}} in the target: {a: 1, m: {l: [7, 8]}, x: {l: [9, 6]}, h: {p: [1, 2]}, s: [3, 4], n: 5}
+Plain, opaque: 1 destroyed: 0
+Plain, strong: 1 destroyed: 1
+Coded, opaque: 1 destroyed: 0
+Coded, strong: 1 destroyed: 1
+an iterator and a list: list<list<list<float>>> [[[3.0], [7.0, 8.0]]] source [9, 8]
+removed from the target, Plain: {l: [1, 2]} [1, 2] [{a: 1, m: {l: [7, 8]}, n: 5}]
+removed from the target, Coded: {l: [1, 2]} [1, 2] [{a: 1, m: {l: [7, 8]}, n: 5}]
+RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'hash<string, int>' instead (while initializing hashdecl 'Plain') (while folding values into type 'list<hash<Plain>>') (while assigning to hashdecl 'HoldsPlain')
+RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'hash<string, int>' instead (while initializing hashdecl 'Plain') (while folding values into type 'list<hash<Plain>>') (while assigning to hashdecl 'HoldsPlain')
+RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'hash<string, int>' instead (while initializing hashdecl 'Coded') (while folding values into type 'list<hash<Coded>>') (while assigning to hashdecl 'HoldsCoded')
+RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'hash<string, int>' instead (while initializing hashdecl 'Coded') (while folding values into type 'list<hash<Coded>>') (while assigning to hashdecl 'HoldsCoded')
+nothing stored: {l: null} {l: null}
+end

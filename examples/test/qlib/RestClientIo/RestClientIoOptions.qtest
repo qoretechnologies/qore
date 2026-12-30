@@ -45,7 +45,15 @@
 
 #! Echoes the request, or sends a gzip-encoded JSON document
 class EchoHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release();
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/held") {
+            release.get(60s);
+            return makeResponse({"Content-Type": "application/json"}, 200, binary("{}"));
+        }
         if (cx.raw_path == "/slow") {
             # answers after the client's own request timeout in testRequestTimeout()
             usleep(1500ms);
@@ -144,6 +152,7 @@ class RawEchoServer {
 public class RestClientIoOptionsTest inherits QUnit::Test {
     private {
         HttpServer server;
+        EchoHandler handler();
         string url;
     }
 
@@ -159,7 +168,7 @@ public class RestClientIoOptionsTest inherits QUnit::Test {
             "logger": new Logger("test", LoggerLevel::getLevelInfo()),
             "enable_h3": False,
         });
-        server.setDefaultHandler("echo", new EchoHandler());
+        server.setDefaultHandler("echo", handler);
         url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1", "service": 0}).port);
         on_exit server.stop();
@@ -264,10 +273,11 @@ public class RestClientIoOptionsTest inherits QUnit::Test {
         # and a call-local timeout shorter than the client's still ends the request
         RestClientIo patient({"url": url, "data": "json", "timeout": 10s});
         on_exit patient.close();
+        on_exit handler.release.push(True);
         date start = microseconds(clock_get_monotonic_us());
-        assertThrows("HTTPCLIENT-TIMEOUT", \patient.restDoRequestWithTimeout(), ("GET", "/slow", NOTHING, NOTHING,
+        assertThrows("HTTPCLIENT-TIMEOUT", \patient.restDoRequestWithTimeout(), ("GET", "/held", NOTHING, NOTHING,
             300));
-        assertLt(1400ms, microseconds(clock_get_monotonic_us()) - start);
+        assertLt(5s, microseconds(clock_get_monotonic_us()) - start);
     }
 
     testSchemes() {

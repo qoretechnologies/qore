@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MistralDataProvider module: the vendored Mistral API description
 
-/** MistralSchema.qc Copyright 2026 Qore Technologies, s.r.o.
+/* MistralSchema.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -169,7 +169,9 @@ public class MistralSchema {
             string path = MistralSchema::getSchemaPath();
             on_error rethrow $1.err, sprintf("%s (while loading the vendored Mistral API "
                 "description %y)", $1.desc, path);
-            OpenApi3::OpenApi3Schema doc = OpenApi3::OpenApi3Loader::fromFile(path);
+            OpenApi3::OpenApi3Schema doc = OpenApi3::OpenApi3Loader::fromFile(path, {
+                "sensitive_schemas": map {"#/components/schemas/" + $1: True}, MistralManifest::SensitiveSchemas,
+            });
             # the labels of an enumeration reached at several locations are given once, to its schema
             foreach hash<auto> entry in (MistralManifest::EnumDisplayNames.pairIterator()) {
                 doc.getSchemaObjectAt(entry.key).setEnumDisplayNames(entry.value);

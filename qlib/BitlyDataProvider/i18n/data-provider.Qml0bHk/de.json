@@ -1650,6 +1650,42 @@
         "app.Qml0bHk.action.Yml0bGluay1jbGljaw.desc": {
           "source": "Fires when a bitlink receives new click activity in a group",
           "message": "Wird ausgelöst, wenn ein Bitlink in einer Gruppe neue Klickaktivitäten verzeichnet"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.display_name": {
+          "source": "Group GUID",
+          "message": "Gruppen-GUID"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.short_desc": {
+          "source": "Group to watch for new clicks",
+          "message": "Gruppe, die auf neue Klicks überwacht wird"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.desc": {
+          "source": "The group GUID to watch for bitlink click events. If not provided, uses the default group",
+          "message": "Die GUID der Gruppe, die auf Klicks auf Bitlinks überwacht wird. Ohne Angabe wird die Standardgruppe verwendet"
         }
       }
     }

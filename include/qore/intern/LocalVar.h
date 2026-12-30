@@ -940,7 +940,7 @@ public:
             weak_assigned(old.weak_assigned), ever_deleted(old.ever_deleted), initial_value(old.initial_value),
             context_head(old.context_head),
             typeInfo(old.typeInfo), refTypeInfo(old.refTypeInfo),
-            narrowedTypeInfo(old.narrowedTypeInfo), type_info_needs_substitution(old.type_info_needs_substitution),
+            narrowedTypeInfo((old.is_top_level || old.closure_use) ? nullptr : old.narrowedTypeInfo), type_info_needs_substitution(old.type_info_needs_substitution),
             ref_type_info_needs_substitution(old.ref_type_info_needs_substitution),
             aot_native_storage(old.aot_native_storage.load(std::memory_order_relaxed)) {
     }
@@ -1391,6 +1391,9 @@ public:
     DLLLOCAL void setClosureUse() {
         if (!closure_use) {
             closure_use = true;
+            if (narrowedTypeInfo || narrowedLoc) {
+                parseResetNarrowedType();
+            }
         }
     }
 
@@ -1590,7 +1593,10 @@ public:
         // NOTE: For or-nothing types (types that can return NOTHING), we don't return
         // the narrowed type because narrowing loses the or-nothing semantics which are
         // important for type checking in other code (e.g., closures capturing auto vars)
-        if (is_auto_type && narrowedTypeInfo) {
+        // Top-level locals are visible across functions, methods, and later parses, and
+        // closure-bound / reference-bound locals can be reassigned from closures, threads,
+        // or references between statements; neither can safely keep a narrowed type (issue #10450).
+        if (is_auto_type && narrowedTypeInfo && !is_top_level && !closure_use) {
             QoreProgram* pgm = getProgram();
             if (!pgm || !(pgm->getParseOptions() & PO_BROKEN_NARROWED_TYPES)) {
                 // Don't return narrowed type if declared type is or-nothing
@@ -1640,6 +1646,9 @@ public:
 
     DLLLOCAL void setTopLevel() {
         is_top_level = true;
+        if (narrowedTypeInfo || narrowedLoc) {
+            parseResetNarrowedType();
+        }
     }
 
     //! marks a top-level local variable of a parse that is being committed (issue #6462)
@@ -1721,7 +1730,7 @@ public:
 
     //! Returns the narrowed type if set, otherwise nullptr
     DLLLOCAL const QoreTypeInfo* parseGetNarrowedType() const {
-        return narrowedTypeInfo;
+        return (is_top_level || closure_use) ? nullptr : narrowedTypeInfo;
     }
 
     //! Returns the location where narrowing occurred, or nullptr if not set

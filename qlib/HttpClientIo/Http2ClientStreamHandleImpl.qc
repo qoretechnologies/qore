@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http2ClientStreamHandleImpl.qc HTTP/2 client stream handle implementation
 
-/** Http2ClientStreamHandleImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http2ClientStreamHandleImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -856,6 +856,18 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             sid = stream_id;
         }
         return exists sid ? h2conn.getStreamLastDataUs(sid) : 0;
+    }
+
+    #! @see HttpClientStreamHandle::isIdle()
+    bool isIdle(int since_us, int idle_us) {
+        *int sid;
+        {
+            AutoLock al(lock);
+            sid = stream_id;
+        }
+        return exists sid
+            ? h2conn.isStreamIdle(sid, since_us, idle_us)
+            : HttpClientStreamHandle::isIdle(since_us, idle_us);
     }
 
 }

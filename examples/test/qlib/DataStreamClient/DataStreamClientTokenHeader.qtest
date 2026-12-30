@@ -1,0 +1,244 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires HttpServer
+%requires Logger
+%requires Mime
+%requires yaml
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires RestClient
+%requires QUnit
+
+%exec-class DataStreamClientTokenHeaderTest
+
+#! Minimal dual-protocol server that records every request's headers and answers in DataStream v1 or Connect
+class HeaderCaptureHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex mtx();
+        list<hash<auto>> seen = ();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(mtx);
+            push seen, hdr;
+        }
+        bool is_connect = connect_detect_protocol(hdr);
+        hash<auto> result = {
+            "auth": hdr.authorization,
+            "api_key": hdr."x-api-key",
+            "protocol": is_connect ? "connect" : "datastream",
+        };
+        if (is_connect) {
+            return makeConnectResponse(200, result);
+        }
+        return makeResponse(200, make_yaml(result), {"Content-Type": MimeTypeYaml});
+    }
+
+    hash<auto> lastHeaders() {
+        AutoLock al(mtx);
+        return seen.last();
+    }
+
+    private hash<auto> makeConnectResponse(int code, auto payload) {
+        binary data_frame = connect_frame_message(binary(make_yaml(payload)), 0);
+        binary end_frame = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        return makeResponse(code, data_frame + end_frame, {
+            "Content-Type": ConnectStreamMimeTypeYaml,
+            "Connect-Protocol-Version": "1",
+        });
+    }
+}
+
+class DataStreamClientTokenHeaderTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        HeaderCaptureHandler handler;
+        string url;
+    }
+
+    constructor() : QUnit::Test("DataStreamClientTokenHeaderTest", "1.0", \ARGV) {
+        addTestCase("constructor preserves RestClient auth and encoding headers", \constructorHeadersTest());
+        addTestCase("local server receives token header over DataStream v1 and Connect", \serverHeaderDeliveryTest());
+        addTestCase("setToken updates header over DataStream v1 and Connect", \tokenUpdateDeliveryTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new HeaderCaptureHandler();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        hash<HttpServerOptionInfo> http_opts = <HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        };
+        srv = new HttpServer(http_opts);
+        srv.setHandler("ds", "/ds", MimeTypeYaml, handler);
+        srv.setDefaultHandler("ds", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        url = sprintf("http://127.0.0.1:%d/ds", port);
+    }
+
+    globalTearDown() {
+        if (srv) {
+            srv.stop();
+            delete srv;
+        }
+    }
+
+    private list<auto> doRecv(DataStreamClient::DataStreamClient dsc) {
+        list<auto> received = ();
+        hash<auto> info;
+        dsc.recvDataStream(sub (auto item) { push received, item; }, sub (*string err) {},
+            "GET", "", NOTHING, 10s, \info);
+        return received;
+    }
+
+    private constructorHeadersTest() {
+        # 1. No options: DataStream defaults win over RestClient defaults
+        DataStreamClient::DataStreamClient dsc_plain({"url": url}, True);
+        hash<auto> h_plain = dsc_plain.getDefaultHeaders();
+        assertEq(DataStreamClient::VersionString, h_plain."User-Agent");
+        assertEq(DataStreamMimeTypeYaml, h_plain{DataStreamAccept});
+        assertEq("gzip,bzip2,deflate", h_plain{DataStreamAcceptEncoding});
+        assertFalse(exists h_plain.Authorization);
+
+        # 2. token option: Authorization header set by RestClient is preserved
+        DataStreamClient::DataStreamClient dsc_tok({"url": url, "token": "tok-1"}, True);
+        hash<auto> h_tok = dsc_tok.getDefaultHeaders();
+        assertEq("Bearer tok-1", h_tok.Authorization);
+        assertEq(DataStreamClient::VersionString, h_tok."User-Agent");
+        assertEq(DataStreamMimeTypeYaml, h_tok{DataStreamAccept});
+
+        # 3. token + token_api_key_header: custom header set by RestClient is preserved
+        DataStreamClient::DataStreamClient dsc_api({
+            "url": url,
+            "token": "key-1",
+            "token_api_key_header": "X-API-Key",
+        }, True);
+        hash<auto> h_api = dsc_api.getDefaultHeaders();
+        assertEq("key-1", h_api."X-API-Key");
+        assertFalse(exists h_api.Authorization);
+
+        # 4. Explicit Authorization header wins (both standalone and combined with token, any casing)
+        DataStreamClient::DataStreamClient dsc_custom({
+            "url": url,
+            "headers": {"Authorization": "Custom abc"},
+        }, True);
+        assertEq("Custom abc", dsc_custom.getDefaultHeaders().Authorization);
+
+        DataStreamClient::DataStreamClient dsc_custom_tok({
+            "url": url,
+            "token": "ignored-tok",
+            "headers": {"Authorization": "Custom abc"},
+        }, True);
+        assertEq("Custom abc", dsc_custom_tok.getDefaultHeaders().Authorization);
+
+        DataStreamClient::DataStreamClient dsc_lower_tok({
+            "url": url,
+            "token": "ignored-tok",
+            "headers": {"authorization": "Custom lower"},
+        }, True);
+        hash<auto> h_lower = dsc_lower_tok.getDefaultHeaders();
+        assertEq("Custom lower", h_lower.Authorization);
+        assertFalse(h_lower.hasKey("authorization"));
+
+        # 5. Accept-Encoding via headers and via content_encoding
+        DataStreamClient::DataStreamClient dsc_ae_hdr({
+            "url": url,
+            "headers": {"Accept-Encoding": "gzip"},
+        }, True);
+        assertEq("gzip", dsc_ae_hdr.getDefaultHeaders()."Accept-Encoding");
+        assertEq("gzip", dsc_ae_hdr.getDefaultHeaders(){DataStreamAcceptEncoding});
+
+        DataStreamClient::DataStreamClient dsc_ce({
+            "url": url,
+            "content_encoding": "gzip",
+        }, True);
+        assertEq("gzip", dsc_ce.getDefaultHeaders()."Accept-Encoding");
+        assertEq("gzip", dsc_ce.getDefaultHeaders(){DataStreamAcceptEncoding});
+
+        # 6. Explicit caller headers override DataStream defaults, and default headers remain untyped hash<auto>
+        DataStreamClient::DataStreamClient dsc_override({
+            "url": url,
+            "token": "tok-ov",
+            "headers": {
+                "User-Agent": "MyApp/1.0",
+                "Accept": "application/json",
+                DataStreamAccept: "text/plain",
+                DataStreamAcceptEncoding: "bzip2",
+            },
+        }, True);
+        hash<auto> h_ov = dsc_override.getDefaultHeaders();
+        assertEq("MyApp/1.0", h_ov."User-Agent");
+        assertEq("application/json", h_ov.Accept);
+        assertEq("text/plain", h_ov{DataStreamAccept});
+        assertEq("bzip2", h_ov{DataStreamAcceptEncoding});
+        assertEq("Bearer tok-ov", h_ov.Authorization);
+        dsc_override.addDefaultHeaders({"X-Count": 42});
+        assertEq(42, dsc_override.getDefaultHeaders()."X-Count");
+    }
+
+    private serverHeaderDeliveryTest() {
+        foreach string proto in (("datastream", "connect")) {
+            # Bearer token from constructor
+            DataStreamClient::DataStreamClient dsc({
+                "url": url,
+                "protocol": proto,
+                "token": "init-" + proto,
+            });
+            list<auto> received = doRecv(dsc);
+            assertEq(proto, received[0].protocol, proto + " protocol used");
+            assertEq("Bearer init-" + proto, handler.lastHeaders().authorization,
+                proto + " server received constructor token Authorization header");
+            assertEq("Bearer init-" + proto, received[0].auth, proto + " response echoed Authorization");
+
+            # token_api_key_header from constructor
+            DataStreamClient::DataStreamClient dsc_key({
+                "url": url,
+                "protocol": proto,
+                "token": "apikey-" + proto,
+                "token_api_key_header": "X-API-Key",
+            });
+            received = doRecv(dsc_key);
+            assertEq("apikey-" + proto, handler.lastHeaders()."x-api-key",
+                proto + " server received constructor token_api_key_header");
+            assertFalse(exists handler.lastHeaders().authorization,
+                proto + " no Authorization header when token_api_key_header is used");
+
+            # Explicit Authorization header wins over token
+            DataStreamClient::DataStreamClient dsc_exp({
+                "url": url,
+                "protocol": proto,
+                "token": "ignored",
+                "headers": {"Authorization": "OAuth custom-" + proto},
+            });
+            received = doRecv(dsc_exp);
+            assertEq("OAuth custom-" + proto, handler.lastHeaders().authorization,
+                proto + " server received explicit Authorization header");
+        }
+    }
+
+    private tokenUpdateDeliveryTest() {
+        foreach string proto in (("datastream", "connect")) {
+            DataStreamClient::DataStreamClient dsc({
+                "url": url,
+                "protocol": proto,
+                "token": "tok-0",
+            });
+            doRecv(dsc);
+            assertEq("Bearer tok-0", handler.lastHeaders().authorization, proto + " initial token");
+
+            dsc.setToken("Bearer", "tok-set-" + proto);
+            doRecv(dsc);
+            assertEq("Bearer tok-set-" + proto, handler.lastHeaders().authorization, proto + " after setToken()");
+
+        }
+    }
+}

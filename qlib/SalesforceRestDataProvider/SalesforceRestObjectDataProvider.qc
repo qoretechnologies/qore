@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SalesforceRestDataProvider module definition
 
-/** SalesforceRestObjectDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* SalesforceRestObjectDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -229,17 +229,26 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @return a search expression corresponding to \a where_cond
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            # once for the whole condition: the method below calls itself for the conditions of "or"
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
+        }
+        return getSearchExpressionIntern(where_cond, search_options);
+    }
+
+    #! Returns the expression for a where hash whose levels and places have been checked
+    private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options) {
         if (where_cond instanceof hash<DataProviderExpression>) {
-            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+            return SalesforceRestDataProviderBase::getSearchExpressionIntern(where_cond, search_options);
         }
         list<string> or_keys = map $1.key, where_cond.pairIterator(),
             AbstractDataProvider::isOperatorHash($1.value) && $1.value.op == SOQL_OP_OR;
         if (!or_keys) {
-            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+            return SalesforceRestDataProviderBase::getSearchExpressionIntern(where_cond, search_options);
         }
         list<auto> args = ();
         if (*hash<auto> other = where_cond - or_keys) {
-            push args, SalesforceRestDataProviderBase::getSearchExpression(other, search_options);
+            push args, SalesforceRestDataProviderBase::getSearchExpressionIntern(other, search_options);
         }
         map (push args, getOrExpression(where_cond{$1}.arg)), or_keys;
         return args.size() == 1 ? args[0] : <DataProviderExpression>{
@@ -270,7 +279,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                 throw "WHERE-ERROR", sprintf("condition %d of %d of \"or\" is empty or is not a hash (type %y)",
                     $# + 1, conds.size(), cond.type());
             }
-            push args, getSearchExpression(cond);
+            push args, getSearchExpressionIntern(cond);
         }
         return <DataProviderExpression>{
             "exp": DP_OP_OR,
@@ -322,25 +331,27 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        # this checks the conditions and operators at every level
         SalesforceRestDataProviderBase::checkMutationCondition(where_cond, search_options);
-        map checkMutationOperator($1.key, $1.value, search_options), where_cond.pairIterator(),
-            AbstractDataProvider::isOperatorHash($1.value);
+        checkNegatedValues(where_cond, search_options);
     }
 
-    #! Checks the conditions that an operator combines or negates
-    private checkMutationOperator(string key, hash<auto> value, *hash<auto> search_options) {
-        switch (value.op) {
-            case SOQL_OP_OR:
-                # anything else than a list of conditions is refused by getOrExpression()
-                if (value.arg.typeCode() == NT_LIST) {
-                    map checkMutationCondition($1, search_options), value.arg,
-                        $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+    #! Checks the values that "not" is applied to without another operator, also in the conditions of "or"
+    private checkNegatedValues(hash<auto> where_cond, *hash<auto> search_options) {
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            auto value = i.value;
+            while (AbstractDataProvider::isOperatorHash(value) && value.op == SOQL_OP_NOT) {
+                value = value.arg;
+                if (!AbstractDataProvider::isOperatorHash(value)) {
+                    SalesforceRestDataProviderBase::checkMutationCondition({i.key: value}, search_options);
                 }
-                break;
-
-            case SOQL_OP_NOT:
-                checkMutationCondition({key: value.arg}, search_options);
-                break;
+            }
+            # anything else than a list of conditions is refused by getOrExpression()
+            if (AbstractDataProvider::isOperatorHash(value) && value.op == SOQL_OP_OR
+                && value.arg.typeCode() == NT_LIST) {
+                map checkNegatedValues($1, search_options), value.arg,
+                    $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+            }
         }
     }
 

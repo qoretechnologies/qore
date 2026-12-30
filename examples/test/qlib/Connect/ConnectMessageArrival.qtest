@@ -390,15 +390,15 @@ class ConnectMessageArrivalTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 resp = {"status_code": ex.arg.status_code ?? ex.err, "body": ex.arg.body};
             }
+            assertEq(200, resp.status_code);
+            binary answer = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
             if (body.error) {
-                assertEq(413, resp.status_code, "a message over the limit");
-                string answer = resp.body.typeCode() == NT_BINARY
-                    ? resp.body.toString("utf-8")
-                    : sprintf("%y", resp.body);
-                assertRegex(SizeError, answer, "the error in the answer");
+                assertEq(CONNECT_FLAG_END_STREAM, answer[0]);
+                assertEq(answer.size(), connect_next_frame_size(answer));
+                assertThrows(SizeError, sub () {
+                    connect_get_end_error(answer.substr(5), True);
+                });
             } else {
-                assertEq(200, resp.status_code);
-                binary answer = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
                 assertEq({"messages": 6, "size": 6 * (1024 * 1024 - 2)},
                     parse_yaml(connect_unframe_message(answer).data.toString("utf-8")));
             }

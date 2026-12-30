@@ -1,0 +1,61 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpUtil
+
+%exec-class SetCookieExpiresTest
+
+#! Tests the expiry time that format_set_cookie() writes
+public class SetCookieExpiresTest inherits QUnit::Test {
+    constructor() : Test("SetCookieExpires", "1.0", \ARGV) {
+        addTestCase("times in GMT", \gmtTimes());
+        addTestCase("the maximum age first", \maxAgeFirst());
+
+        set_return_value(main());
+    }
+
+    private static string getCookie(date expires, *int max_age) {
+        return format_set_cookie(<CookieInfo>{"name": "a", "value": "1", "expires": expires, "max_age": max_age});
+    }
+
+    gmtTimes() {
+        foreach hash<auto> i in ({
+            # UTC, in each month and on each day of the week
+            "Thu, 01 Jan 2026 00:00:00": 2026-01-01T00:00:00Z,
+            "Sat, 28 Feb 2026 23:59:59": 2026-02-28T23:59:59Z,
+            "Sun, 01 Mar 2026 12:00:00": 2026-03-01T12:00:00Z,
+            "Thu, 30 Apr 2026 12:00:00": 2026-04-30T12:00:00Z,
+            "Fri, 01 May 2026 12:00:00": 2026-05-01T12:00:00Z,
+            "Mon, 01 Jun 2026 12:00:00": 2026-06-01T12:00:00Z,
+            "Sat, 01 Aug 2026 12:00:00": 2026-08-01T12:00:00Z,
+            "Tue, 01 Sep 2026 12:00:00": 2026-09-01T12:00:00Z,
+            "Wed, 07 Oct 2026 12:00:00": 2026-10-07T12:00:00Z,
+            "Sun, 01 Nov 2026 12:00:00": 2026-11-01T12:00:00Z,
+            "Thu, 31 Dec 2026 12:00:00": 2026-12-31T12:00:00Z,
+            # summer time in a time zone east of UTC
+            "Thu, 02 Jul 2026 08:00:00": (new TimeZone("Europe/Prague")).date("2026-07-02 10:00:00"),
+            # the day changes in both directions
+            "Fri, 03 Jul 2026 03:30:00": 2026-07-02T22:30:00-05:00,
+            "Wed, 01 Jul 2026 23:30:00": 2026-07-02T01:30:00+02:00,
+            # a fraction of a second is left out
+            "Thu, 02 Jul 2026 08:00:01": 2026-07-02T10:00:01.999+02:00,
+        }.pairIterator()) {
+            assertEq("a=1; Path=/; Expires=" + i.key + " GMT", SetCookieExpiresTest::getCookie(i.value));
+            # a client reads the same time
+            assertEq(date(i.value.format("YYYY-MM-DDTHH:mm:SSZ")),
+                parse_cookie(SetCookieExpiresTest::getCookie(i.value), "example.com", "/").expires, i.key);
+        }
+    }
+
+    maxAgeFirst() {
+        assertEq("a=1; Path=/; Max-Age=60", SetCookieExpiresTest::getCookie(2026-07-02T08:00:00Z, 60));
+        assertEq("a=1; Path=/; Max-Age=0", SetCookieExpiresTest::getCookie(2026-07-02T08:00:00Z, 0));
+        assertEq("a=1; Path=/", format_set_cookie(<CookieInfo>{"name": "a", "value": "1"}));
+    }
+}

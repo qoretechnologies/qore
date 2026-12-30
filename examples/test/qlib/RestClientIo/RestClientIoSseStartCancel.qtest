@@ -147,6 +147,11 @@ class HookLogger inherits LoggerWrapper {
 
 #! Records the events an observable delivers
 class EventRecorder inherits DataProvider::Observer {
+    public {
+        #! 0 when the stream has been reported as connected
+        Counter connected(1);
+    }
+
     private {
         Mutex m();
         list<string> events();
@@ -155,6 +160,9 @@ class EventRecorder inherits DataProvider::Observer {
     update(string event_id, hash<auto> data) {
         AutoLock al(m);
         push events, event_id;
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CONNECTED) {
+            connected.dec();
+        }
     }
 
     list<string> get() {
@@ -563,6 +571,8 @@ class RestClientIoSseStartCancelTest inherits QUnit::Test {
             result.push(err);
         }();
         assertEq(tid, obs.tids.get(60s), "the stream is started");
+        # reported in another thread; a start that fails before is reported as closed only
+        assertEq(0, recorder.connected.waitForZero(60s));
         cancel_thread(tid);
         assertEq("THREAD-CANCELLED", result.get(60s), "the start ends with the cancellation");
         assertEq({"conn": 1, "closed": True}, server.closed.get(60s), "the connection of the stream is closed");

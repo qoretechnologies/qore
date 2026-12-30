@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore RestSchemaDataProvider module definition
 
-/** RestSchemaDataProviderCommon.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
+/* RestSchemaDataProviderCommon.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -45,10 +45,7 @@ public class RestSchemaDataProviderCommon inherits DataProvider::AbstractDataPro
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
-        }
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the REST schema

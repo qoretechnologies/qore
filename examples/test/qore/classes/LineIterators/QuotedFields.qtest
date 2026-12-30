@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires Util
+%requires FsUtil
 
 %exec-class QuotedFieldsTest
 
@@ -28,6 +29,38 @@ class CountingLines inherits DataLineIterator {
     }
 }
 
+#! A Qore-language subclass of a line iterator without line numbers
+class NoLineNumbers inherits DataLineIterator {
+    constructor(string data) : DataLineIterator(data) {
+    }
+
+    int index() {
+        throw "NO-INDEX", "there are no line numbers";
+    }
+}
+
+#! A Qore-language subclass of a line iterator that keeps the number of the last line after the end
+class KeepsLineNumber inherits DataLineIterator {
+    private {
+        int line;
+    }
+
+    constructor(string data) : DataLineIterator(data) {
+    }
+
+    bool next() {
+        bool rv = DataLineIterator::next();
+        if (rv) {
+            ++line;
+        }
+        return rv;
+    }
+
+    int index() {
+        return line;
+    }
+}
+
 #! Tests the fields of quoted text split by AbstractLineIterator::getSplitLine() and the split() APIs
 /** RFC 4180 CSV data escapes a quote in a quoted field by doubling it, and a quoted field can contain line breaks,
     which are kept as they are in the data
@@ -39,6 +72,7 @@ class QuotedFieldsTest inherits QUnit::Test {
         addTestCase("a field of escaped quotes", \testEvenQuotes());
         addTestCase("a field whose line ends with its opening quote", \testOpeningQuoteAtLineEnd());
         addTestCase("a quoted field without its closing quote", \testUnterminated());
+        addTestCase("the line named by an error", \testErrorLine());
         addTestCase("line breaks in fields are kept as they are in the data", \testLineBreaks());
         addTestCase("line breaks in fields of the other line iterators", \testLineBreaksOtherIterators());
         addTestCase("line breaks in fields of text in other encodings", \testLineBreaksEncodings());
@@ -121,6 +155,54 @@ class QuotedFieldsTest inherits QUnit::Test {
             "content in iterator", \splitLines(), (new DataLineIterator("1,\"\n"), "\""));
         assertThrows("SPLIT-ERROR", "no more line content in iterator", \splitLines(),
             (new DataLineIterator("1,\"a\nb\n"), "\""));
+    }
+
+    testErrorLine() {
+        string open = "cannot find closing quote '\"' in field %d (starting with 1); no more line content in iterator";
+        string text = "separator pattern ',' does not follow end quote in field %d (starting with 1)";
+        TmpDir dir("quoted-fields");
+        # the data, the number of the field, and the line that the error names
+        foreach list<auto> i in ((
+            # an open quote in the first, a middle and the last record: the line where the record starts, as all
+            # lines up to the end belong to it
+            ("a,\"b", open, 2, 1),
+            ("\"\n", open, 1, 1),
+            ("a,\"b\nc\nd\n", open, 2, 1),
+            ("x\ny,\"b\nc\nz\n", open, 2, 2),
+            ("x\n1,2,\"b\n\n\n", open, 3, 2),
+            ("x\ny\n\"b", open, 1, 3),
+            ("x\ny\n\"b\n", open, 1, 3),
+            # a record of several lines before it, and an open quote in the second line of a record
+            ("\"x\ny\"\n\"b\nc\n", open, 1, 3),
+            ("\"x\ny\",\"b\nc\n", open, 2, 1),
+            # an error in a line that is there: the number of this line
+            ("x\n\"a\"c,1\nq\n", text, 1, 2),
+            ("x\n\"a\nb\"c,1\nq\n", text, 1, 3),
+            ("x\n\"a\nb\"c", text, 1, 3),
+        )) {
+            string desc = sprintf(i[1], i[2]);
+            string expected = sprintf("%s: error iterating input line %d", desc, i[3]);
+            string path = dir.path + "/data";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(i[0]);
+            f.close();
+            foreach AbstractLineIterator it in ((new DataLineIterator(i[0]), new FileLineIterator(path),
+                    new InputStreamLineIterator(new StringInputStream(i[0])), new CountingLines(i[0]),
+                    new KeepsLineNumber(i[0]))) {
+                assertEq(("SPLIT-ERROR", expected), getError(it), sprintf("%y: %s", i[0], it.className()));
+            }
+            assertEq(("SPLIT-ERROR", desc), getError(new NoLineNumbers(i[0])), sprintf("%y: no line numbers", i[0]));
+        }
+    }
+
+    #! Returns the error raised by splitting all lines
+    private static *list<string> getError(AbstractLineIterator i) {
+        try {
+            splitLines(i, "\"");
+        } catch (hash<ExceptionInfo> ex) {
+            return (ex.err, ex.desc);
+        }
     }
 
     testLineBreaks() {

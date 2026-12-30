@@ -60,6 +60,7 @@ public class CsvProfileDataProvider inherits DataProvider::AbstractDataProvider 
         @return the profile; see @ref DataProvider::TabularWorkbookProfileDataType "TabularWorkbookProfileDataType"
 
         @throw CSV-PROFILE-ERROR neither or both of \c path and \c data were given, or \c max_rows is not positive
+        @throw CSV-PROFILE-TIMEOUT the time limit expired while profiling the data after retrieval
         @throw TABULAR-PROFILE-ERROR \c header_row is negative
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
@@ -73,7 +74,7 @@ public class CsvProfileDataProvider inherits DataProvider::AbstractDataProvider 
         binary content = exists req.path
             ? FileLocationHandler::getBinaryFileFromLocation(req.path)
             : binary(req.data);
-        return CsvProfiler::profile(content, req{"max_rows", "separator", "encoding", "quote"},
+        return CsvProfiler::profile(content, req{"max_rows", "timeout", "separator", "encoding", "quote"},
             <TabularProfileOptions>{
                 "sample_rows": req.sample_rows ?? 5,
                 "redact": req.redact ?? True,

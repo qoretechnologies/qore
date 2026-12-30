@@ -111,13 +111,32 @@ protected:
     thread: the first value that is computed is published and is the value of the case from then on.  A thread that
     computes another one releases it; no thread waits for another.  The node stays in the case and in the case's
     comparison, and owns the expression and the value.  An error is not kept: the next evaluation raises it again.
+
+    A value that can hold an object, a closure or a call reference is recorded in the Program, which deletes the
+    objects that nothing but its constants and its switch cases holds, and releases the value, while its code can still
+    run: the node is deleted with the code of the Program, when no destructor can run any more.  The case has no value
+    after the release (NOTHING), as a constant whose value is released.
 */
 class QoreDeferredCaseValueNode : public QoreSingleExpressionOperatorNode<> {
 public:
-    //! \a exp is owned by the node
-    DLLLOCAL QoreDeferredCaseValueNode(const QoreProgramLocation* loc, QoreValue exp)
-            : QoreSingleExpressionOperatorNode<>(loc, exp) {
+    //! \a exp is owned by the node; \a pgm is the Program of the code of the case
+    DLLLOCAL QoreDeferredCaseValueNode(const QoreProgramLocation* loc, QoreValue exp, QoreProgram* pgm = nullptr)
+            : QoreSingleExpressionOperatorNode<>(loc, exp), pgm(pgm) {
     }
+
+    //! Returns true if a value can hold an object, a closure or a call reference, directly or in a container
+    DLLLOCAL static bool canHoldObject(const QoreValue& v);
+
+    //! Sets the value of a case that is evaluated when no commit follows; the node takes the reference
+    /** Called when the statement is parse-initialized, before any other thread can use the node
+    */
+    DLLLOCAL void setValue(QoreValue v, ExceptionSink* xsink);
+
+    //! Takes the value when the Program releases it; the case has no value then
+    /** Called by the thread that deletes the Program's data, the only one that can run its code then: no other thread
+        is in the Program, and its background compiles, which read the value too, have ended
+    */
+    DLLLOCAL QoreValue takeValue() const;
 
     //! Sets the type and the analysis that the parse initialization of the expression gave
     DLLLOCAL void setParseInfo(const QoreParseContext& parse_context) {
@@ -155,14 +174,25 @@ public:
     }
 
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
-        return copyBackgroundExplicit<QoreDeferredCaseValueNode>(xsink);
+        QoreDeferredCaseValueNode* n = copyBackgroundExplicit<QoreDeferredCaseValueNode>(xsink);
+        if (n) {
+            n->pgm = pgm;
+        }
+        return n;
     }
 
 protected:
+    //! records the value in the Program (qore_program_private::addCaseValue())
+    friend class qore_program_private;
+
     //! the type of the expression; nullptr if unknown
     const QoreTypeInfo* typeInfo = nullptr;
-    //! the value, owned by the node; nullptr until it has been computed, never changed afterwards
+    //! the Program of the code of the case; not used once the Program has released the value
+    QoreProgram* pgm;
+    //! the value, owned by the node; nullptr until it has been computed, changed afterwards only by takeValue()
     mutable std::atomic<QoreValue*> value{nullptr};
+    //! the key of the node in the list of the Program, 0 if it is not there; protected by the lock of the list
+    mutable uint64_t value_key = 0;
 
     DLLLOCAL static QoreString& op_str;
 
@@ -175,12 +205,7 @@ protected:
         return QoreSingleExpressionOperatorNode<>::derefImpl(xsink);
     }
 
-    DLLLOCAL void discardValue(ExceptionSink* xsink) {
-        if (QoreValue* v = value.exchange(nullptr, std::memory_order_acq_rel)) {
-            v->discard(xsink);
-            delete v;
-        }
-    }
+    DLLLOCAL void discardValue(ExceptionSink* xsink);
 
     //! returns the value, which the node holds, without a reference of its own
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;

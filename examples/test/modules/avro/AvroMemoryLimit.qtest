@@ -34,6 +34,9 @@ class AvroMemoryLimitTest inherits QUnit::Test {
 
         addTestCase("a deflate block", \deflateTest());
         addTestCase("sizes that a file only claims", \claimTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("memory that cannot be allocated", \allocationTest());
+        }
         set_return_value(main());
     }
 
@@ -43,6 +46,19 @@ class AvroMemoryLimitTest inherits QUnit::Test {
         w.write(value);
         w.close();
         return os.getData();
+    }
+
+    allocationTest() {
+        BinaryOutputStream os();
+        string value = strmul("x", 5000);
+        new AvroFileWriter(os, schema, {"metadata": {"note": value}}).close();
+        binary file = os.getData();
+        {
+            call_function("dbg_fail_binary_reserve_over", 1000);
+            on_exit call_function("dbg_fail_binary_reserve_over", 0);
+            assertThrows("MEMORY-ALLOCATION-ERROR", sub () { new AvroFileReader(file); });
+        }
+        assertEq(binary(value), new AvroFileReader(file).getMetadata().note);
     }
 
     private int read(binary file) {

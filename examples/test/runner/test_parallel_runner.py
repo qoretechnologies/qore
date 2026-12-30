@@ -186,6 +186,176 @@ class ParallelRunnerTest(unittest.TestCase):
         self.assertIsNone(current)
         return blocks
 
+    @unittest.skipUnless(os.path.isdir("/proc/self/task") and shutil.which("timeout"), "Linux signal cleanup")
+    def test_unhandled_serial_group_signal(self):
+        # The runner's diagnostic must still reach a reader before it sends KILL to the unresponsive test.
+        self.make_test("silent.qtest", "trap '' TERM\necho ready\nexec sleep 90\n")
+        env = self.runner_env(1)
+        env["QORE_TEST_INTERRUPT_WAIT"] = "1"
+        with subprocess.Popen(["sh", str(ROOT / "run_tests.sh")], cwd=self.root, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, start_new_session=True, bufsize=0) as process:
+            try:
+                deadline = time.monotonic() + 30
+                while True:
+                    self.assertTrue(select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))[0])
+                    line = process.stdout.readline()
+                    self.assertTrue(line)
+                    if line == b"ready\n":
+                        break
+                os.killpg(process.pid, signal.SIGTERM)
+                output, _ = process.communicate(timeout=15)
+                self.assertNotEqual(0, process.returncode)
+                self.assertIn(b"SIGKILL sent", output)
+            finally:
+                end_session(process)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/task"), "Linux output holder detection")
+    def test_unhandled_serial_output_holder(self):
+        # The shell exits while a process with no test mark still has the runner's private output open.
+        self.make_test("leaves.qtest", "env -i /bin/sleep 90 &\necho left\n")
+        result = self.run_runner(1, timeout=15, end_left=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("left processes running", result.stdout)
+        self.assertIn("sleep 90", result.stdout)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux capture FIFO ownership")
+    def test_unhandled_paused_reader(self):
+        # Model a terminal stall by pausing the reader itself beyond the five-second drain limit.
+        # Keep the same PID and no child with a duplicate of the FIFO.
+        tee = self.bin / "tee"
+        tee.write_text(f"#!{sys.executable}\nimport os, sys, time\ntime.sleep(8)\n"
+                       f"os.execv({shutil.which('tee')!r}, sys.argv)\n")
+        tee.chmod(0o755)
+        self.make_test("paused.qtest", "echo last-line\n")
+        result = self.run_runner(1, timeout=20)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("last-line", result.stdout)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux capture FIFO ownership")
+    def test_unhandled_held_descriptor(self):
+        # A writer on fd 3 evades the checks for inherited stdout and stderr. It must affect only its own test.
+        self.make_test("a.qtest", "env -i /bin/sleep 45 3>&1 >/dev/null 2>&1 &\n")
+        self.make_test("b.qtest", "echo second\n")
+        self.make_test("c.qtest", "echo third\n")
+        result = self.run_runner(1, timeout=30, end_left=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Passed 2 out of 3", result.stdout)
+        self.assertEqual(1, result.stderr.count("Could not finish capturing output"))
+
+    def test_unhandled_exceptions(self):
+        user = "unhandled QORE User exception thrown in TID 2 at first.q:17"
+        system = "unhandled QORE System exception thrown in TID 3 at second.q:8"
+        self.make_test("both.qtest", f'echo "{user}"\necho details\necho "{system}" >&2\n')
+        self.make_test("other.qtest", f'echo "{user}"\n')
+        self.make_test("clean.qtest", 'echo "unhandled QORE User exceptions"\n')
+        marker = "Unhandled Qore exceptions in tests that exited successfully:"
+        for mode, jobs, status in ((None, 1, 0), ("report", 2, 0), ("fail", 2, 2), ("off", 1, 0)):
+            with self.subTest(mode=mode):
+                result = self.run_runner(jobs, {"QORE_TEST_UNHANDLED": mode} if mode else {})
+                self.assertEqual(status, result.returncode, result.stdout + result.stderr)
+                self.assertIn("details", result.stdout)
+                if mode == "off":
+                    self.assertNotIn(marker, result.stdout)
+                    self.assertIn(system, result.stderr)
+                    continue
+                if jobs == 1:
+                    self.assertIn(system, result.stderr)
+                    self.assertNotIn(system, result.stdout.split(marker)[0])
+                summary = result.stdout.split(marker)
+                self.assertEqual(2, len(summary), result.stdout)
+                self.assertIn("both.qtest: " + user, summary[1])
+                self.assertIn("both.qtest: " + system, summary[1])
+                self.assertIn("other.qtest: " + user, summary[1])
+                self.assertNotIn("details", summary[1])
+                self.assertNotIn("clean.qtest", summary[1])
+        invalid = self.run_runner(1, {"QORE_TEST_UNHANDLED": "sometimes"})
+        self.assertNotEqual(0, invalid.returncode)
+        self.assertIn("QORE_TEST_UNHANDLED", invalid.stderr)
+
+    def test_unhandled_absolute_path_and_junit(self):
+        path = self.make_test("known.qtest", 'echo "unhandled QORE User exception expected" >&2\n')
+        (self.tests / "runner").mkdir()
+        (self.tests / "runner/unhandled-known.tsv").write_text(
+            "examples/test/known.qtest\tUser exception expected$\tworker failure\n")
+        env = self.runner_env(1)
+        env["QORE_TEST_UNHANDLED"] = "fail"
+        alias = self.root.parent / (self.root.name + "-alias")
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.addCleanup(alias.unlink)
+        for args, status in (([str(path)], 0), ([str(alias / path.relative_to(self.root))], 0),
+                             (["-j", str(self.make_test("new.qtest",
+                                        'echo "unhandled QORE System exception unexpected" >&2\n'))], 1)):
+            result = subprocess.run(["sh", str(ROOT / "run_tests.sh"), *args], cwd=self.root, env=env,
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(status, result.returncode, result.stdout + result.stderr)
+            self.assertNotIn("Unhandled Qore exceptions", result.stdout)
+
+    def test_unhandled_exceptions_list_has_reasons(self):
+        for line in (ROOT / "examples/test/runner/unhandled-known.tsv").read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            path, pattern, reason, *limits = line.split("\t")
+            if limits:
+                code, count = limits
+                self.assertRegex(code, r"^[A-Z][A-Z0-9-]+$")
+                self.assertRegex(count, r"^([1-9][0-9]*|[*])$")
+            self.assertTrue((ROOT / path).is_file(), path)
+            self.assertTrue(pattern.strip() and reason.strip(), line)
+
+    def test_unhandled_code_and_count(self):
+        header = "unhandled QORE User exception thrown in TID 2 at "
+        cases = {
+            "ok": ["EXPECTED: message", "[caller Program 3] EXPECTED: message", "AGAIN: a", "AGAIN: b"],
+            "extra": ["EXPECTED: a", "EXPECTED: b", "EXPECTED: c"],
+            "different": ["EXPECTED-MORE: message"],
+            "missing": [""],
+            "other": ["EXPECTED: message"],
+        }
+        (self.tests / "runner").mkdir()
+        entries = []
+        for name, messages in cases.items():
+            body = "".join(f'echo "{header}{name}.q:{i}"\necho "{msg}"\n'
+                           for i, msg in enumerate(messages))
+            self.make_test(name + ".qtest", body)
+            if name != "other":
+                for code, count in (("EXPECTED", 2), ("AGAIN", "*")):
+                    entries.append(f"examples/test/{name}.qtest\tUser exception\tworker test\t{code}\t{count}\n")
+        (self.tests / "runner/unhandled-known.tsv").write_text("".join(entries))
+        for jobs in (1, 2):
+            result = self.run_runner(jobs, {"QORE_TEST_UNHANDLED": "fail"})
+            self.assertEqual(4, result.returncode, result.stdout + result.stderr)
+            summary = result.stdout.split("Unhandled Qore exceptions in tests that exited successfully:")[-1]
+            self.assertEqual(4, summary.count(header), summary)
+            for name in ("extra", "different", "missing", "other"):
+                self.assertIn(header + name + (".q:2" if name == "extra" else ".q:0"), summary)
+
+    def test_unhandled_exceptions_known(self):
+        known = "unhandled QORE User exception thrown in TID 7 at expected.q:1"
+        unknown = "unhandled QORE System exception thrown in TID 8 at unexpected.q:2"
+        self.make_test("known.qtest", f'echo "{known}" >&2\n')
+        self.make_test("both.qtest", f'echo "{known}"\necho "{unknown}"\n')
+        self.make_test("other.qtest", f'echo "{known}"\n')
+        (self.tests / "runner").mkdir()
+        (self.tests / "runner/unhandled-known.tsv").write_text("".join(
+            f"examples/test/{name}.qtest\tUser exception .* at expected[.]q:1$\tchecks a worker failure\n"
+            for name in ("known", "both")) + "examples/test/other.qtest\t.*\t   \n")
+        result = self.run_runner(1, {"QORE_TEST_UNHANDLED": "fail"})
+        self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+        summary = result.stdout.split("Unhandled Qore exceptions in tests that exited successfully:")[-1]
+        self.assertIn("both.qtest: " + unknown, summary)
+        self.assertIn("other.qtest: " + known, summary)
+        self.assertNotIn("both.qtest: " + known, summary)
+        self.assertNotIn("known.qtest", summary)
+
+    @unittest.skipUnless(shutil.which("timeout") or shutil.which("gtimeout"), "needs timeout")
+    def test_unhandled_exception_timeout(self):
+        self.make_test("late.qtest", 'echo "unhandled QORE System exception thrown in TID 2" >&2\nsleep 30\n',
+                       "# test-timeout: 1\n")
+        result = self.run_runner(1, {"QORE_TEST_UNHANDLED": "fail", "QORE_TEST_STACK_DUMP_WAIT": "1"})
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("TIMEOUT:", result.stdout)
+        self.assertNotIn("Unhandled Qore exceptions in tests", result.stdout)
+
     def test_memory_pressure_delays_extra_workers(self):
         # The fifth test must start after one of the first four ends, even if the cgroup stays full.
         (self.shared / "memory.max").write_text(str(16 * 1024 ** 3) + "\n")
@@ -197,6 +367,25 @@ class ParallelRunnerTest(unittest.TestCase):
         events = (self.shared / "events").read_text().splitlines()
         self.assertEqual(5, events.count("end"))
         self.assertLessEqual(events.index("end"), 4)
+
+    def test_memory_of_the_job_after_each_test(self):
+        for i in range(2):
+            self.make_test(f"{i}.qtest", "exit 0\n")
+        line = "Memory of the job after the test: anon "
+        for stat, expected in (("anon 3221225472\nfile 99\n", 2), ("file 99\nanon 3221225472\n", 0), ("anon x\n", 0),
+                               ("", 0), (None, 0)):
+            with self.subTest(stat=stat):
+                path = self.shared / "memory.stat"
+                if stat is None:
+                    path.unlink()
+                else:
+                    path.write_text(stat)
+                result = self.run_runner(2, {"QORE_TEST_CGROUP": str(self.shared)})
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(expected, result.stdout.count(line + "3072 MiB\n"), result.stdout)
+                self.assertEqual(expected, result.stdout.count(line), result.stdout)
+                self.assertNotIn("memory.stat", result.stderr)
+        self.assertNotIn(line, self.run_runner(2).stdout)
 
     def test_tests_run_at_the_same_time_and_print_whole(self):
         # a and b meet: each blocks until the other one runs

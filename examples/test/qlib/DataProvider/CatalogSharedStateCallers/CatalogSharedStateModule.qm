@@ -1,0 +1,77 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file CatalogSharedStateModule.qm a module that changes the data provider catalog for its callers, for the tests
+
+/*  CatalogSharedStateModule.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%requires DataProvider
+%requires ConnectionProvider
+
+module CatalogSharedStateModule {
+    version = "1.0";
+    desc = "changes the data provider catalog on the threads of its callers, for tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace CatalogSharedStateModule {
+    #! Changes the catalog on the thread of its caller
+    public class SharedState {
+        #! Loads a module as DataProvider does: the registrations of a failed load are undone
+        static load(string name) {
+            int sp = ImplicitModuleTransaction::savepoint();
+            try {
+                load_module(name);
+            } catch (hash<ExceptionInfo> ex) {
+                ImplicitModuleTransaction::rollback(sp);
+                rethrow;
+            }
+            ImplicitModuleTransaction::commit(sp);
+        }
+
+        #! Makes a change
+        static bool change(bool changed) {
+            return DataProviderActionCatalog::commitDiscoveryCatalogMutation(bool sub () { return changed; });
+        }
+
+        #! Makes a change that is followed by the code given
+        static bool changeThen(code c) {
+            return DataProviderActionCatalog::commitDiscoveryCatalogMutation(bool sub () {
+                c();
+                return True;
+            });
+        }
+
+        #! Makes a change in a closure, as the cleanup of a module load does
+        static changeInClosure() {
+            code c = sub () { SharedState::change(True); };
+            c();
+        }
+
+        #! Marks an inventory source as changed
+        static mark(string source) {
+            DataProviderActionCatalog::markDiscoveryInventoryChanged(source);
+        }
+
+        #! Seals and publishes in the way of an index build
+        static auto publish(string app) {
+            DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+            DataProviderActionCatalog::collectDiscoveryExpectedInventory(session);
+            DataProviderQualifiedDiscovery qualification = DataProviderActionCatalog::sealDiscovery(session, True);
+            return ConnectionSchemeCache::publishStableRegistrySnapshot(ConnectionSchemeCache::getRegistryRevision(),
+                auto sub () {
+                    return DataProviderActionCatalog::publishQualifiedDiscovery(qualification, auto sub () {
+                        return "published";
+                    });
+                });
+        }
+
+        #! Calls what its caller gives
+        static auto relay(code c) {
+            return call_function_args(c, argv);
+        }
+    }
+}

@@ -59,7 +59,8 @@ public namespace ConnectionProvider {
     system as its directory, not the connection's; code that makes connections for it uses the connection itself.
 
     @note the path is subject to environment variable substitution via @ref Util::substitute_env_vars()
-    (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>); an undefined variable becomes an empty string, and <tt>$$</tt> gives a literal dollar sign
+    (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>); an undefined variable becomes an empty string, and \c $ has no escape
+    syntax
 
     @note a path that is not absolute after the substitution is taken from the root directory, not from the current
     directory: <tt>dir://reports</tt> is the directory \c /reports, the same as <tt>dir:///reports</tt>
@@ -342,6 +343,14 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
     private:internal throwError(hash<ExceptionInfo> ex) {
         if (exists path_given && (*hash<auto> e = get_expanded_path_error(path_given, urlh.path ?? "", ex))) {
             throw e.err, e.desc, e.arg;
+        }
+    }
+
+    #! Normalizes the parsed filesystem URL after deserialization
+    private:internal deserializeMembers(hash<auto> members) {
+        remove path_given;
+        if (urlh.host.val() || urlh.path.val()) {
+            setupFsOpts();
         }
     }
 

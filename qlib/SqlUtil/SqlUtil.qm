@@ -45,13 +45,14 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.35";
+    version = "3.42";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
-    # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction)
-    domains = "DATABASE,PROCESS_CONTROL";
+    # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction), and defers
+    # thread cancellation while its cleanup releases the lock of a table (defer_thread_cancel())
+    domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 # version history is included below in the docs
@@ -814,10 +815,64 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+    @section sqlutilv3_42 SqlUtil v3.42
+    - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"
+      (and @ref SqlUtil::ForeignConstraintInfo / @ref SqlUtil::ForeignConstraintColumnPairInfo) to return read-only
+      catalog descriptions of foreign constraints with owners, referenced key names, ordered column pairs, and
+      enforcement/validation metadata (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @section sqlutilv3_41 SqlUtil v3.41
+    - qualified column references in join conditions and queries now resolve aliases starting with an underscore
+      (such as \c _o.b), reject unknown underscore-prefixed aliases with \c COLUMN-ERROR, and resolve both the SQL
+      identifier and column type metadata from the same table when a literal dotted column name and a table alias
+      collide (<a href="https://github.com/qoretechnologies/qore/issues/9785">issue 9785</a>)
+    - referencing a select-list alias of an expression that contains bound values in \c where, \c groupby, \c having,
+      or \c orderby (by alias name or numeric column position) now appends the expression's bound arguments in
+      placeholder order (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    - arithmetic and concatenation column operators (\c cop_plus(), \c cop_minus(), \c cop_multiply(),
+      \c cop_divide(), \c cop_append(), \c cop_prepend()), nested update operators (\c uop_plus(), \c uop_minus(),
+      \c uop_multiply(), \c uop_divide(), \c uop_append(), \c uop_prepend()), and arithmetic/concatenation expression
+      operators now parenthesize operands whose precedence can differ (nested arithmetic and mixed arithmetic/concat
+      operands, including aliased and numbered-prefix aliases) while leaving simple expressions unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+
+    @section sqlutilv3_40 SqlUtil v3.40
+    - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
+      so that PostgreSQL tables with capital letters in their names are found also after a rollback
+      (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+
+    @section sqlutilv3_39 SqlUtil v3.39
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
+
+    @section sqlutilv3_38 SqlUtil v3.38
+    - the data field of a nullable column whose type has no equivalent in %Qore (ex: \c uuid) is no longer described
+      as mandatory
+
+    @section sqlutilv3_37 SqlUtil v3.37
+    - a key value given as a string to @ref SqlUtil::AbstractTable::find() "AbstractTable::find()" and to an upsert is
+      converted to the type of a column that the database does not compare with a string by itself (ex: \c uuid on
+      PostgreSQL), and the condition of a join uses the types of the columns of the joined table
+      (<a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
+
+    @section sqlutilv3_36 SqlUtil v3.36
+    - the default value of a data field for a column (@ref SqlUtil::AbstractTable::getColumnDataField()
+      "AbstractTable::getColumnDataField()") is the value of the column's default if it is a literal of a string,
+      numeric or boolean column; it was the SQL text with its quotes and casts (ex: \c 'abc'::text), which a
+      @ref tablemapperintro "TableMapper" mapping stored in rows without the column. A default that the database
+      evaluates (ex: \c now()) and the default of a column of another type are not given as a default value; schema
+      descriptions and alignment use the SQL text as before (@ref SqlUtil::AbstractColumn::getDefaultLiteral()
+      "AbstractColumn::getDefaultLiteral()"; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
+    - the type of a nullable column whose database type has no Qore type (ex: \c uuid on PostgreSQL) is an "or nothing"
+      type, so that a mapper leaves the column out of a batch that does not have it, as for other nullable columns
+      (<a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
+
     @section sqlutilv3_35 SqlUtil v3.35
     - added @ref SqlUtil::AbstractTable::getRowBindArgs() "AbstractTable::getRowBindArgs()", which gives the values of a
       row as they are bound; a driver that has to be told the type of a value for some columns overrides it
       (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>)
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section sqlutilv3_34 SqlUtil v3.34
     - divided @ref SqlUtil::AbstractTable::getAlignSqlUnlocked() "AbstractTable::getAlignSqlUnlocked()" into smaller
@@ -5050,6 +5105,38 @@ public namespace SqlUtil {
         #! Any valid pseudocolumns or aliases generated in th query
         *hash<auto> pseudo_column_map;
 
+        #! Bound arguments for expression aliases in pseudo_column_map, keyed by alias name (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, list<auto>> pseudo_column_args;
+
+        #! Map of pseudo-column aliases to the SQL expression kind of their underlying definition
+        #! (@ref SQL_EXPR_ARITH or @ref SQL_EXPR_CONCAT) (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, int> pseudo_column_kind;
+
+        #! SQL expression kind of the most recently rendered operand (@ref SQL_EXPR_SIMPLE, @ref SQL_EXPR_ARITH,
+        #! or @ref SQL_EXPR_CONCAT) (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        int last_expr_kind = SQL_EXPR_SIMPLE;
+
+        #! Bound arguments for select-list column expressions by 0-based index, for numeric groupby/orderby (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, list<auto>> select_column_args;
+
+        #! Bound arguments emitted for the current where-clause LHS column operand, if any (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *list<auto> where_col_args;
+
+        #! Set to @ref True when a where operator omits its LHS column operand from SQL (e.g. empty op_in()) (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        bool where_col_dropped = False;
+
         #! The expression map
         *hash<auto> expression_map;
 
@@ -5090,6 +5177,41 @@ public namespace SqlUtil {
             @since %SqlUtil 3.28.0
         */
         *bool bulk_condition;
+    }
+
+    #! SQL expression precedence kinds tracked on @ref QueryInfo::last_expr_kind and
+    #! @ref QueryInfo::pseudo_column_kind (qore#9798)
+    public const SQL_EXPR_SIMPLE = 0;
+    public const SQL_EXPR_ARITH = 1;
+    public const SQL_EXPR_CONCAT = 2;
+
+    #! Arithmetic column/update operators whose SQL output is an unwrapped infix expression (qore#9798)
+    const ArithmeticCops = {
+        COP_MINUS: True,
+        COP_PLUS: True,
+        COP_DIVIDE: True,
+        COP_MULTIPLY: True,
+    };
+
+    #! Arithmetic expression operators whose SQL output is an unwrapped infix expression (qore#9798)
+    const UnwrappedArithmeticExps = {
+        COP_MINUS: True,
+        COP_PLUS: True,
+        COP_DIVIDE: True,
+        COP_MULTIPLY: True,
+        DP_OP_MINUS: True,
+        DP_OP_DIV: True,
+    };
+
+    #! Concatenation column/update/expression operators whose SQL output may use infix "||" (qore#9798)
+    const ConcatCops = {
+        COP_PREPEND: True,
+        COP_APPEND: True,
+    };
+
+    #! Wraps an operand in parentheses only when required by operator precedence (qore#9798)
+    string sub sqlutil_parenthesize_arith(string sql, bool needs_parens) {
+        return needs_parens ? sprintf("(%s)", sql) : sql;
     }
 
     #! a hash of default column operator descriptions
@@ -7513,6 +7635,76 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         return in_exprs;
     }
 
+    #! Builds a literal startsWith, endsWith or contains comparison, preserving the driver's case rules
+    /** The complete pattern for a constant is bound once so a prefix can use an index. A column or expression
+        needs per-row escaping. Explicit ESCAPE makes backslashes ordinary characters, including with MySQL's
+        NO_BACKSLASH_ESCAPES. The like operator itself still accepts patterns.
+
+        @since SqlUtil 3.39
+    */
+    public string sub sqlutil_text_match(reference<hash<QueryInfo>> info, int role, list<auto> args,
+            string op, string dialect = "") {
+        AbstractDataProviderType type = AbstractDataProviderTypeMap{op == DP_OP_CONTAINS ? "*string" : "any"};
+        string lhs = info.table.getExpressionArg(\info, role, args[0], type);
+        bool prefix = op != DP_OP_STARTS_WITH;
+        bool suffix = op != DP_OP_ENDS_WITH;
+        string rhs;
+        if (!exists args[1] || args[1].typeCode() == NT_NULL) {
+            rhs = info.table.getExpressionArg(\info, role, args[1], type);
+        } else if (args[1].typeCode() == NT_STRING) {
+            string text = args[1];
+            if (dialect == "mssql") {
+                text =~ s/([!_%\[])/!$1/g;
+            } else {
+                text =~ s/([!_%])/!$1/g;
+            }
+            rhs = info.table.getExpressionArg(\info, role, (prefix ? "%" : "") + text + (suffix ? "%" : ""), type);
+        } else {
+            rhs = info.table.getExpressionArg(\info, role, args[1], type);
+            string operand = rhs;
+            if (dialect == "pgsql") {
+                # Concatenation accepted non-text values, but replace() needs text.
+                rhs = "(" + rhs + ")::text";
+            }
+            # Render the expression once, including any binds. Escape ! before adding any escapes.
+            rhs = "replace(replace(replace(" + rhs + ", '!', '!!'), '_', '!_'), '%', '!%')";
+            if (dialect == "mssql") {
+                rhs = "replace(" + rhs + ", '[', '![')";
+            }
+            if (dialect == "mysql") {
+                rhs = "concat(" + (prefix ? "'%', " : "") + rhs + (suffix ? ", '%'" : "") + ")";
+            } else {
+                string cat = dialect == "mssql" ? " + " : " || ";
+                rhs = (prefix ? "'%'" + cat : "") + rhs + (suffix ? cat + "'%'" : "");
+                if (dialect == "oracle" && args[1] instanceof hash<DataProviderFieldReference>) {
+                    # A column can be a CLOB, which NULLIF cannot compare.
+                    rhs = "case when " + operand + " is not null then " + rhs + " end";
+                } else if (dialect == "oracle") {
+                    # Oracle concatenates NULL as empty. Only NULL can produce just the unescaped wildcards.
+                    rhs = "nullif(" + rhs + (prefix && suffix ? ", '%%')" : ", '%')");
+                }
+            }
+        }
+        string cmp = " like ";
+        if (dialect == "pgsql") {
+            if (args[2]) {
+                cmp = " ilike ";
+            }
+        } else if (dialect == "mysql") {
+            if (!args[2]) {
+                cmp = " like binary ";
+            }
+        } else if (dialect == "mssql") {
+            if (!args[2]) {
+                lhs += " COLLATE Latin1_General_CS_AS";
+            }
+        } else if (args[2]) {
+            lhs = "upper(" + lhs + ")";
+            rhs = "upper(" + rhs + ")";
+        }
+        return lhs + cmp + rhs + " escape '!'";
+    }
+
     #! Default expressions to be supported by all SqlUtil modules
     public const hash<auto> DefaultExpressionMap = {
         # first the "AND" and "OR" "operators"
@@ -7746,15 +7938,39 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."any",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                int arg_start = info.args.size();
                 string exp = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                int exp_kind = info.last_expr_kind;
+                *list<auto> exp_args = info.args.size() > arg_start ? info.args[arg_start..] : NOTHING;
                 string arg = args[1];
                 info.pseudo_column_map{arg} = exp;
+                if (exp_args) {
+                    info.pseudo_column_args{arg} = exp_args;
+                } else {
+                    remove info.pseudo_column_args{arg};
+                }
+                if (exp_kind != SQL_EXPR_SIMPLE) {
+                    info.pseudo_column_kind{arg} = exp_kind;
+                } else {
+                    remove info.pseudo_column_kind{arg};
+                }
                 # an alias given as a delimited identifier (issue #2163) is also known by the name it gives, which is
                 # the key of the result
                 *string name = info.table.getDelimitedAliasName(arg);
                 if (exists name) {
                     info.pseudo_column_map{name} = exp;
+                    if (exp_args) {
+                        info.pseudo_column_args{name} = exp_args;
+                    } else {
+                        remove info.pseudo_column_args{name};
+                    }
+                    if (exp_kind != SQL_EXPR_SIMPLE) {
+                        info.pseudo_column_kind{name} = exp_kind;
+                    } else {
+                        remove info.pseudo_column_kind{name};
+                    }
                 }
+                info.last_expr_kind = exp_kind;
                 return sprintf("%s as %s", exp, info.table.getAliasSqlName(arg));
             },
         },
@@ -7778,7 +7994,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 # the arguments are bound in the order in which the SQL has them
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."string");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind == SQL_EXPR_ARITH);
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind == SQL_EXPR_ARITH);
                 return sprintf("%s || %s", exp1, exp0);
             },
         },
@@ -7801,7 +8019,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind == SQL_EXPR_ARITH);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."string");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind == SQL_EXPR_ARITH);
                 return sprintf("%s || %s", exp0, exp1);
             },
         },
@@ -7987,7 +8207,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s - %s", exp0, exp1);
             },
         },
@@ -8008,7 +8230,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s + %s", exp0, exp1);
             },
         },
@@ -8029,7 +8253,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s / %s", exp0, exp1);
             },
         },
@@ -8050,7 +8276,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s * %s", exp0, exp1);
             },
         },
@@ -8058,34 +8286,42 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_MINUS},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s - %s", exp0, exp1);
             },
         },
         DP_OP_PLUS: {
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_PLUS},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return "("
-                    + (foldl $1 + " + " + $2,
-                        (map info.table.getExpressionArg(\info, role, $1, AbstractDataProviderTypeMap."any"), args))
-                    + ")";
+                list<string> parts = ();
+                foreach auto a in (args) {
+                    string e = info.table.getExpressionArg(\info, role, a, AbstractDataProviderTypeMap."any");
+                    parts += sqlutil_parenthesize_arith(e, info.last_expr_kind != SQL_EXPR_SIMPLE);
+                }
+                return "(" + (foldl $1 + " + " + $2, parts) + ")";
             },
         },
         DP_OP_DIV: {
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_DIV},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s / %s", exp0, exp1);
             },
         },
         DP_OP_MULT: {
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_MULT},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return "("
-                    + (foldl $1 + " * " + $2,
-                        (map info.table.getExpressionArg(\info, role, $1, AbstractDataProviderTypeMap."any"), args))
-                    + ")";
+                list<string> parts = ();
+                foreach auto a in (args) {
+                    string e = info.table.getExpressionArg(\info, role, a, AbstractDataProviderTypeMap."any");
+                    parts += sqlutil_parenthesize_arith(e, info.last_expr_kind != SQL_EXPR_SIMPLE);
+                }
+                return "(" + (foldl $1 + " * " + $2, parts) + ")";
             },
         },
         COP_LENGTH: {
@@ -8987,19 +9223,13 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                     "optional third argument enables case-insensitive matching (default: False)",
                 "symbol": "contains",
                 "groups": "Comparison",
-                "args": (DataProviderSignatureStringType, DataProviderSignatureStringType,
+                "min_args": 2,
+                "args": (DataProviderSignatureOptionalStringType, DataProviderSignatureOptionalStringType,
                     DataProviderSignatureOptionalBoolType),
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."string");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."string");
-                if (args[2]) {
-                    return sprintf("upper(%s) like '%%' || upper(%s) || '%%'", exp0, exp1);
-                }
-                return sprintf("%s like '%%' || %s || '%%'", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS);
             },
         },
         DP_OP_STARTS_WITH: {
@@ -9017,14 +9247,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."any");
-                if (args[2]) {
-                    return sprintf("upper(%s) like upper(%s) || '%%'", exp0, exp1);
-                }
-                return sprintf("%s like %s || '%%'", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH);
             },
         },
         DP_OP_ENDS_WITH: {
@@ -9042,14 +9265,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."any");
-                if (args[2]) {
-                    return sprintf("upper(%s) like '%%' || upper(%s)", exp0, exp1);
-                }
-                return sprintf("%s like '%%' || %s", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH);
             },
         },
         DP_OP_REPLACE: {
@@ -9391,6 +9607,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 if (arg === NULL || !exists arg)
                     return sprintf("%s is not null", cn);
                 push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
+                if (info.where_col_args) {
+                    info.args += info.where_col_args;
+                }
                 return sprintf("(%s != %v or %s is null)", cn, cn);
             },
         ),
@@ -9416,7 +9635,11 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 # join() (single-pass, O(n)) rather than "foldl $1 + \",\" + $2" (O(n^2) in the size
                 # of the value list); large op_in() lists otherwise spin CPU generating the query
                 list<string> in_exprs = map info.table.getSqlValue($1), arg;
-                return in_exprs ? sprintf("%s in (%s)", cn, join(",", in_exprs)) : "1 != 1";
+                if (!in_exprs) {
+                    info.where_col_dropped = True;
+                    return "1 != 1";
+                }
+                return sprintf("%s in (%s)", cn, join(",", in_exprs));
             },
         ),
         OP_IN_SELECT: {
@@ -13378,6 +13601,13 @@ column.setDdlName("order");
             const DefaultVarcharSize = 80;
         }
 
+        private {
+            #! The value of the default given by the driver; see @ref getDefaultLiteral()
+            auto default_literal;
+            #! @ref True "True" if the driver gave the value, or that there is none
+            bool has_default_literal = False;
+        }
+
         #! empty constructor for subclasses
         private constructor() {
         }
@@ -13391,6 +13621,93 @@ column.setDdlName("order");
             def_val = dv;
             comment = c;
             self.scale = scale;
+        }
+
+        #! Returns the value of the column's default if it is a literal of a string, numeric or boolean column
+        /** @ref def_val is the SQL text of the default, with the quotes and casts of the database; this method gives the
+            value that the text stands for.
+
+            @return the value, or @ref nothing if the column has no default, if the default is an expression that the
+            database evaluates (ex: \c now()), or if the column has another type (ex: a date)
+
+            @since SqlUtil 3.36
+        */
+        auto getDefaultLiteral() {
+            return has_default_literal ? default_literal : AbstractColumn::parseDefaultLiteral(def_val, qore_type);
+        }
+
+        #! Sets the value that @ref getDefaultLiteral() returns
+        /** For drivers whose catalog does not give defaults as SQL text, or that change the text.
+
+            @param value the value of the default, or @ref nothing if it is not a literal
+
+            @since SqlUtil 3.36
+        */
+        setDefaultLiteral(auto value) {
+            default_literal = value;
+            has_default_literal = True;
+        }
+
+        #! Returns the value of an SQL literal for a column of the given type
+        /** @param sql the SQL text of the default
+            @param qore_type the Qore type of the column
+
+            @return the value, or @ref nothing if the text is not a literal, or not one for this type
+
+            @since SqlUtil 3.36
+        */
+        static auto parseDefaultLiteral(*string sql, *string qore_type) {
+            if (!sql.val()) {
+                return;
+            }
+            # a cast with a length can change the value, so it is not accepted here
+            *string text = (sql =~ x/^\s*[nN]?'([^']*(?:''[^']*)*)'(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0];
+            bool quoted = exists text;
+            if (quoted) {
+                text = replace(text, "''", "'");
+            } else if (exists (text = (sql =~ x/^\s*E'([^'\\]*(?:(?:''|\\\\)[^'\\]*)*)'(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0])) {
+                # PostgreSQL gives a string with a backslash in this form
+                quoted = True;
+                text = replace(replace(text, "''", "'"), "\\\\", "\\");
+            } else {
+                text = (sql =~ x/^\s*(\([^()]*\)|[^()]*?)(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0];
+                if (!exists text) {
+                    return;
+                }
+                if (text =~ /^\(/) {
+                    text = text.substr(1, -1);
+                }
+                trim text;
+            }
+
+            switch (qore_type) {
+                case Type::String:
+                    # the database gives a number another form when it stores it as text (ex: 1.50, 007)
+                    return quoted || text =~ /^-?(?:0|[1-9][0-9]*)$/ ? text : NOTHING;
+
+                case Type::Int: {
+                    if (text !~ /^[+-]?[0-9]+$/) {
+                        return;
+                    }
+                    number n = text.toNumber();
+                    return n >= -9223372036854775808n && n <= 9223372036854775807n ? text.toInt() : NOTHING;
+                }
+
+                case Type::Float:
+                case Type::Number:
+                    if (text !~ /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/) {
+                        return;
+                    }
+                    return qore_type == Type::Float ? text.toFloat() : text.toNumber();
+
+                case Type::Boolean:
+                    switch (text) {
+                        case /^(?:true|t|1)$/i: return True;
+                        case /^(?:false|f|0)$/i: return False;
+                    }
+                    return;
+            }
+            return;
         }
 
         #! Records identity settings from a column declaration or from the database catalog
@@ -14620,6 +14937,84 @@ AbstractForeignConstraint ix = fcs.fk_jobs_job_defs;
         bool equal(ForeignConstraintTarget targ) {
             return table != targ.table || (columns.keys() != targ.columns.keys()) ? False : True;
         }
+    }
+
+    #! Describes one ordered column pair of a foreign constraint
+    /** @since SqlUtil 3.42
+    */
+    public hashdecl ForeignConstraintColumnPairInfo {
+        #! Name of the referencing column on the source table
+        string source_column;
+
+        #! Name of the referenced column on the target table, or @ref nothing if the catalog does not expose it
+        *string target_column;
+    }
+
+    #! Catalog description of a foreign constraint on a table
+    /** Returned by @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()".
+
+        @par Identifier Case Conventions by Driver
+        Identifiers (\c name, \c source_owner, \c source_table, \c target_owner, \c target_table,
+        \c referenced_key_owner, \c referenced_key, and column names in \c columns) follow each driver's own catalog
+        convention symmetrically for source and target:
+        - PostgreSQL (@ref PgsqlSqlUtilBase::PgsqlTable "PgsqlTable"): exact unquoted catalog names as stored in
+          \c pg_catalog (preserves mixed-case quoted identifiers).
+        - Oracle (@ref OracleSqlUtilBase::OracleTable "OracleTable"): respects the table's \c native_case option
+          (\c True returns exact catalog case; \c False returns lower case) identically across all fields.
+        - SQL Server (@ref MssqlSqlUtilBase::MssqlTable "MssqlTable"): lower-cased catalog names symmetrically for
+          source and target; Sybase raises \c UNSUPPORTED-OPERATION.
+        - MySQL / MariaDB (@ref MysqlSqlUtil::MysqlTable "MysqlTable"): exact catalog names as stored in
+          \c information_schema.
+        - Firebird (@ref XdbcFirebirdSqlUtilBase::XdbcFirebirdTable "XdbcFirebirdTable"): lower-cased trimmed catalog
+          names symmetrically for source and target; owner fields are @ref nothing.
+        - SQLite 3 (@ref Sqlite3SqlUtil::Sqlite3Table "Sqlite3Table"): exact catalog names as reported by
+          \c pragma \c foreign_key_list; SQLite's catalog does not store foreign constraint names, so \c name is
+          @ref nothing while the returned hash key is the synthetic name \c "sqlite_fk_<id>".
+
+        @since SqlUtil 3.42
+    */
+    public hashdecl ForeignConstraintInfo {
+        #! Constraint name as stored in the catalog, or @ref nothing when the catalog has no constraint name (SQLite)
+        *string name;
+
+        #! Source table schema or owner, or @ref nothing when the database has no schema/owner
+        *string source_owner;
+
+        #! Source table name
+        string source_table;
+
+        #! Target table schema or owner, or @ref nothing when the database has no schema/owner or the catalog does not expose it
+        *string target_owner;
+
+        #! Target table name, or @ref nothing if the catalog does not expose the referenced table (for example, an inaccessible cross-schema key in Oracle)
+        *string target_table;
+
+        #! Owner or schema of the referenced primary key, unique constraint, or unique index, or @ref nothing if unavailable
+        *string referenced_key_owner;
+
+        #! Name of the referenced primary key, unique constraint, or unique index, or @ref nothing if unavailable
+        *string referenced_key;
+
+        #! Ordered referencing-to-referenced column pairs in key position order
+        list<hash<ForeignConstraintColumnPairInfo>> columns;
+
+        #! Whether the constraint is enforced, or @ref nothing if the server version or catalog does not track enforcement
+        *bool enforced;
+
+        #! Whether existing rows are validated or trusted against the constraint, or @ref nothing if the server version or catalog does not track validation
+        *bool validated;
+
+        #! Whether the constraint is deferrable, or @ref nothing if the database does not support or expose deferrability
+        *bool deferrable;
+
+        #! Whether the constraint is initially deferred, or @ref nothing if the database does not support or expose deferrability
+        *bool initially_deferred;
+
+        #! Canonical upper-case \c ON \c DELETE referential action (see @ref fk_actions), or @ref nothing for the default (\c NO \c ACTION)
+        *string on_delete;
+
+        #! Canonical upper-case \c ON \c UPDATE referential action (see @ref fk_actions), or @ref nothing for the default (\c NO \c ACTION)
+        *string on_update;
     }
 
     /** @defgroup fk_actions Foreign Constraint Referential Actions

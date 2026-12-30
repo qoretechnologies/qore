@@ -618,12 +618,16 @@ public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
                     assertRegex("^complete", rv.ended, label);
                 }
             }
-            # controls: a good status without a body
+            # A bodyless 204 is only a success for plain DataStream.
             foreach int status in ((200, 204)) {
                 string label = sprintf("%s, %d", method, status);
                 hash<auto> rv = request(protocol, http, method, new Plan(status, {"content-type": own}, (), False),
                     source);
-                if (protocol == "connect" && status == 200) {
+                if (protocol == "connect" && status == 204) {
+                    assertEq("CONNECT-HTTP-ERROR", rv.err, label);
+                    assertEq(status, rv.arg.status_code, label);
+                    assertEq((), rv.eod, label);
+                } else if (protocol == "connect") {
                     # HTTP 200 with a Connect content type and no end-of-stream record is a truncated stream (#10139)
                     if (method == "sendDataStream") {
                         assertEq("DATASTREAM-SEND-ERROR", rv.err, label);

@@ -105,6 +105,20 @@ public class KlaviyoWatchDataProviderBase inherits DataProvider::AbstractTimesta
         self.rest = rest;
     }
 
+    #! Returns the choices declared by this event's constructor options
+    *hash<string, bool> getSupportedReferenceData() {
+        return map {$1.value.ref_data: True}, getInfo().constructor_options.pairIterator(),
+            $1.value.ref_data.val();
+    }
+
+    #! Use the manifest's listing action with the event's client and the current form values
+    private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        if (rest && getSupportedReferenceData(){type}) {
+            string action = KlaviyoManifest::ReferenceData{type}.action;
+            return new KlaviyoDataProvider(rest).getChildProviderEx(action).getReferenceData(type, action_opts);
+        }
+    }
+
     #! Stops the polling thread
     destructor() {
         stopEventsIntern();
@@ -326,6 +340,19 @@ public class KlaviyoWatchDataProviderBase inherits DataProvider::AbstractTimesta
 
     #! Returns the record field this feed is positioned by
     abstract private string getTimestampField();
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
 }
 
 #! Raised for each new profile
@@ -776,20 +803,35 @@ public class KlaviyoEventsDataProvider inherits DataProvider::AbstractDataProvid
     }
 
     #! Returns the given event provider or @ref nothing if the event is unknown
-    /** The child returned here is a <b>template</b>: it carries the event's option declarations, and the
-        values are supplied when a subscription is created.
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = EventMap{name};
         if (!cls) {
             return;
         }
-        return cast<AbstractDataProvider>(cls.newObject(rest));
+        return DataProviderActionCatalog::createEventProvider(cls, rest);
     }
 
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

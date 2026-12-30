@@ -328,8 +328,7 @@ int qore_stdio_write(FILE* fp, const char* data, size_t len, ExceptionSink* xsin
 class FileReadPollState : public AbstractPollState {
 public:
     DLLLOCAL FileReadPollState(ExceptionSink* xsink, qore_qf_private* file, ssize_t size) : file(file), size(size) {
-        if (size > 0 && bin->preallocate(size)) {
-            xsink->outOfMemory();
+        if (size > 0 && bin->preallocate(size, xsink)) {
             return;
         }
     }
@@ -362,7 +361,9 @@ public:
                 assert(diff >= 0);
                 diff = to_read - diff;
                 if (diff > 0) {
-                    bin->preallocate(bin->size() + diff);
+                    if (bin->preallocate(bin->size() + diff, xsink)) {
+                        return -1;
+                    }
                 }
             }
             // the ends recorded before the read (see qore_qf_private::clearFifoEndRead())
@@ -1413,6 +1414,21 @@ void qore_file_ops::makeOwnedSpecialImpl(QoreFile* b, int fd) {
     b->priv->owned_special = true;
 }
 
+int q_canonical_path(const char* path, std::string& canon) {
+    std::unique_ptr<char, decltype(&free)> real(realpath(path, nullptr), &free);
+    if (!real) {
+        return -1;
+    }
+    const char* p = real.get();
+#ifndef _Q_WINDOWS
+    while (p[0] == '/' && p[1] == '/') {
+        ++p;
+    }
+#endif
+    canon = p;
+    return 0;
+}
+
 #ifdef HAVE_READLINK
 int q_readlink(int dirfd, const char* path, std::string& target) {
     // far above the longest target that an operating system stores (PATH_MAX): a file system that gives more is not
@@ -1498,11 +1514,9 @@ int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_pat
         if (!opened_path) {
             return -1;
         }
-        std::unique_ptr<char, decltype(&free)> real(realpath(opened_path, nullptr), &free);
-        if (!real) {
+        if (q_canonical_path(opened_path, canon)) {
             return -1;
         }
-        canon = real.get();
     }
     // a descriptor alias (/dev/fd/N) names another file, not one of its own
     if (canon.empty() || canon[0] != '/' || !canon.compare(0, 8, "/dev/fd/")) {
@@ -1920,7 +1934,7 @@ public:
     }
 
     void child() noexcept override {
-#if defined(__SANITIZE_THREAD__)
+#ifdef QORE_FORK_TSAN
         // ThreadSanitizer copies its model of the close-on-exec window lock into the child, where the forking thread
         // holds it exclusively (the hold of prepare()), and does not see the lock being reset below; the thread does
         // hold it there, so it releases it, which brings the model to the state of the lock that the reset gives
@@ -3109,9 +3123,9 @@ int QoreFile::readBinary(BinaryNode& b, qore_offset_t size, ExceptionSink* xsink
     if (!buf)
         return -1;
 
+    std::unique_ptr<char, decltype(&free)> buf_guard(buf, &free);
     if (size)
-        b.append(buf, size);
-    free(buf);
+        b.append(buf_guard.get(), size);
     return 0;
 }
 
@@ -3163,8 +3177,9 @@ BinaryNode* QoreFile::readShortBinary(qore_offset_t size, int timeout_ms, Except
         limit = DEFAULT_FILE_BUFSIZE;
     }
 
-    std::unique_ptr<char, decltype(&free)> buf_guard((char*)malloc(limit), free);
-    if (!buf_guard) {
+    // nothing is read if there is no memory for it
+    SimpleRefHolder<BinaryNode> rv(new BinaryNode);
+    if (rv->preallocate(limit, xsink)) {
         return nullptr;
     }
 
@@ -3175,14 +3190,15 @@ BinaryNode* QoreFile::readShortBinary(qore_offset_t size, int timeout_ms, Except
             return nullptr;
         }
 
-        rc = priv->readData(buf_guard.get(), limit, timeout_ms, "readShortBinary", xsink);
+        rc = priv->readData(const_cast<void*>(rv->getPtr()), limit, timeout_ms, "readShortBinary", xsink);
     }
 
     if (rc <= 0) {
         return nullptr;
     }
 
-    return new BinaryNode(buf_guard.release(), rc);
+    rv->setSize(rc);
+    return rv.release();
 }
 
 size_t QoreFile::read(void* ptr, size_t limit, int timeout_ms, ExceptionSink* xsink) {

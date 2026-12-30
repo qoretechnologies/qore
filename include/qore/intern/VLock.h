@@ -40,6 +40,9 @@
 #include <map>
 #include <atomic>
 
+// see QoreForkHandlers.h
+DLLLOCAL unsigned qore_fork_get_generation();
+
 typedef std::map<int, class VLock*> vlock_map_t;
 
 // testing shows that a vector is slightly faster than a deque for this usage
@@ -74,6 +77,30 @@ public:
     // for smart locks that can be held by more than one thread
     DLLLOCAL int waitOn(AbstractSmartLock* asl, vlock_map_t& vmap, ExceptionSink* xsink, int timeout_ms = 0);
     DLLLOCAL int getTID() const { return tid; }
+
+    //! Returns true if the thread is one of a process that this one descends from (fork()): it does not exist here
+    /** Unlike the TID, this also tells the signal thread of the parent from the one that the child starts with TID 0.
+        The data of such a thread is never deleted (ThreadEntry::abandonAfterFork()), so the object can be read, but
+        the thread can have been changing its list of locks
+    */
+    DLLLOCAL bool isVanished() const {
+        return fork_generation != qore_fork_get_generation();
+    }
+
+    //! Makes the object one of a thread of this process; for the forking thread in a child process of fork()
+    DLLLOCAL void renewAfterFork() {
+        fork_generation = qore_fork_get_generation();
+    }
+
+    //! Raises the error of a lock that a thread that does not exist in this process holds
+    /** Such a lock is never released: a wait for it would not end
+
+        @param asl the lock that the current thread tries to take
+        @param holder the thread that holds it
+
+        @return -1
+    */
+    DLLLOCAL int raiseVanished(const AbstractSmartLock* asl, const VLock* holder, ExceptionSink* xsink) const;
 
     //! Waits on a condition variable with the given lock's internal mutex held
     /** If the thread's lock waits are cancellation points (see VLockCancellationPoint), a cancellation request or
@@ -116,6 +143,9 @@ public:
 private:
     std::atomic<AbstractSmartLock*> waiting_on;   // the lock this object is waiting on
     int tid;
+    //! the generation of the process that the thread belongs to; written only by the thread itself, before another
+    //! thread can read it
+    unsigned fork_generation = qore_fork_get_generation();
     //! while set, lock waits on this thread are cancellation points that name this operation; only the owning
     //! thread reads or writes it
     const char* cancel_op = nullptr;
@@ -126,6 +156,43 @@ private:
     // not implemented
     VLock(const VLock&);
     VLock& operator=(const VLock&);
+};
+
+//! The library-internal operations of AbstractSmartLock; all are called with the lock's internal mutex held
+class qore_smart_lock_ops {
+public:
+    DLLLOCAL explicit qore_smart_lock_ops(const AbstractSmartLock* l) : l(const_cast<AbstractSmartLock*>(l)) {
+    }
+
+    //! Returns true if the counts of waiting threads are those of a process that this one descends from (fork())
+    /** Its waiting threads do not exist here.  The lock's own condition tells it: it is initialized again when a thread
+        of this process uses it first, and dropVanishedWaiters() is called before each such use
+    */
+    DLLLOCAL bool hasVanishedWaiters() const;
+
+    //! Drops the counts of the waiting threads of a process that this one descends from
+    /** Called before a thread is counted and before a waiting thread is chosen: a release that finds only such threads
+        could otherwise wake one of them instead of a thread of this process
+
+        @return true if they were dropped
+    */
+    DLLLOCAL bool dropVanishedWaiters();
+
+    //! Returns the number of threads of this process that wait for the lock; takes the lock's internal mutex
+    DLLLOCAL int getWaiting() const;
+
+    //! Returns the number of threads of this process that wait on the condition with the lock; takes the internal mutex
+    DLLLOCAL int getConditionWaiting(QoreCondition* cond) const;
+
+    //! Returns true if the holder has the TID of the current thread, but is a thread that does not exist here
+    /** Only the signal thread has the same TID (0) in each process
+    */
+    DLLLOCAL bool heldByVanishedNamesake(int mtid) const {
+        return !mtid && !l->tid && l->vl->isVanished();
+    }
+
+private:
+    AbstractSmartLock* l;
 };
 
 //! Makes lock waits on the current thread cancellation points for the lifetime of the object

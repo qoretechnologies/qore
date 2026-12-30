@@ -60,6 +60,7 @@
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreConnectionDestinations.h"
 #include "qore/intern/SseEventFramer.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <algorithm>
 #include <cctype>
@@ -224,6 +225,16 @@ DLLLOCAL int qore_socket_object_h2_check_stream_send_rate(QoreSocketObject* s, i
 DLLLOCAL int qore_socket_object_quic_check_stream_send_rate(QoreSocketObject* s, int64_t session_id,
     int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms, ExceptionSink* xsink);
 DLLLOCAL int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink);
+//! Checks if a server's WebSocket stream over HTTP/2 had no data to read for a time; see HttpClientIdleCheck
+/** Wakes the connection if it must read again before this can be said.
+
+    @return true, false, or nothing if it cannot be said yet; nothing also with an exception raised
+*/
+DLLLOCAL QoreValue qore_socket_object_h2_stream_idle(QoreSocketObject* s, int64_t stream_id, int64_t since_us,
+    int64_t idle_us, ExceptionSink* xsink);
+//! The same as qore_socket_object_h2_stream_idle() for a stream of a QUIC session
+DLLLOCAL QoreValue qore_socket_object_quic_stream_idle(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+    int64_t since_us, int64_t idle_us, ExceptionSink* xsink);
 //! Returns the minimum send rate of the HTTP/2 connection in bytes per second (0: none), or its check interval in
 //! milliseconds (-1: no rate) with \a check_interval (qore#7280)
 /** @return the value, or -1 with an exception raised (no HTTP/2 session)
@@ -866,6 +877,12 @@ struct QoreSharedDescriptor {
         close that makes the descriptor inert (qore#7003)
     */
     std::vector<std::shared_ptr<std::function<void()>>> close_wakes;
+
+    //! the fork generation of the process that made the object (see qore_fork_get_generation())
+    /** The uses that the threads of a parent process had of the descriptor when it called fork() are never released
+        in the child, so an object with another generation does not tell whether the child uses the descriptor
+    */
+    const unsigned fork_generation = qore_fork_get_generation();
 
     DLLLOCAL explicit QoreSharedDescriptor(int fd) : fd(fd) {
     }
@@ -2409,6 +2426,33 @@ struct qore_socket_private : public QoreReferenceCounter {
     */
     std::shared_ptr<SharedDescriptor> shared_fd;
 
+    //! The fork generation of the process that opened or was given the descriptor; guarded by @ref close_m
+    /** See qore_fork_get_generation() and @ref isInheritedLocked()
+    */
+    unsigned sock_fork_generation = qore_fork_get_generation();
+
+    //! Returns true if the descriptor was inherited from the parent process, which called fork()
+    /** The connection or listener is then the parent's too: a close in this process closes this process's descriptor
+        and changes nothing else.  <tt>::shutdown()</tt>, a TLS alert or the removal of a UNIX socket's file would end
+        it for the parent and every other process that has it (qore#10143).  @ref close_m must be held, or no other
+        thread can use the socket.
+    */
+    DLLLOCAL bool isInheritedLocked() const {
+        return sock_fork_generation != qore_fork_get_generation();
+    }
+
+    //! Returns the shared descriptor for a new use of the socket's descriptor in this process
+    /** @ref close_m must be held, and the socket must have a descriptor.  The first use in a child process created
+        with fork() makes a new object, as the uses of the parent's threads are never released in the child.
+    */
+    DLLLOCAL const std::shared_ptr<SharedDescriptor>& getSharedDescriptorLocked() {
+        assert(sock != QORE_INVALID_SOCKET);
+        if (!shared_fd || shared_fd->fd != sock || shared_fd->fork_generation != qore_fork_get_generation()) {
+            shared_fd = std::make_shared<SharedDescriptor>(sock);
+        }
+        return shared_fd;
+    }
+
     //! Keeps the descriptor and the TLS connection of a socket valid for an I/O call
     /** Another thread can close the socket while the call runs: the call then fails, but neither its descriptor
         number nor its TLS connection can be released while it uses them.  Taken with @ref close_m held, so the
@@ -2598,6 +2642,14 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! operation fails next, as when the peer reset the connection right after it was accepted (qore#9470); set with
     //! dbg_force_accept_setup_error()
     std::atomic<int> dbg_accept_setup_failures{0};
+
+    //! Debug-only: the error number with which the next write of the TLS transport fails without writing, or 0
+    //! (qore#8477); one-shot, set with QoreSocketObject::dbgForceTlsTransportWriteError()
+    std::atomic<int> dbg_tls_transport_write_error{0};
+
+    //! Debug-only: the error number with which the write of a TLS 1.3 server's session tickets fails without
+    //! writing, or 0 (qore#8477); one-shot, set with QoreSocketObject::dbgForceTlsTicketWriteError()
+    std::atomic<int> dbg_tls_ticket_write_error{0};
 
     //! Debug-only: the next TLS write that can stage its ciphertext finds the socket buffer full, stages it, and the
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
@@ -2882,6 +2934,12 @@ struct qore_socket_private : public QoreReferenceCounter {
         (qore_http_is_reserved_field_name()) is never given at the top level (qore#6761, qore#6811)
     */
     std::atomic<bool> http_fields_at_top_level{true};
+    //! True to keep the socket open on a clean peer read-EOF (plain FIN or TLS close_notify) so a response can still
+    //! be written before closing (opt-in for HTTP/1.1 body reads, qore#10277)
+    std::atomic<bool> keep_open_on_eof{false};
+    //! True when a read kept this socket open on clean peer read-EOF; reset whenever keep_open_on_eof is changed or
+    //! when the socket gets a new connection (qore#10277)
+    std::atomic<bool> peer_eof_kept_open{false};
     bool del = false,
         http_exp_chunked_body = false,
         //! True while the read of a chunked body has started and has not reached the end of the body
@@ -3511,24 +3569,63 @@ public:
         return true;
     }
 
+    //! Shuts down the connection before it is closed, unless it was inherited from the parent process
+    /** An inherited connection is not shut down: it is the parent's too (see @ref isInheritedLocked())
+    */
+    DLLLOCAL void shutdownForClose() {
+        bool inherited;
+        {
+            CloseLockHelper cl(*this);
+            inherited = isInheritedLocked();
+        }
+        if (!inherited) {
+            shutdown_direct();
+        }
+    }
+
     //! Shuts down the connection for sending and receiving; a TLS connection sends its close_notify alert first
+    /** This is what QoreSocket::shutdown() and QoreSocketObject::shutdown() do, in the calling thread, whatever other
+        threads do with the socket: the descriptor is shut down with only @ref close_m held, so that it can be neither
+        released nor used again meanwhile, and a call in progress in another thread ends, as with
+        @ref prepareForClose().  It never waits for the network, for the async I/O controller or for a call in progress
+        in another thread, and it is not a cancellation point: a thread that was cancelled can shut its connections
+        down, and it still gets the cancellation at its next call that is one.  It can run on an I/O thread, as in
+        closeIo().
+
+        The descriptor stays open and the socket's: it must still be closed.
+
+        The shutdown ends the connection for every process that has it; see @ref shutdownForClose() for the shutdown
+        that is part of a close.
+
+        @return 0 for success, also if the socket has no descriptor, -1 for an error (see errno)
+    */
     DLLLOCAL int shutdown_direct() {
-        if (std::shared_ptr<Http2Session> h2 = getH2SessionForClose()) {
+        std::shared_ptr<Http2Session> h2 = getH2SessionForClose();
+        if (h2) {
             h2->markClosed();
-            h2->cleanupStreamInputStreams();
         }
-        CloseLockHelper cl(*this);
-        if (sock == QORE_INVALID_SOCKET) {
-            return 0;
-        }
+        int rc = 0;
+        {
+            CloseLockHelper cl(*this);
+            bool is_open = sock != QORE_INVALID_SOCKET;
 #ifdef DEBUG
-        // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
-        if (dbgAbortiveCloseLocked()) {
-            return 0;
-        }
+            // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
+            is_open = is_open && !dbgAbortiveCloseLocked();
 #endif
-        sendTlsCloseNotifyLocked();
-        return ::shutdown(sock, SHUTDOWN_ARG);
+            if (is_open) {
+                sendTlsCloseNotifyLocked();
+                rc = ::shutdown(sock, SHUTDOWN_ARG);
+            }
+        }
+        // the bodies of the session's streams are released after the shutdown, with no lock held here, as the release
+        // of a body can run code; this takes the lock of the session for a moment, which no thread holds while it
+        // waits for the network or for the async I/O controller (see Http2Session::receiveData())
+        if (h2) {
+            const int error = sock_get_raw_error();
+            h2->cleanupStreamInputStreams();
+            sock_set_raw_error(error);
+        }
+        return rc;
     }
 
     //! Shuts down the sending side of the connection only (a half-close); the peer receives the end of the stream
@@ -3578,15 +3675,14 @@ public:
     //! outer mutex.
     /** Must be called by the outer @c QoreSocketObject::close() BEFORE it
         acquires @c priv->m.  Without this pre-step, a deadlock arises
-        when another thread is holding @c priv->m (or @c Http2Session::m
-        via an H2 sync poll / send) and is itself blocked in a <tt>::poll</tt>
-        / @c SSL_read / @c SSL_write on this fd — that thread cannot
-        release its mutex until the I/O returns, which in turn requires
-        the fd to be closed or shut down.  The close path is the caller
-        responsible for that shutdown, but it's stuck waiting for the
-        same mutex.  See @c grpc-shutdown-deadlock.md for the full
-        scenario (Socket::close vs an H2 session lock held by an in-flight
-        poll / send).
+        when another thread is holding @c priv->m and is itself blocked in a
+        <tt>::poll</tt> / @c SSL_read / @c SSL_write on this fd — that thread
+        cannot release its mutex until the I/O returns, which in turn
+        requires the fd to be closed or shut down.  The close path is the
+        caller responsible for that shutdown, but it's stuck waiting for the
+        same mutex.  @c Http2Session::m is not held in such a wait: the
+        session receives without it, and it sends with it but never waits for
+        the network then.  See @c grpc-shutdown-deadlock.md for the history.
 
         Two actions, both safe to perform concurrently with any other
         thread's in-flight I/O:
@@ -3594,8 +3690,7 @@ public:
           1. Mark the @ref Http2Session (if any) as closed via
              @ref Http2Session::markClosed.  Loops in
              @c receiveData and stream-completion waits check
-             @ref Http2Session::isSessionClosed and return promptly —
-             releasing @c Http2Session::m.
+             @ref Http2Session::isSessionClosed and return promptly.
 
           2. Issue <tt>::shutdown(fd</tt>, SHUT_RDWR) on the raw fd.  The
              kernel returns any pending blocking @c recv / @c send with
@@ -3606,6 +3701,9 @@ public:
              that the system has already given to another socket.
              @ref close_m is never held during blocking I/O, so waiting for
              it cannot deadlock with the thread blocked in I/O.
+
+        A descriptor inherited from the parent process is not shut down, as the connection is the parent's too (see
+        @ref isInheritedLocked()): the waits of this process for it are ended by the wakes of the close.
 
         Idempotent: @ref pre_close_interrupt_fired ensures at most one
         thread actually issues the shutdown/mark-closed side effects even
@@ -3649,11 +3747,13 @@ public:
                 return;
             }
 #endif
-            sendTlsCloseNotifyLocked();
-            ::shutdown(sock, SHUTDOWN_ARG);
+            if (!isInheritedLocked()) {
+                sendTlsCloseNotifyLocked();
+                ::shutdown(sock, SHUTDOWN_ARG);
 #ifdef DEBUG
-            shut = true;
+                shut = true;
 #endif
+            }
         }
 #ifdef DEBUG
         // a test holds the close here, after the shutdown and before the close, without the close lock
@@ -3708,9 +3808,11 @@ public:
             return false;
         }
         sock = new_fd;
+        sock_fork_generation = qore_fork_get_generation();
         // the caller closes the old descriptor, unless a use of it closes it when it ends with it
         close_old = true;
-        if (shared_fd && shared_fd->fd == old_fd && shared_fd.use_count() > 1) {
+        if (shared_fd && shared_fd->fd == old_fd && shared_fd.use_count() > 1
+            && shared_fd->fork_generation == qore_fork_get_generation()) {
             // the close wakes of the replaced descriptor's registration holds are not run: the replacement is made
             // in a step of the operation that has the registration (a connection that takes another attempt's
             // descriptor, a QUIC migration), which updates its registration after the step (harmless)
@@ -3791,6 +3893,7 @@ public:
     DLLLOCAL void setDescriptorLocked(int fd, std::shared_ptr<SharedDescriptor>& adopt, bool nonblocking,
             std::shared_ptr<SharedDescriptor>* hold, uint32_t* new_generation) {
         sock = fd;
+        sock_fork_generation = qore_fork_get_generation();
         shared_fd = adopt ? qore_owned_descriptor_adopt(adopt) : nullptr;
         if (hold && shared_fd) {
             *hold = shared_fd;
@@ -3920,7 +4023,8 @@ public:
 
     //! Closes the descriptor and resets the connection state; @ref close_m must be held
     /** If an I/O call uses the descriptor, the last I/O call using it closes it; see @ref SharedDescriptor.  If a
-        connection attempt holds it, the descriptor is made inert first (see makeInertLocked())
+        connection attempt holds it, the descriptor is made inert first (see makeInertLocked()), as is one that threads
+        of the parent process used when it called fork(): their uses are never released in this process
     */
     DLLLOCAL int close_and_reset_locked() {
         assert(sock != QORE_INVALID_SOCKET);
@@ -3946,7 +4050,8 @@ public:
             // a connection attempt in progress holds the descriptor (qore#6962): the shutdown does not stop a
             // connection that is being established, so the connection is closed now and the number is kept by an
             // inert descriptor until the attempt releases it
-            if (shared_fd->attempt_hold && !makeInertLocked(sock)) {
+            if ((shared_fd->attempt_hold || shared_fd->fork_generation != qore_fork_get_generation())
+                && !makeInertLocked(sock) && !isInheritedLocked()) {
                 // no inert socket: the connection being established is at least shut down, whichever close path
                 // this is (close_internal() shuts it down before, close_and_reset() does not)
                 ::shutdown(sock, SHUTDOWN_ARG);
@@ -4098,7 +4203,8 @@ public:
 #ifdef DEBUG
                 if (!dbgAbortiveCloseLocked())
 #endif
-                {
+                // a connection inherited from the parent process is the parent's too: only the descriptor is closed
+                if (!isInheritedLocked()) {
                     sendTlsCloseNotifyLocked();
 
                     // Cancel any in-flight I/O on this socket: a TCP-level shutdown(SHUT_RDWR) makes an I/O call in
@@ -4119,7 +4225,8 @@ public:
                 }
 
                 if (!socketname.empty()) {
-                    if (del) {
+                    // the file of an inherited socket belongs to the process that bound it
+                    if (del && !isInheritedLocked()) {
                         if (socket_dirfd >= 0) {
                             unlinkat(socket_dirfd, socket_leaf.c_str(), 0);
                         } else {
@@ -4925,8 +5032,27 @@ public:
         return -1;
     }
 
+    DLLLOCAL bool getKeepOpenOnPeerEof() const {
+        return keep_open_on_eof.load(std::memory_order_acquire);
+    }
+
+    DLLLOCAL void setKeepOpenOnPeerEof(bool enabled) {
+        keep_open_on_eof.store(enabled, std::memory_order_release);
+        peer_eof_kept_open.store(false, std::memory_order_release);
+    }
+
+    DLLLOCAL void markPeerEofKeptOpen() {
+        peer_eof_kept_open.store(true, std::memory_order_release);
+    }
+
+    DLLLOCAL bool wasPeerEofKeptOpen() const {
+        return peer_eof_kept_open.load(std::memory_order_acquire);
+    }
+
     DLLLOCAL void resetCloseInterrupt() {
         pre_close_interrupt_fired.store(false, std::memory_order_release);
+        keep_open_on_eof.store(false, std::memory_order_release);
+        peer_eof_kept_open.store(false, std::memory_order_release);
 #ifdef DEBUG
         // a reset requested for the previous connection does not apply to the new one
         dbg_abortive_close.store(false, std::memory_order_release);
@@ -5178,6 +5304,7 @@ public:
         if ((sock = qore_socket_cloexec_nonblock(AF_UNIX, sock_type, protocol)) == QORE_INVALID_SOCKET) {
             return -1;
         }
+        sock_fork_generation = qore_fork_get_generation();
         fd_nonblocking.store(true, std::memory_order_relaxed);
         resetCloseInterrupt();
 
@@ -5198,6 +5325,7 @@ public:
         if ((sock = qore_socket_cloexec_nonblock(family, sock_type, protocol)) == QORE_INVALID_SOCKET) {
             return -1;
         }
+        sock_fork_generation = qore_fork_get_generation();
         fd_nonblocking.store(true, std::memory_order_relaxed);
         resetCloseInterrupt();
 

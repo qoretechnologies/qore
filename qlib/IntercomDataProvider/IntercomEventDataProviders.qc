@@ -308,6 +308,19 @@ public class IntercomWatchDataProviderBase inherits DataProvider::AbstractTimest
 
     #! Returns the action whose records this provider reports
     abstract private string getEventSourceAction();
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
 }
 
 #! Raised for each new contact
@@ -345,8 +358,7 @@ public class IntercomNewContactDataProvider inherits IntercomWatchDataProviderBa
                 "short_desc": "Report only contacts with this role",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Report only contacts with this role.\n\n"
-                    "A `user` has signed up and a `lead` has not. Leave this unset to report both, which "
-                    "is what the application this module replaces called \"Contact\".",
+                    "A `user` has signed up and a `lead` has not. Leave this unset to report both.",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "user",
@@ -366,6 +378,9 @@ public class IntercomNewContactDataProvider inherits IntercomWatchDataProviderBa
     private {
         #! The role this subscription reports, if any
         *string role;
+
+        #! True if the role is the one of the event's action
+        bool role_from_action = False;
     }
 
     #! Creates the object
@@ -373,6 +388,7 @@ public class IntercomNewContactDataProvider inherits IntercomWatchDataProviderBa
             : IntercomWatchDataProviderBase(rest, options) {
         if (options.role.val()) {
             role = options.role;
+            role_from_action = AbstractWatchDataProviderBase::isActionValue("role", role);
         }
     }
 
@@ -448,11 +464,20 @@ public class IntercomNewContactDataProvider inherits IntercomWatchDataProviderBa
     #! Returns the configuration that defines which scan this provider follows
     /** \c role selects <b>which</b> contacts the feed returns, so it defines the scan: resuming a cursor
         taken with one role against another would silently skip every contact created before the change.
+        The role of an action is not here, because the stored positions are from the time when it did not reach the
+        event; see @ref getWatchChoiceImpl().
     */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl() + {
-            "role": role,
+            "role": role_from_action ? NOTHING : role,
         };
+    }
+
+    #! Returns the values of the action that select the records of the feed
+    /** @since IntercomDataProvider 1.5
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return role_from_action ? {"role": role} : {};
     }
 
     #! Fetches the contacts created since the cursor
@@ -596,20 +621,35 @@ public class IntercomEventsDataProvider inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns the given event provider or @ref nothing if the event is unknown
-    /** The child returned here is a <b>template</b>: it carries the event's option declarations, and the
-        values are supplied when a subscription is created.
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = EventMap{name};
         if (!cls) {
             return;
         }
-        return cast<AbstractDataProvider>(cls.newObject(rest));
+        return DataProviderActionCatalog::createEventProvider(cls, rest);
     }
 
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

@@ -1806,8 +1806,9 @@ int64 qore_get_flag_violations() {
     frame regardless of what the called code does, which is exactly why the flag is defined as
     "cannot raise a *domain* exception" rather than as a blanket nothrow guarantee.
 
-    Out-of-memory needs no entry here: it surfaces as a C++ std::bad_alloc and never reaches an
-    ExceptionSink, so it cannot reach this check in the first place.
+    Out-of-memory conditions surface on the ExceptionSink as MEMORY-ALLOCATION-ERROR (when a
+    C++ std::bad_alloc is caught at a builtin boundary, qore#7466) or OUT-OF-MEMORY (when a
+    builtin checks an allocation failure directly).
  */
 static bool qore_exception_is_exempt_from_flags(ExceptionSink* xsink) {
     const QoreValue err = xsink->getExceptionErr();
@@ -1816,7 +1817,8 @@ static bool qore_exception_is_exempt_from_flags(ExceptionSink* xsink) {
     }
     // note: the error code can be held in inline short string storage, which has no QoreStringNode
     QoreStringDataHelper e(err);
-    return e == "STACK-LIMIT-EXCEEDED" || e == "THREAD-CANCELLED";
+    return e == "STACK-LIMIT-EXCEEDED" || e == "THREAD-CANCELLED"
+        || e == "MEMORY-ALLOCATION-ERROR" || e == "OUT-OF-MEMORY";
 }
 
 //! reports a variant that raised an exception after declaring QCF_NO_DOMAIN_THROW
@@ -4282,10 +4284,9 @@ void UserSignature::setupFromAOTMetadata(
 
     // Set flags
     varargs = hasVarargs;
-    // NOTE: Don't set resolved = true here. The signature will be marked as resolved
-    // when parseCommit() is called on the function (which calls resolve() on each variant).
-    // Setting it to true here would cause parseCheckDuplicateSignature() to fail when
-    // adding multiple variants, as it expects all pending variants to be unresolved.
+    // NOTE: Don't set resolved = true here: the loader resolves the signature once the declarations that it can name
+    // are committed (QoreFunction::resolveLoadedSignatures() for a plain function, resolvePendingSignatures() for a
+    // method), and parseCheckDuplicateSignature() expects all pending variants to be unresolved when they are added.
 
     // Count param types — must match the same logic used by BuiltinSignature
     // (BuiltinFunction.h:49) and the source parser (Function.cpp:709):
@@ -4302,9 +4303,8 @@ void UserSignature::setupFromAOTMetadata(
         }
     }
 
-    // Intentionally skip the eager signature-string build here: at ~656 k
-    // variants in qwf that's one std::string construction per variant and
-    // most are never queried.  `getSignatureText()` lazy-builds on demand.
+    // the text of the signature is made by resolve(), which the loader of the AOT binary calls for the signatures of
+    // its functions and methods; the reader of a closure makes it when it reads the closure
     assert(str.empty());
 }
 
@@ -4363,6 +4363,10 @@ int UserSignature::resolveTypes() {
     if (types_resolved) {
         return types_err;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary resolves its signatures, which the importers of the module share
+    assert(!aot_load_resolve || QoreAOTLoadSignatureResolveHelper::active());
+#endif
     types_resolved = true;
     // a closure names the type parameters of the code that it is in (qore#5733)
     if (closure && type_params.empty() && !enclosing_signature) {
@@ -4373,8 +4377,8 @@ int UserSignature::resolveTypes() {
     int err = 0;
 
     if (!type_params.empty()) {
-        // a method signature loaded from an AOT binary is resolved when it is first used, outside of the parse
-        // context of its class: the type parameters of the class are made visible to the defaults and bounds of the
+        // a method signature loaded from an AOT binary is resolved by the loader, outside of the parse context of
+        // its class: the type parameters of the class are made visible to the defaults and bounds of the
         // signature's type parameters (m<X: T>() in a class Box<T>, issue #6155)
         std::unique_ptr<QoreParseClassHelper> class_helper;
         if (selfid && !parse_get_class_priv()) {
@@ -4466,6 +4470,10 @@ int UserSignature::resolve() {
     if (resolved) {
         return 0;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary resolves its signatures, which the importers of the module share
+    assert(!aot_load_resolve || QoreAOTLoadSignatureResolveHelper::active());
+#endif
 
     resolved = true;
     int err = resolveTypes();
@@ -4777,7 +4785,10 @@ static bool qore_arg_has_object(const QoreValue& v) {
         return true;
     }
     if (t == NT_LIST) {
-        ConstListIterator i(v.get<const QoreListNode>());
+        const QoreListNode* l = v.get<const QoreListNode>();
+        // another thread can change the list through a weak reference (qore#9670)
+        QoreWeakReadGuard guard(qore_list_private::get(*l)->weak_holders);
+        ConstListIterator i(l);
         while (i.next()) {
             qore_type_t et = i.getValue().getType();
             if (et == NT_OBJECT || et == NT_WEAKREF) {
@@ -10174,6 +10185,33 @@ QoreValue QoreFunction::evalDynamicTmpArgs(QoreListNode* args, QoreProgram* pgm,
     return evalDynamicTmpArgsImpl<true>(args, pgm, rc, xsink, explicit_type_param_instantiation, invocation_policy);
 }
 
+void QoreFunction::refImportedDecls() {
+    std::shared_ptr<QoreTypeDeclRefs> refs;
+    for (const AbstractQoreFunctionVariant* v : vlist) {
+        const UserVariantBase* uvb = v->getUserVariantBase();
+        if (!uvb) {
+            continue;
+        }
+        if (!refs) {
+            refs = std::make_shared<QoreTypeDeclRefs>();
+        }
+        const UserSignature* sig = uvb->getUserSignature();
+        refs->addMortalParts(sig->getReturnTypeInfo());
+        for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
+            refs->addMortalParts(sig->getParamTypeInfo(i));
+        }
+        // the type of a type parameter does not lead to its default type and its bound
+        for (size_t i = 0, e = sig->getTypeParameterCount(); i < e; ++i) {
+            refs->addMortalParts(sig->getTypeParameterDefaultTypeInfo(i));
+            refs->addMortalParts(sig->getTypeParameterBoundTypeInfo(i));
+        }
+    }
+    if (refs && refs->empty()) {
+        refs.reset();
+    }
+    imported_decl_refs = std::move(refs);
+}
+
 void QoreFunction::addBuiltinVariant(AbstractQoreFunctionVariant* variant) {
     assert(variant->getCallType() == CT_BUILTIN);
     // Check for duplicate parameter signatures — can happen when a binary module's init()
@@ -10437,6 +10475,12 @@ static std::unordered_map<BuiltinLocKey, std::unique_ptr<QoreProgramLocation>, B
 static QoreNeverDestroyed<QoreForkStdMutex> builtin_loc_fork_handler(g_builtin_loc_mutex, QFLR_LEAF,
     "builtin_locations");
 
+// the calls that wait for another thread's lowering use one lock and condition: a child of fork() gets them free, with
+// no waiting threads (see QoreRetryableOnce)
+static QoreNeverDestroyed<QoreForkStdMutex> retryable_once_fork_handler(QoreRetryableOnceSync::get().m, QFLR_LEAF,
+    "retryable_once", QFLM_ACQUIRE,
+    std::initializer_list<std::condition_variable*>{&QoreRetryableOnceSync::get().cond});
+
 static const QoreProgramLocation* intern_builtin_src_loc(const char* file, int line) {
     if (!file) {
         return nullptr;
@@ -10674,7 +10718,7 @@ void UserVariantBase::registerPrecompiledAOTFunction(
     cached_aot_fn = fn;
     aot_body_loc = body_loc;
     {
-        std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
+        std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
         aot_lazy_function_ir.reset();
         aot_lazy_function_ir_index = 0;
         has_aot_lazy_function_ir.store(false, std::memory_order_release);
@@ -10700,7 +10744,7 @@ void UserVariantBase::registerLazyPrecompiledAOTFunction(AotFunctionPtr fn, cons
     cached_aot_fn = fn;
     aot_body_loc = body_loc;
     {
-        std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
+        std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
         aot_lazy_function_ir = std::move(lazy_ir);
         aot_lazy_function_ir_index = entry_index;
         has_aot_lazy_function_ir.store(true, std::memory_order_release);
@@ -10751,7 +10795,7 @@ QoreAOTContext* UserVariantBase::materializeAOTContextForCall(ExceptionSink* xsi
 }
 
 bool UserVariantBase::materializeAOTContext(const char* name, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
     if (cached_aot_ctx.load(std::memory_order_relaxed)) {
         return true;
     }
@@ -10829,6 +10873,18 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
     uses_self.store(flags.uses_self, std::memory_order_release);
 }
 
+void UserVariantBase::completeIRPublication(const QoreIRFunction* ir, bool promote_to_ir) const {
+    if (!qore_fork_get_generation()) {
+        return;
+    }
+    publishIRContextFlags(getIRContextFlags(ir));
+    if (promote_to_ir) {
+        // a variant that is on the JIT tier already stays there
+        ExecutionTier expected = TIER_AST;
+        current_tier.compare_exchange_strong(expected, TIER_IR, std::memory_order_release, std::memory_order_relaxed);
+    }
+}
+
 void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const {
     // Own the body for the whole preparation phase: nothing below may leak it if an
     // allocation throws, and the claim-then-publish CAS at the end may reject it.
@@ -10898,6 +10954,10 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
             }
         }
         ir->setCachedPreInstantiated(cached_pre_inst);
+
+        // the calls of the variant read the answer, not the body (see qore_ir_fast_entry_refuses_given_args())
+        ir->take_over_params_state.store(qore_ir_collect_take_over_params(*ir, nullptr) ? 2 : 1,
+            std::memory_order_release);
     }
     // Publish only fully initialized IR, and publish it exactly once.  The release
     // store in the CAS is what orders every mutation above against the acquire load in
@@ -10912,9 +10972,14 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
         if (cached_ir.compare_exchange_strong(expected, ir_holder.get(),
                 std::memory_order_release, std::memory_order_acquire)) {
             ir_holder.release();
+#ifdef DEBUG
+            qore_dbg_prepare_point("ir_published");
+#endif
             publishIRContextFlags(derived_flags);
+        } else {
+            // another thread published first; ir_holder deletes our unpublished body
+            completeIRPublication(expected, promote_to_ir);
         }
-        // else: another thread published first; ir_holder deletes our unpublished body
     }
     // the lowering is final: the variant has its IR
     ir_lower_once.call([]() { return true; });
@@ -10927,8 +10992,9 @@ bool UserVariantBase::materializeAOTDebugIR(const char* name, ExceptionSink* xsi
     if (cached_aot_fn && !ensureAOTContext(name, xsink)) {
         return false;
     }
-    std::lock_guard<std::mutex> lock(aot_debug_ir_mutex);
-    if (getCachedIR()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_debug_ir_mutex);
+    if (const QoreIRFunction* published = getCachedIR()) {
+        completeIRPublication(published, false);
         return true;
     }
     QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire);
@@ -10953,8 +11019,12 @@ bool UserVariantBase::materializeAOTDebugIR(const char* name, ExceptionSink* xsi
 }
 
 bool UserVariantBase::materializeLazyAOTClosureIR(const char* name, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(aot_lazy_closure_ir_mutex);
-    if (getCachedIR() || hasCachedAOT()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_closure_ir_mutex);
+    const QoreIRFunction* published = getCachedIR();
+    if (published || hasCachedAOT()) {
+        if (published) {
+            completeIRPublication(published, true);
+        }
         aot_lazy_closure_ir.reset();
         has_aot_lazy_closure_ir.store(false, std::memory_order_release);
         return true;
@@ -10982,8 +11052,9 @@ bool UserVariantBase::materializeLazyAOTClosureIR(const char* name, ExceptionSin
 }
 
 bool UserVariantBase::materializeAOTClosureDebugIR(const char* name, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(aot_lazy_closure_ir_mutex);
-    if (getCachedIR()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_closure_ir_mutex);
+    if (const QoreIRFunction* published = getCachedIR()) {
+        completeIRPublication(published, false);
         return true;
     }
     if (!aot_closure_debug_ir) {
@@ -11010,8 +11081,12 @@ bool UserVariantBase::materializeLazyAOTFunctionIR(const char* name, ExceptionSi
     if (cached_aot_fn) {
         return ensureAOTContext(name, xsink);
     }
-    std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
-    if (getCachedIR() || hasCachedAOT()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
+    const QoreIRFunction* published = getCachedIR();
+    if (published || hasCachedAOT()) {
+        if (published) {
+            completeIRPublication(published, true);
+        }
         aot_lazy_function_ir.reset();
         aot_lazy_function_ir_index = 0;
         has_aot_lazy_function_ir.store(false, std::memory_order_release);
@@ -11160,10 +11235,9 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                     QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
                 } catch (const std::bad_alloc&) {
                     qore_raise_allocation_failure(xsink, "the binding of a parameter");
-                    val.discard(xsink);
-                    return -1;
                 }
                 if (*xsink) {
+                    val.discard(xsink);
                     return -1;
                 }
                 // the filter can convert the value (ex: a hash for a softlist parameter)
@@ -12029,7 +12103,12 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     if (cached_ir.compare_exchange_strong(expected, func.get(),
             std::memory_order_release, std::memory_order_acquire)) {
         func.release();
+#ifdef DEBUG
+        qore_dbg_prepare_point("ir_published");
+#endif
         publishIRContextFlags(flags);
+    } else {
+        completeIRPublication(expected, promote_to_ir);
     }
     if (promote_to_ir) {
         current_tier.store(TIER_IR, std::memory_order_release);
@@ -14795,6 +14874,51 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the number of QoreAOTLoadSignatureResolveHelper objects of the thread
+static thread_local unsigned qore_aot_load_signature_resolve_count = 0;
+
+QoreAOTLoadSignatureResolveHelper::QoreAOTLoadSignatureResolveHelper() {
+    ++qore_aot_load_signature_resolve_count;
+}
+
+QoreAOTLoadSignatureResolveHelper::~QoreAOTLoadSignatureResolveHelper() {
+    assert(qore_aot_load_signature_resolve_count);
+    --qore_aot_load_signature_resolve_count;
+}
+
+bool QoreAOTLoadSignatureResolveHelper::active() {
+    return qore_aot_load_signature_resolve_count;
+}
+#endif
+
+int QoreFunction::resolveLoadedTypes(qore_ns_private* ns) {
+    assert(!getClass());
+    QorePlainFunctionParseContextHelper pch(ns);
+    int err = 0;
+    for (auto* v : vlist) {
+        UserVariantBase* uvb = v->getUserVariantBase();
+        if (uvb && uvb->getUserSignature()->resolveTypes()) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int QoreFunction::resolveLoadedSignatures(qore_ns_private* ns) {
+    assert(!getClass());
+    QorePlainFunctionParseContextHelper pch(ns);
+    int err = 0;
+    for (auto* v : vlist) {
+        UserVariantBase* uvb = v->getUserVariantBase();
+        // the result of the types is kept: it is that of an earlier resolution too
+        if (uvb && (uvb->getUserSignature()->resolve() || uvb->getUserSignature()->resolveTypes())) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
 void QoreFunction::resolvePendingSignatures(qore_ns_private* ns) {
     if (!check_parse) {
         return;
@@ -14923,6 +15047,19 @@ void QoreFunction::parseCommit() {
 
     parse_rt_done = true;
     parse_init_done = true;
+}
+
+void QoreFunction::parseCommitLoaded() {
+    // parseCommit() resolves no signature (parseCheckReturnType())
+    parse_rt_done = true;
+    for (vlist_t::iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+        if (i != vlist.begin()
+            && !QoreTypeInfo::isOutputIdentical((*i)->getReturnTypeInfo(), first()->getReturnTypeInfo())) {
+            same_return_type = false;
+            break;
+        }
+    }
+    parseCommit();
 }
 
 void QoreFunction::parseRollback() {

@@ -1384,8 +1384,14 @@ static bool qoreIrIsChangedByNameOnly(const LocalVar* local) {
     return !local->closureUse() && !local->isTopLevel() && !local->isWeakSource() && !local->isWeakAssigned();
 }
 
-static bool qoreIrIsAssignedPlainListLocal(LocalVar* local) {
-    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
+static bool qoreIrIsAssignedPlainListLocal(const VarRefNode* var) {
+    const LocalVar* local = var ? var->ref.id : nullptr;
+    if (!local || !qoreIrIsChangedByNameOnly(local) || local->everDeleted()
+            || var->getReadState() != qore_local_read_state_e::Assigned) {
+        return false;
+    }
+    // the list of a variable that a weak assignment uses can also be changed through the other variable
+    if (local->isWeakAssigned() || local->isWeakSource()) {
         return false;
     }
     // the declared type: the last type that the parser gave a variable of an auto type is no fact about its value
@@ -1393,8 +1399,10 @@ static bool qoreIrIsAssignedPlainListLocal(LocalVar* local) {
     return type_info && QoreTypeInfo::isType(type_info, NT_LIST);
 }
 
-static bool qoreIrIsAssignedPlainStringLocal(LocalVar* local) {
-    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
+static bool qoreIrIsAssignedPlainStringLocal(const VarRefNode* var) {
+    const LocalVar* local = var ? var->ref.id : nullptr;
+    if (!local || !qoreIrIsChangedByNameOnly(local) || local->everDeleted()
+            || var->getReadState() != qore_local_read_state_e::Assigned) {
         return false;
     }
     const QoreTypeInfo* type_info = local->getTypeInfo();
@@ -1425,8 +1433,7 @@ static LocalVar* qoreIrGetHoistableListSizeLocal(const QoreValue& expr) {
     if (!base_var) {
         return nullptr;
     }
-    LocalVar* local = base_var->ref.id;
-    return qoreIrIsAssignedPlainListLocal(local) ? local : nullptr;
+    return qoreIrIsAssignedPlainListLocal(base_var) ? base_var->ref.id : nullptr;
 }
 
 static bool qoreIrIsHoistableStringNoArgMethodName(const char* name) {
@@ -1461,8 +1468,7 @@ static LocalVar* qoreIrGetHoistableStringNoArgLocal(const QoreValue& expr) {
         if (!base_var) {
             return nullptr;
         }
-        LocalVar* local = base_var->ref.id;
-        return qoreIrIsAssignedPlainStringLocal(local) ? local : nullptr;
+        return qoreIrIsAssignedPlainStringLocal(base_var) ? base_var->ref.id : nullptr;
     }
     return nullptr;
 }
@@ -1485,8 +1491,7 @@ static LocalVar* qoreIrGetHoistableGlobalStringLengthLocal(const QoreValue& expr
     if (!arg_var) {
         return nullptr;
     }
-    LocalVar* local = arg_var->ref.id;
-    return qoreIrIsAssignedPlainStringLocal(local) ? local : nullptr;
+    return qoreIrIsAssignedPlainStringLocal(arg_var) ? arg_var->ref.id : nullptr;
 }
 
 static bool qoreIrListSizeHoistAnalysisCancelled(size_t count) {
@@ -3692,7 +3697,8 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
             || !facts->never_nothing;
         // Match the iterator's ownership and copy-on-write behavior. The
         // retained value is released at loop exit and on non-local exits.
-        retained_list = builder.createRefSelf(list_val, stmt->loc)->result;
+        // (a list that weak references designate or can designate as it is, is copied, as by the iterator)
+        retained_list = captureLoopList(list_val, stmt->loc);
         list_val = retained_list;
     } else {
         // The parse-tree iterator_func pointer is a compile-time artifact
@@ -4722,7 +4728,8 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             }
             match_value = inst->result;
         } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node);
-                op_case && (!node->hasPendingValue() || qore_aot_is_compiler_process())) {
+                op_case && (qore_aot_is_compiler_process()
+                    || (!node->hasPendingValue() && !node->isValueReleasedByProgram()))) {
             // the case matches when value OP x is true as the condition of an if statement: its comparison is
             // lowered as the condition of an if statement, with the switch value as its left operand (qore#6252)
             const QoreValue& cmp = op_case->getComparison();
@@ -4764,8 +4771,9 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
         } else {
             // Use SwitchCaseMatch which calls CaseNode::matches(),
             // matching the AST switch statement behavior.  This is also a case with an operator in code that is
-            // lowered before the commit has computed the value of the case: matches() computes it once.  The code
-            // that qcc writes has no case node, so it has the comparison with the expression
+            // lowered before the commit has computed the value of the case: matches() computes it once; or if the
+            // value can hold an object, which the code must not hold longer than the case.  The code that qcc writes
+            // has no case node, so it has the comparison with the expression
             auto* inst = builder.createSwitchCaseMatch(node, switch_val, node->loc);
             if (!exception_stack.empty()) {
                 inst->exception_target = exception_stack.back();
@@ -8756,8 +8764,67 @@ QoreIROpcode QoreIRLowering::selectComparisonOpcode(const QoreValue& left, const
     return selectNumericOpcode(left, right, int_op, float_op, any_op);
 }
 
+QoreIROpcode QoreIRLowering::selectSpecializedComparisonOpcode(qore_type_t node_spec,
+        const QoreValue& left, const QoreValue& right,
+        QoreIROpcode int_op, QoreIROpcode float_op, QoreIROpcode any_op) {
+    QoreIROpcode op = selectComparisonOpcode(left, right, int_op, float_op, any_op);
+    if (op != any_op || (node_spec != NT_INT && node_spec != NT_FLOAT) || !parse_context) {
+        return op;
+    }
+    // Keep the typed int/float comparison opcode when the AST operator node itself chose bigInt* or float*
+    // at parse time and both operands' pre-widening parse analysis (or constant type) is non-optional int
+    // or float (e.g. foldl/foldr, select, or an unset member/global widened to *int/*float by getAnalysis()).
+    // Operands declared as optional or another type stay generic; IR/JIT/AOT convert boxed operands via
+    // getAsBigInt()/getAsFloat() just like the AST specialization (Refs #10271).
+    auto preWideningIsType = [&](const QoreValue& operand, qore_type_t target_type) -> bool {
+        const QoreValue* effective = &operand;
+        if (effective->hasNode()
+                && dynamic_cast<const QoreSwitchValueOperatorNode*>(effective->getInternalNode())) {
+            if (!switch_case_expr) {
+                return false;
+            }
+            effective = &switch_case_expr;
+        }
+        if (target_type == NT_INT && isIntConstant(*effective)) {
+            return true;
+        }
+        if (target_type == NT_FLOAT && isFloatConstant(*effective)) {
+            return true;
+        }
+        if (!effective->hasNode()) {
+            return false;
+        }
+        const auto* parse_node = dynamic_cast<const ParseNode*>(effective->getInternalNode());
+        // a type that depends on a narrowed type is no fact about the value, which can have any type
+        if (!parse_node || parse_node->hasNarrowedType()) {
+            return false;
+        }
+        const QoreParseAnalysis& raw = parse_node->getParseAnalysis();
+        if (!raw.hasFlag(QoreParseAnalysis::KnownTypeInfo)) {
+            return false;
+        }
+        const QoreTypeInfo* raw_ti = selectAnalysisType(raw);
+        return raw_ti && !QoreTypeInfo::getReturnEnum(raw_ti)
+            && QoreTypeInfo::isType(raw_ti, target_type);
+    };
+    if (node_spec == NT_INT) {
+        if (preWideningIsType(left, NT_INT) && preWideningIsType(right, NT_INT)) {
+            return int_op;
+        }
+    } else if (node_spec == NT_FLOAT) {
+        bool left_float = preWideningIsType(left, NT_FLOAT);
+        bool right_float = preWideningIsType(right, NT_FLOAT);
+        bool left_int = !left_float && preWideningIsType(left, NT_INT);
+        bool right_int = !right_float && preWideningIsType(right, NT_INT);
+        if ((left_float && (right_float || right_int)) || (left_int && right_float)) {
+            return float_op;
+        }
+    }
+    return any_op;
+}
+
 const QoreTypeInfo* QoreIRLowering::selectAnalysisType(const QoreParseAnalysis& analysis) const {
-    return analysis.narrowed_type ? analysis.narrowed_type : analysis.known_type;
+    return analysis.known_type;
 }
 
 bool QoreIRLowering::analysisIndicatesInt(const QoreParseAnalysis& analysis) const {
@@ -9301,7 +9368,7 @@ bool QoreIRLowering::typedOpNeedsNothingFallback(QoreIROpcode int_op, const Qore
         case QoreIROpcode::AddInt:
         case QoreIROpcode::SubInt:
         case QoreIROpcode::MulInt:
-            return valueMayBeNothingDespiteType(left) && valueMayBeNothingDespiteType(right);
+            return exprMayBeNothingAtRuntime(left) && exprMayBeNothingAtRuntime(right);
         default:
             return false;
     }
@@ -9370,6 +9437,74 @@ QoreIROpcode QoreIRLowering::selectNumericOpcode(const QoreValue& left, const Qo
                 bool right_is_float = QoreTypeInfo::isType(right_known, NT_FLOAT);
                 if ((left_is_int && right_is_float) || (left_is_float && right_is_int)) {
                     return float_op;
+                }
+                // Keep the typed int/float opcode only when both operands' pre-widening parse analysis is
+                // non-optional int or float and the operand was widened solely as a class/hashdecl member or global
+                // (typedOpNeedsNothingFallback() already routed two potentially-NOTHING operands of +, - and * to
+                // any_op, and the remaining integer bitwise/shift/mod ops treat NOTHING as 0 as in AST).
+                // Operations on places declared *int/*float, list/hash/buffer elements, bare/static members,
+                // unassigned/deleted locals, or ?: stay generic.
+                auto isWidenedMemberOrGlobalScalar = [&](const QoreValue& operand, const QoreTypeInfo* known,
+                        qore_type_t target_type) -> bool {
+                    if (!known || QoreTypeInfo::getReturnEnum(known)) {
+                        return false;
+                    }
+                    if (QoreTypeInfo::isType(known, target_type)) {
+                        return true;
+                    }
+                    if (!operand.hasNode()) {
+                        return false;
+                    }
+                    const AbstractQoreNode* node = operand.getInternalNode();
+                    bool widened_member_or_global = false;
+                    if (const auto* var = dynamic_cast<const VarRefNode*>(node)) {
+                        qore_var_t vt = var->getType();
+                        widened_member_or_global = (vt != VT_LOCAL && vt != VT_CLOSURE && vt != VT_LOCAL_TS);
+                    } else if (dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+                        widened_member_or_global = true;
+                    }
+                    if (!widened_member_or_global) {
+                        return false;
+                    }
+                    const QoreParseAnalysis& raw = static_cast<const ParseNode*>(node)->getParseAnalysis();
+                    // a type that depends on a narrowed type is no fact about the value (see getAnalysis())
+                    if (!raw.hasFlag(QoreParseAnalysis::KnownTypeInfo)
+                            || raw.hasFlag(QoreParseAnalysis::NarrowedType)) {
+                        return false;
+                    }
+                    const QoreTypeInfo* raw_ti = selectAnalysisType(raw);
+                    return raw_ti && !QoreTypeInfo::getReturnEnum(raw_ti)
+                        && QoreTypeInfo::isType(raw_ti, target_type);
+                };
+                switch (int_op) {
+                    case QoreIROpcode::AddInt:
+                    case QoreIROpcode::SubInt:
+                    case QoreIROpcode::MulInt:
+                    case QoreIROpcode::ModInt:
+                    case QoreIROpcode::AndInt:
+                    case QoreIROpcode::OrInt:
+                    case QoreIROpcode::XorInt:
+                    case QoreIROpcode::ShlInt:
+                    case QoreIROpcode::ShrInt:
+                        if (isWidenedMemberOrGlobalScalar(left, left_known, NT_INT)
+                                && isWidenedMemberOrGlobalScalar(right, right_known, NT_INT)) {
+                            return int_op;
+                        }
+                        break;
+                    default:
+                        break;
+                }
+                switch (float_op) {
+                    case QoreIROpcode::AddFloat:
+                    case QoreIROpcode::SubFloat:
+                    case QoreIROpcode::MulFloat:
+                        if (isWidenedMemberOrGlobalScalar(left, left_known, NT_FLOAT)
+                                && isWidenedMemberOrGlobalScalar(right, right_known, NT_FLOAT)) {
+                            return float_op;
+                        }
+                        break;
+                    default:
+                        break;
                 }
             }
         }
@@ -10279,21 +10414,6 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
     return QoreIRValue();
 }
 
-// documented in QoreIRLowering.h
-bool QoreIRLowering::ternaryOperandMayBeNothing(const QoreValue& operand) const {
-    // the operand can be a ?: operator itself, checked as deep as the operators are nested: the check stops at the
-    // thread's IR lowering stack reserve with the conservative answer (qore#8033)
-    if (!operand.hasNode()) {
-        return false;
-    }
-    if (qore_ir_walk_stack_reserve_reached()) {
-        return true;
-    }
-    QoreParseAnalysis analysis;
-    return getAnalysis(operand, analysis) && analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
-        && analysis.known_type && QoreTypeInfo::parseReturns(analysis.known_type, NT_NOTHING) != QTI_NOT_EQUAL;
-}
-
 bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analysis) const {
     analysis.clear();
     if (expr.hasNode()) {
@@ -10328,7 +10448,6 @@ bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analy
                 }
                 // a variable always has a value of its declared type; one of a reference type is read as the value that
                 // its reference names, which can have any type
-                analysis.narrowed_type = nullptr;
                 analysis.clearFlag(QoreParseAnalysis::NarrowedType);
                 analysis.known_type = var->getTypeInfo();
                 if (QoreTypeInfo::isReference(analysis.known_type)) {
@@ -10353,8 +10472,13 @@ bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analy
                 // NOTHING at a read that the single forward parse saw as assigned, as the read before a delete later
                 // in a loop body is in the next iteration, so the read's type is its type or NOTHING (qore#5710); so
                 // can a read where the local may not have been assigned, whatever its declared type (qore#5937)
-                if ((var_type == VT_LOCAL || var_type == VT_CLOSURE || var_type == VT_LOCAL_TS)
-                        && var->ref.id && (var->ref.id->everDeleted()
+                if (var_type != VT_LOCAL && var_type != VT_CLOSURE && var_type != VT_LOCAL_TS) {
+                    analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
+                    analysis.clearFlag(QoreParseAnalysis::NeverNothing);
+                    if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type) {
+                        analysis.known_type = get_or_nothing_type_check(analysis.known_type);
+                    }
+                } else if (var->ref.id && (var->ref.id->everDeleted()
                             || var->getReadState() != qore_local_read_state_e::Assigned)) {
                     analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
                     analysis.clearFlag(QoreParseAnalysis::NeverNothing);
@@ -10362,15 +10486,12 @@ bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analy
                         analysis.known_type = get_or_nothing_type_check(analysis.known_type);
                     }
                 }
-            } else if (auto* ternary = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
-                // the value of the operator is the value of one of its operands, which can be such a read: its type
-                // then includes NOTHING as well, which the type found by the parser does not show (qore#9961)
-                if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type
-                        && QoreTypeInfo::parseReturns(analysis.known_type, NT_NOTHING) == QTI_NOT_EQUAL
-                        && (ternaryOperandMayBeNothing(ternary->get(1))
-                            || ternaryOperandMayBeNothing(ternary->get(2)))) {
-                    analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
-                    analysis.clearFlag(QoreParseAnalysis::NeverNothing);
+            } else if (valueMayBeNothingDespiteType(expr)) {
+                // Members, hash/list indexing, folds, and operators propagating an unset value can evaluate to
+                // NOTHING at runtime despite a non-optional parse type (qore#9961, qore#10271)
+                analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
+                analysis.clearFlag(QoreParseAnalysis::NeverNothing);
+                if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type) {
                     analysis.known_type = get_or_nothing_type_check(analysis.known_type);
                 }
             }
@@ -13963,7 +14084,7 @@ QoreIRValue QoreIRLowering::lowerLogicalEquals(const QoreValue& expr, std::strin
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::EqString;
     } else {
-        op = selectComparisonOpcode(eq->getLeft(), eq->getRight(),
+        op = selectSpecializedComparisonOpcode(eq->getNumericSpecialization(), eq->getLeft(), eq->getRight(),
             QoreIROpcode::EqInt, QoreIROpcode::EqFloat, QoreIROpcode::EqAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -13996,7 +14117,7 @@ QoreIRValue QoreIRLowering::lowerLogicalNotEquals(const QoreValue& expr, std::st
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::NeString;
     } else {
-        op = selectComparisonOpcode(ne->getLeft(), ne->getRight(),
+        op = selectSpecializedComparisonOpcode(ne->getNumericSpecialization(), ne->getLeft(), ne->getRight(),
             QoreIROpcode::NeInt, QoreIROpcode::NeFloat, QoreIROpcode::NeAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14067,7 +14188,7 @@ QoreIRValue QoreIRLowering::lowerLogicalLessThan(const QoreValue& expr, std::str
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::LtString;
     } else {
-        op = selectComparisonOpcode(lt->getLeft(), lt->getRight(),
+        op = selectSpecializedComparisonOpcode(lt->getNumericSpecialization(), lt->getLeft(), lt->getRight(),
             QoreIROpcode::LtInt, QoreIROpcode::LtFloat, QoreIROpcode::LtAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14100,7 +14221,7 @@ QoreIRValue QoreIRLowering::lowerLogicalLessThanOrEquals(const QoreValue& expr, 
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::LeString;
     } else {
-        op = selectComparisonOpcode(le->getLeft(), le->getRight(),
+        op = selectSpecializedComparisonOpcode(le->getNumericSpecialization(), le->getLeft(), le->getRight(),
             QoreIROpcode::LeInt, QoreIROpcode::LeFloat, QoreIROpcode::LeAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14133,7 +14254,7 @@ QoreIRValue QoreIRLowering::lowerLogicalGreaterThan(const QoreValue& expr, std::
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::GtString;
     } else {
-        op = selectComparisonOpcode(gt->getLeft(), gt->getRight(),
+        op = selectSpecializedComparisonOpcode(gt->getNumericSpecialization(), gt->getLeft(), gt->getRight(),
             QoreIROpcode::GtInt, QoreIROpcode::GtFloat, QoreIROpcode::GtAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14166,7 +14287,7 @@ QoreIRValue QoreIRLowering::lowerLogicalGreaterThanOrEquals(const QoreValue& exp
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::GeString;
     } else {
-        op = selectComparisonOpcode(ge->getLeft(), ge->getRight(),
+        op = selectSpecializedComparisonOpcode(ge->getNumericSpecialization(), ge->getLeft(), ge->getRight(),
             QoreIROpcode::GeInt, QoreIROpcode::GeFloat, QoreIROpcode::GeAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -17315,6 +17436,11 @@ QoreIRValue QoreIRLowering::lowerListAssignment(const QoreValue& expr, std::stri
     if (!rhs_val.isValid()) {
         return QoreIRValue();
     }
+    // The stores can change the list through a weak reference, as other threads can: the elements are the ones that it
+    // has before the first store (qore#9670).  No weak reference designates the value of a list literal, and one
+    // element is read before anything is stored.
+    const bool capture = parse_list->size() > 1 && op->getRight().getType() != NT_PARSE_LIST;
+    const QoreIRValue elements = capture ? captureLoopList(rhs_val, op->loc) : rhs_val;
     // For each LHS variable, extract element from list and store
     for (size_t i = 0; i < parse_list->size(); ++i) {
         QoreValue entry = parse_list->get(i);
@@ -17325,7 +17451,7 @@ QoreIRValue QoreIRLowering::lowerListAssignment(const QoreValue& expr, std::stri
         // Create constant index
         QoreIRValue idx = builder.createConstInt(static_cast<int64_t>(i), op->loc)->result;
         QoreIRValue element_val = builder.createExprOp(QoreIROpcode::ListAssignAny, expr,
-            {rhs_val, idx}, op->loc)->result;
+            {elements, idx}, op->loc)->result;
 
         const auto* var = entry.getType() == NT_VARREF ? entry.get<const VarRefNode>() : nullptr;
         if (var && var->getType() != VT_IMMEDIATE
@@ -17348,6 +17474,10 @@ QoreIRValue QoreIRLowering::lowerListAssignment(const QoreValue& expr, std::stri
             error += entry.getTypeName();
             return QoreIRValue();
         }
+    }
+    if (capture) {
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(elements, op->loc);
     }
     // Return RHS if return value is needed, otherwise NOTHING
     if (op->needsReturnValue()) {
@@ -17605,6 +17735,43 @@ static bool qoreIrListLiteralElementTypeIsExact(const QoreTypeInfo* elem_type) {
         || elem_type == boolTypeInfo || elem_type == numberTypeInfo || elem_type == binaryTypeInfo;
 }
 
+bool QoreIRLowering::exprMayBeNothingAtRuntime(const QoreValue& elem) const {
+    if (elem.isNothing()) {
+        return true;
+    }
+    if (!elem.hasNode()) {
+        return false;
+    }
+    if (qore_ir_walk_stack_reserve_reached()) {
+        return true;
+    }
+    if (valueMayBeNothingDespiteType(elem)) {
+        return true;
+    }
+    if (const ParseNode* pn = dynamic_cast<const ParseNode*>(elem.getInternalNode())) {
+        // Use the precomputed QoreParseAnalysis rather than ParseNode::getParseTypeInfo():
+        // FunctionCallNode::getTypeInfo() queries parse_get_parse_options(), which is null during
+        // --compile-module / AOT IR lowering outside an active parse.
+        const QoreParseAnalysis& analysis = pn->getParseAnalysis();
+        const QoreTypeInfo* ti;
+        if (analysis.hasFlag(QoreParseAnalysis::NarrowedType)) {
+            // the type that the parser gave the expression is no fact about its value (see getAnalysis()); a variable
+            // always has a value of its declared type
+            const VarRefNode* var = dynamic_cast<const VarRefNode*>(pn);
+            ti = var ? var->getTypeInfo() : nullptr;
+        } else {
+            if (analysis.hasFlag(QoreParseAnalysis::NeverNothing)) {
+                return false;
+            }
+            ti = analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) ? selectAnalysisType(analysis) : nullptr;
+        }
+        if (!QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseReturns(ti, NT_NOTHING) != QTI_NOT_EQUAL) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
     if (!elem.hasNode()) {
         return false;
@@ -17618,8 +17785,12 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
                 // a global or thread-local variable
                 return true;
             }
-            QoreParseAnalysis analysis;
-            return !getAnalysis(elem, analysis) || !analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
+            return !var->ref.id
+                || var->ref.id->closureUse()
+                || QoreTypeInfo::getReferenceTarget(var->ref.id->getTypeInfo())
+                || var->ref.id->everDeleted()
+                || var->getReadState() != qore_local_read_state_e::Assigned
+                || !var->getParseAnalysis().hasFlag(QoreParseAnalysis::DefinitelyAssigned);
         }
         case NT_SELF_VARREF:
         case NT_CLASS_VARREF:
@@ -17628,33 +17799,109 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
             break;
     }
     if (dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)
-            || qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+            || qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)
+            || dynamic_cast<const QoreShiftOperatorNode*>(node)) {
         return true;
     }
     // foldl or foldr over an empty list, and an operator that can give the missing value of such an operand
     if (qore_operator_may_give_nothing(elem)) {
         return true;
     }
-    // the value of the ?: operator is the value of one of its two operands (qore#9961)
+    // Recursive operator checks stop at the thread's IR lowering stack reserve with the conservative answer
+    // (qore#8033).
     if (auto* ternary = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
-        // the check stops at the stack reserve as below
         if (qore_ir_walk_stack_reserve_reached()) {
             return true;
         }
-        return valueMayBeNothingDespiteType(ternary->get(1)) || valueMayBeNothingDespiteType(ternary->get(2));
+        return exprMayBeNothingAtRuntime(ternary->get(1)) || exprMayBeNothingAtRuntime(ternary->get(2));
     }
-    // +, - and * give NOTHING only for two operands without a value (one is taken as 0)
+    // +, - and * give NOTHING only when both operands evaluate to NOTHING (one is taken as 0)
     if (dynamic_cast<const QorePlusOperatorNode*>(node) || dynamic_cast<const QoreMinusOperatorNode*>(node)
             || dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
-        // the operands are checked recursively, as deep as the chain of operations is nested: the check stops at the
-        // thread's IR lowering stack reserve with the conservative answer, and the lowering then fails as stopped for
-        // lack of stack (qore#8033)
         if (qore_ir_walk_stack_reserve_reached()) {
             return true;
         }
         const QoreBinaryOperatorNode<>* op = static_cast<const QoreBinaryOperatorNode<>*>(
             static_cast<const QoreOperatorNode*>(node));
-        return valueMayBeNothingDespiteType(op->getLeft()) && valueMayBeNothingDespiteType(op->getRight());
+        return exprMayBeNothingAtRuntime(op->getLeft()) && exprMayBeNothingAtRuntime(op->getRight());
+    }
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(nc->getLeft()) && exprMayBeNothingAtRuntime(nc->getRight());
+    }
+    if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(vc->getRight());
+    }
+    if (auto* op = dynamic_cast<const QoreMapOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getIteratorExpr());
+    }
+    if (auto* op = dynamic_cast<const QoreMapSelectOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getIteratorExpr());
+    }
+    if (auto* op = dynamic_cast<const QoreSelectOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getSourceExpression());
+    }
+    if (auto* op = dynamic_cast<const QoreHashMapOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->get(2));
+    }
+    if (auto* op = dynamic_cast<const QoreHashMapSelectOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->get(2));
+    }
+    if (auto* op = dynamic_cast<const QoreKeysOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreChompOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreTrimOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreRemoveOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreRegexSubstOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreRegexExtractOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
     }
     return false;
 }
@@ -18466,6 +18713,13 @@ QoreIRValue QoreIRLowering::captureArgument(QoreIRValue value, const QoreProgram
         release->operands.push_back(arg);
     }
     return arg;
+}
+
+QoreIRValue QoreIRLowering::captureLoopList(QoreIRValue list, const QoreProgramLocation* loc) {
+    auto* capture = builder.createUnaryOp(QoreIROpcode::CopyCallArg, list, loc);
+    // the second operand: the statement keeps the source until the loop has ended (see QoreIROpcode::CopyCallArg)
+    capture->operands.push_back(list);
+    return capture->result;
 }
 
 bool QoreIRLowering::lowerCallArgs(const QoreParseListNode* parse_args, const QoreListNode* args,
@@ -23363,6 +23617,12 @@ public:
         loop_ctx = ctx;
     }
 
+    //! sets the list that an indexed loop walks (see captureLoopList()), which the block of init() releases before the
+    //! source of the loop
+    DLLLOCAL void setLoopList(QoreIRValue list) {
+        loop_list = list;
+    }
+
     //! makes the block for an exception that the iterator's next() raises the exception target of \a next_inst
     /** @param partial_result false if the operator builds no list: its next() exception then releases the iterator and
         the source in the same order on the operator's usual path (the block of init(), or the function's exit), and the
@@ -23447,6 +23707,18 @@ public:
         active = false;
         lowering.emitForeachExceptionCleanup(block, outer_target, iterator, source, element, nullptr, loc,
             partial_result, element_values, first_values);
+        if (loop_list.isValid()) {
+            auto pos = std::find_if(block->instructions.begin(), block->instructions.end(),
+                [source](const std::unique_ptr<QoreIRInstruction>& inst) {
+                    return inst->opcode == QoreIROpcode::ReleaseOwnedTemp && inst->operands[0].id == source.id;
+                });
+            assert(pos != block->instructions.end());
+            auto release = std::make_unique<QoreIRInstruction>(QoreIROpcode::ReleaseOwnedTemp);
+            release->loc = loc;
+            release->temp_scope_id = (*pos)->temp_scope_id;
+            release->operands.push_back(loop_list);
+            block->instructions.insert(pos, std::move(release));
+        }
         if (loop_ctx.isValid()) {
             // the first instruction of the block: the element of the body was cleared before the branch here
             auto pop = std::make_unique<QoreIRInstruction>(QoreIROpcode::PopImplicitLoopContext);
@@ -23463,6 +23735,8 @@ public:
 private:
     //! the implicit-argument context of the loop, if it began one (see setImplicitLoopContext())
     QoreIRValue loop_ctx;
+    //! the list that an indexed loop walks (see setLoopList())
+    QoreIRValue loop_list;
 
     //! marks the releases of a cleanup block, which only run once the loop has ended on an exception, so that they
     //! are not uses that keep a value from being taken over by a Phi or moved into a container (see
@@ -25185,7 +25459,9 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             loop_ctx = push_ctx->result;
             loop_cleanup.setImplicitLoopContext(loop_ctx);
         }
-        QoreIRValue list_size = builder.createListSize(input_list, map->loc)->result;
+        QoreIRValue loop_list = captureLoopList(input_list, map->loc);
+        loop_cleanup.setLoopList(loop_list);
+        QoreIRValue list_size = builder.createListSize(loop_list, map->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, map->loc)->result;
         ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, map->loc, zero);
         QoreIRValue result_list;
@@ -25249,15 +25525,15 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             && !QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_LIST_READS");
         QoreIRValue element_val;
         if (elem_is_int) {
-            element_val = builder.createListGetInt(input_list, index_val, map->loc)->result;
+            element_val = builder.createListGetInt(loop_list, index_val, map->loc)->result;
             never_nothing_values.insert(element_val.id);
         } else if (elem_is_float) {
-            element_val = builder.createListGetFloat(input_list, index_val, map->loc)->result;
+            element_val = builder.createListGetFloat(loop_list, index_val, map->loc)->result;
             never_nothing_values.insert(element_val.id);
         } else if (borrow_element) {
-            element_val = builder.createListGetValueNoRef(input_list, index_val, map->loc)->result;
+            element_val = builder.createListGetValueNoRef(loop_list, index_val, map->loc)->result;
         } else {
-            element_val = builder.createListGetValue(input_list, index_val, map->loc)->result;
+            element_val = builder.createListGetValue(loop_list, index_val, map->loc)->result;
         }
         // the body releases nothing on an exception before the loop's cleanup does (see UnmarkedExceptionTempScope)
         UnmarkedExceptionTempScope body_scope(builder, loop_cleanup.get() != nullptr);
@@ -25405,6 +25681,8 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         if (loop_ctx.isValid()) {
             builder.createPopImplicitLoopContext(loop_ctx, map->loc);
         }
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(loop_list, map->loc);
         if (type_state_phi) {
             withExceptionTarget(
                 builder.createListSetCommonType(result_list, type_state_phi->result, map->parseGetMapExpType(),
@@ -25828,7 +26106,8 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
             loop_ctx = push_ctx->result;
         }
-        QoreIRValue list_size = builder.createListSize(input_list, select->loc)->result;
+        QoreIRValue loop_list = captureLoopList(input_list, select->loc);
+        QoreIRValue list_size = builder.createListSize(loop_list, select->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, select->loc)->result;
         ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Select, select->loc, zero);
         QoreIRInstruction* result_inst = use_typed_scalar_construction
@@ -25866,13 +26145,13 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         // Load element at current index
         QoreIRValue element_val;
         if (elem_is_int) {
-            element_val = builder.createListGetInt(input_list, index_val, select->loc)->result;
+            element_val = builder.createListGetInt(loop_list, index_val, select->loc)->result;
             never_nothing_values.insert(element_val.id);
         } else if (elem_is_float) {
-            element_val = builder.createListGetFloat(input_list, index_val, select->loc)->result;
+            element_val = builder.createListGetFloat(loop_list, index_val, select->loc)->result;
             never_nothing_values.insert(element_val.id);
         } else {
-            element_val = builder.createListGetValue(input_list, index_val, select->loc)->result;
+            element_val = builder.createListGetValue(loop_list, index_val, select->loc)->result;
         }
 
         QoreIRValue predicate_bool;
@@ -26017,8 +26296,10 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         if (!qore_ir_map_value_type_is_exact(elem_type)) {
             // the AST interpreter gives the list the common type of its values, or else the value type of the
             // source (QoreSelectOperatorNode::evalImpl())
-            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, input_list, select->loc));
+            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, loop_list, select->loc));
         }
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(loop_list, select->loc);
         builder.createBranch(final_block, select->loc);
 
         builder.setBlock(nothing_block);
@@ -26321,7 +26602,8 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     if (use_direct_index) {
         // Direct-index loop: avoid iterator overhead for typed lists
         // Get list size
-        QoreIRValue list_size = builder.createListSize(input_list, foldl->loc)->result;
+        QoreIRValue loop_list = captureLoopList(input_list, foldl->loc);
+        QoreIRValue list_size = builder.createListSize(loop_list, foldl->loc)->result;
 
         // Create blocks AFTER evaluating the input expression
         QoreIRBasicBlock* empty_check_block = createBlock("foldl.empty.check");
@@ -26348,9 +26630,9 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         builder.setBlock(init_block);
         QoreIRValue first_val;
         if (elem_is_int) {
-            first_val = builder.createListGetInt(input_list, zero, foldl->loc)->result;
+            first_val = builder.createListGetInt(loop_list, zero, foldl->loc)->result;
         } else {
-            first_val = builder.createListGetFloat(input_list, zero, foldl->loc)->result;
+            first_val = builder.createListGetFloat(loop_list, zero, foldl->loc)->result;
         }
         QoreIRValue one = builder.createConstInt(1, foldl->loc)->result;
         ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Fold, foldl->loc);
@@ -26391,9 +26673,9 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         // Load element at current index
         QoreIRValue element_val;
         if (elem_is_int) {
-            element_val = builder.createListGetInt(input_list, index_val, foldl->loc)->result;
+            element_val = builder.createListGetInt(loop_list, index_val, foldl->loc)->result;
         } else {
-            element_val = builder.createListGetFloat(input_list, index_val, foldl->loc)->result;
+            element_val = builder.createListGetFloat(loop_list, index_val, foldl->loc)->result;
         }
 
         // the fold expression runs with (accumulator, element) as the implicit argument list also at run time when it
@@ -26451,6 +26733,8 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         result_incoming.push_back({accum_val, header_block});          // Normal case after iterations
 
         auto* result_phi = builder.createPhi(result_incoming, foldl->loc);
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(loop_list, foldl->loc);
 
         return result_phi->result;
     }
@@ -26674,7 +26958,8 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         && (elem_is_int || elem_is_float);
 
     if (use_direct_index) {
-        QoreIRValue list_size = builder.createListSize(input_list, foldr->loc)->result;
+        QoreIRValue loop_list = captureLoopList(input_list, foldr->loc);
+        QoreIRValue list_size = builder.createListSize(loop_list, foldr->loc)->result;
 
         QoreIRBasicBlock* empty_check_block = createBlock("foldr.empty.check");
         QoreIRBasicBlock* init_block = createBlock("foldr.init");
@@ -26703,8 +26988,8 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::FoldReverse, foldr->loc,
             last_index);
         QoreIRValue first_val = elem_is_int
-            ? builder.createListGetInt(input_list, last_index, foldr->loc)->result
-            : builder.createListGetFloat(input_list, last_index, foldr->loc)->result;
+            ? builder.createListGetInt(loop_list, last_index, foldr->loc)->result
+            : builder.createListGetFloat(loop_list, last_index, foldr->loc)->result;
         QoreIRValue initial_index = builder.createBinaryOp(
             QoreIROpcode::SubInt, last_index, one, foldr->loc)->result;
         {
@@ -26733,8 +27018,8 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         LoopBodyRegion body_region(*this);
         size_t body_block_count = builder.getFunction()->blocks.size();
         QoreIRValue element_val = elem_is_int
-            ? builder.createListGetInt(input_list, index_val, foldr->loc)->result
-            : builder.createListGetFloat(input_list, index_val, foldr->loc)->result;
+            ? builder.createListGetInt(loop_list, index_val, foldr->loc)->result
+            : builder.createListGetFloat(loop_list, index_val, foldr->loc)->result;
 
         // the fold expression runs with (accumulator, element) as the implicit argument list also at run time when it
         // needs it, decided before it is lowered, as the AST interpreter sets it for each element; otherwise $1 and $2
@@ -26783,6 +27068,8 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
             {nothing_val, empty_check_block},
             {accum_val, header_block},
         }, foldr->loc);
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(loop_list, foldr->loc);
         return result_phi->result;
     }
 
@@ -27043,7 +27330,9 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             loop_ctx = push_ctx->result;
             loop_cleanup.setImplicitLoopContext(loop_ctx);
         }
-        QoreIRValue list_size = builder.createListSize(input_list, ms->loc)->result;
+        QoreIRValue loop_list = captureLoopList(input_list, ms->loc);
+        loop_cleanup.setLoopList(loop_list);
+        QoreIRValue list_size = builder.createListSize(loop_list, ms->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, ms->loc)->result;
         ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, ms->loc, zero);
         QoreIRValue result_list;
@@ -27086,13 +27375,13 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         // Load element at current index
         QoreIRValue element_val;
         if (elem_is_int) {
-            element_val = builder.createListGetInt(input_list, index_val, ms->loc)->result;
+            element_val = builder.createListGetInt(loop_list, index_val, ms->loc)->result;
             never_nothing_values.insert(element_val.id);
         } else if (elem_is_float) {
-            element_val = builder.createListGetFloat(input_list, index_val, ms->loc)->result;
+            element_val = builder.createListGetFloat(loop_list, index_val, ms->loc)->result;
             never_nothing_values.insert(element_val.id);
         } else {
-            element_val = builder.createListGetValue(input_list, index_val, ms->loc)->result;
+            element_val = builder.createListGetValue(loop_list, index_val, ms->loc)->result;
         }
         // the body releases nothing on an exception before the loop's cleanup does (see UnmarkedExceptionTempScope)
         UnmarkedExceptionTempScope body_scope(builder, loop_cleanup.get() != nullptr);
@@ -27323,6 +27612,8 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         if (loop_ctx.isValid()) {
             builder.createPopImplicitLoopContext(loop_ctx, ms->loc);
         }
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(loop_list, ms->loc);
         if (use_typed_scalar_construction) {
             builder.createListSetLength(result_list, output_index, ms->loc);
         }
@@ -27806,7 +28097,8 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
 
         // Preheader: create empty result hash and proceed to loop
         builder.setBlock(preheader_block);
-        QoreIRValue list_size = builder.createListSize(input_list, hm->loc)->result;
+        QoreIRValue loop_list = captureLoopList(input_list, hm->loc);
+        QoreIRValue list_size = builder.createListSize(loop_list, hm->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, hm->loc)->result;
         ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, hm->loc, zero);
         QoreIRValue result_hash = QORE_ENV_IS_SET("QORE_DISABLE_IR_SIZED_HASH_MAP_RESULT")
@@ -27836,7 +28128,7 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
         size_t body_block_count = builder.getFunction()->blocks.size();
 
         // Load element at current index
-        QoreIRValue element_val = builder.createListGetValue(input_list, index_val, hm->loc)->result;
+        QoreIRValue element_val = builder.createListGetValue(loop_list, index_val, hm->loc)->result;
         // an element of a list whose element type excludes NOTHING is never NOTHING (see the lowering of $$)
         if (QoreTypeInfo::parseReturns(elem_type, NT_NOTHING) == QTI_NOT_EQUAL) {
             never_nothing_values.insert(element_val.id);
@@ -27913,6 +28205,8 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
 
         // Exit block: result_hash is the result (empty for size 0)
         builder.setBlock(exit_block);
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(loop_list, hm->loc);
         if (type_state_phi) {
             builder.createHashSetCommonType(result_hash, type_state_phi->result, hm->loc);
         }
@@ -28179,7 +28473,9 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
 
         // Preheader: create empty result hash and proceed to loop
         builder.setBlock(preheader_block);
-        QoreIRValue list_size = builder.createListSize(input_list, hms->loc)->result;
+        QoreIRValue loop_list = captureLoopList(input_list, hms->loc);
+        loop_cleanup.setLoopList(loop_list);
+        QoreIRValue list_size = builder.createListSize(loop_list, hms->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, hms->loc)->result;
         ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, hms->loc, zero);
         QoreIRValue result_hash = withExceptionTarget(builder.createMakeHash({}, hms->loc, hash_result_type))->result;
@@ -28207,7 +28503,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         size_t body_block_count = builder.getFunction()->blocks.size();
 
         // Load element at current index
-        QoreIRValue element_val = builder.createListGetValue(input_list, index_val, hms->loc)->result;
+        QoreIRValue element_val = builder.createListGetValue(loop_list, index_val, hms->loc)->result;
         // the body releases nothing on an exception before the loop's cleanup does (see UnmarkedExceptionTempScope)
         UnmarkedExceptionTempScope body_scope(builder, loop_cleanup.get() != nullptr);
 
@@ -28387,6 +28683,8 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
 
         // Exit block: result_hash is the result (empty for size 0)
         builder.setBlock(exit_block);
+        // see captureLoopList()
+        builder.createReleaseOwnedTemp(loop_list, hms->loc);
         if (type_state_phi) {
             builder.createHashSetCommonType(result_hash, type_state_phi->result, hms->loc);
         }

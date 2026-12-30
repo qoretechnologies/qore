@@ -358,17 +358,29 @@ string sub set_context(string kind0, string kind1, string kind2) {
             assertEq(i.value, result.get(HangGuard), i.key);
             assertEq(0, ch.size());
         }
-        # the room that a refused sender was woken for goes to the next one
-        Channel ch(1);
-        lend(ch);
-        ch.send("host");
-        Queue<string> result = startTenant(ch, "code");
-        Queue<string> host = start(string sub () { ch.send("next"); return "OK"; });
-        assertAccepted(ch, "two senders");
-        assertEq("host", ch.recv(HangGuard));
-        assertEq(Refused, result.get(HangGuard));
-        assertEq("OK", host.get(HangGuard));
-        assertEq("next", ch.recv(HangGuard));
+        # the room that a refused sender was woken for goes to the next one.  Either sender can be woken first, so the
+        # value of the host is received before the results are read: a sandboxed sender that is woken second waits for
+        # the room of this value
+        Queue<string> result;
+        foreach bool tenant_first in (True, False) {
+            string label = tenant_first ? "two senders" : "two senders, the host's first";
+            Channel ch(1);
+            lend(ch);
+            ch.send("host");
+            if (tenant_first) {
+                result = startTenant(ch, "code");
+            }
+            Queue<string> host = start(string sub () { ch.send("next"); return "OK"; });
+            if (!tenant_first) {
+                result = startTenant(ch, "code");
+            }
+            assertAccepted(ch, label);
+            assertEq("host", ch.recv(HangGuard), label);
+            assertEq("next", ch.recv(HangGuard), label);
+            assertEq(Refused, result.get(HangGuard), label);
+            assertEq("OK", host.get(HangGuard), label);
+            assertEq(0, ch.size(), label);
+        }
         # a value in the slot before the registration was stored in a channel that was not registered
         Channel ch0(0);
         lend(ch0);

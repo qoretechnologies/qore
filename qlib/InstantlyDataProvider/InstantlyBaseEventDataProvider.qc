@@ -30,6 +30,9 @@ public namespace InstantlyDataProvider {
 
     Instantly webhooks are registered via POST /webhooks and deliver events via HTTP POST.
     The webhook payload contains the event data directly.
+
+    Instantly does not sign its deliveries, but sends the headers that a webhook was registered with in each one.  Each
+    webhook gets a header with a new secret; a delivery without it is dropped.
 */
 public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -42,17 +45,17 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
                 "desc": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
             },
         };
+
+        #! The header with the secret of the webhook
+        const SecretHeader = "X-Qore-Webhook-Secret";
     }
 
     private {
         #! Campaign ID to filter events (optional)
         *string campaign_id;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! Instantly webhook ID (returned when creating webhook)
-        *string webhook_id;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -66,7 +69,8 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the event type that this provider handles
@@ -80,6 +84,8 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
 
     #! Called when all observers have been added to the object
     observersReady() {
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
         # Get campaign_id from context if not provided
         if (!exists campaign_id) {
             *hash<auto> ctx = DataProvider::DataProviderDataContextHelper::getHash();
@@ -88,36 +94,25 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
             }
         }
 
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
-
-        # Register webhook with Instantly
-        try {
-            hash<auto> body = {
-                "webhook_url": webhook_info.url,
-                "event_type": getWebhookEventType(),
-            };
-
-            # Optionally filter by campaign
-            if (campaign_id) {
-                body.campaign_id = campaign_id;
-            }
-
-            hash<auto> response = doPost("/webhooks", body);
-            webhook_id = response.id;
-
-            log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
-        } catch (hash<ExceptionInfo> ex) {
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            rethrow;
+        InstantlyWebhooks webhooks(rest, getLogger());
+        string secret = DataProvider::WebhookDelivery::makeSecret();
+        hash<auto!> body = {
+            "event_type": getWebhookEventType(),
+            "headers": {
+                SecretHeader: secret,
+            },
+        };
+        # Optionally filter by campaign
+        if (campaign_id) {
+            body.campaign = campaign_id;
         }
+        started.startWebhook({
+            "method": "POST",
+            "signature_headers": (SecretHeader.lwr(),),
+        }, sub (auto request) { handleWebhookEvent(request, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
+            string sub (string url) { return webhooks.registerWebhook({"target_hook_url": url} + body); },
+            \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -179,37 +174,39 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
     }
 
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        if (webhook_id) {
-            try {
-                doDelete(sprintf("/webhooks/%s", webhook_id));
-                log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: deleted Instantly webhook %s",
-                    webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "InstantlyBaseEventDataProvider: error deleting Instantly webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove webhook_id;
-        }
-
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new InstantlyWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handle incoming webhook events from Instantly
-    /** @note Instantly's webhook API does not currently support payload signing or signature verification.
-        Webhook endpoints should be protected by keeping the URL secret and/or using network-level controls.
+    /** Uses the content of the delivery only if it has the secret of the webhook in its header
     */
-    private handleWebhookEvent(hash<auto> payload) {
+    private final handleWebhookEvent(auto request, string secret) {
         string event_type = getEventType();
+        string refusal;
+        *hash<auto> payload = DataProvider::WebhookDelivery::getJsonWithSecret(request, secret, SecretHeader,
+            \refusal);
+        if (!payload) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s", self.className(), event_type,
+                refusal);
+            return;
+        }
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # Verify the event type matches
-        string received_type = payload.event_type ?? "";
-        if (received_type && received_type != getWebhookEventType()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
+        auto received_type = payload.event_type;
+        if (received_type.val() && received_type !== getWebhookEventType()) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y (expecting %s)",
                 received_type, getWebhookEventType());
             return;
         }
@@ -233,6 +230,65 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
     /** Can be overridden by subclasses to extract additional fields */
     private hash<auto> getEventSpecificFields(hash<auto> payload) {
         return {};
+    }
+}
+
+#! Registers and deletes the webhook of a trigger at Instantly
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class InstantlyWebhooks inherits InstantlyDataProviderBase {
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(InstantlyRestClient::InstantlyRestClientIo rest, *LoggerInterface logger)
+            : InstantlyDataProviderBase(rest) {
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Returns the name of the object
+    string getName() {
+        return "webhooks";
+    }
+
+    #! Returns static provider information
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": getName(),
+            "desc": "The webhooks of the Instantly triggers",
+        };
+    }
+
+    #! Registers a webhook with Instantly
+    /** @param body the body of the request
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(hash<auto> body) {
+        string id = DataProvider::WebhookDelivery::getRegistrationId(doPost("/webhooks", body));
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "InstantlyBaseEventDataProvider", body.target_hook_url,
+            id, body.event_type);
+        return id;
+    }
+
+    #! Deletes a webhook; an error of the service is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            doDelete(sprintf("/webhooks/%s", encode_url(id, True)));
+            log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: deleted Instantly webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
+        } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
+            DataProvider::WebhookDelivery::logDeletionError(logger, "InstantlyBaseEventDataProvider", id, ex);
+        }
     }
 }
 

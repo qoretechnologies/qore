@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DataProviderPipeline class definition
 
-/** DataProviderPipeline.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DataProviderPipeline.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -922,6 +922,27 @@ class PipelineQueue {
         if (flush_waiting) {
             flush_cond.broadcast();
         }
+    }
+
+    #! Gives up what the queue holds of the pipeline's user; called by the pipeline's destructor
+    /** The queue's thread has ended its work then, but it can hold the queue, and with it the last references to the
+        processors, for a little longer; the caller releases them before the pipeline's destructor returns
+
+        @param shared_state False if the destructor runs in a queue thread of the pipeline, which logs with the shared
+        state when the destructor has returned
+
+        @return what the queue held
+    */
+    list<auto> releaseAll(bool shared_state) {
+        list<auto> rv();
+        push rv, remove elems;
+        push rv, remove queue;
+        push rv, remove output_callback;
+        push rv, remove mc_cache;
+        if (shared_state) {
+            push rv, remove shared;
+        }
+        return rv;
     }
 
     #! Waits for the worker thread to end its processing once the queue has been stopped
@@ -3053,11 +3074,18 @@ public class DataProviderPipeline {
         # a queue thread's call of the pipeline (through its weak reference) that held the last reference to it
         # destroys it in the queue thread, which ends only once the destructor has returned: the destructor does not
         # wait for it (qore#7509)
-        if (DataProviderPipelinePriv::running_queue_cnt === cnt) {
+        bool in_queue_thread = DataProviderPipelinePriv::running_queue_cnt === cnt;
+        if (in_queue_thread) {
             remove DataProviderPipelinePriv::running_queue_cnt;
             cnt.done();
         }
         cnt.wait();
+        # the queue threads have ended their work, but each can still hold its queue: the processors and the other
+        # objects of the pipeline's user are released when this method returns, not later in such a thread, when the
+        # user's Program can have been deleted (issue #10454); if this thread is cancelled while it waits, the queue
+        # threads still work with the processors, and the last one releases them
+        list<auto> held;
+        on_exit held = map $1.releaseAll(!in_queue_thread), pmap.iterator();
         if (locked) {
             discardProcessorsIntern();
         }
@@ -3256,6 +3284,11 @@ public class DataProviderPipeline {
     }
 
     #! Submits data for processing
+    /** @param i the source of the data
+
+        An exception that the source raises is passed on to the caller and is not an error of the pipeline: what was
+        submitted before it is processed and flushed when @ref waitDone() ends the run; call @ref abort() to discard it
+    */
     submit(AbstractDataProviderBulkRecordInterface i) {
         logInfo("submit AbstractDataProviderBulkRecordInterface called");
 
@@ -3306,8 +3339,9 @@ public class DataProviderPipeline {
         beginRunEndIntern();
         on_exit endRunIntern();
 
-        # wait for primary queue to complete processing
-        if (synchronous_processing) {
+        # wait for primary queue to complete processing; a run that would process its data on the caller's thread has no
+        # queue thread to wait for, also when no data was submitted: the reader had none or raised an exception
+        if (synchronous_processing || canProcessSynchronouslyIntern()) {
             if (!shared.abort_flag) {
                 pmap."0".flushSynchronously();
             }

@@ -552,8 +552,8 @@
           "message": "聯絡人電子郵件地址"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "The contact's email address",
-          "message": "聯絡人的電子郵件地址"
+          "source": "The contact's first email address. The other addresses of the contact stay as they are",
+          "message": "聯絡人的第一個電子郵件地址。聯絡人的其他地址維持不變"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
           "source": "First name",
@@ -580,8 +580,8 @@
           "message": "聯絡人電話號碼"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.desc": {
-          "source": "The contact's phone number",
-          "message": "聯絡人的電話號碼"
+          "source": "The contact's first phone number. The other numbers of the contact stay as they are",
+          "message": "聯絡人的第一個電話號碼。聯絡人的其他號碼維持不變"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
           "source": "Middle name",
@@ -1031,6 +1031,10 @@
           "source": "Associated contact",
           "message": "相關聯絡人"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Y29udGFjdF9pZA.desc": {
+          "source": "The ID of the contact of the opportunity. Keap requires it",
+          "message": "商機的聯絡人 ID。Keap 要求必填"
+        },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.display_name": {
           "source": "Stage ID",
           "message": "階段 ID"
@@ -1038,6 +1042,10 @@
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.short_desc": {
           "source": "Pipeline stage",
           "message": "管線階段"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.desc": {
+          "source": "The ID of the pipeline stage of the opportunity. Keap requires it",
+          "message": "商機的管線階段 ID。Keap 要求必填"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
           "source": "Estimated close time",
@@ -1290,6 +1298,38 @@
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.short_desc": {
           "source": "Date/time of the order",
           "message": "訂單日期/時間"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.desc": {
+          "source": "The date and time of the order. If it is empty, the time of the step is used",
+          "message": "訂單的日期和時間。若留空，則使用步驟的時間"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.display_name": {
+          "source": "Order type",
+          "message": "訂單類型"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.short_desc": {
+          "source": "The order type",
+          "message": "訂單的類型"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.desc": {
+          "source": "The type of the order. If it is empty, `OFFLINE` is used",
+          "message": "訂單的類型。若留空，則使用 `OFFLINE`"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.display_name": {
+          "source": "Offline",
+          "message": "離線"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.desc": {
+          "source": "Offline order",
+          "message": "離線訂單"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.display_name": {
+          "source": "Online",
+          "message": "線上"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.desc": {
+          "source": "Online order",
+          "message": "線上訂單"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.display_name": {
           "source": "Promo codes",
@@ -1615,6 +1655,18 @@
           "source": "The type of note",
           "message": "備註類型"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "使用者 ID"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user who creates the note",
+          "message": "建立備註的使用者"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user who creates the note. If it is empty, the user of the connection is used",
+          "message": "建立備註的使用者 ID。若留空，則使用連線的使用者"
+        },
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.display_name": {
           "source": "Update a note",
           "message": "更新備註"
@@ -1658,6 +1710,18 @@
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.Ym9keQ.short_desc": {
           "source": "Note body",
           "message": "備註本文"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "使用者 ID"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user of the note",
+          "message": "備註的使用者"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user of the note. If it is empty, the user who created the note stays",
+          "message": "備註的使用者 ID。若留空，則保留建立該備註的使用者"
         },
         "app.S2VhcA.action.ZGVsZXRlLW5vdGU.display_name": {
           "source": "Delete a note",
@@ -2035,6 +2099,18 @@
           "source": "Associated contact",
           "message": "相關聯絡人"
         },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.display_name": {
+          "source": "File association",
+          "message": "檔案關聯"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.short_desc": {
+          "source": "What the file belongs to",
+          "message": "檔案所屬的對象"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.desc": {
+          "source": "The kind of record that the file belongs to. If it is empty and there is a contact, `CONTACT` is used; without a contact, Keap requires a value here",
+          "message": "檔案所屬的記錄種類。若留空且有聯絡人，則使用 `CONTACT`；若沒有聯絡人，Keap 要求在此填寫值"
+        },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
           "source": "Is public",
           "message": "公開"
@@ -2116,20 +2192,36 @@
           "message": "權限"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "依權限篩選"
+          "source": "Not used any more",
+          "message": "已不再使用"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "只能使用 `BOTH`，因為 Keap 不再提供檔案的擁有者；若要篩選公開或私人檔案，請使用 **公開**"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "使用者擁有的檔案"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "無法使用：Keap 不提供檔案的擁有者"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "公司擁有的檔案"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "無法使用：Keap 不提供檔案的擁有者"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "使用者和公司的檔案"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "公開"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "依公開存取篩選"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "依公開存取篩選檔案（公開檔案為 `True`，私人檔案為 `False`）"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2267,6 +2359,30 @@
           "source": "Triggers when a new contact is created in Keap",
           "message": "在 Keap 中建立新聯絡人時觸發"
         },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
+        },
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "聯絡人已更新"
@@ -2278,6 +2394,30 @@
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Keap",
           "message": "在 Keap 中更新聯絡人時觸發"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.S2VhcA.action.dGFnLWFwcGxpZWQ.display_name": {
           "source": "Tag applied",
@@ -2291,6 +2431,42 @@
           "source": "Triggers when a tag is applied to a contact in Keap",
           "message": "在 Keap 中將標籤套用至聯絡人時觸發"
         },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.display_name": {
+          "source": "Tag ID",
+          "message": "標籤 ID"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.short_desc": {
+          "source": "Optional tag ID to filter contacts by",
+          "message": "用來篩選聯絡人的選用標籤 ID"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.desc": {
+          "source": "If provided, only watch for contacts with this specific tag applied",
+          "message": "若有提供,則只監看套用此標籤的聯絡人"
+        },
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.display_name": {
           "source": "Opportunity added",
           "message": "已新增商機"
@@ -2302,6 +2478,30 @@
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.desc": {
           "source": "Triggers when a new opportunity is created in Keap",
           "message": "在 Keap 中建立新商機時觸發"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.S2VhcA.action.b3JkZXItYWRkZWQ.display_name": {
           "source": "Order added",
@@ -2315,6 +2515,30 @@
           "source": "Triggers when a new order is created in Keap",
           "message": "在 Keap 中建立新訂單時觸發"
         },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
+        },
         "app.S2VhcA.action.dGFzay1jcmVhdGVk.display_name": {
           "source": "Task created",
           "message": "已建立工作"
@@ -2327,6 +2551,30 @@
           "source": "Triggers when a new task is created in Keap",
           "message": "在 Keap 中建立新工作時觸發"
         },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
+        },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.display_name": {
           "source": "Note added",
           "message": "已新增備忘錄"
@@ -2338,6 +2586,42 @@
         "app.S2VhcA.action.bm90ZS1hZGRlZA.desc": {
           "source": "Triggers when a new note is added in Keap",
           "message": "在 Keap 中新增備忘錄時觸發"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.display_name": {
+          "source": "Contact ID",
+          "message": "聯絡人 ID"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "要監看新備註的聯絡人；若留空，則為所有聯絡人"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "只回報此聯絡人的新備註。若此欄位留空，則回報所有聯絡人的新備註"
         }
       }
     }

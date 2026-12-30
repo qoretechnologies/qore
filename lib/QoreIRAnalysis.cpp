@@ -1395,7 +1395,7 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
                 for (const QoreIRValue& operand : inst->operands) {
                     set_class(operand, QORE_IR_RELEASE_RECEIVER);
                 }
-            } else if (op == QoreIROpcode::CopyCallArg && !inst->operands.empty()) {
+            } else if (op == QoreIROpcode::CopyCallArg && inst->operands.size() == 1) {
                 // the original of a call's value that an argument took a copy of, which the statement holds until it
                 // ends (qore_list_eval_entry(), qore#7426); when the argument took no copy, ReleaseCallArgSource
                 // releases it at once
@@ -1703,6 +1703,12 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                 case QoreIROpcode::Phi:
                 case QoreIROpcode::PinMemberCallTarget:
                     forwarders.push_back(inst);
+                    break;
+                case QoreIROpcode::CopyCallArg:
+                    // the capture of the list of a loop can be the source itself
+                    if (inst->operands.size() == 2) {
+                        forwarders.push_back(inst);
+                    }
                     break;
                 case QoreIROpcode::Invoke:
                     if (static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
@@ -4650,14 +4656,19 @@ static bool qore_ir_is_read_only_query(const QoreIRFunction& func, const QoreIRI
         case QoreIRIntrinsic::StringStrP:
         case QoreIRIntrinsic::StringIntP:
             return inst.operands.size() == 1;
+        // Encoding conversion (ENCODING-CONVERSION-ERROR) and character offset scanning
+        // (INVALID-ENCODING in rfind) can throw even on assigned string operands, so
+        // speculative LICM must not hoist these before a loop (qore#10272).
         case QoreIRIntrinsic::StringStartsWith:
         case QoreIRIntrinsic::StringEndsWith:
         case QoreIRIntrinsic::StringContains:
-            return inst.operands.size() == 2
+            return !require_nothrow
+                && inst.operands.size() == 2
                 && direct.pseudo_arg0_known_assigned_string;
         case QoreIRIntrinsic::StringFind:
         case QoreIRIntrinsic::StringRFind:
-            return (inst.operands.size() == 2
+            return !require_nothrow
+                && (inst.operands.size() == 2
                     || (inst.operands.size() == 3
                         && direct.pseudo_arg1_known_assigned_int))
                 && direct.pseudo_arg0_known_assigned_string;
@@ -4860,7 +4871,7 @@ static bool qore_ir_is_nonconsuming_scalar_use(const QoreIRFunction& func,
         const std::unordered_map<uint32_t, QoreIRInstruction*>* definitions = nullptr,
         QoreIRValue value = QoreIRValue()) {
     if (qore_ir_is_native_scalar_pure_opcode(inst.opcode)
-            || qore_ir_is_hoistable_read_only_query(func, inst)) {
+            || qore_ir_is_read_only_query(func, inst, false)) {
         return true;
     }
     if (qore_ir_is_call_opcode_for_operand_read(inst.opcode)
@@ -8204,7 +8215,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
     // Every runtime-visible access to these locals was removed or replaced;
     // keep the local ownership metadata aligned with the rewritten IR.
     if (!scalarized_container_locals.empty()) {
-        // the write inventories change: the take-over analysis cached from them is computed again when needed
+        // the write inventories change: the take-over analysis stored from them is made again before the IR is
+        // published
         func.take_over_params_state.store(0, std::memory_order_release);
     }
     for (const LocalVar* local : scalarized_container_locals) {
@@ -10313,7 +10325,7 @@ static bool qore_ir_variable_read_runs_no_user_code(const QoreTypeInfo* ti, bool
 
 // documented in QoreIRAnalysis.h
 bool qore_ir_runs_no_user_code(const QoreIRFunction& func, const QoreIRInstruction& inst) {
-    if (qore_ir_is_native_scalar_pure_opcode(inst.opcode) || qore_ir_is_hoistable_read_only_query(func, inst)) {
+    if (qore_ir_is_native_scalar_pure_opcode(inst.opcode) || qore_ir_is_read_only_query(func, inst, false)) {
         return true;
     }
     switch (inst.opcode) {
@@ -10861,6 +10873,11 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         // and a closure's can be changed by the closure: if the list or the index is one, the reads keep the check
         if (!list_local || list_local == index_local || list_local->isTopLevel() || list_local->closureUse()
                 || index_local->isTopLevel() || index_local->closureUse()) {
+            continue;
+        }
+        // the list of a variable that a weak assignment uses can be changed by any code that has the weak reference,
+        // also in another thread: the size that bounds the loop does not make its reads safe (qore#9670)
+        if (list_local->isWeakAssigned() || list_local->isWeakSource()) {
             continue;
         }
 
@@ -14869,7 +14886,7 @@ private:
             }
             return 1;
         }
-        if (isElementOpcode(opcode) || isValueOperatorOpcode(opcode)) {
+        if (isElementOpcode(opcode) || isValueOperatorOpcode(opcode) || isLoopListCapture(inst)) {
             return -1;
         }
         switch (opcode) {
@@ -14908,6 +14925,13 @@ private:
             default:
                 return false;
         }
+    }
+
+    //! true for the capture of the list of a loop (a CopyCallArg with the source as its second operand), which gives
+    //! the source or a copy of it, so it holds what the source holds; the capture of a call argument (one operand) goes
+    //! to a call that can change it in place
+    static bool isLoopListCapture(const QoreIRInstruction* inst) {
+        return inst->opcode == QoreIROpcode::CopyCallArg && inst->operands.size() == 2;
     }
 
     //! true for an operator whose result is made of its operands' values (+, -, etc. of any type), which holds what
@@ -15094,7 +15118,7 @@ private:
                     break;
                 }
                 default:
-                    if (isElementOpcode(opcode)) {
+                    if (isElementOpcode(opcode) || isLoopListCapture(inst)) {
                         rv = inst->operands.empty() || !inst->operands[0].isValid()
                             || valueMayHoldObject(inst->operands[0]);
                     } else if (isValueOperatorOpcode(opcode)) {
@@ -15686,8 +15710,8 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                     loop_may_run_user_code = true;
                 }
                 if (qore_ir_may_mutate_unknown_local(*inst)
-                        && !qore_ir_is_hoistable_read_only_query(
-                            func, *inst)) {
+                        && !qore_ir_is_read_only_query(
+                            func, *inst, false)) {
                     loop_may_invalidate_query_loads = true;
                     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_ONLY_LICM_ACROSS_CALLS")) {
                         loop_may_invalidate_loads = true;

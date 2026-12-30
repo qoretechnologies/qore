@@ -112,19 +112,16 @@ class ReflectionRuntimeTypedHashForkTest inherits QUnit::Test {
             assertGt(0, pid);
             result.write.close();
             string child_result;
-            bool ended = False;
-            while (result.read.isDataAvailable(Timeout)) {
-                *binary data = result.read.readBinary(4096);
-                if (!data) {
-                    ended = True;
-                    break;
+            try {
+                # the read ends when the child has exited and closed its end of the pipe
+                while (*binary data = result.read.readBinary(4096, Timeout)) {
+                    child_result += data.toString();
                 }
-                child_result += data.toString();
-            }
-            if (!ended) {
+            } catch (hash<ExceptionInfo> ex) {
+                # a child that hangs is ended, and the test fails instead of waiting for it
                 kill(pid, SIGKILL);
+                rethrow ex.err, sprintf("child %d: %s", i, ex.desc), ex.arg;
             }
-            assertTrue(ended, "the child ended: " + i);
             assertEq("ok", child_result, "child " + i);
         }
         stop.dec();

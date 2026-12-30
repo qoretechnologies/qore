@@ -4,13 +4,86 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
-%requires QUnit
-%requires Util
+%requires AftershipDataProvider
+%requires AftershipRestClient
+%requires ApolloDataProvider
+%requires ApolloRestClient
+%requires BaseLinkerDataProvider
+%requires BaseLinkerRestClient
+%requires BigCommerceDataProvider
+%requires BigCommerceRestClient
+%requires BitbucketDataProvider
+%requires BitbucketRestClient
+%requires BitlyDataProvider
+%requires BitlyRestClient
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires Cin7CoreDataProvider
+%requires Cin7CoreRestClient
+%requires CircleDataProvider
+%requires CircleRestClient
+%requires ClickFunnelsDataProvider
+%requires ClickFunnelsRestClient
+%requires CloseDataProvider
+%requires CloseRestClient
+%requires ConfluenceDataProvider
+%requires ConfluenceRestClient
+%requires ConstantContactDataProvider
+%requires ConstantContactRestClient
 %requires DataProvider
+%requires FreshBooksDataProvider
+%requires FreshBooksRestClient
+%requires FreshsalesDataProvider
+%requires FreshsalesRestClient
 %requires GitLabDataProvider
 %requires GitLabRestClient
-%requires SharePointDataProvider
+%requires GoHighLevelDataProvider
+%requires GoHighLevelRestClient
+%requires GorgiasDataProvider
+%requires GorgiasRestClient
+%requires InsightlyDataProvider
+%requires InsightlyRestClient
+%requires IntercomDataProvider
+%requires IntercomRestClient
+%requires KatanaDataProvider
+%requires KatanaRestClient
+%requires KeapDataProvider
+%requires KeapRestClient
+%requires KitDataProvider
+%requires KitRestClient
+%requires KlaviyoDataProvider
+%requires KlaviyoRestClient
+%requires OneDriveDataProvider
 %requires OneDriveRestClient
+%requires QUnit
+%requires SendCloudDataProvider
+%requires SendCloudRestClient
+%requires SharePointDataProvider
+%requires ShippoDataProvider
+%requires ShippoRestClient
+%requires SmartSheetDataProvider
+%requires SmartSheetRestClient
+%requires SquareDataProvider
+%requires SquareRestClient
+%requires SquarespaceDataProvider
+%requires SquarespaceRestClient
+%requires SystemeIoDataProvider
+%requires SystemeIoRestClient
+%requires TableauDataProvider
+%requires TableauRestClient
+%requires UnbounceDataProvider
+%requires UnbounceRestClient
+%requires UnleashedDataProvider
+%requires UnleashedRestClient
+%requires Util
+%requires XeroDataProvider
+%requires XeroRestClient
+%requires ZohoBooksDataProvider
+%requires ZohoBooksRestClient
+%requires ZohoInventoryDataProvider
+%requires ZohoInventoryRestClient
+%requires ZohoInvoiceDataProvider
+%requires ZohoInvoiceRestClient
 %requires reflection
 
 %exec-class EventActionOptionsTest
@@ -117,12 +190,98 @@ public class TestClientOnlyEvent inherits TestEventBase {
     }
 }
 
+#! A client of the application that records the paths of the requests and returns empty pages
+class BitlyTestClient inherits BitlyRestClient::BitlyRestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : BitlyRestClientIo({"token": "x"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        paths += path;
+        return <RestClient::RestResponseInfo>{"body": path == "groups" ? {"groups": ({"guid": "default"},)} : {}};
+    }
+}
+
+#! A client of the application that records the paths of the requests and returns empty pages
+class KeapTestClient inherits KeapRestClient::KeapRestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : KeapRestClientIo({"token": "x"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        paths += path;
+        return <RestClient::RestResponseInfo>{"body": {}};
+    }
+}
+
+#! A client of the application that records the paths of the requests and returns empty pages
+class UnbounceTestClient inherits UnbounceRestClient::UnbounceRestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : UnbounceRestClientIo({"token": "x"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        paths += path;
+        return <RestClient::RestResponseInfo>{"body": {}};
+    }
+}
+
 public class EventActionOptionsTest inherits QUnit::Test {
     private {
         const ConnectionOptions = ("client", "url");
 
         const Event = Class::forName("TestEvent");
         const ClientOnlyEvent = Class::forName("TestClientOnlyEvent");
+
+        #! Options that do not change which records an event returns, with the reason, by application and option
+        /** The poll interval is such an option for every event.  An action in the key limits the entry to that action.
+        */
+        const PositionIndependent = {
+            ClickFunnelsDataProvider::AppName: {
+                "form-submission-created/workspace_id": "a form is read by its own ID",
+                "enrollment-created/workspace_id": "a course is read by its own ID",
+            },
+            GitLabDataProvider::AppName: {
+                "withStats": "adds the statistics to the same commits",
+            },
+            # the position is in the changes of the whole library; an event that starts anew only reports what changes
+            # from then on, so that it would lose the changes since the position and could not gain any
+            SharePointDataProvider::AppName: {
+                "new-file/site_id": "a library is read by its own ID",
+                "file-modified/site_id": "a library is read by its own ID",
+                "new-folder/site_id": "a library is read by its own ID",
+                "folder_id": "filters the changes of the library",
+                "recursive": "filters the changes of the library",
+                "mask": "filters the changes of the library",
+                "regex": "filters the changes of the library",
+            },
+            SmartSheetDataProvider::AppName: {
+                "sheetId": "the position is a time, which holds for every sheet",
+            },
+        };
+
+        #! Options that belong to the identity of the stored position, by application and option
+        /** An event that got these values already when its position was stored first.  Every other option that selects
+            records is stored in the checkpoint: with it in the identity, no event would find its position any more.
+        */
+        const InIdentity = {
+            BitbucketDataProvider::AppName: ("workspace", "repo_slug", "state"),
+            GitLabDataProvider::AppName: ("project", "ref_name", "path", "author", "commit", "target_branch"),
+            KlaviyoDataProvider::AppName: ("metric", "list", "segment"),
+            SharePointDataProvider::AppName: ("site_id", "drive_id", "list_id"),
+        };
+
+        #! The options with the start of an event
+        const StartOptions = ("start_date", "since");
     }
 
     constructor() : Test("EventActionOptionsTest", "1.0", \ARGV) {
@@ -130,10 +289,17 @@ public class EventActionOptionsTest inherits QUnit::Test {
         addTestCase("values of the action", \valuesTest());
         addTestCase("options of the connection", \connectionOptionsTest());
         addTestCase("values of the connection as defaults", \defaultsTest());
+        addTestCase("the values alone", \valuesAloneTest());
         addTestCase("an event without options", \clientOnlyTest());
         addTestCase("one event after the other", \sequenceTest());
         addTestCase("two events at the same time", \threadTest());
+        addTestCase("the declared types", \typesTest());
         addTestCase("the events of the applications", \applicationTest());
+        addTestCase("the example records of the events", \examplesTest());
+        addTestCase("the saved position of the events", \identityTest());
+        addTestCase("the requests of the events", \requestTest());
+        addTestCase("a page that comes late", \latePageTest());
+        addTestCase("the positions of earlier versions", \storedPositionTest());
         set_return_value(main());
     }
 
@@ -208,6 +374,39 @@ public class EventActionOptionsTest inherits QUnit::Test {
         assertEq({"project": "p0"}, create({"project": NOTHING}, defaults).options);
         # the caller's hash is left as it is
         assertEq({"project": "p0"}, defaults);
+    }
+
+    # for a parent that creates the event itself
+    private valuesAloneTest() {
+        assertEq({}, DataProviderActionCatalog::getEventOptionValues(Event) ?? {});
+        DataProviderDataContextHelper dch({"url": "https://other.invalid", "project": "p1", "labels": NOTHING,
+            "unknown": 1});
+        assertEq({"project": "p1"}, DataProviderActionCatalog::getEventOptionValues(Event, ConnectionOptions));
+        assertEq({"url": "https://connection.invalid", "project": "p1", "interval": 5},
+            DataProviderActionCatalog::getEventOptionValues(Event, ConnectionOptions,
+                {"url": "https://connection.invalid", "project": "p0", "interval": 5}));
+        assertEq({}, DataProviderActionCatalog::getEventOptionValues(ClientOnlyEvent) ?? {});
+    }
+
+    # a value has the declared type of its option when the event gets it
+    private typesTest() {
+        # the event decides about a value that the type does not accept
+        assertEq({"interval": "x"}, create({"interval": "x"}).options);
+
+        ClickFunnelsEventsDataProvider parent(
+            new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
+        foreach hash<auto> i in ({
+            ClickFunnelsDataProvider::EVENT_FORM_SUBMISSION_CREATED: "form_id",
+            ClickFunnelsDataProvider::EnrollmentCreatedProviderName: "course_id",
+        }.pairIterator()) {
+            NormalMember m = cast<NormalMember>(Class::forName(parent.getChildProviderEx(i.key).className())
+                .getMember(i.value));
+            foreach auto id in ((123, "123")) {
+                DataProviderDataContextHelper dch({i.value: id});
+                assertEq("123", m.getValue(parent.getChildProviderEx(i.key)), i.key);
+            }
+            assertNothing(m.getValue(parent.getChildProviderEx(i.key)), i.key);
+        }
     }
 
     private clientOnlyTest() {
@@ -288,6 +487,53 @@ public class EventActionOptionsTest inherits QUnit::Test {
     private list<hash<auto>> getApplications() {
         return (
             {
+                "app": BitbucketDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BitbucketEventsDataProvider(
+                        new BitbucketRestClient::BitbucketRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": map {$1: ("repo_slug", "workspace")}, keys BitbucketEventsDataProvider::EventMap,
+            },
+            {
+                "app": ClickFunnelsDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ClickFunnelsEventsDataProvider(
+                        new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
+                },
+                "connection": keys ClickFunnelsDataProviderBase::BaseConstructorOptions,
+                # a form and a course are read by their own ID, without the workspace
+                "required": (map {$1.action: ("workspace_id",)},
+                    DataProviderActionCatalog::getActions(ClickFunnelsDataProvider::AppName),
+                    $1.action_code == DPAT_EVENT) + {
+                    "form-submission-created": ("form_id",),
+                    "enrollment-created": ("course_id",),
+                },
+            },
+            {
+                "app": CdsRestDataProvider::DynamicsAppName,
+                "parent": AbstractDataProvider sub () {
+                    return new CdsEventsDataProvider(
+                        new CdsRestClient::CdsRestClientIo({"url": "http://127.0.0.1:1", "token": "x",
+                            "oauth2_client_id": "x", "oauth2_client_secret": "x"}));
+                },
+                "connection": (),
+                "required": {"new-custom-entity": ("entityName",)},
+            },
+            {
+                "app": KlaviyoDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KlaviyoEventsDataProvider(
+                        new KlaviyoRestClient::KlaviyoRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": {
+                    KlaviyoNewEventDataProvider::EventName: ("metric",),
+                    KlaviyoNewListProfileDataProvider::EventName: ("list",),
+                    KlaviyoNewSegmentProfileDataProvider::EventName: ("segment",),
+                },
+            },
+            {
                 "app": GitLabDataProvider::AppName,
                 "parent": AbstractDataProvider sub () {
                     return new GitLabEventsDataProvider(new GitLabRestClient::GitLabRestClientIo({"token": "x"}));
@@ -309,6 +555,304 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 "connection": keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions,
                 "ignored": {"new-row": ("drive_id",)},
             },
+            {
+                "app": BitlyDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BitlyEventsDataProvider(
+                        new BitlyRestClient::BitlyRestClientIo({"token": "x"}));
+                },
+                "connection": keys BitlyDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ConfluenceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ConfluenceEventsDataProvider(
+                        new ConfluenceRestClient::ConfluenceRestClientIo({"token": "x", "cloud_id": "x"}));
+                },
+                "connection": (),
+                "required": {},
+            },
+            {
+                "app": IntercomDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new IntercomEventsDataProvider(
+                        new IntercomRestClient::IntercomRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": {},
+            },
+            {
+                "app": KeapDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KeapEventsDataProvider(
+                        new KeapRestClient::KeapRestClientIo({"token": "x"}));
+                },
+                "connection": keys KeapDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SmartSheetDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SmartSheetEventsDataProvider(
+                        new SmartSheetRestClient::SmartSheetRestClientIo({"token": "x"}));
+                },
+                "connection": keys SmartSheetDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": UnbounceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new UnbounceEventsDataProvider(
+                        new UnbounceRestClient::UnbounceRestClientIo({"token": "x"}));
+                },
+                "connection": keys UnbounceDataProviderBase::BaseConstructorOptions,
+                "required": {UnbounceDataProvider::EVENT_LEAD_ADDED: ("page_id",)},
+            },
+            {
+                "app": XeroDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new XeroEventsDataProvider(
+                        new XeroRestClient::XeroRestClientIo({"token": "x", "tenant_id": "x"}));
+                },
+                "connection": (),
+                "required": {},
+            },
+            {
+                "app": UnleashedDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new UnleashedEventsDataProvider(
+                        new UnleashedRestClient::UnleashedRestClientIo({"api_id": "x", "apikey": "x"}));
+                },
+                "connection": keys UnleashedDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": OneDriveDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new OneDriveEventsDataProvider(
+                        new OneDriveRestClient::OneDriveRestClientIo({"token": "x"}));
+                },
+                "connection": keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": BaseLinkerDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BaseLinkerEventsDataProvider(
+                        new BaseLinkerRestClient::BaseLinkerRestClientIo({"token": "x"}));
+                },
+                "connection": keys BaseLinkerDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": Cin7CoreDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new Cin7CoreEventsDataProvider(
+                        new Cin7CoreRestClient::Cin7CoreRestClientIo({"account_id": "x", "apikey": "x"}));
+                },
+                "connection": keys Cin7CoreDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": AftershipDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new AftershipEventsDataProvider(
+                        new AftershipRestClient::AftershipRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys AftershipDataProviderBase::ConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": CircleDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new CircleEventsContainerDataProvider(
+                        new CircleRestClient::CircleRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys CircleDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": FreshsalesDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new FreshsalesEventsDataProvider(
+                        new FreshsalesRestClient::FreshsalesRestClientIo({"url": "http://127.0.0.1:1", "apikey": "x"}));
+                },
+                "connection": keys FreshsalesDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": GorgiasDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new GorgiasEventsDataProvider(
+                        new GorgiasRestClient::GorgiasRestClientIo({"url": "http://127.0.0.1:1", "token": "x"}));
+                },
+                "connection": keys GorgiasDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": InsightlyDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new InsightlyEventsDataProvider(
+                        new InsightlyRestClient::InsightlyRestClientIo({"url": "http://127.0.0.1:1", "apikey": "x"}));
+                },
+                "connection": keys InsightlyDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": KitDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KitEventsDataProvider(
+                        new KitRestClient::KitRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys KitDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ApolloDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ApolloEventsDataProvider(
+                        new ApolloRestClient::ApolloRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys ApolloDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": BigCommerceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BigCommerceEventsDataProvider(
+                        new BigCommerceRestClient::BigCommerceRestClientIo({"store_hash": "x", "token": "x"}));
+                },
+                "connection": keys BigCommerceDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": CloseDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new CloseEventsDataProvider(
+                        new CloseRestClient::CloseRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys CloseDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ConstantContactDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ConstantContactEventsDataProvider(
+                        new ConstantContactRestClient::ConstantContactRestClientIo({"token": "x"}));
+                },
+                "connection": keys ConstantContactDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": GoHighLevelDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new GoHighLevelEventsDataProvider(
+                        new GoHighLevelRestClient::GoHighLevelRestClientIo({"token": "x"}));
+                },
+                "connection": keys GoHighLevelDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": KatanaDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KatanaEventsDataProvider(
+                        new KatanaRestClient::KatanaRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys KatanaDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SendCloudDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SendCloudEventsDataProvider(
+                        new SendCloudRestClient::SendCloudRestClientIo({"public_key": "x", "secret_key": "x"}));
+                },
+                "connection": keys SendCloudDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ShippoDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ShippoEventsDataProvider(
+                        new ShippoRestClient::ShippoRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys ShippoDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SquarespaceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SquarespaceEventsDataProvider(
+                        new SquarespaceRestClient::SquarespaceRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys SquarespaceDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SystemeIoDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SystemeIoEventsDataProvider(
+                        new SystemeIoRestClient::SystemeIoRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys SystemeIoDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": FreshBooksDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new FreshBooksEventsDataProvider(
+                        new FreshBooksRestClient::FreshBooksRestClientIo({"token": "x"}));
+                },
+                "connection": keys FreshBooksDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SquareDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SquareEventsDataProvider(
+                        new SquareRestClient::SquareRestClientIo({"oauth2_token": "x"}));
+                },
+                "connection": keys SquareDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": TableauDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new TableauEventsDataProvider(
+                        new TableauRestClient::TableauRestClientIo(
+                            {"subdomain": "x", "token_name": "x", "token_secret": "x"}));
+                },
+                "connection": keys TableauDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ZohoBooksDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ZohoBooksEventsDataProvider(
+                        new ZohoBooksRestClient::ZohoBooksRestClientIo({"token": "x"}));
+                },
+                "connection": keys ZohoBooksDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ZohoInventoryDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ZohoInventoryEventsDataProvider(
+                        new ZohoInventoryRestClient::ZohoInventoryRestClientIo({"token": "x"}));
+                },
+                "connection": keys ZohoInventoryDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ZohoInvoiceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ZohoInvoiceEventsDataProvider(
+                        new ZohoInvoiceRestClient::ZohoInvoiceRestClientIo({"token": "x"}));
+                },
+                "connection": keys ZohoInvoiceDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
         );
     }
 
@@ -325,6 +869,10 @@ public class EventActionOptionsTest inherits QUnit::Test {
 
                 # every option that the event declares is offered on its action, and nothing else
                 AbstractDataProvider event = parent.getChildProviderEx(name);
+                if (event instanceof TableauWebhookEventDataProviderBase) {
+                    assertFalse(exists action.options, label);
+                    continue;
+                }
                 *hash<auto> declared = event.getInfo().constructor_options;
                 assertEq(sort(keys (declared - app.connection - (app.ignored{action.action} ?? ()))),
                     sort(keys action.options), label);
@@ -342,6 +890,11 @@ public class EventActionOptionsTest inherits QUnit::Test {
                     assertEq(interval + 1234, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
                         .getPollIntervalSeconds(), label);
                 }
+                {
+                    DataProviderDataContextHelper dch({"poll_interval": (interval + 4321).toString()});
+                    assertEq(interval + 4321, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
+                        .getPollIntervalSeconds(), label);
+                }
                 assertEq(interval, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
                     .getPollIntervalSeconds(), label);
 
@@ -352,5 +905,430 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    #! Read the local example with the same accessors as a poll, without asking the service for a record
+    private examplesTest() {
+        list<string> bad = ();
+        int checked = 0;
+        foreach hash<auto> app in (getApplications()) {
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.app)) {
+                if (action.action_code != DPAT_EVENT) {
+                    continue;
+                }
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+                AbstractDataProvider event = parent.getChildProviderEx(name);
+                if (!(event instanceof AbstractTimestampWatchDataProvider)) {
+                    continue;
+                }
+                Class cls = Class::getClass(event);
+                NormalMethod example;
+                try {
+                    example = cast<NormalMethod>(cls.findMethod("getFakeExampleData").method);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "UNKNOWN-METHOD") {
+                        rethrow;
+                    }
+                    continue;
+                }
+                ++checked;
+                hash<auto> record = example.call(event);
+                *string id = cast<NormalMethod>(cls.findMethod("getWatchRecordId").method).call(event, record);
+                # Events without a date compare IDs alone.
+                if (!id.val()) {
+                    bad += app.app + " " + name + " has no example ID";
+                }
+                if ((action.options.start_date || action.options.since)
+                        && !cast<NormalMethod>(cls.findMethod("getWatchRecordTimestamp").method).call(event, record)) {
+                    bad += app.app + " " + name + " has no example timestamp";
+                }
+            }
+        }
+        assertGt(0, checked);
+        assertEq((), bad);
+    }
+
+    #! Returns two different values for an option of an event
+    private static list<auto> getTwoValues(string name, hash<auto> option) {
+        if (name == "event_types") {
+            return (("payment.created",), ("order.updated",));
+        }
+        if (option.allowed_values) {
+            return (map $1.value, option.allowed_values);
+        }
+        foreach list<auto> values in (((2026-01-01Z, 2026-01-02Z), (True, False), ("a.example.com", "b.example.com"))) {
+            try {
+                return (map option.type.acceptsValue($1), values);
+            } catch (hash<ExceptionInfo> ex) {
+                # the type takes other values
+            }
+        }
+        throw "TEST-ERROR", sprintf("no values for option %y of type %y", name, option.type.getName());
+    }
+
+    #! Returns the values of its action that an event stores in its checkpoint
+    private static hash<auto> getChoice(AbstractWatchDataProviderBase event) {
+        return cast<NormalMethod>(Class::getClass(event).findMethod("getWatchChoiceImpl").method).call(event);
+    }
+
+    #! Every option that selects the records of an event belongs to its saved position
+    private identityTest() {
+        hash<string, bool> used = {};
+        foreach hash<auto> app in (getApplications()) {
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.app)) {
+                if (action.action_code != DPAT_EVENT) {
+                    continue;
+                }
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+                if (app.app == TableauDataProvider::AppName
+                        && parent.getChildProviderEx(name) instanceof TableauWebhookEventDataProviderBase) {
+                    continue;
+                }
+                code create = AbstractWatchDataProviderBase sub (hash<auto> ctx) {
+                    DataProviderDataContextHelper dch(ctx);
+                    return cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
+                };
+                # the first value of each option
+                hash<auto> values = map {$1.key: getTwoValues($1.key, $1.value)}, action.options.pairIterator();
+                hash<auto> ctx = map {$1.key: $1.value[0]}, values.pairIterator();
+                AbstractWatchDataProviderBase first = create(ctx);
+                *hash<auto> base = first.getWatchStreamIdentity();
+                assertTrue(exists base, app.app + " " + action.action);
+                assertEq(base, create(ctx).getWatchStreamIdentity(),
+                    app.app + " " + action.action + ": the same options");
+                foreach hash<auto> i in (values.pairIterator()) {
+                    string label = sprintf("%s %s: option %y", app.app, action.action, i.key);
+                    AbstractWatchDataProviderBase changed;
+                    {
+                        # the choice can be read from the values of the action later
+                        DataProviderDataContextHelper dch(ctx + {i.key: i.value[1]});
+                        changed = cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
+                        if (changed instanceof AbstractTimestampWatchDataProvider) {
+                            getChoice(changed);
+                        }
+                    }
+                    string key;
+                    foreach string k in ((i.key, action.action + "/" + i.key)) {
+                        if (PositionIndependent{app.app}{k}) {
+                            key = app.app + ":" + k;
+                        }
+                    }
+                    if (!key.val() && inlist(i.key, InIdentity{app.app} ?? ())) {
+                        used{app.app + ":" + i.key} = True;
+                        assertNeq(base, changed.getWatchStreamIdentity(), label);
+                        continue;
+                    }
+                    assertEq(base, changed.getWatchStreamIdentity(), label);
+                    if (key.val()) {
+                        used{key} = True;
+                    }
+                    if (first instanceof AbstractTimestampWatchDataProvider) {
+                        hash<auto> choice;
+                        {
+                            DataProviderDataContextHelper dch(ctx);
+                            choice = getChoice(first);
+                        }
+                        if (i.key == "poll_interval" || key.val() || inlist(i.key, StartOptions)) {
+                            assertEq(choice, getChoice(changed), label);
+                        } else {
+                            assertNeq(choice, getChoice(changed), label);
+                        }
+                    } else {
+                        assertTrue(i.key == "poll_interval" || key.val() || inlist(i.key, StartOptions), label);
+                    }
+                }
+            }
+        }
+        # no entry without an option
+        foreach hash<auto> i in (PositionIndependent.pairIterator()) {
+            map assertTrue(used{i.key + ":" + $1} ?? False, i.key + ": " + $1), keys i.value;
+        }
+        foreach hash<auto> i in (InIdentity.pairIterator()) {
+            map assertTrue(used{i.key + ":" + $1} ?? False, i.key + ": " + $1), i.value;
+        }
+
+        # the start that is set on the action is the start of the event, and does not change the identity, so that an
+        # event with a start that is computed each time finds its position; the names are given here on purpose: a
+        # comparison of declarations does not find an option that an event reads but does not declare
+        hash<string, hash<string, string>> starts = {
+            XeroDataProvider::AppName: {"option": "since", "key": "start_date"},
+            UnleashedDataProvider::AppName: {"option": "since", "key": "since"},
+            BaseLinkerDataProvider::AppName: {"option": "since", "key": "since"},
+            Cin7CoreDataProvider::AppName: {"option": "since", "key": "since"},
+            AftershipDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            CircleDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            FreshsalesDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            GorgiasDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            InsightlyDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            KitDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ApolloDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            BigCommerceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            CloseDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ConstantContactDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            GoHighLevelDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            KatanaDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SendCloudDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ShippoDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SquarespaceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            FreshBooksDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SquareDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            TableauDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ZohoBooksDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ZohoInventoryDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ZohoInvoiceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SystemeIoDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+        };
+        # the feeds that have more than their start in the identity
+        hash<string, hash<auto>> versions = {
+            GoHighLevelDataProvider::AppName + " new-appointment": {"version": 2},
+            GoHighLevelDataProvider::AppName + " new-message": {"version": 2},
+            SendCloudDataProvider::AppName + " parcel-status-changed": {"version": 2},
+            ShippoDataProvider::AppName + " new-order": {"version": 2},
+        };
+        # these records have no date, so that there is nothing to compare a start with
+        hash<string, bool> without_start = {
+            BigCommerceDataProvider::AppName + " customer-address-created": True,
+            BigCommerceDataProvider::AppName + " customer-address-updated": True,
+            KitDataProvider::AppName + " subscriber-bounce": True,
+            KitDataProvider::AppName + " subscriber-complain": True,
+            SendCloudDataProvider::AppName + " return-updated": True,
+            SystemeIoDataProvider::AppName + " new-tag": True,
+        };
+        int count = 0;
+        foreach hash<auto> app in (getApplications()) {
+            *hash<string, string> start_info = starts{app.app};
+            if (!start_info) {
+                continue;
+            }
+            ++count;
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.app)) {
+                if (action.action_code != DPAT_EVENT) {
+                    continue;
+                }
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+                string label = app.app + " " + name;
+                if (app.app == TableauDataProvider::AppName
+                        && parent.getChildProviderEx(name) instanceof TableauWebhookEventDataProviderBase) {
+                    continue;
+                }
+                *hash<auto> version = versions{label};
+                assertEq({start_info.key: NOTHING} + version, getIdentity(parent, name, {}), label);
+                assertEq(without_start{label} ?? False, !action.options.hasKey(start_info.option), label);
+                if (without_start{label}) {
+                    continue;
+                }
+                foreach date start in ((2026-01-01Z, 2026-02-01Z)) {
+                    DataProviderDataContextHelper dch({start_info.option: start});
+                    AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(
+                        parent.getChildProviderEx(name));
+                    assertEq({start_info.key: NOTHING} + version, event.getWatchStreamIdentity(), label);
+                    if (event instanceof AbstractTimestampWatchDataProvider) {
+                        date expected = app.app == FreshBooksDataProvider::AppName
+                            ? date(new TimeZone("America/New_York").date(start).format("YYYY-MM-DD HH:mm:SS")) : start;
+                        assertEq(expected, cast<AbstractTimestampWatchDataProvider>(event).getLastCheck(), label);
+                    }
+                }
+            }
+        }
+        assertEq(starts.size(), count);
+
+        # the position of an event that has one already stays valid
+        AbstractDataProvider parent = new CdsEventsDataProvider(new CdsRestClient::CdsRestClientIo({
+            "url": "http://127.0.0.1:1", "token": "x", "oauth2_client_id": "x", "oauth2_client_secret": "x"}));
+        assertEq({"start_date": NOTHING}, cast<AbstractWatchDataProviderBase>(
+            parent.getChildProviderEx("new-or-updated-account")).getWatchStreamIdentity());
+    }
+
+    #! Returns the paths that an event requests when it reads records with the given values of its action
+    private static list<string> getPaths(AbstractDataProvider parent, auto client, string name, *hash<auto> ctx) {
+        AbstractDataProvider event;
+        {
+            DataProviderDataContextHelper dch(ctx);
+            event = parent.getChildProviderEx(name);
+        }
+        client.paths = ();
+        cast<NormalMethod>(Class::getClass(event).findMethod("fetchRecords").method).call(event, 2026-01-01Z);
+        return client.paths;
+    }
+
+    #! The values of the action select what an event reads, and a missing one is reported if there is nothing to read
+    private requestTest() {
+        {
+            KeapTestClient client();
+            KeapEventsDataProvider parent(client);
+            list<string> paths = getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED, {"tag_id": 12});
+            assertEq(1, paths.size());
+            assertRegex("^tags/-/contacts\\?.*tag_ids%3D%3D12", paths[0]);
+            # without a tag, the tags are listed first
+            assertRegex("^tags\\?", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
+
+            paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, {"contact_id": 34});
+            assertEq(1, paths.size());
+            assertRegex("^contacts/34/notes", paths[0]);
+            # without a contact, the event reads the notes of all contacts
+            foreach *hash<auto> ctx in ((NOTHING, {"contact_id": ""})) {
+                paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, ctx);
+                assertEq(1, paths.size());
+                assertRegex("^notes\\?", paths[0]);
+            }
+        }
+        {
+            UnbounceTestClient client();
+            UnbounceEventsDataProvider parent(client);
+            list<string> paths = getPaths(parent, client, UnbounceDataProvider::EVENT_LEAD_ADDED, {"page_id": "p1"});
+            assertEq(1, paths.size());
+            assertRegex("^pages/p1/leads", paths[0]);
+            assertThrows("UNBOUNCE-ERROR", "page_id", \getPaths(), (parent, client,
+                UnbounceDataProvider::EVENT_LEAD_ADDED));
+        }
+        {
+            BitlyTestClient client();
+            BitlyEventsDataProvider parent(client);
+            string name = BitlyDataProvider::EVENT_BITLINK_CLICK;
+            list<string> paths = getPaths(parent, client, name, {"group_guid": "g1"});
+            assertEq(1, paths.size());
+            assertRegex("^groups/g1/bitlinks", paths[0]);
+            # the default group is looked up, and is not part of the identity of the position
+            paths = getPaths(parent, client, name);
+            assertEq(2, paths.size());
+            assertRegex("^groups/default/bitlinks", paths[1]);
+            AbstractDataProvider event = parent.getChildProviderEx(name);
+            *hash<auto> identity = cast<AbstractWatchDataProviderBase>(event).getWatchStreamIdentity();
+            cast<NormalMethod>(Class::getClass(event).findMethod("fetchRecords").method).call(event, 2026-01-01Z);
+            assertEq(identity, cast<AbstractWatchDataProviderBase>(event).getWatchStreamIdentity());
+            assertEq({"start_date": NOTHING}, identity);
+
+            # the start date is offered and reaches the event
+            assertTrue(DataProviderActionCatalog::getAppActionEx(BitlyDataProvider::AppName, name).options
+                .hasKey("start_date"));
+            foreach date start in ((2026-01-01Z, 2026-02-01Z)) {
+                DataProviderDataContextHelper dch({"start_date": start});
+                assertEq(start, cast<AbstractTimestampWatchDataProvider>(parent.getChildProviderEx(name))
+                    .getLastCheck());
+            }
+
+            # the choice is the group of the action, not the default group that was looked up
+            assertEq({}, getChoice(cast<AbstractWatchDataProviderBase>(event)) - "group_guid");
+            assertNothing(getChoice(cast<AbstractWatchDataProviderBase>(event)).group_guid);
+            DataProviderDataContextHelper dch({"group_guid": "g1"});
+            assertEq({"group_guid": "g1"}, getChoice(cast<AbstractWatchDataProviderBase>(
+                parent.getChildProviderEx(name))));
+        }
+    }
+
+    #! A page that is not known when the position of the event is restored
+    private latePageTest() {
+        UnbounceTestClient client();
+        UnbounceEventsDataProvider parent(client);
+        code create = AbstractWatchDataProviderBase sub () {
+            return cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(
+                UnbounceDataProvider::EVENT_LEAD_ADDED));
+        };
+        date position = 2026-01-02Z;
+        hash<auto> stored = {"version": 1, "last_check": position, "last_ids": ("x",), "choice": {"page_id": "p1"}};
+        code nosave = sub (hash<auto> checkpoint) {};
+
+        # the page is only there when the event is started, but its position was restored without it
+        {
+            AbstractWatchDataProviderBase event = create();
+            event.setCheckpointPersistence(stored, nosave);
+            assertNeq(position, cast<AbstractTimestampWatchDataProvider>(event).getLastCheck());
+            # a watch that is started here by mistake must not keep the test running
+            on_exit event.stopEvents();
+            DataProviderDataContextHelper dch({"page_id": "p1"});
+            assertThrows("UNBOUNCE-ERROR", "page_id must be set before", \event.observersReady());
+            assertEq({}, getChoice(event), "the choice stays as it was returned");
+            assertThrows("UNBOUNCE-ERROR", "page_id must be set before", \event.observersReady());
+        }
+        assertEq((), client.paths);
+
+        # the page is there when the position is restored: the position of another page is not used
+        foreach string page in (("p1", "p2")) {
+            AbstractWatchDataProviderBase event = create();
+            {
+                DataProviderDataContextHelper dch({"page_id": page});
+                event.setCheckpointPersistence(stored, nosave);
+            }
+            assertEq(page == "p1",
+                cast<AbstractTimestampWatchDataProvider>(event).getLastCheck() == position, page);
+            DataProviderDataContextHelper dch({"page_id": "p3"});
+            assertEq({"page_id": page}, getChoice(event), "the page stays");
+            assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity());
+        }
+
+        # a position from the time before the choice was stored is used for the page, also if that comes with the start
+        {
+            AbstractWatchDataProviderBase event = create();
+            event.setCheckpointPersistence(stored - "choice", nosave);
+            assertEq(position, cast<AbstractTimestampWatchDataProvider>(event).getLastCheck());
+            on_exit event.stopEvents();
+            {
+                DataProviderDataContextHelper dch({"page_id": "p1"});
+                event.observersReady();
+            }
+            assertEq({"page_id": "p1"}, getChoice(event));
+        }
+
+        # no page at all
+        assertThrows("UNBOUNCE-ERROR", "page_id is required", \create().observersReady());
+    }
+
+    #! The positions that were stored by earlier versions are found and used
+    private storedPositionTest() {
+        date position = 2026-01-02T12:00:00Z;
+        foreach hash<auto> app in (getApplications()) {
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.app)) {
+                if (action.action_code != DPAT_EVENT) {
+                    continue;
+                }
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+                if (app.app == TableauDataProvider::AppName
+                        && parent.getChildProviderEx(name) instanceof TableauWebhookEventDataProviderBase) {
+                    continue;
+                }
+                *string start_option = (map $1, StartOptions, action.options.hasKey($1))[0];
+                # every other option has a value: an event that needs one gets it
+                hash<auto> ctx = map {$1.key: getTwoValues($1.key, $1.value)[0]},
+                    (action.options - "poll_interval" - StartOptions).pairIterator();
+                # the first start, and one a day later with a start that is computed anew
+                *hash<auto> saved = {"version": 1, "last_check": position, "last_ids": ("1",)};
+                *hash<auto> identity;
+                foreach date start in ((2026-01-04Z, 2026-01-05Z)) {
+                    DataProviderDataContextHelper dch(ctx + (start_option ? {start_option: start} : {}));
+                    AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(
+                        parent.getChildProviderEx(name));
+                    if (!(event instanceof AbstractTimestampWatchDataProvider)) {
+                        break;
+                    }
+                    string label = sprintf("%s %s: start %y", app.app, action.action, start);
+                    AbstractTimestampWatchDataProvider watch = cast<AbstractTimestampWatchDataProvider>(event);
+                    watch.setCheckpointPersistence(saved, sub (hash<auto> checkpoint) { saved = checkpoint; });
+                    assertEq(position, watch.getLastCheck(), label);
+                    assertEq(("1",), watch.getLastIds(), label);
+                    if (identity) {
+                        assertEq(identity, watch.getWatchStreamIdentity(), label);
+                    }
+                    identity = watch.getWatchStreamIdentity();
+                    # what this version stores
+                    cast<NormalMethod>(Class::getClass(watch).findMethod("commitCheckpoint").method).call(watch,
+                        position, "1");
+                    assertTrue(saved.hasKey("choice"), label);
+                }
+            }
+        }
+    }
+
+    #! Returns the identity of the position of an event that is created with the given values
+    private *hash<auto> getIdentity(AbstractDataProvider parent, string name, hash<auto> ctx) {
+        DataProviderDataContextHelper dch(ctx);
+        return cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name)).getWatchStreamIdentity();
     }
 }

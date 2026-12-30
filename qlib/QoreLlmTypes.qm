@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.6.0";
+    version = "1.6.2";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,14 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_6_2 QoreLlmTypes 1.6.2
+    - more of the internal cleanup that takes a lock completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+
+    @subsection qorellmtypes_1_6_1 QoreLlmTypes 1.6.1
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection qorellmtypes_1_6 QoreLlmTypes 1.6.0
     - JSON texts of a language model are read with at most 224 nesting levels, as
@@ -3304,10 +3312,10 @@ public class LlmAsyncOperation {
             AutoLock al(m);
             task_tid = gettid();
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(m);
             task_tid = 0;
-        }
+        });
         while (True) {
             hash<auto> item;
             {
@@ -3484,19 +3492,26 @@ public class LlmAsyncOperation {
 
     #! Records the thread that runs the completion callback
     private:internal setCompleting(bool completing) {
-        AutoLock al(m);
-        completing_tid = completing ? gettid() : 0;
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            completing_tid = completing ? gettid() : 0;
+        });
     }
 
     #! Marks the operation done and wakes the waiting threads
     private:internal markDone() {
-        {
+        bool already_done = False;
+        defer_thread_cancel(sub () {
             AutoLock al(m);
             if (done) {
+                already_done = True;
                 return;
             }
             done = True;
             cond.broadcast();
+        });
+        if (already_done) {
+            return;
         }
         # no task runs after the call is done
         starter.close();
@@ -4071,12 +4086,14 @@ class LlmThreadPoolState {
     }
 
     private:internal setWorker(bool active) {
-        AutoLock al(m);
-        if (active) {
-            worker_tids{gettid()} = True;
-        } else {
-            remove worker_tids{gettid()};
-        }
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (active) {
+                worker_tids{gettid()} = True;
+            } else {
+                remove worker_tids{gettid()};
+            }
+        });
     }
 
     static runWorker(LlmThreadPoolState state) {
@@ -4186,15 +4203,20 @@ class LlmAsyncDrainStarter {
     close() {
         *EventNotifier n;
         *object op;
-        {
+        bool already_closed = False;
+        defer_thread_cancel(sub () {
             AutoLock al(m);
             if (closed) {
+                already_closed = True;
                 return;
             }
             closed = True;
             n = remove notifier;
             # released outside the lock: the operation may be destroyed with it
             op = remove held;
+        });
+        if (already_closed) {
+            return;
         }
         if (n) {
             n.notify();

@@ -29,14 +29,14 @@
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
 %requires Logger >= 1.12
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.11
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4
 %requires Mime
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.43";
+    version = "1.52";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -337,6 +337,79 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_52 Version 1.52
+    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
+      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
+
+    @subsection httpclientio_v1_51 Version 1.51
+    - @ref HttpClientIo::HttpClientConnectionManager::checkLimitedTarget()
+      "HttpClientConnectionManager::checkLimitedTarget()" also checks the target in a thread that has no caller, such as
+      one that renews the login for an asynchronous request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10156">issue 10156</a>)
+
+    @subsection httpclientio_v1_50 Version 1.50
+    - the cancellation of a request resets its HTTP/2 or HTTP/3 stream also if the calling thread is cancelled or a
+      sandbox limit of its code is over; before, the server could miss the end of the stream if the I/O thread was busy
+    - @ref HttpClientIo::HttpClientConnection::close() "HttpClientConnection::close()" closes the connection also in
+      such a thread; before, it stayed open
+
+    @subsection httpclientio_v1_49 Version 1.49
+    - a connection that ends leaves the pool of its connection manager also when the time limit of the sandboxed code
+      that made the manager was reached, or when that code was stopped; before, it kept its place in the pool
+
+    @subsection httpclientio_v1_48 Version 1.48
+    - after a failed connection, the failed address family and the change to another HTTP version are remembered also
+      when a logger throws at the message about the failure
+    - before a request is sent again, the connection that failed is closed also when a logger throws at the message
+      about it
+    - all other connections are closed before the message about it as well: when the manager or its idle connections are
+      closed, when a connection loses a race of protocols, and when it cannot be started; a cancellation that arrives
+      in the logger no longer leaves idle connections open that were taken out of the pool
+
+    @subsection httpclientio_v1_47 Version 1.47
+    - a stream listener that sandboxed code registers is called on a worker for sandboxed code, so that a listener that
+      waits does not hold up the other streams of a shared connection; a listener that an object registers for its owner
+      (see @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects") is called as code of the owner, also if
+      sandboxed code to which the object is lent makes the call or registered the listener that it replaces, unless
+      that code made the connection manager itself
+    - a connection race goes on without its safety timer if the sandbox of its manager has too many timers
+    - the timers of a connection race are canceled when it ends also for a request of sandboxed code; before, they kept
+      the connection manager until they fired
+    - @ref HttpClientIo::Http3ClientStreamHandle::submitDatagramChannel() wakes a waiting reader when the
+      server refuses an HTTP/3 datagram channel (qore#10309)
+    - an answer that did not come over HTTPS no longer replaces, deletes or overlays a stored \c Secure cookie of the
+      same name; see @ref HttpClientIo::CookieJar::processResponseHeaders() "CookieJar::processResponseHeaders()"
+    - after a failed connection, the failed address family and the change to HTTP/1.1 are remembered also when a
+      logger throws
+    - a \c Proxy-Authorization field of the caller is sent only in a request to a proxy, also over HTTP/3 (see
+      @ref httpclient_proxy_authorization "HTTPClient proxy credentials")
+    - added \c AbstractOwnedObjects::isMadeForOwner(), which tells a class whose code its objects belong to
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - added @ref HttpClientIo::HttpClientConnectionView::removeStreamListener()
+      "HttpClientConnectionView::removeStreamListener()", and a stream without a listener ignores a notification also
+      after the time limit of the call that opened its connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+
+    @subsection httpclientio_v1_46 Version 1.46
+    - after an idle close of an HTTP/3 connection, only idempotent requests are repeated on another one
+
+    @subsection httpclientio_v1_45 Version 1.45
+    - closing a connection manager in a task of the I/O controller no longer waits for the steps of its connection races
+      that have not begun
+    - the end of a process no longer waits for a connection race of a manager that a module holds when the race's
+      notifier is signaled while the modules are deleted; before, it could wait for up to the connect timeout plus 5
+      seconds
+
+    @subsection httpclientio_v1_44 Version 1.44
+    - closing a connection manager on a callback worker of the I/O controller, or releasing its last reference there,
+      no longer waits for a connection race of the manager, also one that a request waits for, or for a request with
+      the \c max_response_body_size option, whose end needs a callback worker; before, other callbacks could be blocked
+      for up to the connect timeout plus 5 seconds
+      (see @ref HttpClientIo::HttpClientConnectionManager::closeAll() "HttpClientConnectionManager::closeAll()")
+    - added @ref HttpClientIo::HttpClientStreamHandle::isIdle() "HttpClientStreamHandle::isIdle()", which does not
+      take data that has arrived and was not read yet for idle time
+      (<a href="https://github.com/qoretechnologies/qore/issues/10349">issue 10349</a>)
+
     @subsection httpclientio_v1_43 Version 1.43
     - an asynchronous request that fails with an exception whose error code or description is not a string raises it
       with the same values (<a href="https://github.com/qoretechnologies/qore/issues/9945">issue 9945</a>)
@@ -479,10 +552,10 @@ if (state == HttpClientConnectionState::Draining) {
       sandboxed callers that do not own the manager with \c PERMISSION-DENIED, matching the documented state-caller
       rule while still allowing sandboxed code to copy managers it created itself
     - @ref HttpClientIo::HttpClientConnectionManager::leaseConnection() "HttpClientConnectionManager::leaseConnection()",
-      @ref HttpClientIo::HttpClientConnectionManager::releaseConnection() "releaseConnection()",
-      @ref HttpClientIo::HttpClientConnectionManager::acquireStream() "acquireStream()", and poll-completion cleanup
-      release connection leases, stream reservations, and closed pooled connections even when a logger throws or a
-      thread cancellation is pending
+      @ref HttpClientIo::HttpClientConnectionManager::releaseConnection() "releaseConnection()", and
+      @ref HttpClientIo::HttpClientConnectionManager::acquireStream() "acquireStream()" release connection leases and
+      stream reservations even when a logger throws or a thread cancellation is pending; the cleanup at the end of a
+      connection's I/O operation closes the connection and removes it from the pool even when a logger throws
 
     @subsection httpclientio_v1_26 Version 1.26
     - an asynchronous request that the owner of a connection manager made and starts can follow a redirect to another
@@ -2948,18 +3021,22 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
 
     #! Returns True if a request header value is sent as its text: a scalar value, or a list of them for a field given
     #! more than once (qore#9020)
+    /** An object can have a method of its own with the name of the pseudo-method \c typeCode(): type() calls no method
+        of the value
+    */
     bool sub http_header_value_is_text(auto v, bool in_list = False) {
-        switch (v.typeCode()) {
-            case NT_STRING:
-            case NT_INT:
-            case NT_FLOAT:
-            case NT_NUMBER:
-            case NT_BOOLEAN:
-            case NT_DATE:
-            case NT_NOTHING:
-            case NT_NULL:
+        switch (type(v)) {
+            case "string":
+            case "integer":
+            case "float":
+            case "number":
+            case "bool":
+            case "date":
+            case "nothing":
+            case "NULL":
                 return True;
-            case NT_LIST:
+            case "list":
+            case "weak list reference":
                 if (in_list) {
                     return False;
                 }
@@ -3008,7 +3085,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             # a hash, binary value or object would be sent as an empty field
             if (!http_header_value_is_text(headers{key})) {
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y has a value that is not "
-                    "sent as text (type %y, or a list with one), and is refused", key, headers{key}.type());
+                    "sent as text (type %y, or a list with one), and is refused", key, type(headers{key}));
             }
             string lkey = key.lwr();
             # a server that maps other characters of a name to "-" (as CGI and WSGI map "_") would read a variant of

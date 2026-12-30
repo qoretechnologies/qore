@@ -43,6 +43,10 @@
 %requires Logger
 %requires Mime
 %requires yaml
+%try-module grpc
+%define NoGrpc
+%endtry
+%requires protobuf
 %requires Connect
 %requires QUnit
 
@@ -133,6 +137,12 @@ l50Xb2GWQesIt9k5jF5IOw==
         return;
 %else
         # HTTP/2 streaming tests
+        foreach string protocol in ("h1", "h2", "h3") {
+            addTestCase(protocol + " empty unary JSON", \emptyUnaryTest(), (protocol, "json"));
+%ifndef NoGrpc
+            addTestCase(protocol + " empty unary protobuf", \emptyUnaryTest(), (protocol, "proto"));
+%endif
+        }
         addTestCase("H2 unary", \testH2Unary());
         addTestCase("H2 server-streaming", \testH2ServerStream());
         addTestCase("H2 client-streaming", \testH2ClientStream());
@@ -198,6 +208,13 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         Connect::ConnectHandler handler();
         handler.addCodec(new Connect::CborConnectCodec());
+        handler.addCodec(new Connect::JsonConnectCodec());
+%ifndef NoGrpc
+        handler.addCodec(emptyProtoCodec());
+%endif
+        handler.registerUnary("Test", "EmptyUnary", auto sub (auto request, hash<auto> metadata) {
+            return NOTHING;
+        });
         handler.setDebug(m_options.verbose > 2);
 
         # --- Unary: echo ---
@@ -395,6 +412,34 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     # ---- HTTP/2 Tests ----
+
+%ifndef NoGrpc
+    private Connect::ProtobufConnectCodec emptyProtoCodec() {
+        return new Connect::ProtobufConnectCodec(ProtobufSchema::fromContent(
+            'syntax = "proto3"; message Empty {}', "empty.proto"), "Empty");
+    }
+%endif
+
+    emptyUnaryTest(string protocol, string name) {
+        Connect::AbstractConnectCodec codec = new Connect::JsonConnectCodec();
+%ifndef NoGrpc
+        if (name == "proto") {
+            codec = emptyProtoCodec();
+        }
+%endif
+        HttpClientIo::HttpClientConnectionManager mgr = createMgr(protocol);
+        on_exit delete mgr;
+        string type = "application/" + name;
+        hash<auto> resp = mgr.request(url(), "POST", "/Test/EmptyUnary",
+            {"Content-Type": type, "Connect-Protocol-Version": "1"}, codec.serialize({}));
+        assertEq(200, resp.status_code);
+        assertEq(type, resp.headers."content-type");
+        assertEq(name == "proto" ? binary() : binary("{}"), resp.body ? respBody(resp) : binary());
+        Connect::ConnectClient client(url(), codec,
+            <Connect::ConnectClientOptions>{"protocol": protocol, "accept_all_certs": True});
+        on_exit client.shutdown();
+        assertEq({}, client.call("Test", "EmptyUnary", {}));
+    }
 
     testH2Unary() {
         Connect::ConnectClient client(url(), NOTHING,

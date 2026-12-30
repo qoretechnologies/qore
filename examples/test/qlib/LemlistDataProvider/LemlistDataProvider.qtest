@@ -1172,7 +1172,14 @@ public class LemlistDataProviderTest inherits QUnit::Test {
                 assertEq("POST", handler.requests[0].method, label);
                 assertEq("Basic " + ":x".toBase64(), handler.requests[0].authorization, label);
                 string type = cast<LemlistBaseEventDataProvider>(source).getWebhookEventType();
-                hash<auto> body = {"targetUrl": "https://hooks.example.invalid/1", "type": type};
+                # each webhook has a secret of its own, which the service sends with each event
+                string secret = handler.requests[0].body.secret;
+                assertRegex("^[0-9a-f]{64}$", secret, label);
+                hash<auto> body = {
+                    "targetUrl": "https://hooks.example.invalid/1",
+                    "type": type,
+                    "secret": secret,
+                };
                 if (campaign.val()) {
                     assertRegex("^api/hooks\\?(.*&)?campaignId=cam_1(&|$)", handler.requests[0].path, label);
                     assertEq(body + {"campaignId": "cam_1"}, handler.requests[0].body, label);
@@ -1188,7 +1195,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
                         {"type": type, "leadId": "lea_3"},
                         {"type": "other", "campaignId": "cam_1", "leadId": "lea_4"},
                     ) {
-                    call_function(webhooks[0].callback, event);
+                    call_function(webhooks[0].callback, event + {"secret": secret});
                 }
                 assertEq(campaign.val() ? ("lea_1", "lea_3") : ("lea_1", "lea_2", "lea_3"),
                     (map $1.leadId, collector.events), label);

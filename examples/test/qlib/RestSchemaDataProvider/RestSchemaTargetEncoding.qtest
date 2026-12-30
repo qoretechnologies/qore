@@ -506,6 +506,12 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
                             "schema": {"type": "array", "items": {"type": "string"}}},
                         {"name": "pipe_arr", "in": "query", "style": "pipeDelimited",
                             "schema": {"type": "array", "items": {"type": "string"}}},
+                        {"name": "r=key", "in": "query", "allowReserved": True,
+                            "schema": {"type": "string"}},
+                        {"name": "repeat", "in": "query", "allowReserved": True, "style": "form", "explode": True,
+                            "schema": {"type": "array", "items": {"type": "string"}}},
+                        {"name": "joined", "in": "query", "allowReserved": True, "style": "form", "explode": False,
+                            "schema": {"type": "array", "items": {"type": "string"}}},
                         {"name": "reserved", "in": "query", "allowReserved": True,
                             "schema": {"type": "string"}},
                         {"name": "filter", "in": "query", "content": {
@@ -571,6 +577,28 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
                 p.doRequest({"query": {"reserved": "a:b/c d%3A#e[0]"}});
                 assertEq("/search?reserved=a:b/c%20d%253A%23e%5B0%5D", handler.popLast().raw_path,
                     cname + " allowReserved");
+
+                # Escape form delimiters within values before joining the fields.
+                foreach hash<auto> row in ((
+                    {"value": "a&b=c", "wire": "a%26b=c"},
+                    {"value": "x+z", "wire": "x%2Bz"},
+                    {"value": "a/b?c", "wire": "a/b?c"},
+                    {"value": "50%", "wire": "50%25"},
+                )) {
+                    p.doRequest({"query": {"r=key": row.value}});
+                    string path = handler.popLast().raw_path;
+                    assertEq("/search?r%3Dkey=" + row.wire, path, cname);
+                    assertEq({"r=key": row.value}, parse_uri_query(path).params, cname);
+                }
+                list<string> items = ("a&b=c", "x+z");
+                p.doRequest({"query": {"repeat": items}});
+                string repeated = handler.popLast().raw_path;
+                assertEq("/search?repeat=a%26b=c&repeat=x%2Bz", repeated, cname);
+                assertEq({"repeat": items}, parse_uri_query(repeated).params, cname);
+                p.doRequest({"query": {"joined": items}});
+                string joined = handler.popLast().raw_path;
+                assertEq("/search?joined=a%26b=c,x%2Bz", joined, cname);
+                assertEq({"joined": "a&b=c,x+z"}, parse_uri_query(joined).params, cname);
 
                 # content JSON serialization encoded once
                 p.doRequest({"query": {"filter": {"k": "a:b"}}});

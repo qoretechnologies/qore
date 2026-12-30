@@ -31,8 +31,8 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.67
-%requires(reexport) RestClientIo >= 1.29
-%requires RestClient >= 2.46
+%requires(reexport) RestClientIo >= 1.38
+%requires RestClient >= 2.53
 %requires json
 %requires Logger >= 1.12
 %try-module uuid
@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.15";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,21 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_15 EmpathicBuildingDataProvider v1.15
+    - a new login is not lost if the thread is stopped after the server has answered (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>)
+
+    @subsection empathicbuildingdataprovider_v1_14 EmpathicBuildingDataProvider v1.14
+    - threads that use one client share one login or renewal of its token (see @ref restclient_token_state); if the
+      server refuses it, each request of the asynchronous client tries again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
+
+    @subsection empathicbuildingdataprovider_v1_13 EmpathicBuildingDataProvider v1.13
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection empathicbuildingdataprovider_v1_12 EmpathicBuildingDataProvider v1.12
     - @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClient "EmpathicBuildingRestClient" acquires a new token

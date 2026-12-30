@@ -31,7 +31,7 @@
 %modern
 
 module Mime {
-    version = "1.11";
+    version = "1.12";
     desc = "Mime module providing MIME-related definitions";
     author = "David Nichols";
     url = "http://qore.org";
@@ -108,6 +108,9 @@ printf("%y: header word b: %y\n", mime_decode_header(mime_encode_header_word_b(s
 */
 /** @page mimereleasenotes Release Notes
 
+
+    @section mime_1_12 v1.12
+    - restricted or sandboxed code cannot enable or disable process-wide MIME scan counting
 
     @section mime_1_11 v1.11
     - @ref Mime::mime_parse_form_urlencoded_string() "mime_parse_form_urlencoded_string()" preserves empty values
@@ -2183,12 +2186,20 @@ hash<MimeHeaderValueInfo> h = mime_parse_header_value("attachment; filename=\"a 
 
         #! turns counting on for the parsers of the Mime module and resets the count
         static start() {
+            if (SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()) {
+                throw "SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code cannot "
+                    "change process-wide MIME scan counting";
+            }
             MimeScanCounter::bytes = 0;
             scan_counting = True;
         }
 
         #! turns counting off and returns the count
         static int stop() {
+            if (SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()) {
+                throw "SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code cannot "
+                    "change process-wide MIME scan counting";
+            }
             scan_counting = False;
             return MimeScanCounter::bytes;
         }

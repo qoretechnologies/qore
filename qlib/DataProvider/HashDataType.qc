@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore HashDataType class definition
 
-/** HashDataType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* HashDataType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -230,15 +230,23 @@ public class HashDataType inherits QoreDataType {
         @param commit if @ref True, sync the completed fields and @c default_other_field_type onto every still-attached
         follower; if @ref False (aborted build), only clear transient build state
 
+        @return the followers that only the type build that created them can change (see
+        @ref AbstractDataProviderType::runImmutableTypeBuild(); since DataProvider 3.73), if any: they have the fields,
+        and the code of the build that calls this method calls @ref syncBuiltDataTo() for each of them, as a call that
+        this method made would not be recognized as a call of that code; an exception in such a call is raised to the
+        code that asked for the type, the build of which failed: it leaves the followers after it without that data,
+        and neither they nor this type are kept for a later caller
+
         @since DataProvider 3.33
     */
-    finishBuildingFields(bool commit = True) {
+    *list<HashDataType> finishBuildingFields(bool commit = True) {
         if (!building_fields) {
-            return;
+            return NOTHING;
         }
         checkChange("fields");
         building_fields = False;
         *hash<auto> followers = remove building_followers;
+        list<HashDataType> rv = ();
         foreach string key in (keys followers) {
             # a copy that has been destroyed gives no object
             *HashDataType follower = followers{key};
@@ -246,17 +254,42 @@ public class HashDataType inherits QoreDataType {
                 continue;
             }
             remove follower.building_source;
-            if (commit) {
+            if (!commit) {
+                continue;
+            }
+            if (follower.isChangedByBuildOnly()) {
+                copyBuiltFieldsTo(follower);
+                push rv, follower;
+            } else {
                 syncBuiltFieldsTo(follower);
             }
         }
+        return rv ? rv : NOTHING;
+    }
+
+    #! Copies the data that a subclass adds to the fields onto a type that got the fields of this one
+    /** For the followers that @ref finishBuildingFields() returns.  The method of this class does nothing.  Only the
+        modules that build types from schemas (see @ref runImmutableTypeBuild()) can override it with an effect: the
+        override checks the change of \a target with @ref checkChange() itself, which refuses every other module
+
+        @param target the type that got the fields
+
+        @since DataProvider 3.73
+    */
+    syncBuiltDataTo(HashDataType target) {
     }
 
     #! Copies the completed fields and field-dependent flags from this builder onto \a target (qore#9671)
     /** Subclasses that carry additional build-time field metadata (such as read-only response fields) override this
-        method and call @c HashDataType::syncBuiltFieldsTo(target).
+        method and call @c HashDataType::syncBuiltFieldsTo(target).  It is not called for a type that only the type
+        build that created it can change: see @ref syncBuiltDataTo()
     */
     private syncBuiltFieldsTo(HashDataType target) {
+        copyBuiltFieldsTo(target);
+    }
+
+    #! Copies the fields and the flags that depend on them onto \a target
+    private:internal copyBuiltFieldsTo(HashDataType target) {
         # what the target gets is checked as in a setter, before the target is changed
         target.checkChange("fields");
         list<object> held = cast<list<object>>(fields ? fields.values() : ());
@@ -983,7 +1016,7 @@ response.setFieldList((id_field, name_field));
         HashDataType rv(type, name, options, tags, default_value);
         keepNullOption(rv);
         rv.optional_by_defaults = boolean(optional_by_defaults);
-        rv.constraints = constraints;
+        rv.setTypeConstraints(constraints);
         # publish the new type before converting fields: a field reaching this type again (a recursive type, or any
         # other path to it in the graph) then uses this object instead of converting this type a second time
         AbstractDataProviderType::publishSoftType(self, rv);
@@ -1000,23 +1033,22 @@ response.setFieldList((id_field, name_field));
 
     #! returns a description of the type as a hash
     hash<DataTypeInfo> getInfo(*bool simple) {
-        # one count for the description, as the parts below are made after the base method has ended
-        bool first_part = Priv::open_type_parts(self);
-        on_exit if (first_part) {
-            remove Priv::iroot;
-        }
+        # the base method describes the type of other fields as well (see getDefaultFieldTypeForInfo()), counts the
+        # description and keeps it, so there is nothing to count or to keep here
         hash<DataTypeInfo> rv = QoreDataType::getInfo(simple);
         # a reference in a type graph description describes nothing else
         if (rv.type_ref) {
             return rv;
         }
-        if (!fields && default_other_field_type) {
-            rv.default_field_type_info = default_other_field_type.getInfo(simple);
-        }
         if (required_groups) {
             rv.required_groups = required_groups;
         }
         return rv;
+    }
+
+    #! Returns default_other_field_type for AbstractDataProviderType::getInfo() while this type is in rimap
+    private *AbstractDataProviderType getDefaultFieldTypeForInfo() {
+        return !fields ? default_other_field_type : NOTHING;
     }
 
     #! Returns the description of the type that a field's configuration carries
@@ -1031,8 +1063,27 @@ response.setFieldList((id_field, name_field));
         @since DataProvider 3.11
     */
     hash<DataTypeInfo> getConfigInfo() {
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
+            remove Priv::imap;
+            remove Priv::itrunc;
+            remove Priv::union_results;
+        }
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         hash<DataTypeInfo> rv = QoreDataType::getConfigInfo();
         if (!fields && default_other_field_type) {
+            string uh = Priv::get_described_identity(self);
+            bool added = !exists rimap{uh};
+            if (added) {
+                rimap{uh} = get_object_unique_hash(self);
+            }
+            on_exit if (added) {
+                remove rimap{uh};
+            }
             rv.default_field_type_info = default_other_field_type.getInfo();
         }
         return rv;

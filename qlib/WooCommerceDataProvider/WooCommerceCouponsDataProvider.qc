@@ -48,6 +48,12 @@ public class WooCommerceCouponsDataProvider inherits WooCommerceDataProviderBase
 
         #! Search options
         const SearchOptions = {
+            "id": <DataProviderOptionInfo>{
+                "display_name": "Coupon ID",
+                "short_desc": "The coupon ID",
+                "type": AbstractDataProviderType::get(IntType),
+                "desc": "The unique identifier of the coupon to retrieve; other filters are not used with it",
+            },
             "code": <DataProviderOptionInfo>{
                 "display_name": "Code",
                 "short_desc": "Filter by coupon code",
@@ -146,6 +152,9 @@ public class WooCommerceCouponsDataProvider inherits WooCommerceDataProviderBase
     #! Searches for coupons
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (search_options.hasKey("id")) {
+            return getRecordById("coupons", where_cond, search_options, recordType.getFields());
+        }
         hash<auto> params = {} + search_options;
         if (!params.per_page) {
             params.per_page = DefaultPageSize;

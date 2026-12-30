@@ -2592,8 +2592,32 @@
           "message": "Spustit při změně stavu zásilky"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.desc": {
-          "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Spustí se při každé změně stavu zásilky v SendCloud. Interval dotazování je konfigurovatelný; minimální interval je vynucen kvůli dodržení limitů SendCloud API."
+          "source": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time is only noted. A parcel whose time of change cannot be read is left out and logged. An event that was not completely delivered before a restart comes again. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Spustí se při každé změně stavu zásilky v SendCloud. Zásilka zjištěná poprvé se pouze zaznamená. Zásilka, jejíž čas změny nelze přečíst, se vynechá a zapíše do protokolu. Událost, která nebyla před restartem zcela doručena, přijde znovu. Interval dotazování je konfigurovatelný; minimální interval je vynucen kvůli dodržení limitů SendCloud API."
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dotazování v sekundách"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Interval dotazování v sekundách (minimum `30`, výchozí `60`)"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "Hlásit pouze události od tohoto data"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Hlásit pouze události od tohoto data/času. Není-li zadáno, začíná se od aktuálního okamžiku."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
@@ -2604,8 +2628,20 @@
           "message": "Spustit při vytvoření nebo aktualizaci záznamu o vrácení"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
-          "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Spustí se při každém vytvoření nebo aktualizaci záznamu o vrácení v SendCloud. Interval dotazování je konfigurovatelný; minimální interval je vynucen kvůli dodržení limitů SendCloud API."
+          "source": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The returns that are there at the first look are not reported; at most 10,000 returns can be watched. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Spustí se při vytvoření vratky v SendCloud nebo při změně jejího stavu, doručení nebo vrácení peněz. Vratky, které existují při prvním dotazu, se nehlásí; lze sledovat nejvýše 10 000 vratek. Interval dotazování je konfigurovatelný; minimální interval je vynucen kvůli dodržení limitů SendCloud API."
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dotazování v sekundách"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Interval dotazování v sekundách (minimum `30`, výchozí `60`)"
         }
       }
     }

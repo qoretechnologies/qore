@@ -178,16 +178,23 @@ ProgramControl pgm = ProgramControl::getProgram();
 #! debugger event, so that the tests wait for the threads, whose events would otherwise report the changes of the
 #! next test
 Program runner(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
-runner.parse("sub bg(code c, Counter n) { n.inc(); background sub () { on_exit n.dec(); c(); }(); }
+runner.parse("sub bg_wait(code c, Counter n) {
+    n.inc();
+    background sub () { on_exit n.dec(); c(); }();
+    n.waitForZero();
+}
 sub bg_call(Program p, string f, auto a, Counter n) {
     n.inc();
     background sub () { on_exit n.dec(); p.callFunction(f, a); }();
 }", "runner");
 Counter threads();
 
-#! runs the closure in a new thread, which ends in the runner Program
-sub bg(code c) {
-    runner.callFunction("bg", c, threads);
+#! runs the closure in a new thread, which ends in the runner Program, and waits for its end there
+/** This thread has no debugger event until the other one has ended: a statement of its own (such as a wait in this
+    Program) could otherwise report the change of the other thread first
+*/
+sub bg_wait(code c) {
+    runner.callFunction("bg_wait", c, threads);
 }
 
 #! calls the function of the Program in a new thread, which ends in the runner Program
@@ -235,8 +242,7 @@ sub member_global() {
     c2.x = 5;
     c2.x = 5;
     # another thread
-    bg(sub () { c2.inc(); });
-    threads.waitForZero();
+    bg_wait(sub () { c2.inc(); });
     show("member of an object");
     # the deleted object ends the data breakpoint
     delete c2;
@@ -301,8 +307,7 @@ int sub write_gi_thread(int v) { Queue q(); background sub () { gi = v; q.push(1
     n++;
     show("a thread of another program");
     # a thread of this Program that calls the other Program reports the change at its own next event
-    bg(sub () { p2.callFunction("write_gi", 10); int m = 1; m++; });
-    threads.waitForZero();
+    bg_wait(sub () { p2.callFunction("write_gi", 10); int m = 1; m++; });
     show("a debugged thread in another program");
     dbg.removeDataBreakpoint(pgm, id1);
     dbg.removeDataBreakpoint(pgm, id2);
@@ -466,6 +471,8 @@ string sub chk(object d, string m) {
     on_exit dbg.removeProgram(rp.getProgram());
     printf("restricted, public member: %s\n", rp.callFunction("chk", dbg, "pub"));
     printf("restricted, private member: %s\n", rp.callFunction("chk", dbg, "priv"));
+    rp.setSandboxManager(new SandboxManager());
+    printf("sandboxed, private member: %s\n", rp.callFunction("chk", dbg, "priv"));
     hash<DataBreakpointInfo> i = dbg.checkDataBreakpoint(rp.getProgram(), <DataBreakpointTarget>{
         "var": "ro",
         "path": ("priv",),

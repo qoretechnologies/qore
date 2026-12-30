@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
-%requires(reexport) ShipStationRestClient
+%requires(reexport) DataProvider >= 3.74
+%requires(reexport) ShipStationRestClient >= 1.2
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
 %requires json
@@ -40,7 +40,7 @@
 module ShipStationDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4.2";
+    version = "1.7";
     desc = "User module providing a data provider API for ShipStation shipping and logistics services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -903,7 +903,9 @@ module ShipStationDataProvider {
             "display_name": "Order created/updated",
             "short_desc": "Trigger when an order is created or updated",
             "desc": "Fires when a new order is created or an existing order is updated in ShipStation. "
-                "Provides order details without line item information.",
+                "Provides order details without line item information. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_NOTIFY,
             "data_provider_info": ShipStationOrderNotifyEventDataProvider::ProviderInfo,
@@ -928,7 +930,9 @@ module ShipStationDataProvider {
             "display_name": "Order created/updated (with items)",
             "short_desc": "Trigger when an order is created or updated (includes items)",
             "desc": "Fires when a new order is created or an existing order is updated in ShipStation. "
-                "Provides full order details including all line items.",
+                "Provides full order details including all line items. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ITEM_ORDER_NOTIFY,
             "data_provider_info": ShipStationItemOrderNotifyEventDataProvider::ProviderInfo,
@@ -953,7 +957,9 @@ module ShipStationDataProvider {
             "display_name": "Label created",
             "short_desc": "Trigger when a shipping label is created",
             "desc": "Fires when a shipping label is generated for an order. Provides shipment details "
-                "including tracking number, carrier, and shipping address.",
+                "including tracking number, carrier, and shipping address. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SHIP_NOTIFY,
             "data_provider_info": ShipStationShipNotifyEventDataProvider::ProviderInfo,
@@ -978,7 +984,9 @@ module ShipStationDataProvider {
             "display_name": "Label created (with items)",
             "short_desc": "Trigger when a shipping label is created (includes items)",
             "desc": "Fires when a shipping label is generated for an order. Provides full shipment details "
-                "including tracking number, carrier, shipping address, and all items in the shipment.",
+                "including tracking number, carrier, shipping address, and all items in the shipment. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ITEM_SHIP_NOTIFY,
             "data_provider_info": ShipStationItemShipNotifyEventDataProvider::ProviderInfo,
@@ -1077,6 +1085,35 @@ printf("Created order: %d\n", result.orderId);
     @endcode
 
     @section shipstationdataproviderrelnotes Release Notes
+
+    @subsection shipstationdataproviderv1_7 ShipStationDataProvider v1.7
+    - a webhook that ShipStation does not have any more is no error when a trigger stops
+
+    @subsection shipstationdataproviderv1_6 ShipStationDataProvider v1.6
+    - with a server that has a queue for deliveries, ShipStation gets its answer before the orders or shipments are
+      read; they are read again later if they cannot be read for a moment
+
+    @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
+    - the log line of a delivery of which some events failed names the orders or shipments; an order or shipment that
+      does not have the form of the API is logged and left out, and the others of the delivery have their events
+    - the triggers read only orders and shipments of the API that the connection uses; a delivery for which ShipStation
+      has no order or shipment gives no event
+    - the triggers raise one event for each order or shipment of a delivery, up to 5,000 on 40 pages; before, only the
+      first one of an import with several orders had an event
+    - ShipStation gets an error for a delivery only if none of its events could be processed; an event that fails among
+      others is logged and not sent again
+    - ShipStation gets the answer to a delivery when all of its events have been processed; reading its orders or
+      shipments can wait up to 75 seconds for each page if ShipStation's limit for requests is reached
+    - if the orders or shipments of a delivery cannot be read for a moment, or if the certificate of the API is refused,
+      there is no event, and ShipStation gets an error instead of a success, so that it can send the delivery again; as
+      long as this stays the same, each delivery has an error
+    - a delivery that comes while the trigger is stopped has no event, and a trigger that is stopped during its start
+      deletes its webhook at ShipStation; starting a trigger that is active does nothing
+    - a redirect of the API is not followed when the data of an event are read
+    - a trigger for one store drops the orders and shipments of any other store, and the events have the number of the
+      store; an order or shipment for which ShipStation gives no store has an event
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
 
     @subsection shipstationdataproviderv1_4_2 ShipStationDataProvider v1.4.2
     - fixed receiving the events of one store only

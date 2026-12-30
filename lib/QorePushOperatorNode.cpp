@@ -51,7 +51,9 @@ template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int QorePushOperatorNode::pushOn(LValueHelper& val, QoreValue converted,
         QoreMutationOperandHolder& res, QoreValue& rv, ExceptionSink* xsink) const {
     if (!converted.isNothing()) [[unlikely]] {
-        val.saveTemp(converted);
+        // the operand with the values that the last round converted (qore#9672)
+        val.saveTemp(res.takeReferencedValue());
+        res.setValue(converted, true);
     }
 
     // an element type that can bind a reference: the value is checked with a probe before anything is changed,
@@ -63,17 +65,20 @@ QORE_INTERN_ALWAYS_INLINE int QorePushOperatorNode::pushOn(LValueHelper& val, Qo
         return -1;
     }
     std::optional<QoreReferenceBindProbe> probe;
+    // the value, or the one that it was converted to with no lock held (qore#9670)
+    QoreValue operand = *res;
     {
         qore_type_t vt = val.getType();
         if ((vt == NT_LIST && qore_list_private::get(*val.getValue().get<const QoreListNode>())
-                    ->elementMayBindReference())
-                || (vt == NT_NOTHING && qore_list_push_nothing_may_bind(val))) [[unlikely]] {
+                    ->elementStoreNeedsProbe(*res, false))
+                || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(val, *res))
+                || val.operandMayRunCode()) [[unlikely]] {
             LexicalSemanticPolicy policy;
             if constexpr (Lexical) {
                 policy = getSemanticPolicy();
             }
             val.enableBindRetry();
-            if (qore_container_store_probe(val, *res, false, Lexical ? &policy : nullptr, probe)) {
+            if (qore_container_store_probe(val, operand, false, Lexical ? &policy : nullptr, probe)) {
                 return -1;
             }
         }
@@ -110,10 +115,10 @@ QORE_INTERN_ALWAYS_INLINE int QorePushOperatorNode::pushOn(LValueHelper& val, Qo
     if (!l) {
         return -1;
     }
-    val.changedScannedValue(*res);
+    val.changedScannedValue(operand);
 
     // a value added to a registered graph holds no container that a weak reference designates (qore#8936)
-    QoreValue added = res.getReferencedValue();
+    QoreValue added = operand.rawBits() == res->rawBits() ? res.getReferencedValue() : operand.refSelf();
     if (val.needsRegisteredDetach() && val.detachRegisteredStore(added)) [[unlikely]] {
         // released after the locks: it can be the last reference of a container that holds an object
         val.saveTemp(added);

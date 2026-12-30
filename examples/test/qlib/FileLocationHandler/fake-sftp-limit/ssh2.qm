@@ -1,0 +1,100 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ssh2.qm stands in for a binary ssh2 module whose client has a maximum response body size (qore#10295)
+
+/*  ssh2.qm Copyright (C) 2026 Qore Technologies, s.r.o. */
+
+%modern
+
+module ssh2 {
+    version = "99.1";
+    desc = "test double of the ssh2 module with SFTPClient::setMaxResponseBodySize()";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FakeSsh2 {
+#! The server's file and the limits that the clients were given
+public class FakeSftpServer {
+    public {
+        const Content = "0123456789";
+
+        #! each limit that was set, in order
+        static list<int> limits = ();
+    }
+}
+
+#! A finished operation that gives the file's data
+public class FakeSftpGetOperation inherits Qore::AbstractPollOperation<auto> {
+    private {
+        binary data;
+    }
+
+    constructor(binary data) {
+        self.data = data;
+    }
+
+    string getGoal() {
+        return "get";
+    }
+
+    string getState() {
+        return "done";
+    }
+
+    bool goalReached() {
+        return True;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+    }
+
+    auto getOutput() {
+        return data;
+    }
+}
+
+#! The methods that the handler uses for reads
+public class SFTPClient {
+    private {
+        int limit = 0;
+    }
+
+    constructor(string url) {
+    }
+
+    chdir(string dir) {
+    }
+
+    setMaxResponseBodySize(int size) {
+        if (size < 0) {
+            throw "SFTPCLIENT-OPTION-ERROR", "negative size";
+        }
+        limit = size;
+        FakeSftpServer::limits += size;
+    }
+
+    string getTextFile(string path) {
+        return check().toString();
+    }
+
+    binary getFile(string path) {
+        return check();
+    }
+
+    AbstractPollOperation startPollGetFile(string path) {
+        return new FakeSftpGetOperation(check());
+    }
+
+    get(string path, OutputStream out) {
+        out.write(binary(FakeSftpServer::Content));
+    }
+
+    private binary check() {
+        if (limit && FakeSftpServer::Content.size() > limit) {
+            throw "SFTPCLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("more than %d bytes", limit);
+        }
+        return binary(FakeSftpServer::Content);
+    }
+}
+}

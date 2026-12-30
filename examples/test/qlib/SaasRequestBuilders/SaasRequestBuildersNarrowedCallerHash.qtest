@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires json
 %requires UnleashedDataProvider
 %requires WooCommerceDataProvider
 %requires InstantlyDataProvider
@@ -74,8 +75,9 @@ class TestInstantlyCampaignCompleted
         push events, {"event_id": event_id, "data": data_};
     }
 
+    #! handles a delivery with the secret of the webhook, as the service sends it
     handle(hash<auto> payload) {
-        handleWebhookEvent(payload);
+        handleWebhookEvent({"hdr": {SecretHeader: "webhook-secret"}, "body": make_json(payload)}, "webhook-secret");
     }
 }
 
@@ -115,7 +117,7 @@ public class SaasRequestBuildersNarrowedCallerHashTest inherits QUnit::Test {
         addTestCase("Unleashed update customer", \unleashedUpdateCustomerTest());
         addTestCase("WooCommerce delete customer", \wooCommerceDeleteCustomerTest());
         addTestCase("Instantly campaign completed event", \instantlyEventTest());
-        addTestCase("Keap transformContactResponse", \keapTransformTest());
+        addTestCase("Keap contact record", \keapTransformTest());
         addTestCase("PDF.co uploadFileIfNeeded", \pdfCoUploadTest());
         set_return_value(main());
     }
@@ -182,15 +184,12 @@ public class SaasRequestBuildersNarrowedCallerHashTest inherits QUnit::Test {
     }
 
     keapTransformTest() {
-        assertEq("hash<string, list<hash<string, string>>>", mk({
+        hash<auto> lists = {
             "email_addresses": ({"email": "a@example.com", "field": "EMAIL1"},),
             "phone_numbers": ({"number": "555-0100", "field": "PHONE1"},),
-        }).fullType());
-        hash<auto> contact = KeapDataProviderBase::transformContactResponse({
-            "email_addresses": ({"email": "a@example.com", "field": "EMAIL1"},),
-            "phone_numbers": ({"number": "555-0100", "field": "PHONE1"},),
-        });
-        assertEq({"email": "a@example.com", "phone1": "555-0100"}, contact);
+        };
+        assertEq("hash<string, list<hash<string, string>>>", mk(lists).fullType());
+        assertEq(lists + {"email": "a@example.com", "phone1": "555-0100"}, KeapRecords::read("contacts", mk(lists)));
     }
 
     pdfCoUploadTest() {

@@ -2139,6 +2139,18 @@
           "source": "The state, province, or region",
           "message": "Štát, provincia alebo región"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.display_name": {
+          "source": "External ID",
+          "message": "Externé ID"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.short_desc": {
+          "source": "Your own ID for this sale",
+          "message": "Vaše vlastné ID pre tento predaj"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.desc": {
+          "source": "Your own ID for this sale, such as the number of the order in your shop. With it, starting the step again does not make a second sale: a sale that has this ID and no products yet gets its products, and a complete one ends the step with an error that names it",
+          "message": "Vaše vlastné ID pre tento predaj, napríklad číslo objednávky vo vašom obchode. S ním opakované spustenie kroku nevytvorí druhý predaj: predaj s týmto ID, ktorý ešte nemá produkty, svoje produkty dostane a úplný predaj ukončí krok chybou, ktorá ho uvádza"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Order date",
           "message": "Dátum objednávky"
@@ -2160,8 +2172,8 @@
           "message": "Požadovaný dátum doručenia"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "Date by which the order must be delivered",
-          "message": "Dátum, do ktorého musí byť objednávka doručená"
+          "source": "Date by which the order must be delivered. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "Dátum, do ktorého musí byť objednávka doručená. Cin7 Core ho tu neprijíma, preto sa neodosiela; použite dátum „Odoslať do“"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
           "source": "Ship by",
@@ -2184,8 +2196,8 @@
           "message": "Skladová lokácia"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the sale",
-          "message": "Lokalita skladu pre predaj"
+          "source": "The name of the warehouse location for the sale (required)",
+          "message": "Názov lokality skladu pre predaj (povinné)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2196,8 +2208,8 @@
           "message": "Kód meny"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "Three-letter ISO currency code",
-          "message": "Trojpísmenový ISO kód meny"
+          "source": "Three-letter ISO currency code. Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error before the products are added",
+          "message": "Trojpísmenový ISO kód meny. Cin7 Core preberá menu od zákazníka: ak je iná, krok sa skončí chybou skôr, než sa pridajú produkty"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
           "source": "Tax rule",
@@ -2208,8 +2220,8 @@
           "message": "Daňové pravidlo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.desc": {
-          "source": "Tax rule to apply",
-          "message": "Daňové pravidlo na uplatnenie"
+          "source": "Tax rule to apply; also used for each line without its own tax rule",
+          "message": "Daňové pravidlo na uplatnenie; použije sa aj pre každý riadok bez vlastného daňového pravidla"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
           "source": "Tax inclusive",
@@ -2352,8 +2364,20 @@
           "message": "Suma dane"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "Suma dane pre túto položku"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "Suma dane pre túto položku; ak žiadna nie je, zadajte 0"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "Daňové pravidlo"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "Daňové pravidlo tohto riadka"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "Daňové pravidlo na uplatnenie pre tento riadok; ak je prázdne, použije sa daňové pravidlo predaja"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2400,8 +2424,8 @@
           "message": "Aktualizovať existujúcu predajnú objednávku"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.desc": {
-          "source": "Update an existing sale order in Cin7Core.",
-          "message": "Aktualizovať existujúcu objednávku predaja v Cin7Core."
+          "source": "Update an existing sale order in Cin7Core. The step reads the sale and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Aktualizovať existujúcu objednávku predaja v Cin7Core. Krok predaj prečíta a potom ho zapíše, takže zmena, ktorú niekto medzitým vykoná, sa môže stratiť."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -2424,8 +2448,8 @@
           "message": "Meno zákazníka"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXI.desc": {
-          "source": "The customer name for this sale",
-          "message": "Meno zákazníka pre tento predaj"
+          "source": "The customer name for this sale. With another customer, the contact, the addresses and the account of the one until now are not kept",
+          "message": "Meno zákazníka pre tento predaj. Pri inom zákazníkovi sa kontakt, adresy a účet doterajšieho nezachovajú"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Sale order date",
@@ -2460,8 +2484,8 @@
           "message": "Požadované do dátumu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "The date by which the customer requires the order",
-          "message": "Dátum, do ktorého zákazník požaduje objednávku"
+          "source": "The date by which the customer requires the order. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "Dátum, do ktorého zákazník požaduje objednávku. Cin7 Core ho tu neprijíma, preto sa neodosiela; použite dátum „Odoslať do“"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -2472,8 +2496,8 @@
           "message": "Skladová lokácia"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for this sale",
-          "message": "Lokalita skladu pre tento predaj"
+          "source": "The name of the warehouse location for this sale",
+          "message": "Názov lokality skladu pre tento predaj"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.display_name": {
           "source": "Status",
@@ -2484,8 +2508,16 @@
           "message": "Stav predaja"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.desc": {
-          "source": "The current status of the sale",
-          "message": "Aktuálny stav predaja"
+          "source": "The status of the order: `Draft` or `Authorised`. To void the sale, use \"Delete sale\". An order that already has products, like that of a sale that \"Create sale\" made with lines, cannot get a status here: authorise it in Cin7 Core",
+          "message": "Stav objednávky: `Draft` alebo `Authorised`. Ak chcete predaj zneplatniť, použite „Odstrániť predaj“. Objednávka, ktorá už má produkty, napríklad pri predaji vytvorenom s riadkami v kroku „Vytvoriť predaj“, tu stav dostať nemôže: schváľte ju v Cin7 Core"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkRyYWZ0.desc": {
+          "source": "Draft order",
+          "message": "Koncept objednávky"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkF1dGhvcmlzZWQ.desc": {
+          "source": "Authorised order",
+          "message": "Autorizovaná objednávka"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2496,8 +2528,8 @@
           "message": "Kód meny"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "The currency code for this sale (e.g., USD, EUR)",
-          "message": "Kód meny pre tento predaj (napr. USD, EUR)"
+          "source": "The currency code for this sale (e.g., USD, EUR). Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error",
+          "message": "Kód meny pre tento predaj (napr. USD, EUR). Cin7 Core preberá menu od zákazníka: ak je iná, krok sa skončí chybou"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
           "source": "Currency rate",
@@ -2534,6 +2566,14 @@
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.desc": {
           "source": "How taxes should be calculated (Inclusive, Exclusive)",
           "message": "Ako sa majú počítať dane (Vrátane dane, Bez dane)"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkluY2x1c2l2ZQ.desc": {
+          "source": "The prices include the tax",
+          "message": "Ceny zahŕňajú daň"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkV4Y2x1c2l2ZQ.desc": {
+          "source": "The tax is added to the prices",
+          "message": "Daň sa pripočítava k cenám"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGVybXM.display_name": {
           "source": "Terms",
@@ -2772,8 +2812,8 @@
           "message": "Interné komentáre"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.desc": {
-          "source": "Internal notes not visible to customer",
-          "message": "Interné poznámky, ktoré zákazník nevidí"
+          "source": "Internal notes not visible to customer. Cin7 Core has no such field, so they are not sent",
+          "message": "Interné poznámky, ktoré zákazník nevidí. Cin7 Core také pole nemá, preto sa neodosielajú"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -2808,8 +2848,8 @@
           "message": "Položky objednávky"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.desc": {
-          "source": "The line items for this sale",
-          "message": "Položky objednávky pre tento predaj"
+          "source": "The line items for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "Položky tohto predaja, ak jeho objednávka zatiaľ nemá žiadne produkty ani poplatky. Inak sa krok skončí chybou a nič nezmení: zmeňte objednávku v Cin7 Core"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.Q29tbWVudA.display_name": {
           "source": "Comment",
@@ -2904,8 +2944,20 @@
           "message": "Suma dane"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "Suma dane pre túto položku"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "Suma dane pre túto položku; ak žiadna nie je, zadajte 0"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "Daňové pravidlo"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "Daňové pravidlo tohto riadka"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "Daňové pravidlo na uplatnenie pre tento riadok; ak je prázdne, použije sa daňové pravidlo predaja"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2928,8 +2980,8 @@
           "message": "Dodatočné poplatky"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.desc": {
-          "source": "Additional charges for this sale",
-          "message": "Dodatočné poplatky za tento predaj"
+          "source": "Additional charges for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "Dodatočné poplatky tohto predaja, ak jeho objednávka zatiaľ nemá žiadne produkty ani poplatky. Inak sa krok skončí chybou a nič nezmení: zmeňte objednávku v Cin7 Core"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.RGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2976,8 +3028,20 @@
           "message": "Suma dane"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4.desc": {
-          "source": "The tax amount for this charge",
-          "message": "Suma dane za túto položku"
+          "source": "The tax amount for this charge; enter 0 if there is none",
+          "message": "Suma dane za tento poplatok; ak žiadna nie je, zadajte 0"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "Daňové pravidlo"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this charge",
+          "message": "Daňové pravidlo tohto poplatku"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this charge; if it is empty, the tax rule of the sale is used",
+          "message": "Daňové pravidlo na uplatnenie pre tento poplatok; ak je prázdne, použije sa daňové pravidlo predaja"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -3000,8 +3064,8 @@
           "message": "Odstrániť (zneplatniť) predajnú objednávku"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.desc": {
-          "source": "Delete or void a sale order in Cin7Core.",
-          "message": "Odstrániť alebo zneplatniť predajnú objednávku v Cin7Core."
+          "source": "Void a sale order in Cin7Core. The sale is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Zneplatniť predajnú objednávku v Cin7Core. Predaj sa neodstráni: zostane v Cin7Core viditeľný ako zneplatnený."
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -3051,6 +3115,18 @@
           "source": "The GUID of the sale to add the payment to (required)",
           "message": "GUID predaja, ku ktorému sa má pridať platba (povinné)"
         },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.display_name": {
+          "source": "Invoice number",
+          "message": "Číslo faktúry"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.short_desc": {
+          "source": "Number of the paid invoice",
+          "message": "Číslo platenej faktúry"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.desc": {
+          "source": "The number of the invoice that is paid. If it is empty, the only authorised invoice of the sale is used; if there is none or several, the step ends with an error and adds no payment",
+          "message": "Číslo faktúry, ktorá sa platí. Ak je prázdne, použije sa jediná autorizovaná faktúra predaja; ak žiadna nie je alebo ich je viac, krok sa skončí chybou a žiadnu platbu nepridá"
+        },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
           "message": "Referencia"
@@ -3096,8 +3172,8 @@
           "message": "Spôsob platby"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment",
-          "message": "Spôsob platby"
+          "source": "The method of payment. Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "Spôsob platby. Cin7 Core ho neprijíma, preto sa neodosiela; použite referenciu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.display_name": {
           "source": "Account",
@@ -3108,8 +3184,8 @@
           "message": "Platobný účet"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.desc": {
-          "source": "The account to record the payment to",
-          "message": "Účet, na ktorý sa má platba zaznamenať"
+          "source": "The account to record the payment to (required)",
+          "message": "Účet, na ktorý sa má platba zaznamenať (povinné)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.display_name": {
           "source": "Update sale payment",
@@ -3120,8 +3196,8 @@
           "message": "Aktualizovať existujúcu platbu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.desc": {
-          "source": "Update an existing payment on a sale order.",
-          "message": "Aktualizovať existujúcu platbu na predajnej objednávke."
+          "source": "Update an existing payment on a sale order. The step reads the payment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Aktualizovať existujúcu platbu na predajnej objednávke. Krok platbu prečíta a potom ju zapíše, takže zmena, ktorú niekto medzitým vykoná, sa môže stratiť."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.SUQ.display_name": {
           "source": "Payment ID",
@@ -3192,8 +3268,8 @@
           "message": "Spôsob platby"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer)",
-          "message": "Spôsob platby (napr. Hotovosť, Platobná karta, Bankový prevod)"
+          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer). Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "Spôsob platby (napr. Hotovosť, Platobná karta, Bankový prevod). Cin7 Core ho neprijíma, preto sa neodosiela; použite referenciu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
@@ -3336,8 +3412,8 @@
           "message": "Pridať záznam o balení/vychystaní k predaju"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.desc": {
-          "source": "Create a pack or pick task for fulfilling a sale order.",
-          "message": "Vytvoriť úlohu balenia alebo vychystania na vybavenie predajnej objednávky."
+          "source": "Create a pack or pick task for fulfilling a sale order. Each run adds the lines again. The pack is a draft unless another status is chosen, and only an authorised pack can be shipped.",
+          "message": "Vytvoriť úlohu balenia alebo vychystania na vybavenie predajnej objednávky. Každé spustenie pridá riadky znova. Balenie je koncept, ak nie je zvolený iný stav, a odoslať možno len schválené balenie."
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3350,6 +3426,46 @@
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.desc": {
           "source": "The unique identifier (GUID) of the sale",
           "message": "Jedinečný identifikátor (GUID) predaja"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.display_name": {
+          "source": "Task ID",
+          "message": "ID úlohy"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.short_desc": {
+          "source": "Fulfilment task ID",
+          "message": "ID úlohy vybavenia"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.desc": {
+          "source": "The fulfilment that is packed. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "Vybavenie, ktoré sa balí. Ak je prázdne, použije sa jediné vybavenie predaja; ak ich je viac, krok sa skončí chybou, ktorá ich vypíše"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stav"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.short_desc": {
+          "source": "Status of the pack",
+          "message": "Stav balenia"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.desc": {
+          "source": "The status of the pack; a draft can still be changed in Cin7 Core",
+          "message": "Stav balenia; koncept možno v Cin7 Core ešte zmeniť"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Koncept"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "Koncept"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "Autorizované"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the packing is finished",
+          "message": "Autorizované: balenie je dokončené"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3384,8 +3500,8 @@
           "message": "Poloha binu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "Lokácia škatule v sklade"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "Miesto uloženia v sklade. Cin7 Core ho tu neprijíma, preto sa neodosiela"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3468,8 +3584,8 @@
           "message": "Poznámka k baleniu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TWVtbw.desc": {
-          "source": "Notes or memo for the pack operation",
-          "message": "Poznámky alebo memo pre operáciu balenia"
+          "source": "Notes or memo for the pack operation. Cin7 Core does not take it, so it is not sent",
+          "message": "Poznámky alebo memo pre operáciu balenia. Cin7 Core ich neprijíma, preto sa neodosielajú"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
           "source": "Pick date",
@@ -3480,8 +3596,8 @@
           "message": "Dátum vychystania"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.desc": {
-          "source": "The date the items were picked",
-          "message": "Dátum, kedy boli položky vychystané"
+          "source": "The date the items were picked. Cin7 Core does not take it, so it is not sent",
+          "message": "Dátum, kedy boli položky vychystané. Cin7 Core ho neprijíma, preto sa neodosiela"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -3492,8 +3608,8 @@
           "message": "Lokalita"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the pack",
-          "message": "Skladová lokácia pre balenie"
+          "source": "The warehouse location for the pack; it is used for each line",
+          "message": "Skladová lokácia pre balenie; použije sa pre každý riadok"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.display_name": {
           "source": "Get sale pack",
@@ -3528,8 +3644,8 @@
           "message": "ID úlohy vybavenia"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.option.VGFza0lE.desc": {
-          "source": "Optional task ID to get a specific pack record",
-          "message": "Voliteľné ID úlohy na získanie konkrétneho záznamu balenia"
+          "source": "Optional task ID to get a specific pack record; needed if the sale has several fulfilments",
+          "message": "Voliteľné ID úlohy na získanie konkrétneho záznamu balenia; je potrebné, ak má predaj viac vybavení"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.display_name": {
           "source": "Add sale shipment",
@@ -3540,8 +3656,8 @@
           "message": "Pridať zásielku/sledovanie k predaju"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.desc": {
-          "source": "Add shipment details and tracking information to a sale order.",
-          "message": "Pridajte údaje o zásielke a informácie o sledovaní k predajnej objednávke."
+          "source": "Add shipment details and tracking information to a sale order. Each run adds the boxes again. The pack has to be authorised first; otherwise Cin7 Core refuses the shipment.",
+          "message": "Pridajte údaje o zásielke a informácie o sledovaní k predajnej objednávke. Každé spustenie pridá škatule znova. Balenie musí byť najprv schválené, inak Cin7 Core zásielku odmietne."
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3564,8 +3680,44 @@
           "message": "ID úlohy vybavenia"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VGFza0lE.desc": {
-          "source": "The fulfilment task ID to add shipment to",
-          "message": "ID úlohy vybavenia, do ktorej sa má pridať zásielka"
+          "source": "The fulfilment task ID to add shipment to. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "ID úlohy vybavenia, do ktorej sa má pridať zásielka. Ak je prázdne, použije sa jediné vybavenie predaja; ak ich je viac, krok sa skončí chybou, ktorá ich vypíše"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stav"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the shipment",
+          "message": "Stav zásielky"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the shipment; a draft can still be changed in Cin7 Core",
+          "message": "Stav zásielky; koncept možno v Cin7 Core ešte zmeniť"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Koncept"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "Koncept"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.display_name": {
+          "source": "Partially authorised",
+          "message": "Čiastočne autorizované"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.desc": {
+          "source": "Partially authorised",
+          "message": "Čiastočne autorizované"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "Autorizované"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the shipment is finished",
+          "message": "Autorizované: zásielka je dokončená"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3576,8 +3728,8 @@
           "message": "Položky zásielky"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of lines to ship with quantities",
-          "message": "Zoznam položiek na odoslanie s množstvami"
+          "source": "The boxes to ship. Cin7 Core ships whole boxes with everything in them, so a quantity must be the packed one. A line without a box chooses all boxes that have what it names; if there are no lines, all boxes of the pack are shipped",
+          "message": "Škatule na odoslanie. Cin7 Core odosiela celé škatule so všetkým, čo je v nich, takže množstvo musí byť to zabalené. Riadok bez škatule vyberie všetky škatule, ktoré obsahujú to, čo uvádza; ak tu nie sú žiadne riadky, odošlú sa všetky škatule balenia"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -3600,8 +3752,8 @@
           "message": "Poloha binu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "Lokácia škatule v sklade"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "Miesto uloženia v sklade. Cin7 Core ho tu neprijíma, preto sa neodosiela"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3684,8 +3836,8 @@
           "message": "Dátum zásielky"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.desc": {
-          "source": "The date the items were shipped",
-          "message": "Dátum odoslania položiek"
+          "source": "The date the items were shipped (defaults to today)",
+          "message": "Dátum odoslania položiek (predvolene dnes)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -3720,8 +3872,8 @@
           "message": "Sledovacia URL"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdVcmw.desc": {
-          "source": "URL to track the shipment",
-          "message": "URL na sledovanie zásielky"
+          "source": "URL to track the shipment. Cin7 Core makes it from the carrier and the number and does not take it, so it is not sent",
+          "message": "URL na sledovanie zásielky. Cin7 Core ju vytvára z dopravcu a čísla a neprijíma ju, preto sa neodosiela"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
           "source": "Shipping notes",
@@ -3744,8 +3896,8 @@
           "message": "Požadované do dátumu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.desc": {
-          "source": "Date by which shipment is required",
-          "message": "Dátum, do ktorého je zásielka požadovaná"
+          "source": "Date by which shipment is required; it also becomes the required by date of the order",
+          "message": "Dátum, do ktorého je zásielka požadovaná; stane sa aj požadovaným dátumom objednávky"
         },
         "app.Q2luN0NvcmU.action.ZmluZC1zYWxlLWZ1bGZpbG1lbnQ.display_name": {
           "source": "Find sale fulfilment",
@@ -3831,6 +3983,34 @@
           "source": "The warehouse location for the adjustment (required)",
           "message": "Skladová lokácia pre úpravu zásob (povinné)"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stav"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the adjustment",
+          "message": "Stav úpravy"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "Stav úpravy; zásoby mení iba `COMPLETED`"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Koncept"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "Koncept: zásoby sa nezmenia"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "Dokončené"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "Dokončené: zásoby sa zmenia"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWNjb3VudA.display_name": {
           "source": "Account",
           "message": "Účet"
@@ -3888,8 +4068,8 @@
           "message": "Poloha binu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "Lokácia škatule v sklade"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "Miesto uloženia v sklade. Cin7 Core ho tu neprijíma, preto sa neodosiela"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -3932,12 +4112,12 @@
           "message": "Množstvo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "Množstvo úpravy"
+          "source": "New stock quantity",
+          "message": "Nové množstvo na sklade"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "Množstvo na úpravu (kladné pre pridanie, záporné pre odobratie)"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "Nové množstvo produktu na sklade, **nie** rozdiel: `5` nastaví zásobu na 5"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -3960,8 +4140,8 @@
           "message": "Náklady na jednotku"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "Jednotková cena úpravy"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "Cena jednej jednotky. Cin7 Core ju vyžaduje"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Get stock adjustment",
@@ -3996,8 +4176,8 @@
           "message": "Aktualizovať existujúcu úpravu zásob"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Update an existing stock adjustment in Cin7Core.",
-          "message": "Aktualizovať existujúcu úpravu zásob v Cin7Core."
+          "source": "Update an existing stock adjustment in Cin7Core. The step reads the stock adjustment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Aktualizovať existujúcu úpravu zásob v Cin7Core. Krok úpravu zásob prečíta a potom ju zapíše, takže zmena, ktorú niekto medzitým vykoná, sa môže stratiť."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4032,8 +4212,8 @@
           "message": "Položky úpravy"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of products and quantities to adjust",
-          "message": "Zoznam produktov a množstiev na úpravu"
+          "source": "List of products with their new stock quantities. They replace all lines of the adjustment; if there are none here, it keeps its own",
+          "message": "Zoznam produktov s ich novým množstvom na sklade. Nahradia všetky riadky úpravy; ak tu žiadne nie sú, úprava si ponechá vlastné"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -4056,8 +4236,8 @@
           "message": "Poloha binu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "Lokácia škatule v sklade"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "Miesto uloženia v sklade. Cin7 Core ho tu neprijíma, preto sa neodosiela"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -4100,12 +4280,12 @@
           "message": "Množstvo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "Množstvo úpravy"
+          "source": "New stock quantity",
+          "message": "Nové množstvo na sklade"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "Množstvo na úpravu (kladné pre pridanie, záporné pre odobratie)"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "Nové množstvo produktu na sklade, **nie** rozdiel: `5` nastaví zásobu na 5"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -4128,8 +4308,8 @@
           "message": "Náklady na jednotku"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "Jednotková cena úpravy"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "Cena jednej jednotky. Cin7 Core ju vyžaduje"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
           "source": "Adjustment date",
@@ -4176,8 +4356,24 @@
           "message": "Stav úpravy"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
-          "source": "The status of the adjustment (Draft, Authorized, Void)",
-          "message": "Stav úpravy (Draft, Authorized, Void)"
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "Stav úpravy; zásoby mení iba `COMPLETED`"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Koncept"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "Koncept: zásoby sa nezmenia"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "Dokončené"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "Dokončené: zásoby sa zmenia"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Delete stock adjustment",
@@ -4188,8 +4384,8 @@
           "message": "Odstrániť úpravu zásob"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Delete or void a stock adjustment in Cin7Core.",
-          "message": "Odstrániť alebo zneplatniť úpravu zásob v Cin7Core."
+          "source": "Void a stock adjustment in Cin7Core. The stock adjustment is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Zneplatniť úpravu zásob v Cin7Core. Úprava zásob sa neodstráni: zostane v Cin7Core viditeľná ako zneplatnená."
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4227,6 +4423,30 @@
           "source": "Fires when a new payment is detected on a sale via polling.",
           "message": "Spustí sa pri zistení novej platby pri predaji prostredníctvom dopytovania."
         },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.display_name": {
           "source": "New sale credit note authorized",
           "message": "Nový dobropis predaja autorizovaný"
@@ -4236,8 +4456,32 @@
           "message": "Spustiť pri autorizácii dobropisu"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.desc": {
-          "source": "Fires when a new sale credit note is authorized via polling.",
-          "message": "Spustí sa pri autorizácii nového dobropisu predaja prostredníctvom dopytovania."
+          "source": "Fires when a new sale credit note is authorized via polling. When the trigger finds a sale for the first time, its credit notes with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "Spustí sa pri autorizácii nového dobropisu predaja prostredníctvom dopytovania. Keď spúšťač nájde predaj prvýkrát, jeho dobropisy s dátumom viac ako deň a pol pred spustením spúšťača sa považujú za staré a nehlásia sa."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.display_name": {
           "source": "New sale invoice authorized",
@@ -4248,8 +4492,32 @@
           "message": "Spustiť pri autorizácii faktúry"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.desc": {
-          "source": "Fires when a new sale invoice is authorized via polling.",
-          "message": "Spustí sa pri autorizácii novej faktúry predaja prostredníctvom dopytovania."
+          "source": "Fires when a new sale invoice is authorized via polling. When the trigger finds a sale for the first time, its invoices with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "Spustí sa pri autorizácii novej faktúry predaja prostredníctvom dopytovania. Keď spúšťač nájde predaj prvýkrát, jeho faktúry s dátumom viac ako deň a pol pred spustením spúšťača sa považujú za staré a nehlásia sa."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.display_name": {
           "source": "Sale tracking changed",
@@ -4260,8 +4528,32 @@
           "message": "Spustiť pri zmene informácií o sledovaní"
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.desc": {
-          "source": "Fires when sale tracking or shipment information changes via polling.",
-          "message": "Spustí sa pri zmene sledovania predaja alebo informácií o zásielke prostredníctvom dopytovania."
+          "source": "Fires when a shipment of a sale gets a tracking number, or another one, via polling. When the trigger finds a sale for the first time, its shipments with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "Spustí sa, keď zásielka predaja dostane sledovacie číslo alebo iné sledovacie číslo, pomocou pravidelných dopytov. Keď spúšťač nájde predaj prvýkrát, jeho zásielky s dátumom viac ako deň a pol pred spustením spúšťača sa považujú za staré a nehlásia sa."
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.display_name": {
           "source": "Sale voided",
@@ -4275,6 +4567,30 @@
           "source": "Fires when a sale order is voided via polling.",
           "message": "Spustí sa pri zneplatnení predajnej objednávky prostredníctvom dopytovania."
         },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.display_name": {
           "source": "Stock level update",
           "message": "Aktualizácia stavu zásob"
@@ -4284,8 +4600,32 @@
           "message": "Spustiť pri zmene stavu zásob"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.desc": {
-          "source": "Fires when product stock/inventory levels change via polling.",
-          "message": "Spustí sa pri zmene stavu zásob/skladu produktov prostredníctvom dopytovania."
+          "source": "Fires when product stock/inventory levels change via polling. A stock line that disappears from Cin7 Core gives no event.",
+          "message": "Spustí sa pri zmene stavu zásob/skladu produktov prostredníctvom dopytovania. Skladový riadok, ktorý z Cin7 Core zmizne, nevyvolá žiadnu udalosť."
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "Nepoužíva sa: Cin7Core neuvádza, kedy sa stav zásob zmenil"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "Táto hodnota sa nepoužíva: Cin7Core neuvádza, kedy sa stav zásob zmenil. Prvý dopyt prečíta všetky stavy zásob a každá neskoršia zmena sa ohlási."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",
@@ -4299,6 +4639,30 @@
           "source": "Fires when a customer is created or modified via polling.",
           "message": "Spustí sa pri vytvorení alebo úprave zákazníka cez polling."
         },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.display_name": {
           "source": "Supplier updated",
           "message": "Dodávateľ bol aktualizovaný"
@@ -4310,6 +4674,30 @@
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.desc": {
           "source": "Fires when a supplier is created or modified via polling.",
           "message": "Spustí sa pri vytvorení alebo úprave dodávateľa prostredníctvom dopytovania."
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Interval dopytovania v sekundách (minimálne 30, predvolené 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         }
       }
     }

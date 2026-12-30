@@ -175,6 +175,37 @@ switch (what) {
         break;
     }
 
+    # a CPU time limit of the sandbox that loads the module, reached in another sandbox that the init closure calls,
+    # ends the code there and, after the closure, the load
+    case "loader": {
+        SandboxManager sm();
+        if (arg == "period") {
+            sm.setCPUPeriodLimit(100, 5000);
+        } else {
+            sm.setCPUTimeLimit(100);
+        }
+        Program p = get_loader(sm);
+        SandboxManager other();
+        # only so that the case ends if the loader's limit does not hold
+        other.setWallTimeLimit(30000);
+        Program callee(PO_NEW_STYLE);
+        callee.setSandboxManager(other);
+        callee.parse("public sub run() { int i = 0; while (True) { ++i; } }", "callee");
+        Sync::work = "callback";
+        Sync::callback = sub () {
+            try {
+                callee.callFunction("run");
+            } catch (hash<ExceptionInfo> ex) {
+                cb = ex.err;
+            }
+        };
+        Sync::go.push(True);
+        printf("first: %s\n", in_thread(string sub () { return load("StopLoadModule", p); }));
+        printf("callback: %s\n", cb);
+        show("StopLoadModule");
+        break;
+    }
+
 %ifdef QoreDebug
     # a load whose own limits cannot be enforced fails before the init closure starts
     case "lost": {

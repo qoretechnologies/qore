@@ -1,0 +1,329 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ColumnarExpressionQuestions.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires DataProviderDataFrame
+%requires dataframe
+
+%exec-class ColumnarExpressionQuestionsTest
+
+#! Each question of the filter on an argument of an expression is asked once and then answered from what is known
+/** The questions are counted in a copy of the filter's source in which each question adds one to a counter; the
+    copy filters the same block as the module's filter, and both must find the same records.  The copy also counts the
+    evaluations by record, as an expression that can be evaluated by column must not be evaluated by record.
+*/
+class ColumnarExpressionQuestionsTest inherits QUnit::Test {
+    private {
+        #! The Program with the counting copy of the filter
+        *Program pgm;
+
+        #! What makes one level of each kind of expression
+        const Kinds = ("+", "-", "concat", "nullif", "coalesce", "compare", "ternary-value", "ternary-condition",
+            "and", "or", "not", "between", "in", "contains", "regex", "list-contains", "constant", "and chain",
+            "or chain", "not chain", "predicate branch", "mixed");
+
+        #! The largest number of questions for each argument of an expression
+        /** This is a measured limit with room to spare: an argument is asked by each argument around it that needs to
+            know whether it is a scalar, a value or a condition; a question that is answered from what is known counts
+            too.
+        */
+        const MaxQuestions = 8;
+
+        #! The kinds that take turns in the kind "mixed"
+        const MixedKinds = ("between", "ternary-value", "+", "nullif", "and", "not", "compare", "coalesce");
+
+        #! The kinds that nest one expression for each level
+        const OneLevelKinds = {
+            "+": True, "-": True, "concat": True, "nullif": True, "coalesce": True, "ternary-value": True,
+            "ternary-condition": True, "constant": True, "and chain": True, "or chain": True, "not chain": True,
+            "predicate branch": True,
+        };
+
+        #! The counter of the copy, and the functions that call its filter
+        const Counters = "
+public class Counter {
+    public {
+        static int asked = 0;
+        static int by_record = 0;
+    }
+
+    static start() {
+        asked = 0;
+        by_record = 0;
+    }
+}
+
+public hash<auto> sub filter_columns(auto records, hash<DataProviderExpression> expr) {
+    Counter::start();
+    auto result = Counting::ColumnarExpressionFilter::filterBufferColumns(records, expr);
+    return {\"ids\": result.getColumn(\"id\").toList(), \"asked\": Counter::asked,
+        \"by_record\": Counter::by_record};
+}
+
+public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
+    Counter::start();
+    auto result = Counting::ColumnarExpressionFilter::filterDataFrame(df, expr);
+    return {\"ids\": result.getColumn(\"id\"), \"asked\": Counter::asked,
+        \"by_record\": Counter::by_record};
+}
+";
+    }
+
+    constructor() : Test("ColumnarExpressionQuestions", "1.0", \ARGV) {
+        addTestCase("the counting copy", \programTest());
+        foreach string kind in (Kinds) {
+            addTestCase(kind, \levelTest(), kind);
+        }
+        addTestCase("both sides", \bothSidesTest());
+        addTestCase("by record", \byRecordTest());
+
+        set_return_value(main());
+    }
+
+    #! Creates the Program with the counting copy, which the other cases use
+    private programTest() {
+        pgm = getCountingProgram();
+    }
+
+    #! Returns a Program with a copy of the filter that counts its questions
+    private Program getCountingProgram() {
+        string dir = get_script_dir() + "/../../../../qlib/DataProvider/";
+        string src = File::readTextFile(dir + "ColumnarExpressionFilter.qc");
+        assertTrue(src.contains("public namespace DataProvider {"), "the source has the expected start");
+        src = replace(src, "public namespace DataProvider {", "public namespace Counting {" + Counters);
+        # every question on an argument is a method "is...Arg()" or "find...Arg()" that returns a bool
+        int size = src.size();
+        src = regex_subst(src, "(\n    private static bool (?:is|find)[A-Za-z]*Arg\\([^)]*\\) \\{\n)",
+            "$1        ++Counter::asked;\n", RE_Global);
+        assertGt(size, src.size(), "the questions are counted");
+        size = src.size();
+        src = regex_subst(src, "(\n    private static auto filterDataFrameViaRows\\([^)]*\\) \\{\n)",
+            "$1        ++Counter::by_record;\n");
+        assertGt(size, src.size(), "the evaluations by record are counted");
+
+        # the functions of the module that the filter uses and that are private there
+        string lib = File::readTextFile(dir + "DataProviderExpressions.qc");
+        int start = lib.find("const DpLikeRegexOptions = ");
+        int end = lib.find("bool sub dp_eval_string_predicate(");
+        assertGt(-1, start, "start of the private functions");
+        assertGt(start, end, "end of the private functions");
+        src += "\npublic namespace Counting {\n" + lib.substr(start, end - start) + "\n}\n";
+
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.loadModule("DataProvider");
+        p.parse(src, "ColumnarExpressionFilter.qc");
+        return p;
+    }
+
+    #! Returns the columns to filter
+    private hash<auto> getColumns() {
+        return {
+            "id": new buffer<int64>((1, 2, 3)),
+            "n": new buffer<int64>((-4, 0, 9)),
+            "s": ("abc", "x", "0"),
+            "l": ((1, 2), (3,), ()),
+            "h": ({"k": 1}, {"k": 2}, {"k": 5}),
+        };
+    }
+
+    private hash<DataProviderExpression> e(string exp, auto args) {
+        return <DataProviderExpression>{"exp": exp, "args": args};
+    }
+
+    private hash<DataProviderFieldReference> f(string field) {
+        return <DataProviderFieldReference>{"field": field};
+    }
+
+    #! Returns the innermost value of an expression of the given kind
+    private auto getInnermost(string kind) {
+        switch (kind) {
+            case "concat":
+            case "contains":
+            case "regex":
+                return f("s");
+            case "constant":
+                return 1;
+            case "and chain":
+            case "or chain":
+            case "not chain":
+            case "predicate branch":
+                return e(">", (f("n"), 2));
+        }
+        return f("n");
+    }
+
+    #! Returns an expression with one more level of the given kind around \a arg
+    private hash<DataProviderExpression> addLevel(string kind, auto arg, int level) {
+        switch (kind) {
+            case "+":
+            case "-":
+            case "constant":
+                return e(kind == "-" ? "-" : "+", (arg, 1));
+            case "concat":
+                return e(DP_FUNC_CONCAT, (arg, "a"));
+            case "nullif":
+                return e(DP_FUNC_NULLIF, (arg, 7));
+            case "coalesce":
+                return e(DP_FUNC_COALESCE, (arg, 7));
+            case "compare":
+                return e(DP_OP_TERNARY, (e(">", (arg, 2)), 1, 5));
+            case "ternary-value":
+                return e(DP_OP_TERNARY, (e(">", (f("n"), 2)), arg, 5));
+            case "ternary-condition":
+                return e(DP_OP_TERNARY, (arg, f("n"), 0));
+            case "and":
+            case "or":
+                return e(DP_OP_TERNARY, (e(kind == "and" ? DP_OP_AND : DP_OP_OR, (arg, e(">", (f("n"), 2)))), 3, 0));
+            case "not":
+                return e(DP_OP_TERNARY, (e(DP_SEARCH_OP_NOT, (arg,)), 3, 0));
+            case "between":
+                return e(DP_OP_TERNARY, (e(DP_SEARCH_OP_BETWEEN, (arg, 0, 8)), 3, 9));
+            case "in":
+                return e(DP_OP_TERNARY, (e(DP_SEARCH_OP_IN, (arg, (0, 9))), 3, 9));
+            case "contains":
+                return e(DP_OP_TERNARY, (e(DP_OP_CONTAINS, (arg, "b")), "b", "c"));
+            case "regex":
+                return e(DP_OP_TERNARY, (e(DP_OP_REGEX_MATCH, (arg, "b", ("i",))), "b", "c"));
+            case "list-contains":
+                return e(DP_OP_TERNARY, (e(DP_OP_LIST_CONTAINS, (f("l"), arg)), 3, 1));
+            case "and chain":
+                return e(DP_OP_AND, (arg, e("<", (f("n"), 100))));
+            case "or chain":
+                return e(DP_OP_OR, (arg, e(">", (f("n"), 100))));
+            case "not chain":
+            case "predicate branch":
+                return e(DP_SEARCH_OP_NOT, (arg,));
+            case "mixed":
+                return addLevel(MixedKinds[level % MixedKinds.size()], arg, level);
+        }
+        throw "TEST-ERROR", sprintf("unknown kind %y", kind);
+    }
+
+    #! Returns a condition with the given number of levels of one kind in it
+    /** The condition holds for the last record and not for all records
+    */
+    private hash<DataProviderExpression> getCondition(string kind, int levels) {
+        auto arg = getInnermost(kind);
+        for (int i = 0; i < levels; ++i) {
+            arg = addLevel(kind, arg, i);
+        }
+        switch (kind) {
+            case "and chain":
+            case "or chain":
+            case "not chain":
+                return arg;
+            case "constant":
+                return e("==", (f("n"), e("+", (arg, 8 - levels))));
+            case "predicate branch":
+                return e("==", (e(DP_OP_TERNARY, (e(">", (f("n"), -100)), arg, 3)), True));
+        }
+        # the value that the last record has
+        return e("==", (arg, AbstractDataProvider::evalGenericExpressionValue(new DataFrame::DataFrame(getColumns())
+            .toRecords().last(), arg)));
+    }
+
+    #! Filters with the counting copy and with the module's filter, as columns and as a DataFrame
+    /** @param label the start of the name of each check
+        @param expr the condition, which must hold for some of the records
+        @param by_column is the condition evaluated by column?
+
+        @return the number of questions asked by the two filters of the copy
+    */
+    private list<int> countQuestions(string label, hash<DataProviderExpression> expr, bool by_column = True) {
+        DataFrame::DataFrame df(getColumns());
+        ColumnarResult block = df.toColumnarResult();
+
+        # the records are those that the evaluation of each record finds
+        list<auto> expected = (map $1.id, df.toRecords(), AbstractDataProvider::evalGenericExpression($1, expr)) ?? ();
+        assertGt(0, expected.size(), label + ": some records are found");
+        assertLt(3, expected.size(), label + ": not all records are found");
+
+        list<int> asked = ();
+        foreach hash<auto> i in ({"columns": block, "frame": df}.pairIterator()) {
+            hash<auto> result = pgm.callFunction("Counting::filter_" + i.key, i.value, expr);
+            assertEq(expected, result.ids, sprintf("%s: %s, copy", label, i.key));
+            assertEq(by_column, !result.by_record, sprintf("%s: %s, by column", label, i.key));
+            push asked, result.asked;
+        }
+        assertEq(expected, ColumnarExpressionFilter::filterBufferColumns(block, expr).getColumn("id").toList(),
+            label + ": columns");
+        assertEq(expected, ColumnarExpressionFilter::filterDataFrame(df, expr).getColumn("id"),
+            label + ": DataFrame");
+        return asked;
+    }
+
+    #! Returns the number of arguments in an argument, with the argument itself
+    private int countArguments(auto arg) {
+        int count = 1;
+        if (arg instanceof hash<DataProviderExpression>) {
+            map count += countArguments($1), arg.args;
+        }
+        return count;
+    }
+
+    #! Filters with an expression and checks the number of questions for each argument
+    private checkQuestions(string label, hash<DataProviderExpression> expr, bool by_column = True) {
+        int count = countArguments(expr);
+        foreach int asked in (countQuestions(label, expr, by_column)) {
+            assertGt(0, asked, label + ": questions were asked");
+            assertLe(MaxQuestions * count, asked, sprintf("%s: %d questions for %d arguments", label, asked, count));
+        }
+    }
+
+    #! Each argument is asked the same number of questions, whatever the number of levels
+    private levelTest(string kind) {
+        # the case ends with the first number of levels that fails; the last one is nearly as many as an expression can
+        # have, where some kinds nest two expressions for one level here
+        foreach int levels in ((2, 4, 6, OneLevelKinds{kind} ? 120 : 60)) {
+            checkQuestions(sprintf("%s %d", kind, levels), getCondition(kind, levels));
+        }
+    }
+
+    #! Expressions with nested expressions on both sides have the same number of questions for each argument
+    private bothSidesTest() {
+        auto arg = f("n");
+        for (int i = 1; i <= 6; ++i) {
+            arg = e(i % 2 ? "+" : DP_FUNC_NULLIF, (arg, e("-", (arg, i))));
+            checkQuestions(sprintf("both sides %d", i), e(">", (arg, 5)));
+        }
+    }
+
+    #! An expression with a part that has no evaluation by column is evaluated by record as before
+    private byRecordTest() {
+        foreach int levels in ((2, 4, 6, 120)) {
+            # a part of a nested value is found in the record
+            auto arg = <DataProviderFieldReference>{"field": "h.k"};
+            for (int i = 0; i < levels; ++i) {
+                arg = e("+", (arg, 1));
+            }
+            checkQuestions(sprintf("by record %d", levels), e("==", (arg, levels + 5)), False);
+        }
+    }
+}

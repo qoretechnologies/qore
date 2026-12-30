@@ -483,6 +483,17 @@ public:
         //! the functions whose exits release temporaries with calls that the size reference mode releases inline
         //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
+        //! The reference mode inlines catch bookkeeping and checks handlers at every try scope (#6392).
+        size_t catch_saved_max = 0;
+
+        static size_t addBound(size_t a, size_t b) {
+            return a > std::numeric_limits<size_t>::max() - b ? std::numeric_limits<size_t>::max() : a + b;
+        }
+
+        size_t savedMax() const {
+            return addBound(catch_saved_max, addBound(step_saved_max, exact_scalar_saved_max));
+        }
+
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
         //! the stores of a value that the local's type stores unchanged, made without the assignment coercion that
@@ -507,20 +518,18 @@ public:
 
         //! true if a reduction was made
         bool any() const {
-            return table_exits || step_events || exact_scalar_stores || !slot_saved.empty();
+            return table_exits || catch_saved_max || step_events || exact_scalar_stores || !slot_saved.empty();
         }
 
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
+            catch_saved_max = addBound(catch_saved_max, r.catch_saved_max);
             step_events += r.step_events;
             exact_scalar_stores += r.exact_scalar_stores;
-            exact_scalar_saved_max = r.exact_scalar_saved_max
-                > std::numeric_limits<size_t>::max() - exact_scalar_saved_max
-                ? std::numeric_limits<size_t>::max()
-                : exact_scalar_saved_max + r.exact_scalar_saved_max;
+            exact_scalar_saved_max = addBound(exact_scalar_saved_max, r.exact_scalar_saved_max);
             step_saved_min += r.step_saved_min;
-            step_saved_max += r.step_saved_max;
+            step_saved_max = addBound(step_saved_max, r.step_saved_max);
             body_changes += r.body_changes;
             for (const auto& [name, count] : r.slot_saved) {
                 slot_saved[name] += count;
@@ -862,6 +871,9 @@ private:
     std::unordered_set<uint32_t> reserve_typed_list_outputs;
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;
     std::unordered_set<uint32_t> direct_typed_list_read_sources;
+    //! the lists of typed foreach statements that a local variable keeps for the whole loop: the statement takes no
+    //! reference of its own, and a copy that it takes of a list that weak references designate stays in its cleanup
+    //! slot
     std::unordered_set<uint32_t> elided_typed_foreach_refself_values;
     //! the boxed values that a store need not check if their facts say so; see qore_ir_find_checked_values()
     std::unordered_set<uint32_t> store_checked_values;
@@ -1661,8 +1673,8 @@ private:
     size_t exit_phi_inputs = 0;
     //! exact scalar stores skipped in the function currently being lowered (qore#8143)
     size_t fn_exact_scalar_stores = 0;
-    //! in size_reference_mode: the conditional branches of the exception checks of the coercions of exact scalar
-    //! stores that the lowered code leaves out (qore#8143), whose successor 0 is the exception edge and successor 1
+    //! in size_reference_mode: the branches of the omitted exact scalar coercion checks (qore#8143) and pending
+    //! handler checks (#6392), whose successor 0 is the exception or handler edge and successor 1
     //! the code after the check (see getBigFunctionBlockCount())
     std::vector<llvm::WeakVH> ref_only_exception_checks;
     //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
@@ -1930,13 +1942,13 @@ private:
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
     std::unordered_set<llvm::Value*> call_return_cleanup_allocas;
     //! The slots of the reads through references, and of the lists and hashes of weak references, of the variables of
-    //! foreach loops (see loadLocalCacheValue()) and of borrowed list elements (ListGetValueNoRef), which hold a value
-    //! only if element_read_held_flag is set: the end of a statement releases them behind one test of the flag
-    //! (emitDiscardTemps())
+    //! foreach loops (see loadLocalCacheValue()), of borrowed list elements (ListGetValueNoRef) and of the copies of
+    //! the lists of loops (see captureHeldLoopList()), which hold a value only if element_read_held_flag is set: the
+    //! end of a statement releases them behind one test of the flag (emitDiscardTemps())
     std::unordered_set<llvm::Value*> rarely_held_cleanup_allocas;
-    //! The flag of the frame that qore_rt_read_element_local_held() and qore_rt_list_get_value_noref_held() set when
-    //! they give one of rarely_held_cleanup_allocas a value; it is never cleared, or nullptr if the function has no
-    //! such read
+    //! The flag of the frame that qore_rt_read_element_local_held() and qore_rt_list_get_value_noref_held(), and
+    //! the copy of the list of a loop, set when they give one of rarely_held_cleanup_allocas a value; it is never
+    //! cleared, or nullptr if the function has no such read
     llvm::AllocaInst* element_read_held_flag = nullptr;
     //! Creates a slot of rarely_held_cleanup_allocas in the function's entry block, and element_read_held_flag if there
     //! is none yet
@@ -3411,12 +3423,29 @@ private:
     //! returns \a owned, or a copy of its own if it is a weakly shared list or hash (qore#7342): the tag, the node type
     //! and the flags of the container are tested inline, and the copy is made out of line; \a current is the storage
     //! of the local that a store gives \a owned, if any: the container that it holds already gets no new holder (a +=
-    //! changed it in place, qore#7421)
+    //! changed it in place, qore#7421); with \a view, a container that was ever pinned is copied, too (see
+    //! emitWeakSharedTest(), qore#9670)
     llvm::Value* emitWeakShareCheck(llvm::Module& module, llvm::Function* func, llvm::Value* owned,
-            llvm::Value* xsink, llvm::Value* current = nullptr);
+            llvm::Value* xsink, llvm::Value* current = nullptr, bool view = false);
+    //! returns true if something holds the list \a id, the source of an indexed loop, until the loop has ended, so that
+    //! the loop needs no reference of its own to it (see QoreIROpcode::CopyCallArg, qore#9670)
+    bool loopSourceStaysHeld(uint32_t id) const;
+    //! gives the value \a result_id the list that an indexed loop over \a source walks: \a source itself, which
+    //! something holds until the loop has ended (loopSourceStaysHeld()), or a copy in a cleanup slot of its own if weak
+    //! references designate it
+    void captureHeldLoopList(llvm::Value* source, uint32_t result_id, llvm::Module& module, llvm::Function* func,
+            llvm::Value* xsink);
+    //! returns the list whose storage a loop made of one instruction reads inline: \a source itself, which something
+    //! holds until the instruction has ended, or a copy if weak references designate it (qore#9670)
+    /** @param slot set to the cleanup slot of the copy, which releases it when the statement or the frame ends
+    */
+    llvm::Value* captureListForRead(llvm::Value* source, llvm::Module& module, llvm::Function* func,
+            llvm::Value* xsink, llvm::AllocaInst*& slot);
     //! returns an i1 that is true if \a value is a weakly shared list or hash (the test of emitWeakShareCheck(), without
-    //! the reference count), which a store may have copied (qore#7342)
-    llvm::Value* emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! the reference count), which a store may have copied (qore#7342); with \a view, if it is a list or hash that weak
+    //! references designate or that was ever pinned, which a reader that needs a container that does not change copies
+    //! (qore_stable_view_needs_copy(), qore#9670)
+    llvm::Value* emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value, bool view = false);
     //! returns an i1 that is false if \a value is a deleted object or a list or hash freed under a weak reference (the
     //! test of qore_rt_value_is_live(), qore#7760), made inline with the layout of the libqore that runs the code
     //! (qore#7850; see emitWithValueLayout())
@@ -3686,6 +3715,7 @@ private:
     //! Branches to a new block that runs only when handlers were registered after \a saved_count, and continues there
     /** @return the block where the code continues after the handlers; endPendingHandlerRun() branches to it */
     llvm::BasicBlock* beginPendingHandlerRun(llvm::Module& module, llvm::Value* saved_count);
+    void accountForOmittedHandlerCheck();
 
     //! Ends the block started by beginPendingHandlerRun() and continues in \a done_bb
     void endPendingHandlerRun(llvm::BasicBlock* done_bb);
@@ -3716,6 +3746,9 @@ private:
     // Update specialized runtime catch-scope state around CatchException,
     // CatchCleanup, and Rethrow lowering.
     void emitCatchScopeEnter(llvm::Module& module);
+
+    //! Leaves the catch scopes above depth, inline only in the size reference mode
+    void emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth);
     //! Closes the catch blocks of the frame that are still open on an exception exit of the frame (#5968)
     void emitExceptionExitCatchUnwind(llvm::Module& module);
     void emitCatchScopeExit(unsigned count);

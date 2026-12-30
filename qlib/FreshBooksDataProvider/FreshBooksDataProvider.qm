@@ -30,7 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires RestClientIo >= 1.42
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) FreshBooksRestClient
 %requires json
 %requires Logger >= 1.12
@@ -38,7 +39,7 @@
 module FreshBooksDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.9";
     desc = "User module providing a data provider API for FreshBooks accounting and invoicing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1780,23 +1781,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new invoice is created in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_INVOICE_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Payment Created Trigger
@@ -1810,23 +1797,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new payment is recorded in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PAYMENT_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_PAYMENT_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Client Created Trigger
@@ -1840,23 +1813,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new client is created in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CLIENT_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_CLIENT_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Expense Created Trigger
@@ -1870,23 +1829,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new expense is recorded in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EXPENSE_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_EXPENSE_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Estimate Created Trigger
@@ -1900,23 +1845,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new estimate is created in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ESTIMATE_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_ESTIMATE_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -1942,6 +1873,18 @@ module FreshBooksDataProvider {
       the data provider factory for FreshBooks
 
     @section freshbooksdataproviderrelnotes Release Notes
+
+    @subsection freshbooksdataproviderv1_8 FreshBooksDataProvider v1.8
+    - the triggers use the poll interval of their form; before, they always used the default interval
+    - the triggers watch the account of their form; before, they always watched the account of the connection.  They go
+      on where they are if it is the same account, and start at the current time if it is another one
+    - the triggers report records without a \c created_at date by their ID; before, they never reported them.
+      Those that are there at the update are not reported.  All pages of the list are read, and a record with a date is
+      reported a minute after it was created at the earliest
+    - the start date of the triggers is compared with the dates of FreshBooks in New York time; before, records from the
+      first hours after the start were not reported.  The host needs the time zone data for New York.  When summer time
+      ends there, an hour comes twice, and FreshBooks' dates do not tell which one is meant: a record of the second one
+      is not reported if a later time of the first one was reported before
 
     @subsection freshbooksdataproviderv1_6 FreshBooksDataProvider v1.6
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add

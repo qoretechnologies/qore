@@ -66,6 +66,7 @@ extern QoreHashNode* ENV;
 class QoreSandboxManager;
 class ConstantReleaseList;
 class CaseNode;
+class QoreDeferredCaseValueNode;
 
 // Update the process-wide fast path for prelinked AOT calls when a Program gains or loses its debugger.
 DLLLOCAL void qore_aot_debug_program_change(bool attached);
@@ -735,11 +736,22 @@ DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char
 DLLLOCAL bool qore_module_programs_closed_current();
 //! Records a module-entry refusal on the current thread and raises PROGRAM-ERROR on \a xsink if non-null (qore#8252)
 DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
+//! Refuses code of the deleted Program of a module in a thread that module cleanup has closed those Programs to
+/** This is the refusal of qore_raise_module_programs_closed_current(), as for an entry into the Program before it is
+    deleted; the Program of a module is told by its ID, which the code keeps when the Program has released it.  The
+    deletion of any other Program is an error of the caller also then, which the caller of this function raises.
+
+    @param id the ID of the Program, or 0 if it is not known
+    @param xsink for the exception
+
+    @return true if the exception was raised, false if the Program is not a module's or the Programs of the modules
+    are not closed to the thread
+
+    The caller must not hold any Program's plock
+*/
+DLLLOCAL bool qore_refuse_deleted_module_program(qore_program_id_t id, ExceptionSink* xsink);
 //! Raises the PROGRAM-ERROR that refuses code whose Program is being deleted or has been deleted
-/** For the Program of a module, in a thread that the module cleanup has closed the Programs of the modules to, this is
-    the refusal of qore_raise_module_programs_closed_current(), as for an entry into the Program before it is deleted;
-    the Program of a module is told by its ID, which the code keeps when the Program has released it.  The deletion of
-    any other Program is an error of the caller also then.
+/** For the Program of a module this can be the refusal of qore_refuse_deleted_module_program()
 
     @param id the ID of the Program, or 0 if it is not known
     @param xsink for the exception, which is always raised
@@ -1609,7 +1621,8 @@ public:
 
     //! the switch cases of the pending code whose values the commit has computed and a rollback must release
     /** Set while \ref commit_initializing is set; cleared when the code is committed.  A rollback releases the values
-        (releasePendingCaseValues()) before it deletes the code
+        (releasePendingCaseValues()) before it deletes the code.  The values that commitDeferredSwitches() computes are
+        not here: they are computed once the code is committed, and are in \ref case_values if they can hold an object
     */
     std::vector<CaseNode*> pending_case_values;
 
@@ -2263,6 +2276,18 @@ public:
     */
     std::atomic<bool> any_sandbox_manager{false};
 
+    //! true if the Program had a sandbox manager of its own and has none now (see lostSandbox())
+    /** Written with \c sandbox_manager, under the same \c sm_lock: set when the manager is removed or released, cleared
+        when one is set
+    */
+    bool own_manager_lost = false;
+
+    //! true if the Program had a manager of its creator's sandbox and has none now (see lostSandbox())
+    /** Written under the same \c sm_lock with \c creator_sandbox_manager and \c creator_policy_manager, which only
+        releaseSandboxManagers() clears
+    */
+    bool creator_manager_lost = false;
+
     //! true if the Program is a host Program: created with no Program running; its code is not restricted for time
     //! zones (QoreTimeZoneManager::callerRestricted())
     bool tz_host = false;
@@ -2326,19 +2351,8 @@ public:
     */
     uint64_t release_creator_key = 0;
 
-    //! the manager of the creator's sandbox that the teardown of the Program kept (referenced), or nullptr
-    /** Set by releaseSandboxManagers() with \c keep_creator from \c creator_sandbox_manager, and released by
-        releaseRetiredCreatorSandbox() after del() or by any later releaseSandboxManagers(); read only by
-        getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox()), so it governs no code.  Written and read
-        under \c sm_lock (qore#7028)
-    */
-    QoreSandboxManager* retired_creator_sandbox = nullptr;
-    //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
-    QoreSandboxManager* retired_creator_policy = nullptr;
-
     //! A sandboxed Program can still be a call context after clear(). Keep its governing managers for stack walks
-    //! until the Program is destroyed (or a later full release) (qore#9396). Protected by sm_lock, separate from
-    //! module teardown.
+    //! until the Program is destroyed (or a later full release) (qore#9396). Protected by sm_lock.
     QoreSandboxManager* context_own = nullptr;
     QoreSandboxManager* context_creator = nullptr;
     QoreSandboxManager* context_policy = nullptr;
@@ -2358,8 +2372,9 @@ public:
     QoreSandboxManager* pending_creator_policy = nullptr;
     //! the sandbox of the code that created the Program or added code to it as it will be once the pending code is
     //! committed: \c creator_sandbox_manager combined with \c pending_creator_sandbox (referenced), or nullptr
-    /** Made by pendCreatorSandbox() and returned by getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox())
-        in the thread that holds the parse lock, so that module code that the parse or the commit of the pending code
+    /** Made by pendCreatorSandbox() and returned by getCreatorSandboxRefsOrPending()
+        (qore_program_get_creator_sandbox()) in the thread that holds the parse lock, so that module code that the
+        parse or the commit of the pending code
         runs (a class handler of a namespace) sees the sandbox of the code that added the pending code, also when
         other code commits it (qore#8243).  Accessed with the parse lock held.
     */
@@ -4079,15 +4094,16 @@ public:
     DLLLOCAL void keepPendingCreatorSandbox(QoreParseCreatorSandbox& pcs) const;
 
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
-    /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
-        retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
-        releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
-        (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
-        are released by a call without it
+    /** @param keep_context keeps the references to the managers for the stack walks that find the Program as a call
+        context after it was cleared (\c context_own, \c context_creator and \c context_policy; qore#9396); a call
+        without it releases those that an earlier call kept as well
+
+        The teardown of the Program calls it last, once the Program's code, its values and the data that modules keep
+        in it are released, as their release can run destructors, which can ask for the sandboxes of the Program
 
         Records the trust of the managers that it releases in \c released_sandbox_trust first (qore#9373)
     */
-    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_context = false);
 
     //! Returns the trust of the sandboxes that releaseSandboxManagers() released (a ReleasedSandboxTrust value)
     DLLLOCAL ReleasedSandboxTrust getReleasedSandboxTrust() const {
@@ -4099,15 +4115,14 @@ public:
         return has_context_sandbox.load(std::memory_order_acquire);
     }
 
-    //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
-    DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
+    //! Returns true if the Program lost its own manager or its creator's (see qore_program_lost_sandbox())
+    DLLLOCAL bool lostSandbox();
 
     //! Returns references to both managers of the creator's sandbox for qore_program_get_creator_sandbox()
-    /** As getCreatorSandboxRefs(), and in the teardown of the Program, after its managers were released, the managers
-        that releaseSandboxManagers() kept (qore#7028): a module that asks while its data in the Program is released
-        finds the creator's sandbox of a Program that has one
+    /** As getCreatorSandboxRefs(), and in the thread that parses or commits pending code, the sandbox as it will be
+        once the code is committed (qore#8243)
     */
-    DLLLOCAL void getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
+    DLLLOCAL void getCreatorSandboxRefsOrPending(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
 
     //! Attaches the sandbox of the pending code to the Program; called with the parse lock held before the commit
     /** @return 0 for OK, -1 if it could not be attached for lack of memory (an exception is raised in \a xsink): the
@@ -10501,6 +10516,24 @@ public:
         deferred_switches.erase(key);
     }
 
+    //! Records a switch case whose value can hold an object; false if the Program has released the case values
+    /** The Program deletes the objects that only its constants and its switch cases hold (deleteConstantOnlyObjects()),
+        and releases the value (releaseCaseValues()), while its code can still run
+    */
+    DLLLOCAL bool addCaseValue(const QoreDeferredCaseValueNode* n);
+
+    //! Forgets a switch case that is deleted
+    DLLLOCAL void removeCaseValue(const QoreDeferredCaseValueNode* n);
+
+    //! Returns true if there are recorded case values
+    DLLLOCAL bool hasCaseValues();
+
+    //! Appends the recorded case values to \a l, without references
+    DLLLOCAL void collectCaseValues(std::vector<QoreValue>& l);
+
+    //! Releases the recorded case values, in the order in which they were recorded
+    DLLLOCAL void releaseCaseValues(ExceptionSink* xsink);
+
     //! computes the case values of the switch statements that were added with the given commit serial
     DLLLOCAL void commitDeferredSwitches(uint64_t serial);
 
@@ -10603,7 +10636,14 @@ private:
     deferred_switch_map_t deferred_switches;
     //! the second part of the next key of deferred_switches
     uint64_t deferred_switch_count = 0;
-    //! the lock of dset and deferred_switches
+    //! the switch cases whose values can hold an object, in the order in which they were recorded (addCaseValue())
+    typedef std::map<uint64_t, const QoreDeferredCaseValueNode*> case_value_map_t;
+    case_value_map_t case_values;
+    //! the last key of case_values
+    uint64_t case_value_count = 0;
+    //! true once the case values have been released: none is recorded any more
+    bool case_values_released = false;
+    //! the lock of dset, deferred_switches and case_values
     std::mutex dset_lock;
 
     //! the missing return checks of the code that the parse is initializing (issue #5940)

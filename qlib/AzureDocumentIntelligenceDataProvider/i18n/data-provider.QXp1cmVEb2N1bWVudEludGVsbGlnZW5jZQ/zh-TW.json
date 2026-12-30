@@ -3094,6 +3094,462 @@
         "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YW5hbHl6ZS1kb2N1bWVudA.option.b3V0cHV0.allowed-value.c3RyaW5nOmZpZ3VyZXM.display_name": {
           "source": "Figures",
           "message": "圖片"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.display_name": {
+          "source": "Azure blob file list source",
+          "message": "Azure Blob Storage 檔案清單來源"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.short_desc": {
+          "source": "File list in Azure Blob Storage",
+          "message": "Azure Blob Storage 中的檔案清單"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.desc": {
+          "source": "File list in Azure Blob Storage.",
+          "message": "Azure Blob Storage 中的檔案清單。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.display_name": {
+          "source": "Container URL",
+          "message": "容器網址"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.short_desc": {
+          "source": "Azure Blob Storage container URL",
+          "message": "Azure Blob Storage 容器 URL"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.desc": {
+          "source": "Azure Blob Storage container URL.",
+          "message": "Azure Blob Storage 容器 URL。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.display_name": {
+          "source": "File list",
+          "message": "檔案列表"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.short_desc": {
+          "source": "Path to a JSONL file within the container specifying a subset of documents",
+          "message": "容器內指定一部分文件的 JSONL 檔案路徑"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.desc": {
+          "source": "Path to a JSONL file within the container specifying a subset of documents.",
+          "message": "容器內指定一部分文件的 JSONL 檔案路徑。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.display_name": {
+          "source": "Azure blob source",
+          "message": "Azure Blob 來源"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.short_desc": {
+          "source": "Azure Blob Storage content",
+          "message": "Azure Blob Storage 內容"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.desc": {
+          "source": "Azure Blob Storage content.",
+          "message": "Azure Blob Storage 內容。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.display_name": {
+          "source": "Container URL",
+          "message": "容器網址"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.short_desc": {
+          "source": "Azure Blob Storage container URL",
+          "message": "Azure Blob Storage 容器 URL"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.desc": {
+          "source": "Azure Blob Storage container URL.",
+          "message": "Azure Blob Storage 容器 URL。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.display_name": {
+          "source": "Prefix",
+          "message": "前綴"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.short_desc": {
+          "source": "Blob name prefix",
+          "message": "blob 名稱前綴"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.desc": {
+          "source": "Blob name prefix.",
+          "message": "blob 名稱前綴。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.display_name": {
+          "source": "Source kind",
+          "message": "來源種類"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.short_desc": {
+          "source": "Type of content source",
+          "message": "內容來源的類型"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.desc": {
+          "source": "Type of content source.",
+          "message": "內容來源的類型。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOnVybA.display_name": {
+          "source": "url",
+          "message": "url"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmJhc2U2NA.display_name": {
+          "source": "base64",
+          "message": "base64"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmF6dXJlQmxvYg.display_name": {
+          "source": "azureBlob",
+          "message": "azureBlob"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmF6dXJlQmxvYkZpbGVMaXN0.display_name": {
+          "source": "azureBlobFileList",
+          "message": "azureBlobFileList"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.display_name": {
+          "source": "Build mode",
+          "message": "建造模式"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.short_desc": {
+          "source": "Custom document model build mode",
+          "message": "自訂文件模型建置模式"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.desc": {
+          "source": "Custom document model build mode.",
+          "message": "自訂文件模型建置模式。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.allowed-value.c3RyaW5nOnRlbXBsYXRl.display_name": {
+          "source": "template",
+          "message": "範本"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.allowed-value.c3RyaW5nOm5ldXJhbA.display_name": {
+          "source": "neural",
+          "message": "神經網路"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.display_name": {
+          "source": "Confidence threshold",
+          "message": "信心門檻"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.short_desc": {
+          "source": "Only perform analysis if docType confidence is above threshold",
+          "message": "僅在 docType 信心度高於門檻時執行分析"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.desc": {
+          "source": "Only perform analysis if docType confidence is above threshold.",
+          "message": "僅在 docType 信心度高於門檻時執行分析。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "說明"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Document model description",
+          "message": "文件模型描述"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Document model description.",
+          "message": "文件模型描述。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.display_name": {
+          "source": "Features",
+          "message": "功能"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.short_desc": {
+          "source": "List of optional analysis features",
+          "message": "可選分析功能列表"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.desc": {
+          "source": "List of optional analysis features.",
+          "message": "可選分析功能列表。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.display_name": {
+          "source": "Field confidence",
+          "message": "欄位信心度"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.short_desc": {
+          "source": "Estimated confidence for each field",
+          "message": "各欄位的估計信心度"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.desc": {
+          "source": "Estimated confidence for each field.",
+          "message": "各欄位的估計信心度。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.display_name": {
+          "source": "Field schema",
+          "message": "欄位結構描述"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.short_desc": {
+          "source": "Description of the document semantic schema using a JSON Schema style syntax",
+          "message": "使用 JSON Schema 風格語法說明文件語意結構描述"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.desc": {
+          "source": "Description of the document semantic schema using a JSON Schema style syntax.",
+          "message": "使用 JSON Schema 風格語法說明文件語意結構描述。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "說明"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Field description",
+          "message": "欄位說明"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Field description.",
+          "message": "欄位說明。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.display_name": {
+          "source": "Example",
+          "message": "範例"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.short_desc": {
+          "source": "Example field content",
+          "message": "範例欄位內容"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.desc": {
+          "source": "Example field content.",
+          "message": "範例欄位內容。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.display_name": {
+          "source": "Items",
+          "message": "項目"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.short_desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax",
+          "message": "使用 JSON Schema 風格語法說明欄位語意結構描述"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax.",
+          "message": "使用 JSON Schema 風格語法說明欄位語意結構描述。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "說明"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Field description",
+          "message": "欄位說明"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Field description.",
+          "message": "欄位說明。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.display_name": {
+          "source": "Example",
+          "message": "範例"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.short_desc": {
+          "source": "Example field content",
+          "message": "範例欄位內容"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.desc": {
+          "source": "Example field content.",
+          "message": "範例欄位內容。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.display_name": {
+          "source": "Items",
+          "message": "項目"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.short_desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax",
+          "message": "使用 JSON Schema 風格語法說明欄位語意結構描述"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax.",
+          "message": "使用 JSON Schema 風格語法說明欄位語意結構描述。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.display_name": {
+          "source": "Properties",
+          "message": "屬性"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.short_desc": {
+          "source": "Named sub-fields of the object field",
+          "message": "物件欄位的具名子欄位"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.desc": {
+          "source": "Named sub-fields of the object field.",
+          "message": "物件欄位的具名子欄位。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "類型"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.short_desc": {
+          "source": "Semantic data type of the field value",
+          "message": "欄位值的語意資料類型"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.desc": {
+          "source": "Semantic data type of the field value.",
+          "message": "欄位值的語意資料類型。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "字串"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "date",
+          "message": "日期"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWU.display_name": {
+          "source": "time",
+          "message": "時間"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnBob25lTnVtYmVy.display_name": {
+          "source": "phoneNumber",
+          "message": "phoneNumber"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOm51bWJlcg.display_name": {
+          "source": "number",
+          "message": "數字"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmludGVnZXI.display_name": {
+          "source": "integer",
+          "message": "整數"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbk1hcms.display_name": {
+          "source": "selectionMark",
+          "message": "selectionMark"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmNvdW50cnlSZWdpb24.display_name": {
+          "source": "countryRegion",
+          "message": "countryRegion"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.display_name": {
+          "source": "signature",
+          "message": "簽名"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmFycmF5.display_name": {
+          "source": "array",
+          "message": "陣列"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOm9iamVjdA.display_name": {
+          "source": "object",
+          "message": "物件"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmN1cnJlbmN5.display_name": {
+          "source": "currency",
+          "message": "幣別"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmFkZHJlc3M.display_name": {
+          "source": "address",
+          "message": "地址"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xlYW4.display_name": {
+          "source": "boolean",
+          "message": "布林"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbkdyb3Vw.display_name": {
+          "source": "selectionGroup",
+          "message": "selectionGroup"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.display_name": {
+          "source": "Properties",
+          "message": "屬性"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.short_desc": {
+          "source": "Named sub-fields of the object field",
+          "message": "物件欄位的具名子欄位"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.desc": {
+          "source": "Named sub-fields of the object field.",
+          "message": "物件欄位的具名子欄位。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "類型"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.short_desc": {
+          "source": "Semantic data type of the field value",
+          "message": "欄位值的語意資料類型"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.desc": {
+          "source": "Semantic data type of the field value.",
+          "message": "欄位值的語意資料類型。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "字串"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "date",
+          "message": "日期"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWU.display_name": {
+          "source": "time",
+          "message": "時間"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnBob25lTnVtYmVy.display_name": {
+          "source": "phoneNumber",
+          "message": "phoneNumber"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOm51bWJlcg.display_name": {
+          "source": "number",
+          "message": "數字"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmludGVnZXI.display_name": {
+          "source": "integer",
+          "message": "整數"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbk1hcms.display_name": {
+          "source": "selectionMark",
+          "message": "selectionMark"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmNvdW50cnlSZWdpb24.display_name": {
+          "source": "countryRegion",
+          "message": "countryRegion"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.display_name": {
+          "source": "signature",
+          "message": "簽名"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmFycmF5.display_name": {
+          "source": "array",
+          "message": "陣列"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOm9iamVjdA.display_name": {
+          "source": "object",
+          "message": "物件"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmN1cnJlbmN5.display_name": {
+          "source": "currency",
+          "message": "幣別"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmFkZHJlc3M.display_name": {
+          "source": "address",
+          "message": "地址"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xlYW4.display_name": {
+          "source": "boolean",
+          "message": "布林"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbkdyb3Vw.display_name": {
+          "source": "selectionGroup",
+          "message": "selectionGroup"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.display_name": {
+          "source": "Max documents to analyze",
+          "message": "要分析的最大文件數"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.short_desc": {
+          "source": "Maximum number of documents of specified type to analyze",
+          "message": "要分析的指定類型文件最大數量"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.desc": {
+          "source": "Maximum number of documents of specified type to analyze.  Default=all.",
+          "message": "要分析的指定類型文件最大數量。預設=全部。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.display_name": {
+          "source": "Model ID",
+          "message": "模型 ID"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.short_desc": {
+          "source": "Document model to use for analyzing documents with specified type",
+          "message": "用於分析指定類型文件的文件模型"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.desc": {
+          "source": "Document model to use for analyzing documents with specified type.",
+          "message": "用於分析指定類型文件的文件模型。"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.display_name": {
+          "source": "Query fields",
+          "message": "查詢欄位"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.short_desc": {
+          "source": "List of additional fields to extract",
+          "message": "需提取的額外欄位列表"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.desc": {
+          "source": "List of additional fields to extract.  Ex. \"NumberOfGuests,StoreNumber\"",
+          "message": "需擷取的額外欄位列表。例如 \"NumberOfGuests,StoreNumber\""
         }
       }
     }

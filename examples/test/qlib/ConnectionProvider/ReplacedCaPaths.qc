@@ -52,7 +52,8 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
     */
     constructor(string name, int part) : QUnit::Test(name, "1.0") {
         self.part = part;
-        addPartCase(1, "ast, ir, jit: requests", \testExecModes());
+        # the jit mode has a part of its own, as most of its time is spent on compilation
+        addPartCase(1, "ast, ir: requests", \testExecModes(), (("ast", "ir"),));
         # every client in ir mode, and each kind of caller, connection and location in the other modes
         addPartCase(2, "ir: clients that code in a sandbox creates with a connection that it was lent", \testLent(),
             ("governed", ("ir",)));
@@ -61,6 +62,7 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
         addPartCase(4, "ast: selected clients of a connection that was lent", \testLent(), ("selected", ("ast",)));
         addPartCase(5, "tiered: selected clients of a connection that was lent", \testLent(),
             ("selected", ("tiered",)));
+        addPartCase(6, "jit: requests", \testExecModes(), (("jit",),));
         # runs the cases after they are all added
         set_return_value(main());
     }
@@ -72,12 +74,15 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
         }
     }
 
-    testExecModes() {
+    #! sends requests to servers whose issuer is found with paths that have a variable
+    /** @param modes the execution modes
+    */
+    testExecModes(list<string> modes) {
         if (*string reason = ServiceTlsPki::unavailable()) {
             testSkip(reason);
         }
         TmpDir tmp();
-        foreach string mode in (("ast", "ir", "jit")) {
+        foreach string mode in (modes) {
             string dir = tmp.path + "/" + mode;
             string out = runProgram("replaced-ca-paths.q", mode, dir);
             int count = 0;

@@ -39,7 +39,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) WebSocketClient >= 2.16
+%requires(reexport) WebSocketClient >= 2.25
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AsyncSocketIo
 %requires HttpClientIo
@@ -50,7 +50,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.7";
+    version = "1.10";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,20 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_10 DiscordWebSocketClient v1.10
+    - the client also recovers from a gateway that sends no HELLO if the connection was opened by sandboxed code to
+      which the client is lent, after the time limit of that code
+
+    @subsection discordwebsocketclientv1_9 DiscordWebSocketClient v1.9
+    - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
+      original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - the client keeps its URL and its TLS options if the code that reconnects it may not close its connection manager
+    - requires %WebSocketClient 2.24
+
+    @subsection discordwebsocketclientv1_8 DiscordWebSocketClient v1.8
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection discordwebsocketclientv1_7 DiscordWebSocketClient v1.7
     - the options \c headers and \c api that the caller gives to the client are used instead of being replaced by the
@@ -760,6 +774,9 @@ public class DiscordWebSocketClient inherits WebSocketClientWithSerialization {
         */
         string watchdog_owner;
 
+        #! HELLO watchdog: milliseconds to wait for HELLO; for tests
+        int hello_watchdog_ms = HelloWatchdogTimeoutMs;
+
         #! API version
         int api = DefaultApi;
     }
@@ -786,6 +803,10 @@ DiscordWebSocketClient ws();
 
     #! Deletes the object
     destructor() {
+        # the timers and the heartbeat thread are those of the original (qore#10009)
+        if (isRefusedCopy()) {
+            return;
+        }
         # the heartbeat thread, if it runs this destructor, is detached when it is stopped (see stopHeartbeatThread())
         destructor_tid = gettid();
         # Cancel timers still on the controller, then drain callbacks already dispatched under this owner.
@@ -1133,12 +1154,19 @@ hash<auto> h = ws.getInfo();
     */
     private cancelStaleHelloWatchdog() {
         int current = getCurrentConnectionId();
-        bool stale;
-        {
+        int timer_id = 0;
+        defer_thread_cancel(sub () {
             AutoLock al(hello_watchdog_lock);
-            stale = hello_watchdog_timer && hello_watchdog_cid >= 0 && hello_watchdog_cid != current;
-            if (stale) {
-                cancelHelloWatchdogTimerUnlocked();
+            if (hello_watchdog_timer && hello_watchdog_cid >= 0 && hello_watchdog_cid != current) {
+                timer_id = hello_watchdog_timer;
+                hello_watchdog_timer = 0;
+            }
+        });
+        if (timer_id) {
+            AsyncSocketIo::AsyncSocketIoController controller = AsyncSocketIo::getGlobalAsyncIoController();
+            try {
+                controller.cancelTimer(timer_id);
+            } catch (hash<ExceptionInfo> ex) {
             }
         }
     }
@@ -1172,9 +1200,26 @@ hash<auto> h = ws.getInfo();
             }
             hello_watchdog_timer = 0;
         }
+        ++hello_watchdog_gen;
+        # the timer belongs to the owner of the client: it must outlast the call of the code that the client is lent to
+        makeForOwner("hello_watchdog");
+    }
+
+    #! Makes an object that the client keeps, as code of its owner
+    /** @param what \c "hello_watchdog" for the timer of the HELLO watchdog, which is made with
+        @ref hello_watchdog_lock held; every other name is one of @ref WebSocketClient::WebSocketClient
+
+        @since DiscordWebSocketClient 1.10
+    */
+    private nothing makeOwned(string what) {
+        if (what != "hello_watchdog") {
+            WebSocketClientWithSerialization::makeOwned(what);
+            return;
+        }
         # the timer's callback carries its generation (closures do not keep the client alive)
-        int gen = ++hello_watchdog_gen;
-        hello_watchdog_timer = controller.addTimerDelay(milliseconds(HelloWatchdogTimeoutMs),
+        int gen = hello_watchdog_gen;
+        hello_watchdog_timer = AsyncSocketIo::getGlobalAsyncIoController().addTimerDelay(
+            milliseconds(hello_watchdog_ms),
             watchdogCallback(\dispatchWatchdog(), wrapAsyncCallback(sub () { helloWatchdogFired(gen); })),
             watchdog_owner);
     }
@@ -1235,11 +1280,11 @@ hash<auto> h = ws.getInfo();
             if (miss >= HelloWatchdogEscalateAfter) {
                 logError("no Discord gateway HELLO within %d ms for %d consecutive (re)connects; "
                     "the async receive path is stalled — forcing another reconnect",
-                    HelloWatchdogTimeoutMs, miss);
+                    hello_watchdog_ms, miss);
             } else {
                 logWarn("no Discord gateway HELLO within %d ms after (re)connect (miss %d); "
                     "the async receive path is stalled — forcing a reconnect",
-                    HelloWatchdogTimeoutMs, miss);
+                    hello_watchdog_ms, miss);
             }
             triggerZombieReconnect(cid);
         } catch (hash<ExceptionInfo> ex) {
@@ -1397,9 +1442,11 @@ hash<auto> h = ws.getInfo();
                 logWarn("Reconnect message received, but no resume_gateway_url is present");
             } else {
                 logInfo("Reconnect to %y", mask_diagnostic_url(resume_gateway_url));
-                url = setupUrl(resume_gateway_url);
-                # the gateway chooses the URL: a server of another origin is verified (qore#9124)
-                verifyOtherOrigin(url);
+                string new_url = setupUrl(resume_gateway_url);
+                # the gateway chooses the URL: a server of another origin is verified (qore#9124); the client keeps
+                # its URL if its TLS options may not be changed
+                verifyOtherOrigin(new_url);
+                url = new_url;
                 string http_url = url;
                 http_url =~ s/^ws/http/;
                 http_opts.url = http_url;
@@ -1435,6 +1482,7 @@ hash<auto> h = ws.getInfo();
         if (!opt_out && !exists http_opts.ssl_pinned_cert && !client_cert) {
             return;
         }
+        checkTlsOptionsChange();
         remove http_opts{"accept_all_certs", "ssl_pinned_cert"};
         # the client certificate is not presented to a server of another origin
         if (client_cert) {

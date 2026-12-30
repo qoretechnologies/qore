@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore Tavily sub-provider class definitions
 
-/** TavilySubProviders.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TavilySubProviders.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -252,7 +252,7 @@ public class TavilyLogsDataProvider inherits TavilyDataProviderCommon {
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("POST", "logs", req).body;
+        return doRestCommand("POST", "logs", req, NOTHING, True).body;
     }
 }
 }

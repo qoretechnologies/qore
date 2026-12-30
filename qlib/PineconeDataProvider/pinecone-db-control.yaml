@@ -31,7 +31,7 @@ paths:
           type: "string"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "This operation returns a list of all the indexes that you have previously created, and which are associated with the given project."
           content:
             application/json:
@@ -55,7 +55,7 @@ paths:
                           state: "Ready"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -79,7 +79,7 @@ paths:
                           state: "Ready"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -90,13 +90,13 @@ paths:
                   summary: "No indexes created yet."
                   value:
                     indexes: []
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -114,7 +114,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Create an index"
-      description: "Create a Pinecone index. Define the schema for your index — dense vector, sparse vector, and full-text search fields — and, optionally, the deployment infrastructure (managed serverless or BYOC). To create an index with an integrated embedding model, use [Create an index with integrated embedding](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index_for_model). If `deployment` is omitted, the index is deployed as a managed (serverless) index on `aws` in `us-east-1`.\n**The index schema cannot be modified after creation.** Field types, dimensions, metrics, and text-analysis settings are permanent. Choose your schema carefully before creating an index.\nTo create an index from a backup, use [Create index from backup](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index_from_backup).\nFor guidance and examples, see [Create an index](https://docs.pinecone.io/guides/index-data/create-an-index).\n"
+      description: "Create a Pinecone index. Define the schema for your index — dense vector, sparse vector, and full-text search fields, and string fields with integrated embedding — and, optionally, the deployment infrastructure (managed serverless or BYOC).\n\nThe index is a document index, read and written through the Documents API. To enable integrated embedding on a field, declare a `string` field with `embed` (dense) and/or `sparse_embed` (sparse): Pinecone embeds the field's text when documents are written and the query text when a search scores the field. BYOC indexes cannot declare `embed` or `sparse_embed`.\n\n**The index schema cannot be modified after creation.** Field types, dimensions, metrics, embedding models, and text-analysis settings are permanent. Choose your schema carefully before creating an index.\n\nTo create an index from a backup, use [Create index from backup](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index_from_backup).\n\nFor guidance and examples, see [Create an index](https://docs.pinecone.io/guides/index-data/create-an-index).\n\n[Create a legacy integrated index](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index_for_model) creates legacy integrated indexes, which require the legacy Records API."
       operationId: "create_index"
       parameters:
       - in: "header"
@@ -126,18 +126,22 @@ paths:
           type: "string"
         style: "simple"
       requestBody:
-        description: "The desired configuration for the index."
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/CreateIndexRequest"
             examples:
               default-deployment:
-                summary: "Dense vector index using the default deployment"
+                summary: "Text field with full-text search and sparse embedding, plus your own dense vector"
+                description: "Pinecone indexes `chunk_text` for full-text search and embeds its text into a learned-sparse vector with the default sparse model. `your_vector` holds the dense vectors you supply with each document. The index uses the default deployment."
                 value:
                   schema:
                     fields:
-                      embedding:
+                      chunk_text:
+                        full_text_search: {}
+                        sparse_embed: {}
+                        type: "string"
+                      your_vector:
                         dimension: 1536
                         metric: "cosine"
                         type: "dense_vector"
@@ -162,7 +166,7 @@ paths:
                   name: "movie-recommendations"
                   schema:
                     fields:
-                      embedding:
+                      your_vector:
                         dimension: 1536
                         metric: "cosine"
                         type: "dense_vector"
@@ -176,7 +180,7 @@ paths:
                   name: "sparse-index"
                   schema:
                     fields:
-                      sparse_embedding:
+                      your_sparse_vector:
                         type: "sparse_vector"
               hybrid-serverless:
                 summary: "Hybrid dense + sparse serverless index"
@@ -188,12 +192,12 @@ paths:
                   name: "hybrid-index"
                   schema:
                     fields:
-                      embedding:
+                      your_sparse_vector:
+                        type: "sparse_vector"
+                      your_vector:
                         dimension: 768
                         metric: "dotproduct"
                         type: "dense_vector"
-                      sparse_embedding:
-                        type: "sparse_vector"
               fts-serverless:
                 summary: "Full-text search serverless index"
                 value:
@@ -209,6 +213,44 @@ paths:
                           language: "en"
                           stemming: true
                           stop_words: true
+                        type: "string"
+              embed-serverless:
+                summary: "Serverless index that embeds a text field with the default dense and sparse models"
+                value:
+                  deployment:
+                    cloud: "aws"
+                    deployment_type: "managed"
+                    region: "us-east-1"
+                  name: "embed-index"
+                  schema:
+                    fields:
+                      body:
+                        embed: {}
+                        full_text_search:
+                          language: "en"
+                        sparse_embed: {}
+                        type: "string"
+              embed-model-dimension:
+                summary: "Serverless index that embeds a text field with a chosen model and dimension"
+                value:
+                  name: "embed-512-index"
+                  schema:
+                    fields:
+                      body:
+                        embed:
+                          dimension: 512
+                          model: "llama-text-embed-v2"
+                        type: "string"
+              embed-processing-location:
+                summary: "Serverless index that embeds a text field in a chosen processing location"
+                value:
+                  name: "embed-us-index"
+                  schema:
+                    fields:
+                      body:
+                        embed:
+                          model: "text-embedding-3-large"
+                          processing_location: "us"
                         type: "string"
               dedicated-read-capacity:
                 summary: "Serverless index with dedicated read capacity"
@@ -228,19 +270,19 @@ paths:
                     mode: "Dedicated"
                   schema:
                     fields:
-                      embedding:
+                      your_vector:
                         dimension: 1536
                         metric: "cosine"
                         type: "dense_vector"
         required: true
       responses:
-        201:
+        "201":
           description: "The index has been successfully created."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/IndexModel"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -254,13 +296,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        402:
+        "402":
           description: "Payment required. Organization is on a paid plan and is delinquent on payment."
           content:
             application/json:
@@ -274,7 +316,7 @@ paths:
                       code: "PAYMENT_REQUIRED"
                       message: "Request failed. Pay all past due invoices to lift restrictions on your account."
                     status: 402
-        403:
+        "403":
           description: "Forbidden. Possible causes: the project's index quota is exhausted, dedicated read capacity is not enabled for the organization, or (when configuring) the index's read capacity is not yet `Ready`."
           content:
             application/json:
@@ -288,7 +330,7 @@ paths:
                       code: "FORBIDDEN"
                       message: "Increase your quota or upgrade to create more indexes."
                     status: 403
-        404:
+        "404":
           description: "Unknown cloud or region when creating a serverless index."
           content:
             application/json:
@@ -302,7 +344,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Resource cloud: aws region: us-west1 not found."
                     status: 404
-        409:
+        "409":
           description: "Index of given name already exists."
           content:
             application/json:
@@ -316,7 +358,7 @@ paths:
                       code: "ALREADY_EXISTS"
                       message: "Resource already exists."
                     status: 409
-        412:
+        "412":
           description: "The project's encryption settings do not allow this index."
           content:
             application/json:
@@ -330,21 +372,20 @@ paths:
                       code: "FAILED_PRECONDITION"
                       message: "Index creation failed. Indexes with full_text_search fields are not supported in CMEK-encrypted projects"
                     status: 412
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
               examples:
                 missing-field:
-                  summary: "Unprocessable entity"
-                  value:
-                    error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -383,7 +424,7 @@ paths:
         example: "test-index"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Configuration information and deployment status of the index."
           content:
             application/json:
@@ -406,7 +447,7 @@ paths:
                         state: "Ready"
                     schema:
                       fields:
-                        embedding:
+                        your_vector:
                           dimension: 1536
                           metric: "cosine"
                           type: "dense_vector"
@@ -434,10 +475,12 @@ paths:
                             language: "en"
                             stemming: true
                             stop_words: true
+                          store_text: true
                           type: "string"
                         title:
                           full_text_search:
                             language: "en"
+                          store_text: true
                           type: "string"
                     status:
                       ready: true
@@ -467,13 +510,13 @@ paths:
               operationId: "delete"
               server:
                 url: "$response.body#/host"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        404:
+        "404":
           description: "Index not found."
           content:
             application/json:
@@ -487,7 +530,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Index example-index not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -525,15 +568,15 @@ paths:
         example: "test-index"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "The request to delete the index has been accepted."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. Deletion protection enabled."
           content:
             application/json:
@@ -547,7 +590,7 @@ paths:
                       code: "FORBIDDEN"
                       message: "Deletion protection is enabled for this index. Disable deletion protection before retrying."
                     status: 403
-        404:
+        "404":
           description: "Index not found."
           content:
             application/json:
@@ -561,7 +604,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Index example-index not found."
                     status: 404
-        412:
+        "412":
           description: "There is a pending collection created from this index."
           content:
             application/json:
@@ -575,7 +618,7 @@ paths:
                       code: "FAILED_PRECONDITION"
                       message: "Unable to delete an index. There are pending collections for this index: ['test-collection']"
                     status: 412
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -613,7 +656,6 @@ paths:
         example: "test-index"
         style: "simple"
       requestBody:
-        description: "The configuration changes to apply to the index."
         content:
           application/json:
             schema:
@@ -680,13 +722,13 @@ paths:
                     tag1: ""
         required: true
       responses:
-        200:
+        "200":
           description: "The configuration change was recorded and the updated index is returned. Changes that resize the index (replicas, shards, read capacity) are applied asynchronously; poll the index `status` to see when they take effect."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/IndexModel"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -700,13 +742,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. Possible causes: the project's index quota is exhausted, dedicated read capacity is not enabled for the organization, or (when configuring) the index's read capacity is not yet `Ready`."
           content:
             application/json:
@@ -720,7 +762,7 @@ paths:
                       code: "FORBIDDEN"
                       message: "Increase your quota or upgrade to create more indexes."
                     status: 403
-        404:
+        "404":
           description: "Index not found."
           content:
             application/json:
@@ -734,21 +776,20 @@ paths:
                       code: "NOT_FOUND"
                       message: "Index example-index not found."
                     status: 404
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
               examples:
                 missing-field:
-                  summary: "Unprocessable entity"
-                  value:
-                    error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -767,7 +808,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "List backups for an index"
-      description: "When `include_deleted` is false (or omitted), `index_name` must resolve to an active index in the project. If no active index by that name exists—including the case where only deleted indexes have used the name—the API returns **404**, not an empty list.\nWhen `include_deleted` is true, the API returns backups from every index in the project that has ever used this name (active and deleted). The `source_index_deleted_at` field is present only when the backup is from a deleted index. **404** is returned only when no index by that name has ever existed in the project (active or deleted)."
+      description: "When `include_deleted` is false (or omitted), `index_name` must resolve to an active index in the project. If no active index by that name exists—including the case where only deleted indexes have used the name—the API returns **404**, not an empty list.\n\nWhen `include_deleted` is true, the API returns backups from every index in the project that has ever used this name (active and deleted). The `source_index_deleted_at` field is present only when the backup is from a deleted index. **404** is returned only when no index by that name has ever existed in the project (active or deleted)."
       operationId: "list_index_backups"
       parameters:
       - in: "header"
@@ -806,7 +847,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "Returns backups associated with the index name. With `include_deleted` true, backups for all versions of the index name are returned. With `include_deleted` false, only backups for the active index are returned, or **404** if there is no active index."
           content:
             application/json:
@@ -827,7 +868,7 @@ paths:
                       region: "us-east-1"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -848,7 +889,7 @@ paths:
                       region: "us-east-1"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -875,7 +916,7 @@ paths:
                       region: "us-east-1"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -896,7 +937,7 @@ paths:
                       region: "us-east-1"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -917,7 +958,7 @@ paths:
                       region: "us-east-1"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -930,7 +971,7 @@ paths:
                         environment: "production"
                     pagination:
                       next: "dXNlcl9pZD11c2VyXzE="
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -944,13 +985,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -964,7 +1005,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Index not found."
           content:
             application/json:
@@ -978,7 +1019,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Index example-index not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -996,7 +1037,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Create a backup of an index"
-      description: "Create a backup of an index.\nThe backup records the schema of the index it is taken from and reports it as `schema`. An index created from the backup with [Create index from backup](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index_from_backup) inherits that schema.\n"
+      description: "Create a backup of an index.\n\nThe backup records the schema of the index it is taken from and reports it as `schema`. An index created from the backup with [Create index from backup](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index_from_backup) inherits that schema."
       operationId: "create_backup"
       parameters:
       - in: "header"
@@ -1015,7 +1056,6 @@ paths:
           type: "string"
         style: "simple"
       requestBody:
-        description: "The desired configuration for the backup."
         content:
           application/json:
             schema:
@@ -1035,13 +1075,13 @@ paths:
                   name: "backup-index"
         required: true
       responses:
-        200:
+        "200":
           description: "The backup was created. The returned backup starts in status `Initializing`; poll it until the status is `Ready`."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/BackupModel"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1055,13 +1095,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. Possible causes: the organization's plan does not include backups, or the project's backup quota is exhausted."
           content:
             application/json:
@@ -1082,21 +1122,20 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Your organization's plan does not include backups. Upgrade your plan to create backups."
                     status: 403
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
               examples:
                 missing-field:
-                  summary: "Unprocessable entity"
-                  value:
-                    error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1147,7 +1186,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "Backup schedules for the index."
           content:
             application/json:
@@ -1172,7 +1211,7 @@ paths:
                   summary: "No schedules configured"
                   value:
                     data: []
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1186,13 +1225,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -1206,7 +1245,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Index not found."
           content:
             application/json:
@@ -1220,7 +1259,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Index example-index not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1238,7 +1277,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Create a backup schedule for an index"
-      description: "Create a time-based backup schedule for the specified index.\nBackup schedules are supported for serverless and BYOC indexes; the request is rejected with `400` for a pod-based index."
+      description: "Create a time-based backup schedule for the specified index.\n\nBackup schedules are supported for serverless and BYOC indexes; the request is rejected with `400` for a pod-based index."
       operationId: "create_backup_schedule"
       parameters:
       - in: "header"
@@ -1257,7 +1296,6 @@ paths:
           type: "string"
         style: "simple"
       requestBody:
-        description: "Schedule name, cadence, and retention for automatic backups."
         content:
           application/json:
             schema:
@@ -1274,7 +1312,7 @@ paths:
                     type: "time-based"
         required: true
       responses:
-        200:
+        "200":
           description: "The backup schedule was created."
           content:
             application/json:
@@ -1294,7 +1332,7 @@ paths:
                     retention_expire_after_days: 90
                     schedule_id: "e88f7273-42aa-47e9-af73-593827136867"
                     schedule_type: "time-based"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1308,13 +1346,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        402:
+        "402":
           description: "Payment required. Organization is on a paid plan and is delinquent on payment."
           content:
             application/json:
@@ -1328,7 +1366,7 @@ paths:
                       code: "PAYMENT_REQUIRED"
                       message: "Request failed. Pay all past due invoices to lift restrictions on your account."
                     status: 402
-        403:
+        "403":
           description: "Scheduled backups are not available for the caller's plan."
           content:
             application/json:
@@ -1342,7 +1380,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Scheduled backups are not available for your plan"
                     status: 403
-        404:
+        "404":
           description: "Index not found."
           content:
             application/json:
@@ -1356,7 +1394,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Index example-index not found."
                     status: 404
-        409:
+        "409":
           description: "The index already has an enabled backup schedule."
           content:
             application/json:
@@ -1370,21 +1408,20 @@ paths:
                       code: "ALREADY_EXISTS"
                       message: "This index already has an enabled backup schedule. Disable or delete it first."
                     status: 409
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
               examples:
                 missing-field:
-                  summary: "Unprocessable entity"
-                  value:
-                    error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1402,8 +1439,8 @@ paths:
     post:
       tags:
       - "Manage Indexes"
-      summary: "Create an index with integrated embedding"
-      description: "Create an index with integrated embedding.\nWith this type of index, you provide source text, and Pinecone uses a [hosted embedding model](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) to convert the text automatically during [upsert](https://docs.pinecone.io/reference/api/2026-07/data-plane/upsert_records) and [search](https://docs.pinecone.io/reference/api/2026-07/data-plane/search_records).\nThe response is this version's index model, with the embedding configuration surfaced as a `semantic_text` field in the index `schema`, named after the `field_map` text entry. Read and write the index through the records API.\nFor guidance and examples, see [Create an index](https://docs.pinecone.io/guides/index-data/create-an-index#integrated-embedding)."
+      summary: "Create a legacy integrated index"
+      description: "This creates a legacy integrated index, which uses the legacy Records API. New projects should use the Documents API: [Create an index](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index), [Upsert documents](https://docs.pinecone.io/reference/api/2026-07/data-plane/upsert_documents) and [Search documents](https://docs.pinecone.io/reference/api/2026-07/data-plane/search_documents). To move an existing index, see [Move to the Documents API](https://docs.pinecone.io/guides/indexes/move-to-the-documents-api).\n\nWith this type of index, you provide source text, and Pinecone uses a [hosted embedding model](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) to convert the text automatically during [upsert (legacy)](https://docs.pinecone.io/reference/api/2026-07/data-plane/upsert_records) and [search (legacy)](https://docs.pinecone.io/reference/api/2026-07/data-plane/search_records).\n\nThe response is this version's index model, with the embedding configuration surfaced as a `semantic_text` field in the index `schema`, named after the `field_map` text entry. Read and write the index through the legacy Records API.\n\nFor guidance and examples, see [Create an index](https://docs.pinecone.io/guides/index-data/create-an-index#integrated-embedding)."
       operationId: "create_index_for_model"
       parameters:
       - in: "header"
@@ -1415,7 +1452,6 @@ paths:
           type: "string"
         style: "simple"
       requestBody:
-        description: "The desired configuration for the index and associated embedding model."
         content:
           application/json:
             schema:
@@ -1435,13 +1471,13 @@ paths:
                   region: "us-east1"
         required: true
       responses:
-        201:
+        "201":
           description: "The index has successfully been created for the embedding model."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/IndexModel"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1455,13 +1491,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        402:
+        "402":
           description: "Payment required. Organization is on a paid plan and is delinquent on payment."
           content:
             application/json:
@@ -1475,7 +1511,7 @@ paths:
                       code: "PAYMENT_REQUIRED"
                       message: "Request failed. Pay all past due invoices to lift restrictions on your account."
                     status: 402
-        403:
+        "403":
           description: "Forbidden. Possible causes: the project's index quota is exhausted, dedicated read capacity is not enabled for the organization, or (when configuring) the index's read capacity is not yet `Ready`."
           content:
             application/json:
@@ -1489,7 +1525,7 @@ paths:
                       code: "FORBIDDEN"
                       message: "Increase your quota or upgrade to create more indexes."
                     status: 403
-        404:
+        "404":
           description: "Unknown cloud or region when creating a serverless index."
           content:
             application/json:
@@ -1503,7 +1539,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Resource cloud: aws region: us-west1 not found."
                     status: 404
-        409:
+        "409":
           description: "Index of given name already exists."
           content:
             application/json:
@@ -1517,21 +1553,20 @@ paths:
                       code: "ALREADY_EXISTS"
                       message: "Resource already exists."
                     status: 409
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
               examples:
                 missing-field:
-                  summary: "Unprocessable entity"
-                  value:
-                    error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1575,7 +1610,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "This operation returns a list of all the backups for the given project."
           content:
             application/json:
@@ -1596,7 +1631,7 @@ paths:
                       region: "us-east-1"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -1620,10 +1655,12 @@ paths:
                           body:
                             full_text_search:
                               language: "en"
+                            store_text: true
                             type: "string"
                           title:
                             full_text_search:
                               language: "en"
+                            store_text: true
                             type: "string"
                       size_bytes: 10500000
                       source_index_id: "idx_789"
@@ -1632,7 +1669,7 @@ paths:
                       tags:
                         environment: "production"
                         type: "pre-deploy"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1646,13 +1683,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -1666,7 +1703,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1705,7 +1742,7 @@ paths:
         example: "670e8400-e29b-41d4-a716-446655440000"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Configuration information and deployment status of the backup."
           content:
             application/json:
@@ -1725,7 +1762,7 @@ paths:
                     region: "us-east-1"
                     schema:
                       fields:
-                        embedding:
+                        your_vector:
                           dimension: 1536
                           metric: "cosine"
                           type: "dense_vector"
@@ -1736,13 +1773,13 @@ paths:
                     tags:
                       environment: "production"
                       type: "monthly"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -1756,7 +1793,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Backup not found."
           content:
             application/json:
@@ -1770,7 +1807,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Backup bkp_123abc not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1808,15 +1845,15 @@ paths:
         example: "670e8400-e29b-41d4-a716-446655440000"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "The request to delete the backup has been accepted."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -1830,7 +1867,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Backup not found."
           content:
             application/json:
@@ -1844,7 +1881,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Backup bkp_123abc not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1863,7 +1900,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Create an index from a backup"
-      description: "Create an index from a backup.\nThe restored index inherits the schema of the index the backup was taken from, including its full-text search fields and its integrated embedding configuration, and the request cannot override it. A backup that carries no `schema` restores an index whose fields are derived from the source index's dimension, metric, and vector type, and reported under the reserved `_values` / `_sparse_values` names.\nFor serverless backups, you can optionally set `read_capacity` so the restored index is created with dedicated read nodes (DRN) instead of defaulting to on-demand capacity."
+      description: "Create an index from a backup.\n\nThe restored index inherits the schema of the index the backup was taken from, including its full-text search fields and its embedding configuration (`embed` / `sparse_embed` fields, or the `semantic_text` field of a legacy integrated index created via create-for-model), and the request cannot override it. A backup that carries no `schema` restores an index whose fields are derived from the source index's dimension, metric, and vector type, and reported under the reserved `_values` / `_sparse_values` names.\n\nBy default, the index is created where the backup was taken: the same cloud and region for a serverless backup, or the same environment for a BYOC backup. To restore a serverless backup into another region of the same cloud, set `deployment` to a `managed` deployment in that region. Cross-cloud restore is not supported, a serverless backup cannot be restored into a BYOC environment, and a BYOC backup can only be restored into the environment it was taken in.\n\nYou can optionally set `read_capacity` so the restored index is created with dedicated read nodes (DRN) instead of defaulting to on-demand capacity."
       operationId: "create_index_from_backup_operation"
       parameters:
       - in: "header"
@@ -1883,7 +1920,6 @@ paths:
         example: "670e8400-e29b-41d4-a716-446655440000"
         style: "simple"
       requestBody:
-        description: "The desired configuration for the index created from a backup."
         content:
           application/json:
             schema:
@@ -1905,15 +1941,38 @@ paths:
                       node_type: "t1"
                       scaling: "Manual"
                     mode: "Dedicated"
+              cross-region:
+                summary: "Restore a serverless backup into another region"
+                value:
+                  deployment:
+                    cloud: "aws"
+                    deployment_type: "managed"
+                    region: "us-west-2"
+                  name: "restored-us-west-2"
+              byoc:
+                summary: "Restore a BYOC backup onto dedicated read nodes"
+                value:
+                  deployment:
+                    deployment_type: "byoc"
+                    environment: "aws-us-east-1-b921"
+                  name: "restored-byoc-index"
+                  read_capacity:
+                    dedicated:
+                      manual:
+                        replicas: 1
+                        shards: 1
+                      node_type: "b1"
+                      scaling: "Manual"
+                    mode: "Dedicated"
         required: true
       responses:
-        202:
+        "202":
           description: "The request to create the index has been accepted."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CreateIndexFromBackupResponse"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1927,13 +1986,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        402:
+        "402":
           description: "Payment required. Organization is on a paid plan and is delinquent on payment."
           content:
             application/json:
@@ -1947,7 +2006,7 @@ paths:
                       code: "PAYMENT_REQUIRED"
                       message: "Request failed. Pay all past due invoices to lift restrictions on your account."
                     status: 402
-        403:
+        "403":
           description: "Forbidden. Possible causes: the project's index quota is exhausted, dedicated read capacity is not enabled for the organization, or (when configuring) the index's read capacity is not yet `Ready`."
           content:
             application/json:
@@ -1961,8 +2020,8 @@ paths:
                       code: "FORBIDDEN"
                       message: "Increase your quota or upgrade to create more indexes."
                     status: 403
-        404:
-          description: "Backup not found."
+        "404":
+          description: "The backup, or the cloud and region set in `deployment`, was not found."
           content:
             application/json:
               schema:
@@ -1975,14 +2034,21 @@ paths:
                       code: "NOT_FOUND"
                       message: "Backup bkp_123abc not found."
                     status: 404
-        409:
+                deployment-region-not-found:
+                  summary: "Unknown cloud or region in deployment"
+                  value:
+                    error:
+                      code: "NOT_FOUND"
+                      message: "Resource cloud: aws region: us-west1 not found."
+                    status: 404
+        "409":
           description: "Index of given name already exists."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        412:
-          description: "The backup is not in `Ready` status, so it cannot be restored yet."
+        "412":
+          description: "The backup is not ready to restore, or cross-region restore is not available for the backup's source region."
           content:
             application/json:
               schema:
@@ -1995,21 +2061,27 @@ paths:
                       code: "FAILED_PRECONDITION"
                       message: "Backup 670e8400-e29b-41d4-a716-446655440000 is not completed"
                     status: 412
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                missing-field:
-                  summary: "Unprocessable entity"
+                cross-region-restore-unavailable:
+                  summary: "Cross-region restore is not yet available for the source region."
                   value:
                     error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                      code: "FAILED_PRECONDITION"
+                      message: "Cross-region restore is not yet available for aws/us-east-1"
+                    status: 412
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
+          content:
+            text/plain:
+              schema:
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
+              examples:
+                missing-field:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2048,7 +2120,7 @@ paths:
         example: "e88f7273-42aa-47e9-af73-593827136867"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The backup schedule configuration and metadata."
           content:
             application/json:
@@ -2068,13 +2140,13 @@ paths:
                     retention_expire_after_days: 90
                     schedule_id: "e88f7273-42aa-47e9-af73-593827136867"
                     schedule_type: "time-based"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -2088,7 +2160,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Backup schedule not found."
           content:
             application/json:
@@ -2102,7 +2174,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Backup schedule not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2140,15 +2212,15 @@ paths:
         example: "e88f7273-42aa-47e9-af73-593827136867"
         style: "simple"
       responses:
-        204:
+        "204":
           description: "The backup schedule was deleted. No response body is returned."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -2162,7 +2234,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Backup schedule not found."
           content:
             application/json:
@@ -2176,7 +2248,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Backup schedule not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2194,7 +2266,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Update a backup schedule"
-      description: "Update frequency, retention, or enabled state for a backup schedule.\nRe-enabling a disabled schedule (`enabled: true`) enqueues a new backup operation, and is rejected with `409` when the index already has another enabled schedule."
+      description: "Update frequency, retention, or enabled state for a backup schedule.\n\nRe-enabling a disabled schedule (`enabled: true`) enqueues a new backup operation, and is rejected with `409` when the index already has another enabled schedule."
       operationId: "update_backup_schedule"
       parameters:
       - in: "header"
@@ -2214,7 +2286,6 @@ paths:
         example: "e88f7273-42aa-47e9-af73-593827136867"
         style: "simple"
       requestBody:
-        description: "Fields to update. Omitted fields are unchanged."
         content:
           application/json:
             schema:
@@ -2229,7 +2300,7 @@ paths:
                     expire_after_days: 30
         required: true
       responses:
-        200:
+        "200":
           description: "The updated backup schedule."
           content:
             application/json:
@@ -2248,7 +2319,7 @@ paths:
                     retention_expire_after_days: 30
                     schedule_id: "e88f7273-42aa-47e9-af73-593827136867"
                     schedule_type: "time-based"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2262,13 +2333,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Scheduled backups are not available for the caller's plan."
           content:
             application/json:
@@ -2282,7 +2353,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Scheduled backups are not available for your plan"
                     status: 403
-        404:
+        "404":
           description: "Backup schedule not found."
           content:
             application/json:
@@ -2296,7 +2367,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Backup schedule not found."
                     status: 404
-        409:
+        "409":
           description: "The index already has an enabled backup schedule."
           content:
             application/json:
@@ -2310,21 +2381,20 @@ paths:
                       code: "ALREADY_EXISTS"
                       message: "This index already has an enabled backup schedule. Disable or delete it first."
                     status: 409
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
               examples:
                 missing-field:
-                  summary: "Unprocessable entity"
-                  value:
-                    error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2376,7 +2446,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "Backups produced by this schedule."
           content:
             application/json:
@@ -2396,7 +2466,7 @@ paths:
                       region: "us-east-1"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
@@ -2416,14 +2486,14 @@ paths:
                       scheduled_execution_at: "2026-04-04T06:00:00+00:00"
                       schema:
                         fields:
-                          embedding:
+                          your_vector:
                             dimension: 1536
                             metric: "cosine"
                             type: "dense_vector"
                       source_index_id: "8cbf7ba6-4135-438e-a3c3-4a89a3298905"
                       source_index_name: "my-index"
                       status: "Scheduled"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2437,13 +2507,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -2457,7 +2527,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Backup schedule not found."
           content:
             application/json:
@@ -2471,7 +2541,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Backup schedule not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2515,7 +2585,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "This operation returns a list of all the restore jobs that you have previously created."
           content:
             application/json:
@@ -2552,7 +2622,7 @@ paths:
                   summary: "An empty list."
                   value:
                     data: []
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2566,13 +2636,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -2586,7 +2656,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2625,19 +2695,19 @@ paths:
         example: "670e8400-e29b-41d4-a716-446655440000"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Configuration information and deployment status of the restore job."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RestoreJobModel"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        403:
+        "403":
           description: "Forbidden. The API key or principal is authenticated but lacks the permission required for this operation. Grant the required permission to the key's role, or use a key that already holds it."
           content:
             application/json:
@@ -2651,7 +2721,7 @@ paths:
                       code: "PERMISSION_DENIED"
                       message: "Access denied: Permission control::backups::list is required"
                     status: 403
-        404:
+        "404":
           description: "Restore job not found."
           content:
             application/json:
@@ -2665,7 +2735,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Restore job 670e8400-e29b-41d4-a716-446655440002 not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2684,7 +2754,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "List collections"
-      description: "List all collections in a project.\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version.\n"
+      description: "List all collections in a project.\n\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version."
       operationId: "list_collections"
       parameters:
       - in: "header"
@@ -2696,7 +2766,7 @@ paths:
           type: "string"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "List all the collections in your current project."
           content:
             application/json:
@@ -2729,13 +2799,13 @@ paths:
                   summary: "No collections created yet"
                   value:
                     collections: []
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2753,7 +2823,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Create a collection"
-      description: "Create a Pinecone collection.\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version.\n"
+      description: "Create a Pinecone collection.\n\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version."
       operationId: "create_collection"
       parameters:
       - in: "header"
@@ -2765,7 +2835,6 @@ paths:
           type: "string"
         style: "simple"
       requestBody:
-        description: "The desired configuration for the collection."
         content:
           application/json:
             schema:
@@ -2778,13 +2847,13 @@ paths:
                   source: "example-source-index"
         required: true
       responses:
-        201:
+        "201":
           description: "The collection has been successfully created."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CollectionModel"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2798,13 +2867,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        402:
+        "402":
           description: "Payment required. Organization is on a paid plan and is delinquent on payment."
           content:
             application/json:
@@ -2818,7 +2887,7 @@ paths:
                       code: "PAYMENT_REQUIRED"
                       message: "Request failed. Pay all past due invoices to lift restrictions on your account."
                     status: 402
-        403:
+        "403":
           description: "You've exceed your collections quota."
           content:
             application/json:
@@ -2832,7 +2901,7 @@ paths:
                       code: "FORBIDDEN"
                       message: "Collection exceeds quota. Maximum allowed on your account is 1. Currently have 1."
                     status: 403
-        404:
+        "404":
           description: "Index not found."
           content:
             application/json:
@@ -2846,7 +2915,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Index example-index not found."
                     status: 404
-        409:
+        "409":
           description: "Collection of given name already exists."
           content:
             application/json:
@@ -2860,21 +2929,20 @@ paths:
                       code: "ALREADY_EXISTS"
                       message: "Resource already exists."
                     status: 409
-        422:
-          description: "Unprocessable entity. The request body could not be deserialized."
+        "422":
+          description: "Unprocessable entity. The request body is valid JSON but could not be deserialized into the request type, for example because it has an unknown key, a missing required key, or a value of the wrong type. The body is a plain-text message naming the problem and where it occurred, not an `ErrorResponse`."
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/UnprocessableEntityMessage"
               examples:
                 missing-field:
-                  summary: "Unprocessable entity"
-                  value:
-                    error:
-                      code: "UNPROCESSABLE_ENTITY"
-                      message: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
-                    status: 422
-        500:
+                  summary: "A required key is missing"
+                  value: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+                unknown-field:
+                  summary: "An unknown key"
+                  value: "Failed to deserialize the JSON body into the target type: schema.fields.score: unknown field `embed`, expected `description` or `filterable` at line 1 column 98"
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2893,7 +2961,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Describe a collection"
-      description: "Get a description of a collection.\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version.\n"
+      description: "Get a description of a collection.\n\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version."
       operationId: "describe_collection"
       parameters:
       - in: "header"
@@ -2913,7 +2981,7 @@ paths:
         example: "tiny-collection"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Configuration information and status of the collection."
           content:
             application/json:
@@ -2929,13 +2997,13 @@ paths:
                     size: 3126700
                     status: "Ready"
                     vector_count: 99
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        404:
+        "404":
           description: "Collection not found."
           content:
             application/json:
@@ -2949,7 +3017,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Collection example-collection not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2967,7 +3035,7 @@ paths:
       tags:
       - "Manage Indexes"
       summary: "Delete a collection"
-      description: "Delete an existing collection.\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version.\n"
+      description: "Delete an existing collection.\n\nCollections are supported only for pod-based indexes. Pod-based indexes cannot be created with API version `2026-07`, so this operation applies to pod-based indexes created with an earlier API version."
       operationId: "delete_collection"
       parameters:
       - in: "header"
@@ -2987,9 +3055,9 @@ paths:
         example: "test-collection"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "The collection has been successfully deleted."
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -3003,13 +3071,13 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        404:
+        "404":
           description: "Collection not found."
           content:
             application/json:
@@ -3023,7 +3091,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Collection example-collection not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -3053,18 +3121,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "dXNlcl9pZD11c2VyXzE="
-            description: "The pagination object that is returned with paginated responses."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "dXNlcl9pZD11c2VyXzE="
-                description: "The token to use to retrieve the next page of results."
-                type: "string"
-            required:
-            - "next"
+          - $ref: "#/components/schemas/PaginationResponse"
     BackupModel:
       description: "The BackupModel describes the configuration and status of a Pinecone backup."
       type: "object"
@@ -3244,18 +3301,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "dXNlcl9pZD11c2VyXzE="
-            description: "The pagination object that is returned with paginated responses."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "dXNlcl9pZD11c2VyXzE="
-                description: "The token to use to retrieve the next page of results."
-                type: "string"
-            required:
-            - "next"
+          - $ref: "#/components/schemas/PaginationResponse"
       required:
       - "data"
     BackupScheduleList:
@@ -3272,18 +3318,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "dXNlcl9pZD11c2VyXzE="
-            description: "The pagination object that is returned with paginated responses."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "dXNlcl9pZD11c2VyXzE="
-                description: "The token to use to retrieve the next page of results."
-                type: "string"
-            required:
-            - "next"
+          - $ref: "#/components/schemas/PaginationResponse"
       required:
       - "data"
     BackupScheduleRequestSchedule:
@@ -3451,7 +3486,7 @@ components:
           format: "int64"
         status:
           example: "Initializing"
-          description: "The status of the collection.\nPossible values: `Initializing`, `Ready`, `Terminating`, or `Terminated`."
+          description: "The status of the collection.\n\nPossible values: `Initializing`, `Ready`, `Terminating`, or `Terminated`."
           x-enum:
           - "Initializing"
           - "Ready"
@@ -3479,7 +3514,7 @@ components:
       - "status"
       - "environment"
     ConfigureIndexRequest:
-      description: "Configuration updates to apply to an existing index. All fields are optional; only the fields you include are modified.\n- `deployment`: Update pod-based scaling parameters (`replicas`, `pod_type`).\n\n  Deployment type and cloud/region cannot be changed.\n- `schema`: Update `semantic_text` field embedding parameters. Only\n\n  `write_parameters` and `read_parameters` may be changed; the model cannot\n  be changed after creation.\n- `read_capacity`: Update read capacity mode or dedicated node configuration\n\n  for managed and BYOC indexes. Not applicable to pod-based indexes.\n- `tags`: Update or delete index tags. Setting a tag value to `\"\"` removes\n\n  the tag.\n- `deletion_protection`: Enable or disable deletion protection."
+      description: "Configuration updates to apply to an existing index. All fields are optional; only the fields you include are modified.\n\n- `deployment`: Update pod-based scaling parameters (`replicas`, `pod_type`). Deployment type and cloud/region cannot be changed.\n- `schema`: Update `semantic_text` field embedding parameters, on a legacy integrated index created via create-for-model. Only `write_parameters` and `read_parameters` may be changed; the model cannot be changed after creation.\n- `read_capacity`: Update read capacity mode or dedicated node configuration for managed and BYOC indexes. Not applicable to pod-based indexes.\n- `tags`: Update or delete index tags. Setting a tag value to `\"\"` removes the tag.\n- `deletion_protection`: Enable or disable deletion protection."
       type: "object"
       properties:
         deployment:
@@ -3507,7 +3542,7 @@ components:
           description: "A description of the backup."
           type: "string"
     CreateBackupScheduleRequest:
-      description: "Request body for creating a backup schedule on an index."
+      description: "Name, cadence, and retention for an index's automatic backups."
       type: "object"
       properties:
         name:
@@ -3527,7 +3562,7 @@ components:
       type: "object"
       properties:
         name:
-          description: "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n"
+          description: "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'."
           type: "string"
           minLength: 1
           maxLength: 45
@@ -3538,19 +3573,59 @@ components:
       required:
       - "name"
       - "source"
+    CreateEmbedConfig:
+      example:
+        dimension: 512
+        model: "llama-text-embed-v2"
+      description: "Dense embedding configuration for a `string` field. Pinecone embeds the field's text when documents are upserted or updated, and the query text when a search scores the field with an `embed` scoring method.\n\nEvery key is optional; `{}` selects the default model at its default dimension and metric. Fixed at creation."
+      type: "object"
+      properties:
+        model:
+          example: "llama-text-embed-v2"
+          description: "The name of a hosted dense embedding model. Defaults to `llama-text-embed-v2`.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models."
+          type: "string"
+        dimension:
+          example: 1024
+          description: "The dimension of the embedding vectors. Defaults to the model's default dimension.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for each model's supported dimensions."
+          type: "integer"
+          format: "int32"
+          minimum: 1
+        processing_location:
+          example: "us"
+          description: "Where the model processes your data. Defaults to the model's default processing location.\n\nSupported processing locations depend on the model and your plan. See [Processing locations](https://docs.pinecone.io/guides/index-data/processing-locations)."
+          type: "string"
+        metric:
+          example: "cosine"
+          description: "The distance metric used for similarity search. Defaults to the model's default metric.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`."
+          x-enum:
+          - "cosine"
+          - "dotproduct"
+          - "euclidean"
+          type: "string"
+        write_parameters:
+          example:
+            truncate: "END"
+          description: "Model-specific parameters applied when embedding document text, such as `truncate`. Omitted parameters take the model's defaults."
+          type: "object"
+        read_parameters:
+          example:
+            truncate: "END"
+          description: "Model-specific parameters applied when embedding search query text, such as `truncate`. Omitted parameters take the model's defaults."
+          type: "object"
+      additionalProperties: false
     CreateIndexForModelRequest:
       description: "The desired configuration for the index and associated embedding model."
       type: "object"
       properties:
         name:
           example: "example-index"
-          description: "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n"
+          description: "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'."
           type: "string"
           minLength: 1
           maxLength: 45
         cloud:
           example: "aws"
-          description: "The public cloud where you would like your index hosted.\nPossible values: `gcp`, `aws`, or `azure`."
+          description: "The public cloud where you would like your index hosted.\n\nPossible values: `gcp`, `aws`, or `azure`."
           x-enum:
           - "gcp"
           - "aws"
@@ -3579,7 +3654,7 @@ components:
               truncate: "NONE"
             write_parameters:
               input_type: "passage"
-          description: "Specify the integrated inference embedding configuration for the index.\n\nOnce set the model cannot be changed, but you can later update the embedding configuration for an integrated inference index including field map, read parameters, or write parameters.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models and model details."
+          description: "Specify the integrated embedding configuration for the legacy integrated index.\n\nOnce set, the model and field map can't be changed, but you can later update the read parameters and write parameters of a legacy integrated index.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models and model details."
           type: "object"
           properties:
             model:
@@ -3587,7 +3662,7 @@ components:
               description: "The name of the embedding model to use for the index."
               type: "string"
             metric:
-              description: "The distance metric to be used for similarity search. You can use 'euclidean', 'cosine', or 'dotproduct'. If not specified, the metric will be defaulted according to the model. Cannot be updated once set.\nPossible values: `cosine`, `euclidean`, or `dotproduct`."
+              description: "The distance metric to be used for similarity search. You can use 'euclidean', 'cosine', or 'dotproduct'. If not specified, the metric will be defaulted according to the model. Cannot be updated once set.\n\nPossible values: `cosine`, `euclidean`, or `dotproduct`."
               x-enum:
               - "cosine"
               - "euclidean"
@@ -3621,7 +3696,7 @@ components:
       properties:
         name:
           example: "example-index"
-          description: "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n"
+          description: "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'."
           type: "string"
           minLength: 1
           maxLength: 45
@@ -3631,6 +3706,8 @@ components:
           $ref: "#/components/schemas/DeletionProtection"
         read_capacity:
           $ref: "#/components/schemas/ReadCapacity"
+        deployment:
+          $ref: "#/components/schemas/RestoreDeploymentRequest"
       required:
       - "name"
     CreateIndexFromBackupResponse:
@@ -3649,12 +3726,12 @@ components:
       - "restore_job_id"
       - "index_id"
     CreateIndexRequest:
-      description: "The configuration needed to create a Pinecone index.\nThe `schema` field is required and defines the typed fields for the index. The `deployment` field selects infrastructure and defaults to managed (serverless) on AWS `us-east-1` if omitted. The `name` is auto-generated if not provided."
+      description: "Configuration for a new index.\n\nThe `schema` field is required and defines the typed fields for the index. The `deployment` field selects infrastructure and defaults to managed (serverless) on AWS `us-east-1` if omitted. The `name` is auto-generated if not provided."
       type: "object"
       properties:
         name:
           example: "example-index"
-          description: "The name of the index. Must be unique within the project. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'. If not provided, a name is generated automatically. Callers that require retry-safe behavior should provide an explicit name — a duplicate request with the same name returns 409, making success detectable on retry."
+          description: "The name of the index. Must be unique within the project, start and end with an alphanumeric character, and contain only lower case alphanumeric characters or '-'. Generated automatically if not provided."
           type: "string"
           minLength: 1
           maxLength: 45
@@ -3682,23 +3759,24 @@ components:
             full_text_search:
               language: "en"
             type: "string"
-          embedding:
+          your_vector:
             dimension: 1536
             metric: "cosine"
             type: "dense_vector"
-      description: "The schema to use when creating a Pinecone index. Defines the fields the index searches over: dense vector, sparse vector, and full-text search fields.\nAt least one of `dense_vector`, `sparse_vector`, or a `string` field with `full_text_search` must be present; an empty `fields` map is rejected. At most one `dense_vector` and one `sparse_vector` field, and at most 100 `full_text_search` fields. Metadata used for filtering is not declared in the schema; it is indexed automatically from the documents you upsert."
+      description: "The fields the index searches over: dense vectors, sparse vectors, and string fields searched by full-text search or by embeddings Pinecone derives from their text.\n\nAn index has one dense vector slot and one sparse vector slot: at most one field can be a `dense_vector` field or declare `embed`, and at most one can be a `sparse_vector` field or declare `sparse_embed`. Metadata isn't declared in the schema; it's indexed automatically from the documents you upsert."
       type: "object"
       properties:
         fields:
-          description: "A map of field names to their configurations. Field names must be unique, non-empty strings of at most 64 bytes and must not start with `$`, which introduces a filter operator.\nNames starting with `_` are reserved: this covers `_id`, `_values`, `_sparse_values`, and every other underscore-prefixed name. Two reserved names are accepted, and only as the whole schema: `_values` (type `dense_vector`) and/or `_sparse_values` (type `sparse_vector`) with no other fields. Such a schema creates a classic vector index, which is read and written through the vectors API rather than the documents API — the same index that earlier API versions created from `dimension`, `metric`, and `vector_type`. Reserved fields do not accept a `description`. Any other field named with a leading `_`, or a reserved field combined with other fields, is rejected.\nThe map may not be empty: a schema with no fields is rejected with `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`."
+          description: "A map of field names to field configurations. Names are at most 64 bytes and can't start with `$`. Names starting with `_` are reserved; to create a vector index with the reserved `_values` and `_sparse_values` fields, see [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code)."
           type: "object"
           additionalProperties:
             $ref: "#/components/schemas/CreateIndexSchemaField"
           minProperties: 1
       required:
       - "fields"
+      additionalProperties: false
     CreateIndexSchemaField:
-      description: "The configuration of a single field in the index schema at creation time. The `type` property determines how the field is stored and searched.\nField types accepted at creation time:\n- `dense_vector`: Fixed-dimension floating-point vectors for ANN search. - `sparse_vector`: Sparse vectors for keyword or hybrid search. - `string` with a `full_text_search` object: String field for full-text search.\nSchema constraints enforced at creation time:\n- At most one `dense_vector` field. - At most one `sparse_vector` field. - At least one of `dense_vector`, `sparse_vector`, or a `string` field with\n\n  `full_text_search` must be present.\n\nOther field types seen in `IndexSchemaField` responses cannot be declared here:\n- `semantic_text` cannot be declared in a schema. Create an index with an\n\n  integrated embedding model through the create-for-model operation instead;\n  it appears as a `semantic_text` field when the index is described.\n- `float` (also spelled `number`), `boolean`, `string_list`, and `string`\n\n  without `full_text_search` are metadata types and are rejected. Include the\n  values as document metadata and they are indexed for filtering automatically.\n\nEvery field accepts an optional `description` of at most 256 bytes."
+      description: "The configuration of a single field. `type` determines how the field is stored and searched."
       discriminator:
         propertyName: "type"
         mapping:
@@ -3709,8 +3787,29 @@ components:
       - $ref: "#/components/schemas/DenseVectorField"
       - $ref: "#/components/schemas/SparseVectorField"
       - $ref: "#/components/schemas/StringField"
+    CreateSparseEmbedConfig:
+      example:
+        model: "pinecone-sparse-english-v0"
+      description: "Learned-sparse embedding configuration for a `string` field. Pinecone embeds the field's text when documents are upserted or updated, and the query text when a search scores the field with a `sparse_embed` scoring method.\n\nEvery key is optional; `{}` selects the default model. Fixed at creation."
+      type: "object"
+      properties:
+        model:
+          example: "pinecone-sparse-english-v0"
+          description: "The name of a hosted sparse embedding model. Defaults to `pinecone-sparse-english-v0`.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models."
+          type: "string"
+        write_parameters:
+          example:
+            truncate: "END"
+          description: "Model-specific parameters applied when embedding document text, such as `truncate`. Omitted parameters take the model's defaults."
+          type: "object"
+        read_parameters:
+          example:
+            truncate: "END"
+          description: "Model-specific parameters applied when embedding search query text, such as `truncate`. Omitted parameters take the model's defaults."
+          type: "object"
+      additionalProperties: false
     DeletionProtection:
-      description: "Whether [deletion protection](http://docs.pinecone.io/guides/manage-data/manage-indexes#configure-deletion-protection) is enabled/disabled for the index.\nPossible values: `disabled` or `enabled`."
+      description: "Whether [deletion protection](http://docs.pinecone.io/guides/manage-data/manage-indexes#configure-deletion-protection) is enabled/disabled for the index.\n\nPossible values: `disabled` or `enabled`."
       default: "disabled"
       x-enum:
       - "disabled"
@@ -3744,7 +3843,7 @@ components:
           maximum: 20000
         metric:
           example: "cosine"
-          description: "The distance metric used for similarity search.\nPossible values: `cosine`, `dotproduct`, or `euclidean`."
+          description: "The distance metric used for similarity search.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`."
           x-enum:
           - "cosine"
           - "dotproduct"
@@ -3754,6 +3853,7 @@ components:
       - "type"
       - "dimension"
       - "metric"
+      additionalProperties: false
     ErrorResponse:
       example:
         error:
@@ -3775,7 +3875,7 @@ components:
           type: "object"
           properties:
             code:
-              description: "The error code.\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `INTERNAL`, `FORBIDDEN`, `PAYMENT_REQUIRED`, `SERVICE_UNAVAILABLE`, `PAYLOAD_TOO_LARGE`, or `UNPROCESSABLE_ENTITY`."
+              description: "The error code.\n\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `INTERNAL`, `FORBIDDEN`, `PAYMENT_REQUIRED`, `SERVICE_UNAVAILABLE`, `PAYLOAD_TOO_LARGE`, or `UNPROCESSABLE_ENTITY`."
               x-enum:
               - "OK"
               - "UNKNOWN"
@@ -3831,7 +3931,7 @@ components:
       required:
       - "type"
     IndexDeployment:
-      description: "The deployment configuration of a Pinecone index. The `deployment_type` field indicates which infrastructure model the index uses.\n- `pod`: Dedicated pod-based infrastructure. Suitable for workloads that\n\n  require predictable performance.\n- `managed`: Serverless infrastructure managed by Pinecone, including\n\n  full-text search indexes. Scales automatically; billed per usage.\n- `byoc`: Bring-your-own-compute. Runs in customer-managed infrastructure."
+      description: "The deployment configuration of a Pinecone index. The `deployment_type` field indicates which infrastructure model the index uses.\n\n- `pod`: Dedicated pod-based infrastructure. Suitable for workloads that require predictable performance.\n- `managed`: Serverless infrastructure managed by Pinecone, including full-text search indexes. Scales automatically; billed per usage.\n- `byoc`: Bring-your-own-compute. Runs in customer-managed infrastructure."
       discriminator:
         propertyName: "deployment_type"
         mapping:
@@ -3843,7 +3943,7 @@ components:
       - $ref: "#/components/schemas/ManagedDeployment"
       - $ref: "#/components/schemas/ByocDeployment"
     IndexDeploymentRequest:
-      description: "The deployment configuration for index creation. The `deployment_type` field selects the infrastructure model. Defaults to `managed` (serverless) in `us-east-1` on `aws` if omitted.\n- `managed`: Serverless infrastructure managed by Pinecone, including\n\n  full-text search indexes.\n- `byoc`: Bring-your-own-compute."
+      description: "The deployment configuration for index creation. The `deployment_type` field selects the infrastructure model. Defaults to `managed` (serverless) in `us-east-1` on `aws` if omitted.\n\n- `managed`: Serverless infrastructure managed by Pinecone, including full-text search indexes.\n- `byoc`: Bring-your-own-compute."
       discriminator:
         propertyName: "deployment_type"
         mapping:
@@ -3876,16 +3976,17 @@ components:
             state: "Ready"
         schema:
           fields:
-            embedding:
-              dimension: 1536
-              metric: "cosine"
-              type: "dense_vector"
             title:
               full_text_search:
                 language: "en"
                 stemming: false
                 stop_words: false
+              store_text: true
               type: "string"
+            your_vector:
+              dimension: 1536
+              metric: "cosine"
+              type: "dense_vector"
         status:
           ready: true
           state: "Ready"
@@ -3894,7 +3995,7 @@ components:
       properties:
         name:
           example: "example-index"
-          description: "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n"
+          description: "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'."
           type: "string"
           minLength: 1
           maxLength: 45
@@ -3917,7 +4018,7 @@ components:
               description: "Whether the index is ready for use."
               type: "boolean"
             state:
-              description: "The current state of the index.\nPossible values: `Initializing`, `InitializationFailed`, `Failed`, `ScalingUp`, `ScalingDown`, `ScalingUpPodSize`, `Terminating`, `Ready`, or `Disabled`."
+              description: "The current state of the index.\n\nPossible values: `Initializing`, `InitializationFailed`, `Failed`, `ScalingUp`, `ScalingDown`, `ScalingUpPodSize`, `Terminating`, `Ready`, or `Disabled`."
               x-enum:
               - "Initializing"
               - "InitializationFailed"
@@ -3964,28 +4065,38 @@ components:
     IndexSchema:
       example:
         fields:
-          embedding:
-            dimension: 1536
-            metric: "cosine"
-            type: "dense_vector"
+          body:
+            embed:
+              dimension: 1024
+              metric: "cosine"
+              model: "llama-text-embed-v2"
+            full_text_search:
+              language: "en"
+              stemming: false
+              stop_words: false
+            sparse_embed:
+              model: "pinecone-sparse-english-v0"
+            store_text: true
+            type: "string"
           title:
             full_text_search:
               language: "en"
               stemming: false
               stop_words: false
+            store_text: true
             type: "string"
-      description: "The schema of a Pinecone index. The schema defines the typed fields that documents in the index can contain, including vector fields, semantic text fields, and metadata fields."
+      description: "The schema of a Pinecone index. The schema defines the typed fields that documents in the index can contain, including vector fields, string fields searched by full-text search or by embeddings, and metadata fields."
       type: "object"
       properties:
         fields:
-          description: "A map of field names to their configurations.\nIndexes that are served by the vectors API — created with the reserved `_values` / `_sparse_values` schema, or created by an earlier API version from `dimension`, `metric`, and `vector_type` — report their vector fields under the reserved names `_values` (dense) and `_sparse_values` (sparse), and any metadata fields configured for filtering as legacy fields carrying only `filterable`. Dense vectors-API indexes always report both `_values` and `_sparse_values`, regardless of how they were created."
+          description: "A map of field names to their configurations.\n\nIndexes that are served by the vectors API — created with the reserved `_values` / `_sparse_values` schema, or created by an earlier API version from `dimension`, `metric`, and `vector_type` — report their vector fields under the reserved names `_values` (dense) and `_sparse_values` (sparse), and any metadata fields configured for filtering as legacy fields carrying only `filterable`. Dense vectors-API indexes always report both `_values` and `_sparse_values`, regardless of how they were created."
           type: "object"
           additionalProperties:
             $ref: "#/components/schemas/IndexSchemaField"
       required:
       - "fields"
     IndexSchemaField:
-      description: "The configuration of a single field in the index schema.\nMost fields carry a `type` property that identifies the field type:\n- `dense_vector`: Fixed-dimension floating-point vectors for ANN search. - `sparse_vector`: Sparse vectors for keyword or hybrid search. - `semantic_text`: Text field backed by an integrated embedding model. - `string`: String field for full-text search or metadata filtering. - `string_list`: String array field. - `float`: Numeric field. - `integer`: Legacy numeric field from older indexes (pre-dating float\n\n  normalization). Will not appear in new indexes.\n- `boolean`: Boolean field.\nFields in older indexes may omit `type` entirely. These are legacy metadata fields from before typed schemas were introduced."
+      description: "The configuration of a single field in the index schema. `type` identifies the field type:\n\n- `dense_vector`: Dense vectors.\n- `sparse_vector`: Sparse vectors.\n- `string`: Text for full-text search, integrated embedding, or metadata filtering.\n- `string_list`, `float`, `boolean`: Metadata fields.\n- `semantic_text`, `integer`: Legacy field types from older indexes.\n\nFields in older indexes may omit `type`."
       anyOf:
       - $ref: "#/components/schemas/TypedIndexSchemaField"
       - $ref: "#/components/schemas/LegacyMetadataField"
@@ -4049,7 +4160,7 @@ components:
           - "managed"
         cloud:
           example: "aws"
-          description: "The public cloud where the index is hosted.\nPossible values: `gcp`, `aws`, or `azure`."
+          description: "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`."
           x-enum:
           - "gcp"
           - "aws"
@@ -4082,7 +4193,7 @@ components:
       type: "object"
       properties:
         fields:
-          description: "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use)."
+          description: "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use)."
           type: "object"
           additionalProperties:
             type: "object"
@@ -4095,6 +4206,18 @@ components:
             required:
             - "filterable"
           maxProperties: 50
+    PaginationResponse:
+      example:
+        next: "dXNlcl9pZD11c2VyXzE="
+      description: "The pagination object that is returned with paginated responses."
+      type: "object"
+      properties:
+        next:
+          example: "dXNlcl9pZD11c2VyXzE="
+          description: "The token to use to retrieve the next page of results."
+          type: "string"
+      required:
+      - "next"
     PatchIndexDeploymentRequest:
       example:
         replicas: 4
@@ -4123,7 +4246,7 @@ components:
             type: "semantic_text"
             write_parameters:
               input_type: "passage"
-      description: "Schema updates to apply to an existing index. Only `semantic_text` field parameters can be updated after index creation. The model itself cannot be changed once set; only `write_parameters` and `read_parameters` may be updated if the model stays the same."
+      description: "Schema updates to apply to an existing index. Only `semantic_text` field parameters, on a legacy integrated index created via create-for-model, can be updated after index creation. The model itself cannot be changed once set; only `write_parameters` and `read_parameters` may be updated if the model stays the same. The `embed` and `sparse_embed` configurations of a `string` field are fixed at creation and cannot be updated."
       type: "object"
       properties:
         fields:
@@ -4204,7 +4327,7 @@ components:
       - "pod_type"
       additionalProperties: false
     ReadCapacity:
-      description: "By default the index will be created with read capacity  mode `OnDemand`. If you prefer to allocate dedicated read  nodes for your workload, you must specify mode `Dedicated` and additional configurations for `node_type` and `scaling`. BYOC indexes do not support `OnDemand`: a `byoc` deployment must set `mode: Dedicated` explicitly, since omitting `read_capacity` defaults to `OnDemand` and is rejected."
+      description: "By default the index will be created with read capacity mode `OnDemand`, for managed and BYOC indexes alike. If you prefer to allocate dedicated read nodes for your workload, you must specify mode `Dedicated` and additional configurations for `node_type` and `scaling`."
       discriminator:
         propertyName: "mode"
         mapping:
@@ -4214,7 +4337,7 @@ components:
       - $ref: "#/components/schemas/ReadCapacityOnDemandSpec"
       - $ref: "#/components/schemas/ReadCapacityDedicatedSpec"
     ReadCapacityDedicatedConfig:
-      description: "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity."
+      description: "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity."
       type: "object"
       properties:
         node_type:
@@ -4288,7 +4411,7 @@ components:
       type: "object"
       properties:
         mode:
-          description: "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified."
+          description: "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified."
           type: "string"
         dedicated:
           $ref: "#/components/schemas/ReadCapacityDedicatedConfig"
@@ -4330,7 +4453,7 @@ components:
       type: "object"
       properties:
         mode:
-          description: "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified."
+          description: "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified."
           type: "string"
       required:
       - "mode"
@@ -4352,7 +4475,7 @@ components:
       - "status"
       additionalProperties: false
     ReadCapacityPatch:
-      description: "Read capacity changes for an existing managed or BYOC index. Switch to `OnDemand`, or set `Dedicated` and change any subset of `node_type`, `scaling`, and `manual` replicas/shards; fields you omit keep their current value. BYOC indexes do not support `OnDemand`."
+      description: "Read capacity changes for an existing managed or BYOC index. Switch to `OnDemand`, or set `Dedicated` and change any subset of `node_type`, `scaling`, and `manual` replicas/shards; fields you omit keep their current value."
       discriminator:
         propertyName: "mode"
         mapping:
@@ -4376,7 +4499,7 @@ components:
       type: "object"
       properties:
         state:
-          description: "The `state` describes the overall status of factors relating to the read capacity of an index. \n\nAvailable values:\n- `Ready` is the state most of the time\n- `Scaling` if the number of replicas or shards has been recently updated by calling the [configure index endpoint](https://docs.pinecone.io/reference/api/2026-07/control-plane/configure_index)\n- `Migrating` if the index is being migrated to a new `node_type`\n- `Error` if there is an error with the read capacity configuration. In that case, see `error_message` for more details."
+          description: "The `state` describes the overall status of factors relating to the read capacity of an index.\n\nAvailable values:\n- `Ready` is the state most of the time\n- `Scaling` if the number of replicas or shards has been recently updated by calling the [configure index endpoint](https://docs.pinecone.io/reference/api/2026-07/control-plane/configure_index)\n- `Migrating` if the index is being migrated to a new `node_type`\n- `Error` if there is an error with the read capacity configuration. In that case, see `error_message` for more details."
           x-enum:
           - "Ready"
           - "Scaling"
@@ -4398,15 +4521,89 @@ components:
           type: "string"
       required:
       - "state"
+    ResponseEmbedConfig:
+      example:
+        dimension: 1024
+        metric: "cosine"
+        model: "llama-text-embed-v2"
+        read_parameters:
+          truncate: "END"
+        write_parameters:
+          truncate: "END"
+      description: "The dense embedding configuration of a `string` field, as resolved when the index was created: the values set in the create request, with every omitted one filled from the model's defaults. Present when the field was created with `embed`."
+      type: "object"
+      properties:
+        model:
+          example: "llama-text-embed-v2"
+          description: "The hosted dense embedding model that embeds the field's text and the query text of `embed` scoring methods."
+          type: "string"
+        dimension:
+          example: 1024
+          description: "The dimension of the embedding vectors."
+          type: "integer"
+          format: "int32"
+        processing_location:
+          example: "us"
+          description: "Where the model processes the data."
+          type: "string"
+        metric:
+          example: "cosine"
+          description: "The distance metric used for similarity search.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`."
+          x-enum:
+          - "cosine"
+          - "dotproduct"
+          - "euclidean"
+          type: "string"
+        write_parameters:
+          example:
+            truncate: "END"
+          description: "The model-specific parameters applied when embedding document text, as resolved at creation: the parameters set in the create request merged with the model's defaults."
+          type: "object"
+        read_parameters:
+          example:
+            truncate: "END"
+          description: "The model-specific parameters applied when embedding the query text of `embed` scoring methods, as resolved at creation: the parameters set in the create request merged with the model's defaults."
+          type: "object"
+      required:
+      - "model"
+      - "dimension"
+      - "metric"
+    ResponseSparseEmbedConfig:
+      example:
+        model: "pinecone-sparse-english-v0"
+        read_parameters:
+          truncate: "END"
+        write_parameters:
+          truncate: "END"
+      description: "The learned-sparse embedding configuration of a `string` field, as resolved when the index was created: the values set in the create request, with every omitted one filled from the model's defaults. Present when the field was created with `sparse_embed`. Sparse embeddings have no dimension or metric."
+      type: "object"
+      properties:
+        model:
+          example: "pinecone-sparse-english-v0"
+          description: "The hosted sparse embedding model that embeds the field's text and the query text of `sparse_embed` scoring methods."
+          type: "string"
+        write_parameters:
+          example:
+            truncate: "END"
+          description: "The model-specific parameters applied when embedding document text, as resolved at creation: the parameters set in the create request merged with the model's defaults."
+          type: "object"
+        read_parameters:
+          example:
+            truncate: "END"
+          description: "The model-specific parameters applied when embedding the query text of `sparse_embed` scoring methods, as resolved at creation: the parameters set in the create request merged with the model's defaults."
+          type: "object"
+      required:
+      - "model"
     ResponseStringField:
       example:
         full_text_search:
           language: "en"
           stemming: false
           stop_words: false
+        store_text: true
         type: "string"
       title: "String"
-      description: "A string field as returned in index schema responses. String fields configured for full-text search include a `full_text_search` object; string fields used for metadata filtering only include a `filterable` flag."
+      description: "A string field as returned in index schema responses. A search field includes one or more of `full_text_search`, `embed`, and `sparse_embed`. A field whose text is stored always reports `full_text_search`, with its resolved settings, including when it was enabled by default. A string field used for metadata only includes a `filterable` flag instead."
       type: "object"
       properties:
         type:
@@ -4458,11 +4655,29 @@ components:
           - "stemming"
           - "stop_words"
           additionalProperties: false
+        store_text:
+          example: true
+          description: "Whether the field's text is stored. `true` means the text is stored and indexed for full-text search; `false` means it is embedded without being stored."
+          type: "boolean"
+        embed:
+          $ref: "#/components/schemas/ResponseEmbedConfig"
+        sparse_embed:
+          $ref: "#/components/schemas/ResponseSparseEmbedConfig"
         filterable:
-          description: "Whether this field is indexed for metadata filtering."
+          description: "Whether this field is indexed for metadata filtering. Present only on a string field with no search configuration."
           type: "boolean"
       required:
       - "type"
+    RestoreDeploymentRequest:
+      description: "Where to create the index. Defaults to the cloud and region, or the BYOC environment, the backup was taken in.\n\n- `managed`: A serverless index in the given cloud and region. The cloud must match the backup's cloud.\n- `byoc`: A BYOC index. The environment must be the one the backup was taken in."
+      discriminator:
+        propertyName: "deployment_type"
+        mapping:
+          managed: "#/components/schemas/ManagedDeployment"
+          byoc: "#/components/schemas/ByocDeployment"
+      oneOf:
+      - $ref: "#/components/schemas/ManagedDeployment"
+      - $ref: "#/components/schemas/ByocDeployment"
     RestoreJobList:
       description: "The list of restore jobs that exist in the project."
       type: "object"
@@ -4477,18 +4692,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "dXNlcl9pZD11c2VyXzE="
-            description: "The pagination object that is returned with paginated responses."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "dXNlcl9pZD11c2VyXzE="
-                description: "The token to use to retrieve the next page of results."
-                type: "string"
-            required:
-            - "next"
+          - $ref: "#/components/schemas/PaginationResponse"
       required:
       - "data"
     RestoreJobModel:
@@ -4513,7 +4717,7 @@ components:
           type: "string"
         status:
           example: "Completed"
-          description: "Status of the restore job.\nPossible values: `Pending`, `Completed`, `Failed`, or `Cancelled`."
+          description: "Status of the restore job.\n\nPossible values: `Pending`, `Completed`, `Failed`, or `Cancelled`."
           x-enum:
           - "Pending"
           - "Completed"
@@ -4584,7 +4788,7 @@ components:
         model: "multilingual-e5-large"
         type: "semantic_text"
       title: "Semantic text"
-      description: "A semantic text field, as returned when describing an index created with an integrated embedding model. Backed by an integrated embedding model that embeds text at write and query time, enabling semantic similarity search without separate embedding calls. Cannot be declared when creating an index; use the create-for-model operation."
+      description: "The embedded text field of a legacy integrated index created via create-for-model, as returned when the index is described. The index's embedding configuration is reported on the field named by its `field_map`. Legacy integrated indexes require the legacy Records API.\n\nThis is a read-only view: `semantic_text` is rejected when creating an index. A document index reports an integrated-embedding field as a `string` field carrying `embed` or `sparse_embed` instead."
       type: "object"
       properties:
         type:
@@ -4594,12 +4798,12 @@ components:
           - "semantic_text"
         description:
           nullable: true
-          description: "Optional description for this field, at most 256 bytes. `null` in responses when none was set."
+          description: "The field's description, or `null` when none was set."
           type: "string"
           maxLength: 256
         model:
           example: "multilingual-e5-large"
-          description: "The name of the integrated embedding model to use for this field."
+          description: "The hosted embedding model that embeds the field's text."
           type: "string"
         dimension:
           nullable: true
@@ -4609,7 +4813,7 @@ components:
           format: "int32"
         metric:
           example: "cosine"
-          description: "The distance metric used for similarity search. Defaults to the model's preferred metric if not specified.\nPossible values: `cosine`, `dotproduct`, or `euclidean`."
+          description: "The distance metric the index uses.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`."
           x-enum:
           - "cosine"
           - "dotproduct"
@@ -4649,13 +4853,14 @@ components:
           maxLength: 256
       required:
       - "type"
+      additionalProperties: false
     StringField:
       example:
         full_text_search:
           language: "en"
         type: "string"
       title: "String"
-      description: "A string field configuration for full-text search. The `full_text_search` object is required; a string field without it will be rejected."
+      description: "A string field. Declare at least one of:\n\n- `full_text_search`: Index the text for full-text search.\n- `embed`: Embed the text with a hosted dense embedding model.\n- `sparse_embed`: Embed the text with a hosted sparse embedding model.\n\nCombine them to search the same text in more than one way. Each value is at most 100 KB."
       type: "object"
       properties:
         type:
@@ -4668,20 +4873,20 @@ components:
           type: "string"
           maxLength: 256
         full_text_search:
-          description: "Full-text search configuration. When present, the field is indexed for full-text search.\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`."
+          description: "Full-text search configuration. When present, the field is indexed for full-text search.\n\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`."
           type: "object"
           properties:
             language:
               example: "en"
-              description: "The language for text analysis. Defaults to `en` if not specified."
+              description: "The language for text analysis."
               default: "en"
               type: "string"
             stemming:
-              description: "Whether to apply stemming during text analysis. Defaults to `false`."
+              description: "Whether to apply stemming during text analysis."
               default: false
               type: "boolean"
             stop_words:
-              description: "Whether to filter stop words during text analysis. Requires `stemming: true`. Defaults to `false`."
+              description: "Whether to filter stop words during text analysis. Requires `stemming: true`."
               default: false
               type: "boolean"
             ngram:
@@ -4690,18 +4895,18 @@ components:
               properties:
                 min_gram:
                   example: 2
-                  description: "Minimum n-gram length. Must be at least 1 and no greater than `max_gram`."
+                  description: "Minimum n-gram length. Must be no greater than `max_gram`."
                   type: "integer"
                   minimum: 1
                   maximum: 10
                 max_gram:
                   example: 3
-                  description: "Maximum n-gram length. Must be no less than `min_gram` and at most 10."
+                  description: "Maximum n-gram length."
                   type: "integer"
                   minimum: 1
                   maximum: 10
                 prefix_only:
-                  description: "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete). Defaults to `false`."
+                  description: "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete)."
                   default: false
                   type: "boolean"
               required:
@@ -4709,10 +4914,27 @@ components:
               - "max_gram"
               additionalProperties: false
           additionalProperties: false
+        store_text:
+          example: true
+          description: "Whether to store the field's text. A stored field is always indexed for full-text search, with default settings if `full_text_search` is omitted.\n\nSet to `false` to embed the text without storing it. The field must then declare `embed` or `sparse_embed`, can't declare `full_text_search`, can't be named in `include_fields`, and can't be searched by text. Fixed at creation."
+          default: true
+          type: "boolean"
+        embed:
+          $ref: "#/components/schemas/CreateEmbedConfig"
+        sparse_embed:
+          $ref: "#/components/schemas/CreateSparseEmbedConfig"
       required:
       - "type"
-      - "full_text_search"
       additionalProperties: false
+      not:
+        not:
+          anyOf:
+          - required:
+            - "full_text_search"
+          - required:
+            - "embed"
+          - required:
+            - "sparse_embed"
     StringListField:
       example:
         filterable: true
@@ -4761,6 +4983,10 @@ components:
     UnauthorizedMessage:
       example: "Invalid API key"
       description: "The plain-text body of a `401` response. Authentication failures are rejected before the request reaches the API, so they carry a short message rather than an `ErrorResponse`."
+      type: "string"
+    UnprocessableEntityMessage:
+      example: "Failed to deserialize the JSON body into the target type: missing field `metric` at line 1 column 16"
+      description: "The plain-text body of a `422` response. A request body that cannot be deserialized is rejected before the request reaches the API, so it carries the deserializer's message rather than an `ErrorResponse`."
       type: "string"
     UpdateBackupScheduleRequest:
       description: "Fields that can be updated on an existing backup schedule. Omitted fields are left unchanged. Re-enabling a disabled schedule (`enabled: true`) enqueues a new backup operation."

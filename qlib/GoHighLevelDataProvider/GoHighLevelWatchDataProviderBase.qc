@@ -40,9 +40,9 @@ public class GoHighLevelWatchDataProviderBase inherits GoHighLevelDataProviderBa
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only detect records created after this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only detect records created after this date/time",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
@@ -50,8 +50,7 @@ public class GoHighLevelWatchDataProviderBase inherits GoHighLevelDataProviderBa
     #! Creates the object with a REST client
     constructor(GoHighLevelRestClient::GoHighLevelRestClientIo rest, *hash<auto> options)
             : GoHighLevelDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread
@@ -111,7 +110,13 @@ public class GoHighLevelWatchDataProviderBase inherits GoHighLevelDataProviderBa
         try {
             # the example data is requested once, without retries
             list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
-                return fetchRecords(now_us() - 30D);
+                foreach int num in (getExampleDays()) {
+                    list<hash<auto>> found = fetchRecords(now_us() - days(num));
+                    if (found) {
+                        return found;
+                    }
+                }
+                return ();
             });
             if (records) {
                 return records[0];
@@ -121,6 +126,13 @@ public class GoHighLevelWatchDataProviderBase inherits GoHighLevelDataProviderBa
         }
         # Fall back to fake example data
         return getFakeExampleData();
+    }
+
+    #! Returns the numbers of days before now whose records are read for the example data, one after the other
+    /** All records of the time are read, so a short time is tried first
+    */
+    private list<int> getExampleDays() {
+        return (1, 30);
     }
 
     #! Returns fake example data when no real records are available

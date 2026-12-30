@@ -746,7 +746,10 @@ class GraphQLFragmentComplexityTest inherits QUnit::Test {
                 },
             ),
         };
-        GraphQLValidator v(schema, schema.getTypes());
+        # A list nested 200 levels is not a valid [Int]. Use an opaque scalar here so that
+        # validation reaches the iterative variable and equality walks on the whole value.
+        GraphQLSchema nestedSchema("scalar Payload type Query { ints(x: Payload): Int }");
+        GraphQLValidator v(nestedSchema, nestedSchema.getTypes());
         assertEq(0, v.validate(docSame, {"v": 1}).size(),
             "200-deep nested matching lists pass iterative valuesEqual and collectValueVars");
 

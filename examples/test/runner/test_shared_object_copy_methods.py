@@ -56,7 +56,8 @@ def strip(text):
             j = n if j < 0 else j + 2
             out.append("\n" * text.count("\n", i, j))
             i = j
-        elif c == "#":
+        elif c == "#" and text[i - 1:i] != "$":
+            # "$#" is the index of the current element and not a comment
             j = text.find("\n", i)
             i = n if j < 0 else j
         elif c == '"' or c == "'":
@@ -156,6 +157,7 @@ class B inherits A {
     g() {
         if (SandboxManager::isSharedObject(self)) { # }
             x = 1;
+            list<auto> l = map {"i": $#}, (1, 2);
             bool b = ("#{" =~ /^#{"/ && "}" !~ s/}#/'/g);
         }
     }

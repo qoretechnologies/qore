@@ -102,6 +102,21 @@ class Http2UsingValue {
     }
 }
 
+#! Reports the thread that destroys it
+class ThreadRecordingValue {
+    private {
+        Queue<int> tids;
+    }
+
+    constructor(Queue<int> tids) {
+        self.tids = tids;
+    }
+
+    destructor() {
+        tids.push(gettid());
+    }
+}
+
 #! Uses an HTTP/2 poll operation or, without one, a session, which takes its lock in this thread, and reports it
 nothing sub use_http2(Socket s, int stream_id, *Http2PollOperationBase op, bool abort, Queue used) {
     try {
@@ -160,6 +175,8 @@ class StreamRegistrationTest inherits QUnit::Test {
         }
         addTestCase("HTTP/2: a stream of a module is released without the lock of the operation, direct steps",
             \h2ReleaseTest(), ("operation", True));
+        addTestCase("HTTP/2: a stream of a module is released by the thread that continues the operation",
+            \h2ReleaseThreadTest());
         addTestCase("HTTP/2: a stream of a module is released once an abort has ended", \h2AbortTest());
         set_return_value(main());
     }
@@ -413,8 +430,8 @@ class StreamRegistrationTest inherits QUnit::Test {
 
     #! the value of a stream that was sent is released once other threads can use the session and the operation
     /** @param what "session" for a step of the socket's own operation, "operation" for one of the operation of a server
-        @param direct True to run the steps in calls of the test, not of the I/O controller, which releases what a step
-        ends after the step
+        @param direct True to continue the operation in calls of the test, which release what a step ends, not with the
+        I/O controller, which releases it after the step
     */
     h2ReleaseTest(string what, bool direct = False) {
         Socket ls();
@@ -474,6 +491,54 @@ class StreamRegistrationTest inherits QUnit::Test {
         assertEq(0, done.get(HangGuard), "the session has the stream");
         assertTrue(c.readStream(id, HangGuard).ended, "the client has the response");
         assertEq("used", released.get(HangGuard));
+        c.get("/next");
+        assertEq("read", done.get(HangGuard));
+    }
+
+    #! the I/O thread makes the step that ends the stream, and the thread that waits for the step releases the value
+    h2ReleaseThreadTest() {
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        Queue<int> tids();
+        Queue done();
+        int server_tid = background sub () {
+            try {
+                *Socket conn = ls.accept(HangGuard);
+                if (!conn) {
+                    throw "TEST-ERROR", "no connection";
+                }
+                Socket s = conn;
+                on_exit s.close();
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(HangGuard);
+                auto read = s.startPollReadHttp2Request();
+                exec(s, read);
+                int id = read.getOutput().stream_id;
+                Http2PollOperationBase op(s, s.startPollReadHttp2Request(), False);
+                # the stream has no content: it ends in the first step that sends it
+                s.submitHttp2StreamingResponseWithStream(id, 200, NOTHING,
+                    new CppApiTest::StreamProbe(new ThreadRecordingValue(tids), 0));
+                done.push(tids.size());
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    if (!Socket::poll((info,), HangGuard)) {
+                        throw "TEST-ERROR", "the client sent nothing";
+                    }
+                }
+                done.push("read");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        RawHttp2Client c(ls.getPort());
+        on_exit c.close();
+        int id = c.get("/");
+        assertEq(0, done.get(HangGuard), "the session has the stream");
+        assertTrue(c.readStream(id, HangGuard).ended, "the client has the response");
+        assertEq(server_tid, tids.get(HangGuard), "the thread that called continuePoll() releases the value");
         c.get("/next");
         assertEq("read", done.get(HangGuard));
     }

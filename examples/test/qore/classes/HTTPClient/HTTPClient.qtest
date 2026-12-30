@@ -625,7 +625,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             sprintf("the state of an operation started on a new connection is %y", state));
     }
 
-    private pollSocketOperation(SocketPollOperation spop, date max_wait = 20s) {
+    private {
+        const HangGuard = 120s;
+    }
+
+    private pollSocketOperation(SocketPollOperation spop, date max_wait = HangGuard) {
         date start = microseconds(clock_get_monotonic_us());
         while (*hash<SocketPollInfo> info = spop.continuePoll()) {
             Socket::poll((info,), 50ms);
@@ -669,7 +673,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         SSLCertificate cert(TestCert);
         SSLPrivateKey key(TestCert);
 
-        # the outcome of the TLS handshake of each connection to the TLS listener: True if it completed (qore#7121)
+        # the client port and the outcome of the TLS handshake of each connection that the TLS listener takes:
+        # "completed" is True if the handshake completed (qore#7121)
         Queue tls_done();
         # while set, the TLS listener holds the handshake of a connection until the client's request has failed (see
         # tls_gate), so that the connect deadline passes in the ALPN negotiation (qore#7121)
@@ -696,10 +701,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # no connection within the accept timeout
                     continue;
                 }
+                # also a connection of the test's client that has given up already
                 if (TestConnectionCount::rejectForeign(s)) {
                     continue;
                 }
                 if (tls) {
+                    int client_port = s.getPeerInfo(False).port;
                     if (hold_tls) {
                         tls_gate.get();
                     }
@@ -713,7 +720,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     } catch (hash<ExceptionInfo> ex) {
                         # the client gave up first
                     }
-                    tls_done.push(done);
+                    tls_done.push({"port": client_port, "completed": done});
                 }
                 accepted.push(s);
             }
@@ -752,6 +759,29 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 "http_version": "2.0"}, "err": "HTTP2-CONNECT-TIMEOUT", "label": "h2 over TLS"},
         );
         string tls_url = sprintf("https://127.0.0.1:%d", tls_port);
+
+        # returns whether the TLS handshake of the client's connection completed, when the client has closed it.  On a
+        # stalled host the deadline can pass before the connection reaches the listener or before the listener takes it,
+        # and it has no outcome then; the listener takes connections in their order, so the outcome of a connection made
+        # here, after the client's, shows that no other will come
+        code<bool()> tls_completed_by_client = bool sub () {
+            Socket marker();
+            on_exit marker.close();
+            marker.connect(sprintf("127.0.0.1:%d", tls_port));
+            # not a TLS record, so that its handshake ends at once
+            marker.send("marker, not a TLS client\r\n");
+            int marker_port = marker.getSocketInfo(False).port;
+            bool completed = False;
+            while (True) {
+                hash<auto> outcome = getResult(tls_done);
+                if (outcome.port == marker_port) {
+                    return completed;
+                }
+                if (outcome.completed) {
+                    completed = True;
+                }
+            }
+        };
         foreach hash<auto> c in (cases) {
             foreach string api in (("sync", "async")) {
                 string msg = sprintf("%s %s", c.label ?? c.opts.http_version ?? "negotiate", api);
@@ -779,13 +809,17 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # the client's connection is closed, so that a handshake that did not complete ends at once
                     delete hc;
                     if (c.hold) {
+                        # only the client's handshake is held
+                        hold_tls = False;
                         tls_gate.push(True);
                     }
                     # whether the TLS handshake completed: the client completes it before the server does, and a client
                     # whose deadline passed in the negotiation does not complete it, so the outcome tells the phase in
                     # which the deadline passed
-                    bool tls_completed = getResult(tls_done);
+                    bool tls_completed = tls_completed_by_client();
                     if (c.hold) {
+                        # not used if the listener did not take the client's connection before
+                        tls_gate.clear();
                         assertFalse(tls_completed, msg + ": the handshake was held");
                     }
                     if (c.negotiated) {
@@ -1099,7 +1133,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             spop = hc.startPollSendRecv("PUT", "/", bigmsg, {"Content-Type": MimeTypeOctetStream});
             assertEq("received", spop.getGoal());
             assertEq("sending", spop.getState());
-            pollSocketOperation(spop, 30s);
+            pollSocketOperation(spop);
             assertEq("received", spop.getState());
             assertTrue(spop.goalReached());
             h = spop.getOutput();
@@ -1113,7 +1147,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             });
             assertEq("received", spop.getGoal());
             assertEq("sending", spop.getState());
-            pollSocketOperation(spop, 30s);
+            pollSocketOperation(spop);
             assertEq("received", spop.getState());
             assertTrue(spop.goalReached());
             h = spop.getOutput();
@@ -1625,14 +1659,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 listenLocal(server);
                 q.push(server.getSocketInfo().port);
 
-                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
-                hash<auto> hdr = peer.readHTTPHeader(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, HangGuard);
+                hash<auto> hdr = peer.readHTTPHeader(HangGuard);
                 q.push(hdr);
                 peer.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                     "Connection: Upgrade\r\n\r\n");
-                send_data.get(15s);
+                send_data.get(HangGuard);
                 peer.send("abc");
-                done.get(15s);
+                done.get(HangGuard);
                 peer.close();
                 server.close();
             } catch (hash<ExceptionInfo> ex) {
@@ -1643,7 +1677,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         int port = getResult(q);
         HTTPClient hc({
             "url": "http://localhost:" + port,
-            "timeout": 5s,
+            "timeout": HangGuard,
         });
         hash<auto> resp = hc.send(NOTHING, "GET", "/", {
             "Upgrade": "websocket",
@@ -1657,8 +1691,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         }
         assertEq("GET", hdr.method);
         send_data.push(True);
-        assertTrue(hc.isDataAvailable(5s));
-        assertTrue(hc.isHttp2DataAvailable(1, 5s));
+        assertTrue(hc.isDataAvailable(HangGuard));
+        assertTrue(hc.isHttp2DataAvailable(1, HangGuard));
         done.push(True);
     }
 
@@ -2262,7 +2296,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             list l = ();
             code rcb = sub (hash h) { l += h; };
             TestOutputStream strstr();
-            hc.send(strstr, TestMessage, "POST", "/something", {"Content-Type": MimeTypeText}, 5s, False, NOTHING, rcb);
+            hc.send(strstr, TestMessage, "POST", "/something", {"Content-Type": MimeTypeText}, HangGuard, False,
+                NOTHING, rcb);
             assertEq(TestMessage, strstr.getData());
             # headers + terminal (hdr=NOTHING) end-of-data signal
             assertEq(2, l.size());
@@ -2293,7 +2328,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 {
                     "Content-Type": MimeTypeText,
                     "Connection": "close"
-                }, 5s, False, NOTHING, rcb, tcb);
+                }, HangGuard, False, NOTHING, rcb, tcb);
             assertEq(TestMessage, strstr.getData());
             # headers + terminal (hdr=NOTHING) end-of-data signal
             assertEq(2, l.size());

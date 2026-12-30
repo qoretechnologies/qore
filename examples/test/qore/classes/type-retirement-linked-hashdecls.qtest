@@ -1,0 +1,353 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementLinkedHashdeclsTest
+
+#! The end of a Program with many linked hash declarations
+/** Derived types name declarations that refer to each other, and their Program is deleted: the declarations are
+    retired, and each one is replaced by a stand-in, which equal declarations of all Programs share.  The declaration
+    is identified by a text that is made from everything that can be reached from it, and each declaration must be
+    written to it a fixed number of times, whatever the number of paths by which it is reached.  Declarations that
+    differ, at any distance, never share a stand-in; equal ones share it whatever declaration of the group was used.
+    The declarations of each case have names of their own, as the stand-ins live until library cleanup.
+*/
+class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        #! groups of declarations that differ in one place; "use" is the declaration that the derived type names
+        /** Each entry gives the number of stand-ins that the group needs in addition to those of the entries before it
+        */
+        const Groups = {
+            "a declaration that refers to itself or to the other one of a pair": (
+                {"src": "hashdecl PA { *hash<PA> x; *hash<PB> y; } hashdecl PB { *hash<PB> x; *hash<PA> y; }",
+                    "use": "PA", "new": 2},
+                {"src": "hashdecl PA { *hash<PB> x; *hash<PA> y; } hashdecl PB { *hash<PA> x; *hash<PB> y; }",
+                    "use": "PA", "new": 2},
+                {"src": "hashdecl PA { *hash<PA> x; *hash<PB> y; } hashdecl PB { *hash<PA> x; *hash<PB> y; }",
+                    "use": "PA", "new": 2},
+                {"src": "hashdecl PA { *hash<PA> x; *hash<PB> y; } hashdecl PB { *hash<PB> x; *hash<PA> y; }",
+                    "use": "PB", "new": 0},
+                {"src": "hashdecl PA { *hash<PB> x; *hash<PA> y; } hashdecl PB { *hash<PA> x; *hash<PB> y; }",
+                    "use": "PB", "new": 0},
+            ),
+            "a cycle of three in both directions": (
+                {"src": "hashdecl TA { *hash<TB> x; } hashdecl TB { *hash<TC> x; } hashdecl TC { *hash<TA> x; }",
+                    "use": "TA", "new": 3},
+                {"src": "hashdecl TA { *hash<TC> x; } hashdecl TB { *hash<TA> x; } hashdecl TC { *hash<TB> x; }",
+                    "use": "TA", "new": 3},
+                {"src": "hashdecl TA { *hash<TB> x; } hashdecl TB { *hash<TC> x; } hashdecl TC { *hash<TA> x; }",
+                    "use": "TC", "new": 0},
+                {"src": "hashdecl TA { *hash<TC> x; } hashdecl TB { *hash<TA> x; } hashdecl TC { *hash<TB> x; }",
+                    "use": "TB", "new": 0},
+            ),
+            "a declaration reached inside its group and as a finished group": (
+                {"src": "hashdecl FA { *hash<FB> b; *hash<FC> c; } hashdecl FB { *hash<FC> c; *hash<FA> a; } "
+                    "hashdecl FC { int i = 1; *hash<FC> n; }", "use": "FA", "new": 3},
+                {"src": "hashdecl FA { *hash<FB> b; *hash<FC> c; } hashdecl FB { *hash<FC> c; *hash<FA> a; } "
+                    "hashdecl FC { int i = 1; *hash<FA> n; }", "use": "FA", "new": 3},
+                {"src": "hashdecl FA { *hash<FB> b; *hash<FC> c; } hashdecl FB { *hash<FC> c; *hash<FA> a; } "
+                    "hashdecl FC { int i = 1; *hash<FB> n; }", "use": "FA", "new": 3},
+                {"src": "hashdecl FA { *hash<FB> b; *hash<FC> c; } hashdecl FB { *hash<FC> c; *hash<FA> a; } "
+                    "hashdecl FC { int i = 1; *hash<FC> n; }", "use": "FB", "new": 0},
+                # the finished group alone
+                {"src": "hashdecl FC { int i = 1; *hash<FC> n; }", "use": "FC", "new": 0},
+            ),
+            # OB names IB, the second one by name of the pair IA and IB, before it closes its own group with OA
+            "a finished group reached through its second declaration inside a group": (
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<IB> i; *hash<OA> back; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 4},
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<IB> i; *hash<OA> back; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OB", "new": 0},
+                # the pair is the same one, only the group that names it differs
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<IA> i; *hash<OA> back; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 2},
+                # the group that names the pair differs as the pair does
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<IB> i; *hash<OA> back; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 2; }", "use": "OA", "new": 4},
+                # what OB names after the pair is a declaration of its own group: OA or OB
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<IB> i; *hash<OB> back; *hash<OA> a; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 2},
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<IB> i; *hash<OA> back; *hash<OA> a; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 2},
+                # OB names its own group first, which stays open when the pair is finished
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<OA> back; *hash<IB> i; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 2},
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<OA> back; *hash<IB> i; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OB", "new": 0},
+                # the pair alone
+                {"src": "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "IA", "new": 0},
+                {"src": "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "IB", "new": 0},
+            ),
+            "equal names with other members": (
+                {"src": "hashdecl MA { *hash<MB> x; int i = 1; } hashdecl MB { *hash<MA> x; }", "use": "MA", "new": 2},
+                {"src": "hashdecl MA { *hash<MB> x; string i = '1'; } hashdecl MB { *hash<MA> x; }", "use": "MA",
+                    "new": 2},
+                {"src": "hashdecl MA { *hash<MB> x; int j = 1; } hashdecl MB { *hash<MA> x; }", "use": "MA", "new": 2},
+                {"src": "hashdecl MA { *hash<MB> x; int i = 2; } hashdecl MB { *hash<MA> x; }", "use": "MA", "new": 2},
+                {"src": "hashdecl MA { hash<MB> x(); int i = 1; } hashdecl MB { *hash<MA> x; }", "use": "MB",
+                    "new": 2},
+                {"src": "hashdecl MA { *hash<MB> x; int i = 1; } hashdecl MB { *hash<MA> x; }", "use": "MB", "new": 0},
+            ),
+            "a generic declaration in a group": (
+                {"src": "hashdecl GZ<T> { *T v; *hash<GA> a; *hash<GP<T>> p; } hashdecl GP<T> { *T w; } "
+                    "hashdecl GA { *hash<GZ<int>> z; }", "use": "GZ<int>", "same": True},
+                {"src": "hashdecl GZ<T> { *T v; *hash<GA> a; *hash<GP<T>> p; } hashdecl GP<T> { *T w; } "
+                    "hashdecl GA { *hash<GZ<int>> z; }", "use": "GA", "new": 0},
+                {"src": "hashdecl GZ<T> { *T v; *hash<GA> a; *hash<GP<T>> p; } hashdecl GP<T> { *T w; } "
+                    "hashdecl GA { *hash<GZ<string>> z; }", "use": "GA", "same": True},
+            ),
+            # PA<T> is the first one by name, and its type argument names the type parameter of PZ
+            "a generic declaration that is the first one of a group by name": (
+                {"src": "hashdecl PZ<T> { *T v; *hash<PM> a; *hash<PA<T>> p; } hashdecl PA<T> { *T w; } "
+                    "hashdecl PM { *hash<PZ<int>> z; }", "use": "PM", "new": 3},
+                {"src": "hashdecl PZ<T> { *T v; *hash<PM> a; *hash<PA<T>> p; } hashdecl PA<T> { *T w; } "
+                    "hashdecl PM { *hash<PZ<int>> z; }", "use": "PZ<int>", "new": 0},
+            ),
+        };
+
+        #! the number of declarations in a ring
+        const RingSize = 10;
+        #! a declaration is written when it is reached and when its group is written from its first declaration
+        const MaxWritten = 2;
+    }
+
+    constructor() : Test("TypeRetirementLinkedHashdeclsTest", "1.0", \ARGV) {
+        addTestCase("each declaration is written a fixed number of times", \linearTest());
+        addTestCase("classes that refer to each other", \classTest());
+        addTestCase("a group of classes and hash declarations", \mixedTest());
+        addTestCase("equal Programs that name each declaration", \eachNamedTest());
+        addTestCase("groups that differ in one place", \differentGroupsTest());
+        addTestCase("a difference deep inside a cycle", \deepDifferenceTest());
+        addTestCase("a group used through each of its declarations", \entryTest());
+        addTestCase("a chain deeper than the limit", \deepChainTest());
+        addTestCase("values of the types", \valueTest());
+        set_return_value(main());
+    }
+
+    #! declarations of which each one names the next one twice, and the last one names the first one
+    static string ring(string prefix, int size, *int different) {
+        string src;
+        for (int i = 0; i < size; ++i) {
+            src += sprintf("hashdecl %s%02d { *hash<%s%02d> a; *hash<%s%02d> b; %s c; }\n", prefix, i, prefix,
+                (i + 1) % size, prefix, (i + 1) % size, exists different && i == different ? "*string" : "*int");
+        }
+        return src;
+    }
+
+    #! declarations of which each one names the next one twice, and the last one names no other one
+    static string chain(string prefix, int size) {
+        string src;
+        for (int i = 0; i < size - 1; ++i) {
+            src += sprintf("hashdecl %s%02d { *hash<%s%02d> a; *hash<%s%02d> b; }\n", prefix, i, prefix, i + 1, prefix,
+                i + 1);
+        }
+        return src + sprintf("hashdecl %s%02d { *int a; }\n", prefix, size - 1);
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_type_retirement_info")) {
+            testSkip("the library has no debugging functions");
+        }
+        # without this counter the work is not known to be linear, and no group may be used
+        assertTrue(exists info()."fingerprinted declarations", "the library counts the declarations written");
+    }
+
+    private static hash<auto> info() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    #! deletes a Program in which a list type names a declaration; returns what was made and the list
+    private hash<auto> retire(string src, string use) {
+        hash<auto> before = info();
+        auto kept;
+        {
+            Program p(Opts);
+            p.parse(sprintf("%s\nauto sub mk() { list<%s> l = (); return l; }\n", src, use), "linked");
+            kept = p.callFunction("mk");
+        }
+        hash<auto> after = info();
+        assertEq(before."unfreeable declarations", after."unfreeable declarations", use + ": all have stand-ins");
+        return {
+            "hashdecls": after."tombstone hashdecls" - before."tombstone hashdecls",
+            "classes": after."tombstone classes" - before."tombstone classes",
+            "written": after."fingerprinted declarations" - before."fingerprinted declarations",
+            "kept": kept,
+        };
+    }
+
+    linearTest() {
+        checkDebug();
+        # the first Program deleted retires declarations that it did not make, too, which are not counted here
+        {
+            Program p(Opts);
+            p.parse("sub f() {}", "first");
+        }
+        # the work must be linear with these sizes before the greatest one is used
+        foreach int size in ((5, 10, 15, 30)) {
+            hash<auto> h = retire(ring(sprintf("L%d_", size), size), sprintf("hash<L%d_00>", size));
+            assertEq(size, h.hashdecls, sprintf("%d: one stand-in for each declaration", size));
+            assertGe(size, h.written, sprintf("%d: each declaration is written", size));
+            assertLe(size * MaxWritten, h.written, sprintf("%d: declarations written", size));
+            h = retire(chain(sprintf("C%d_", size), size), sprintf("hash<C%d_00>", size));
+            assertEq(size, h.hashdecls, sprintf("%d: one stand-in for each declaration of a chain", size));
+            assertGe(size, h.written, sprintf("%d: each declaration of a chain is written", size));
+            assertLe(size * MaxWritten, h.written, sprintf("%d: declarations of a chain written", size));
+        }
+        # used through the last declaration
+        hash<auto> h = retire(ring("M", 30), "hash<M29>");
+        assertEq(30, h.hashdecls);
+        assertLe(30 * MaxWritten, h.written);
+    }
+
+    classTest() {
+        checkDebug();
+        # the work must be linear with these sizes before the greatest one is used
+        foreach int size in ((5, 12, 30)) {
+            string src;
+            for (int i = 0; i < size; ++i) {
+                src += sprintf("class K%d_%02d<T: K%d_%02d, U: K%d_%02d> [legacy_raw] {}\n", size, i, size,
+                    (i + 1) % size, size, (i + 1) % size);
+            }
+            hash<auto> h = retire(src, sprintf("K%d_00", size));
+            assertEq(size, h.classes, sprintf("%d: one stand-in for each class", size));
+            assertGe(size, h.written, sprintf("%d: each class is written", size));
+            assertLe(size * MaxWritten, h.written, sprintf("%d: classes written", size));
+            h = retire(src, sprintf("K%d_04", size));
+            assertEq(0, h.classes, sprintf("%d: the same classes used through another one", size));
+        }
+    }
+
+    #! a class names a hash declaration in the limit of its type parameter, and the hash declaration names the class
+    mixedTest() {
+        checkDebug();
+        string src = "class XK<T: hash<XM>> [legacy_raw] {} hashdecl XM { *XK k; *hash<XN> n; } "
+            "hashdecl XN { *hash<XM> m; }";
+        hash<auto> h = retire(src, "hash<XN>");
+        assertEq((1, 2), (h.classes, h.hashdecls));
+        assertLe(3 * MaxWritten, h.written);
+        foreach string use in (("XK", "hash<XM>", "hash<XN>")) {
+            h = retire(src, use);
+            assertEq((0, 0), (h.classes, h.hashdecls), use);
+        }
+    }
+
+    #! the work for a group is at most that of one walk for each of its declarations that a type names
+    eachNamedTest() {
+        checkDebug();
+        string src = ring("Q", RingSize);
+        string types = (map sprintf("list<hash<Q%02d>> l%d = ();", $1, $1), xrange(RingSize)).join(" ");
+        foreach int stand_ins in ((RingSize, 0, 0)) {
+            hash<auto> before = info();
+            list<auto> kept;
+            {
+                Program p(Opts);
+                p.parse(sprintf("%s\nlist<auto> sub mk() { %s return (%s); }\n", src, types,
+                    (map "l" + $1, xrange(RingSize)).join(", ")), "each");
+                kept = p.callFunction("mk");
+            }
+            hash<auto> after = info();
+            assertEq(RingSize, kept.size());
+            assertEq(before."unfreeable declarations", after."unfreeable declarations");
+            assertEq(stand_ins, after."tombstone hashdecls" - before."tombstone hashdecls", "Program " + $#);
+            assertLe(RingSize * RingSize * MaxWritten,
+                after."fingerprinted declarations" - before."fingerprinted declarations", "Program " + $#);
+        }
+    }
+
+    differentGroupsTest() {
+        checkDebug();
+        foreach hash<auto> i in (Groups.pairIterator()) {
+            foreach hash<auto> g in (i.value) {
+                string label = sprintf("%s: %d", i.key, $#);
+                hash<auto> h = retire(g.src, sprintf("hash<%s>", g.use));
+                if (g.same) {
+                    assertGt(0, h.hashdecls, label);
+                    # the same declarations again
+                    assertEq(0, retire(g.src, sprintf("hash<%s>", g.use)).hashdecls, label + " again");
+                    continue;
+                }
+                assertEq(g."new", h.hashdecls, label);
+                assertEq(0, retire(g.src, sprintf("hash<%s>", g.use)).hashdecls, label + " again");
+            }
+        }
+    }
+
+    deepDifferenceTest() {
+        checkDebug();
+        assertEq(RingSize, retire(ring("R", RingSize), "hash<R00>").hashdecls);
+        for (int i = 0; i < RingSize; ++i) {
+            string src = ring("R", RingSize, i);
+            # each declaration reaches the one that differs
+            assertEq(RingSize, retire(src, "hash<R00>").hashdecls, sprintf("declaration %d differs", i));
+            assertEq(0, retire(src, "hash<R05>").hashdecls, sprintf("declaration %d differs, again", i));
+        }
+        assertEq(0, retire(ring("R", RingSize), "hash<R00>").hashdecls, "the first group");
+    }
+
+    entryTest() {
+        checkDebug();
+        string src = ring("E", RingSize);
+        assertEq(RingSize, retire(src, "hash<E07>").hashdecls);
+        for (int i = 0; i < RingSize; ++i) {
+            assertEq(0, retire(src, sprintf("hash<E%02d>", i)).hashdecls, sprintf("used through %d", i));
+        }
+    }
+
+    #! declarations too deep to be identified are kept as before; the walk stops at once, and the next one is right
+    deepChainTest() {
+        checkDebug();
+        # the work must be linear with these sizes before the deep one is used
+        foreach int size in ((5, 10, 15)) {
+            hash<auto> h = retire(ring(sprintf("S%d_", size), size), sprintf("hash<S%d_00>", size));
+            assertGe(size, h.written, sprintf("%d: each declaration is written", size));
+            assertLe(size * MaxWritten, h.written, sprintf("%d: declarations written", size));
+        }
+        hash<auto> before = info();
+        auto kept;
+        {
+            Program p(Opts);
+            p.parse(ring("D", 80) + "auto sub mk() { list<hash<D00>> l = (); return l; }\n", "deep");
+            kept = p.callFunction("mk");
+        }
+        hash<auto> after = info();
+        assertEq(before."tombstone hashdecls", after."tombstone hashdecls");
+        # each of the declarations is tried, and a walk stops at the limit of 64 levels
+        assertLe(80 * 64 * MaxWritten, after."fingerprinted declarations" - before."fingerprinted declarations");
+        assertEq((), kept);
+        hash<auto> h = retire(ring("N", RingSize), "hash<N00>");
+        assertEq(RingSize, h.hashdecls);
+        assertLe(RingSize * MaxWritten, h.written);
+    }
+
+    #! a list type of a deleted Program accepts the values of equal declarations only
+    valueTest() {
+        code make = Program sub (*int different) {
+            Program p(Opts);
+            p.parse(ring("V", 6, different) + "list<hash<V00>> sub mk() { return cast<list<hash<V00>>>(()); }\n"
+                "hash<V00> sub value() { return <V00>{'a': <V01>{}}; }\n"
+                "bool sub accepts(auto l) { list<hash<V00>> v = l; return True; }\n", "values");
+            return p;
+        };
+        auto kept;
+        {
+            Program p = make();
+            kept = p.callFunction("mk");
+        }
+        Program same = make();
+        kept += same.callFunction("value");
+        assertEq(1, kept.size());
+        assertTrue(same.callFunction("accepts", kept));
+        Program other = make(3);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { kept += other.callFunction("value"); });
+        assertEq(1, kept.size());
+    }
+}

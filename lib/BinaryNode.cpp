@@ -277,16 +277,16 @@ void BinaryNode::append(const void* nptr, size_t size) {
     if (!size) {
         return;
     }
-    if (size > SIZE_MAX - len) {
-        return;
+    if (size > SIZE_MAX - len) [[unlikely]] {
+        qore_throw_bad_alloc();
     }
     // data in the buffer itself is found again at its offset if the buffer moves
     const char* src = static_cast<const char*>(nptr);
     int64 own = qore_binary_own_offset(ptr, len, src);
     bool self = own >= 0;
     size_t self_offset = self ? static_cast<size_t>(own) : 0;
-    if (qore_binary_node_private::reserve(*this, len + size)) {
-        return;
+    if (qore_binary_node_private::reserve(*this, len + size)) [[unlikely]] {
+        qore_throw_bad_alloc();
     }
     if (self) {
         assert(self_offset + size <= len);
@@ -309,16 +309,16 @@ void BinaryNode::prepend(const void* nptr, size_t size) {
     if (!size) {
         return;
     }
-    if (size > SIZE_MAX - len) {
-        return;
+    if (size > SIZE_MAX - len) [[unlikely]] {
+        qore_throw_bad_alloc();
     }
     // data in the buffer itself is found again at its offset if the buffer moves, and is then moved forward
     const char* src = static_cast<const char*>(nptr);
     int64 own = qore_binary_own_offset(ptr, len, src);
     bool self = own >= 0;
     size_t self_offset = self ? static_cast<size_t>(own) : 0;
-    if (qore_binary_node_private::reserve(*this, len + size)) {
-        return;
+    if (qore_binary_node_private::reserve(*this, len + size)) [[unlikely]] {
+        qore_throw_bad_alloc();
     }
     // move memory forward
     if (len) {
@@ -393,6 +393,11 @@ const char *BinaryNode::getTypeName() const {
 
 int BinaryNode::preallocate(size_t size) {
     //printd(5, "BinaryNode::preallocate(%zu) this: %p ptr: %p len: %zu\n", size, this, ptr, len);
+    if (!size) {
+        // a reallocation to 0 bytes frees the buffer, and looks like one that failed
+        clear();
+        return 0;
+    }
     size_t old_cap = capacity();
     // the buffer is allocated with the size given
     cap_code = 0;
@@ -415,6 +420,16 @@ int BinaryNode::preallocate(size_t size) {
     }
     qore_sb_binary_free_check(this, old_cap);
     len = 0;
+    return -1;
+}
+
+int BinaryNode::preallocate(size_t size, ExceptionSink* xsink) {
+    if (!preallocate(size)) {
+        return 0;
+    }
+    char context[64];
+    snprintf(context, sizeof(context), "a binary value of %zu bytes", size);
+    qore_raise_allocation_failure(xsink, context);
     return -1;
 }
 
@@ -508,33 +523,39 @@ void BinaryNode::splice(qore_offset_t offset, qore_offset_t length, const void* 
     else
         end = offset + length;
 
+    size_t tail_len = len - static_cast<size_t>(length);
+    if (data_len > SIZE_MAX - tail_len) [[unlikely]] {
+        qore_throw_bad_alloc();
+    }
+    size_t new_len = tail_len + data_len;
+
     // data in the buffer itself is moved by the changes below: it is copied first, before anything is changed
     std::unique_ptr<char, decltype(&free)> self_copy(nullptr, &free);
     if (data_len && qore_binary_own_offset(ptr, len, data) >= 0) {
-        self_copy.reset(static_cast<char*>(malloc(data_len)));
-        if (!self_copy) {
-            return;
-        }
+        self_copy.reset(static_cast<char*>(qore_malloc_or_throw(data_len)));
         memcpy(self_copy.get(), data, data_len);
         data = self_copy.get();
     }
 
-    // add to extract string if any
-    if (extract && length)
+    // reserve space in *this before modifying extract so that if this reserve fails, neither *this nor extract
+    // has been modified
+    if (new_len > len) {
+        if (qore_binary_node_private::reserve(*this, new_len)) [[unlikely]] {
+            qore_throw_bad_alloc();
+        }
+    }
+
+    // add to extract binary if any (if this throws, *this still has its original bytes and length)
+    if (extract && length) {
         extract->append((char*)ptr + offset, length);
+    }
 
     // get number of entries to insert
     if ((qore_offset_t)data_len > length) { // make bigger
-        size_t ol = len;
-
-        // resize buffer
-        if (qore_binary_node_private::reserve(*this, len - length + data_len)) {
-            return;
-        }
-
         // move trailing entries forward if necessary
-        if (end != ol)
-            memmove((char*)ptr + (end - length + data_len), (char*)ptr + end, ol - end);
+        if (end != len) {
+            memmove((char*)ptr + (end - length + data_len), (char*)ptr + end, len - end);
+        }
     }
     else if (length > (qore_offset_t)data_len) { // make smaller
         if (end != len) {
@@ -547,7 +568,7 @@ void BinaryNode::splice(qore_offset_t offset, qore_offset_t length, const void* 
     }
 
     // calculate new length
-    len = len - length + data_len;
+    len = new_len;
 }
 
 int BinaryNode::substr(BinaryNode& b, qore_offset_t offset) const {

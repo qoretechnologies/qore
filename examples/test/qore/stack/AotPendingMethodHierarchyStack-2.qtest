@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - AOT module code generation and loading in threads with small stacks
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%include AotPendingMethodHierarchyStack.qc
+
+%exec-class AotPendingMethodHierarchyStackPart2
+
+class AotPendingMethodHierarchyStackPart2 inherits AotPendingMethodHierarchyStackBase {
+    constructor() : AotPendingMethodHierarchyStackBase("AotPendingMethodHierarchyStackPart2", 2) {
+    }
+}

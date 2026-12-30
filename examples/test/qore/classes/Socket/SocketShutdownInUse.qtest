@@ -1,0 +1,645 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the shutdown of a descriptor that another thread waits on or that is being connected
+
+%modern
+
+%requires ../../../TestConnectionCount.qm
+%include ../FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestCertificates.qm
+
+%exec-class SocketShutdownInUseTest
+
+#! An operation without a goal of its own: its step calls code
+class CallOperation inherits AbstractPollOperation {
+    public {
+        #! what the step raised
+        *hash<ExceptionInfo> ex;
+    }
+
+    private {
+        code call;
+        bool done = False;
+    }
+
+    constructor(code call) {
+        self.call = call;
+    }
+
+    string getGoal() {
+        return "called";
+    }
+
+    string getState() {
+        return done ? "called" : "none";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+    }
+}
+
+#! Socket::shutdown() shuts the connection down in the calling thread, whatever the thread or the socket is doing
+/** It is what code calls to end a connection when it cleans up or when another thread waits on the socket: it works in
+    a cancelled thread, beside a call in progress in another thread, and in a step of an I/O operation
+*/
+class SocketShutdownInUseTest inherits QUnit::Test {
+    private {
+        #! Upper bound for any wait that an error turns into a hang
+        const HangTimeout = 60s;
+    }
+
+    constructor() : Test("SocketShutdownInUseTest", "1.0", \ARGV) {
+        foreach string kind in (("plain", "TLS")) {
+            addTestCase(kind + ": a cancelled thread shuts the connection down", \cancelledTest(), (kind == "TLS",));
+            addTestCase(kind + ": a shutdown ends the receive of another thread", \receiveTest(), (kind == "TLS",));
+            addTestCase(kind + ": a shutdown in a step of an I/O operation", \stepTest(), (kind == "TLS",));
+            addTestCase(kind + ": a close beside a shutdown", \closeTest(), (kind == "TLS",));
+        }
+        addTestCase("a shutdown ends the send of another thread", \sendTest());
+        addTestCase("HTTP/2: a cancelled thread shuts the connection down", \http2Test());
+        addTestCase("a shutdown ends the accept of another thread", \acceptTest());
+        addTestCase("a shutdown while another thread connects", \connectTest());
+        addTestCase("a shutdown ends a connection attempt that waits", \connectWaitTest());
+        addTestCase("a socket that is not open", \notOpenTest());
+        addTestCase("the TLS settings of a cancelled thread", \settingsTest());
+        addTestCase("the TLS setting of an HTTP client made in a cancelled thread", \clientSettingTest());
+        addTestCase("getters of the settings in a cancelled thread", \gettersTest());
+        addTestCase("a getter without a result raises the cancellation", \getterRaisesTest());
+        addTestCase("the TLS settings that C++ code makes in a cancelled thread", \cppSettingsTest());
+        set_return_value(main());
+    }
+
+    #! Returns a connected pair of sockets: the client's and the server's
+    private list<Socket> connectPair(bool tls = False) {
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + ls.getSocketInfo(False).port, HangTimeout);
+        *Socket server = ls.accept(HangTimeout);
+        if (tls) {
+            server.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            server.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            Queue result();
+            background sub () {
+                try {
+                    server.upgradeServerToSSL(HangTimeout);
+                    result.push(True);
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            # the certificate is self-signed
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
+            client.upgradeClientToSSL(HangTimeout);
+            assertEq(True, result.get(HangTimeout), "server TLS handshake");
+            # the client reads the session tickets of the server, so that no unread data makes a reset of its close
+            server.send("x");
+            assertEq("x", client.recv(1, HangTimeout));
+        }
+        return (client, server);
+    }
+
+    #! Returns when the thread is cancelled, which stays so until it is cleared
+    private waitForCancellation() {
+        try {
+            (new Queue()).get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "THREAD-CANCELLED") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Runs code in a thread that is cancelled already; returns the result of the code
+    /** @param call the code
+        @param pending set to the error of the first call after the code that a cancellation ends
+    */
+    private auto runCancelled(code call, reference<string> pending) {
+        Queue result();
+        int tid = background sub () {
+            waitForCancellation();
+            hash<auto> rv = {};
+            try {
+                rv.value = call();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex.err;
+            }
+            # the call did not take the cancellation
+            try {
+                usleep(1);
+                rv.pending = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                rv.pending = ex.err;
+            }
+            clear_thread_cancel();
+            result.push(rv);
+        }();
+        cancel_thread(tid, "test");
+        hash<auto> rv = result.get(HangTimeout);
+        assertNothing(rv.ex);
+        pending = rv.pending;
+        return rv.value;
+    }
+
+    #! Returns the number of close_notify alerts sent by this process, or 0 if the library does not count them
+    private int alerts() {
+        return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_ssl_close_notify_count") : 0;
+    }
+
+    #! The peer gets the end of the stream, and not a reset
+    private checkEnd(Socket peer) {
+        assertThrows("SOCKET-CLOSED", sub () { peer.recv(1, HangTimeout); });
+    }
+
+    cancelledTest(bool tls) {
+        (Socket client, Socket server) = connectPair(tls);
+        int before = alerts();
+        string pending;
+        assertEq(0, runCancelled(int sub () { return client.shutdown(); }, \pending));
+        assertEq("THREAD-CANCELLED", pending, "the cancellation is still raised");
+        checkEnd(server);
+        # the descriptor is still the socket's
+        assertTrue(client.isOpen());
+        assertEq(0, client.close());
+        assertFalse(client.isOpen());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(tls ? 1 : 0, alerts() - before, "the alert is sent once");
+        }
+        server.close();
+    }
+
+    receiveTest(bool tls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_wait_controller_op() requires a debug build");
+        }
+        (Socket client, Socket server) = connectPair(tls);
+        on_exit server.close();
+        Queue result();
+        background sub () {
+            try {
+                client.recv(1, HangTimeout);
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, HangTimeout), "the receive waits");
+        assertEq(0, client.shutdown());
+        assertEq("SOCKET-CLOSED", result.get(HangTimeout));
+        assertEq(0, result.size(), "one error");
+        checkEnd(server);
+        # the shutdown leaves the socket open; a TLS receive that meets the end of the connection closes it
+        assertEq(!tls, client.isOpen());
+        assertEq(0, client.close());
+    }
+
+    sendTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_wait_controller_op() requires a debug build");
+        }
+        (Socket client, Socket server) = connectPair();
+        on_exit server.close();
+        Queue result();
+        background sub () {
+            try {
+                # more than the buffers of both sides take
+                client.send(binary(strmul("x", 16 * 1024 * 1024)), HangTimeout);
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, HangTimeout), "the send waits");
+        assertEq(0, client.shutdown());
+        assertRegex("^SOCKET-(SEND-ERROR|CLOSED)$", result.get(HangTimeout));
+        assertEq(0, client.close());
+    }
+
+    #! A step of an operation, which must not wait for the controller, shuts another socket down
+    stepTest(bool tls) {
+        (Socket client, Socket server) = connectPair(tls);
+        on_exit server.close();
+        # the operation needs a socket of its own
+        (Socket own, Socket peer) = connectPair();
+        on_exit {
+            own.close();
+            peer.close();
+        }
+        int rc = -2;
+        CallOperation op(sub () { rc = client.shutdown(); });
+        hash<auto> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": own,
+            "spop": op,
+            "owner": "SocketShutdownInUseTest",
+            "to": HangTimeout,
+        });
+        assertNothing(result.ex);
+        assertNothing(op.ex);
+        assertEq(0, rc);
+        checkEnd(server);
+        assertEq(0, client.close());
+    }
+
+    #! Both threads end, the socket is closed, and the alert is sent once
+    closeTest(bool tls) {
+        for (int i = 0; i < 20; ++i) {
+            (Socket client, Socket server) = connectPair(tls);
+            int before = alerts();
+            Counter ready(2);
+            Queue result();
+            code run = sub (code call) {
+                ready.dec();
+                ready.waitForZero();
+                try {
+                    result.push(call());
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            };
+            # a shutdown after the close started can find the connection shut down already
+            background run(int sub () {
+                int rc = client.shutdown();
+                return rc && errno() == ENOTCONN ? 0 : rc;
+            });
+            background run(int sub () { return client.close(); });
+            assertEq((0, 0), (result.get(HangTimeout), result.get(HangTimeout)));
+            assertFalse(client.isOpen());
+            assertEq(tls && Option::HAVE_LIBRARY_DEBUGGING ? 1 : 0, alerts() - before);
+            checkEnd(server);
+            server.close();
+        }
+    }
+
+    #! The methods raise the cancellation, or the setting is made: the wait for it can be over before it starts
+    settingsTest() {
+        foreach hash<auto> i in ((
+            {
+                "make": sub (Socket s) { s.setSslVerifyMode(SSL_VERIFY_PEER); },
+                "check": bool sub (Socket s) { return s.getSslVerifyMode() == SSL_VERIFY_PEER; },
+            },
+            {
+                "make": sub (Socket s) { s.acceptAllCertificates(True); },
+                "check": bool sub (Socket s) { return s.getAcceptAllCertificates(); },
+            },
+        )) {
+            hash<string, int> outcomes;
+            for (int n = 0; n < 20; ++n) {
+                Socket s();
+                assertFalse(i.check(s));
+                Queue result();
+                int tid = background sub () {
+                    waitForCancellation();
+                    try {
+                        i.make(s);
+                        result.push("set");
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(ex.err);
+                    }
+                    clear_thread_cancel();
+                }();
+                cancel_thread(tid, "test");
+                # a cancelled call can have made the setting as well: only the wait for it is cancelled
+                string outcome = result.get(HangTimeout);
+                ++outcomes{outcome};
+                if (outcome == "set") {
+                    assertTrue(i.check(s));
+                }
+            }
+            # no other error, and the same call makes the setting in a thread that is not cancelled
+            assertEq(20, (outcomes.set ?? 0) + (outcomes."THREAD-CANCELLED" ?? 0), sprintf("%y", outcomes));
+            Socket s();
+            i.make(s);
+            assertTrue(i.check(s));
+        }
+    }
+
+    #! The constructor cannot report a cancellation: the client has the setting that its options give
+    /** Each value is the opposite of what the process-wide mode gives, so that a setting that was not made shows: the
+        certificate of the server is self-signed
+    */
+    clientSettingTest() {
+        enum<TlsVerifyMode> saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        foreach hash<auto> i in ((
+            {"verify": True, "global": TlsVerifyMode::Tolerant, "result": "SOCKET-SSL-ERROR"},
+            {"verify": False, "global": TlsVerifyMode::Strict, "result": "connected"},
+        )) {
+            set_global_tls_verify_mode(i."global");
+            for (int n = 0; n < 10; ++n) {
+                Socket ls();
+                on_exit ls.close();
+                ls.bindINET("127.0.0.1", "0", True);
+                ls.listen();
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        *Socket server = ls.accept(HangTimeout);
+                        server.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                        server.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                        server.upgradeServerToSSL(HangTimeout);
+                        # the connection stays until the client ends it
+                        server.recvBinary(1, HangTimeout);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the client refuses the certificate or ends the connection
+                    }
+                }();
+                string url = "https://127.0.0.1:" + ls.getSocketInfo(False).port;
+                string pending;
+                HTTPClient client = runCancelled(HTTPClient sub () {
+                    return new HTTPClient({"url": url, "ssl_verify_cert": i.verify, "http_version": "1.1"});
+                }, \pending);
+                assertEq("THREAD-CANCELLED", pending);
+                string result = "connected";
+                try {
+                    client.connect();
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err;
+                }
+                assertEq(i.result, result);
+                client.disconnect();
+                assertEq(0, done.waitForZero(HangTimeout));
+            }
+        }
+    }
+
+    #! A method that reads a setting gives it or raises the cancellation, but never another value
+    gettersTest() {
+        Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_PEER);
+        s.acceptAllCertificates(True);
+        FtpServer ftp_server(0, 0, "127.0.0.1");
+        on_exit ftp_server.shutdown();
+        FtpClient ftp("ftps://user:pass@127.0.0.1:" + ftp_server.getPort());
+        ftp.setSslVerifyCert(False);
+        ftp.connect();
+        on_exit ftp.disconnect();
+        # the server has a certificate that it signed itself
+        *string ftp_result = ftp.verifyPeerCertificate();
+        assertTrue(ftp_result.val(), "an encrypted connection has a result");
+        foreach hash<auto> i in ((
+            {"read": auto sub () { return s.getSslVerifyMode(); }, "value": SSL_VERIFY_PEER},
+            {"read": auto sub () { return s.isSslVerifyModeSet(); }, "value": True},
+            {"read": auto sub () { return s.getAcceptAllCertificates(); }, "value": True},
+            {"read": auto sub () { return ftp.verifyPeerCertificate(); }, "value": ftp_result},
+        )) {
+            hash<string, int> outcomes;
+            for (int n = 0; n < 20; ++n) {
+                Queue result();
+                int tid = background sub () {
+                    waitForCancellation();
+                    try {
+                        auto v = i.read();
+                        result.push(v === i.value ? "value" : sprintf("wrong value: %y", v));
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(ex.err);
+                    }
+                    clear_thread_cancel();
+                }();
+                cancel_thread(tid, "test");
+                ++outcomes{result.get(HangTimeout)};
+            }
+            assertEq(20, (outcomes.value ?? 0) + (outcomes."THREAD-CANCELLED" ?? 0), sprintf("%y", outcomes));
+            assertEq(i.value, i.read());
+        }
+    }
+
+    #! A getter that has no result yet raises the cancellation
+    getterRaisesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_hold_io_commands() requires a debug build");
+        }
+        {
+            (Socket client, Socket server) = connectPair(True);
+            on_exit {
+                client.close();
+                server.close();
+            }
+            checkGetterRaises("getSslVerifyMode", auto sub () { return client.getSslVerifyMode(); });
+            checkGetterRaises("isSslVerifyModeSet", auto sub () { return client.isSslVerifyModeSet(); });
+            checkGetterRaises("getAcceptAllCertificates",
+                auto sub () { return client.getAcceptAllCertificates(); });
+            checkGetterRaises("verifyPeerCertificate", auto sub () { return client.verifyPeerCertificate(); });
+        }
+        FtpServer ftp_server(0, 0, "127.0.0.1");
+        on_exit ftp_server.shutdown();
+        FtpClient ftp("ftps://user:pass@127.0.0.1:" + ftp_server.getPort());
+        ftp.setSslVerifyCert(False);
+        ftp.connect();
+        on_exit ftp.disconnect();
+        checkGetterRaises("FtpClient::verifyPeerCertificate", auto sub () { return ftp.verifyPeerCertificate(); });
+    }
+
+    #! Holds the I/O threads before they take the operation of the getter, until the getter has given it up
+    private checkGetterRaises(string name, code read) {
+        auto value = read();
+        Counter given_up(1);
+        Queue result();
+        {
+            on_exit {
+                call_function("dbg_http_hold_clear");
+                call_function("dbg_async_io_hold_io_commands", False);
+            }
+            call_function("dbg_async_io_hold_io_commands", True);
+            # it only reports that the getter has given the operation up
+            call_function("dbg_http_hold_at", "sync-exec-cancel-queued", given_up, new Counter(0));
+            int tid = background sub () {
+                waitForCancellation();
+                try {
+                    result.push(sprintf("value: %y", read()));
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+                clear_thread_cancel();
+            }();
+            cancel_thread(tid, "test");
+            assertEq(0, given_up.waitForZero(HangTimeout), name + ": the wait for the result has ended");
+        }
+        assertEq("THREAD-CANCELLED", result.get(HangTimeout), name);
+        assertEq(value, read(), name + ": the setting is the same");
+    }
+
+    #! The C++ methods cannot report a cancellation: they make the settings, and the thread stays cancelled
+    cppSettingsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_cpp_tls_settings() requires a debug build");
+        }
+        foreach bool inner in ((False, True)) {
+            for (int n = 0; n < 20; ++n) {
+                Socket s();
+                string pending;
+                # the getters give the settings as well
+                assertTrue(runCancelled(bool sub () {
+                    return call_function("dbg_socket_cpp_tls_settings", s, SSL_VERIFY_PEER, True, inner);
+                }, \pending));
+                assertEq("THREAD-CANCELLED", pending);
+                assertEq(SSL_VERIFY_PEER, s.getSslVerifyMode());
+                assertTrue(s.getAcceptAllCertificates());
+                assertTrue(s.captureRemoteCertificates(False), "the old value");
+            }
+        }
+    }
+
+    http2Test() {
+        (Socket client, Socket server) = connectPair(True);
+        # the connection has a session once the preface is read
+        client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + <000000040000000000>);
+        AbstractPollOperation op = server.startPollReadHttp2Request({"headers_only": True});
+        op.continuePoll();
+        string pending;
+        assertEq(0, runCancelled(int sub () { return server.shutdown(); }, \pending));
+        assertEq("THREAD-CANCELLED", pending);
+        # the frames that the server sent before, and then the end
+        assertThrows("SOCKET-CLOSED", sub () {
+            while (True) {
+                client.recvBinary(1, HangTimeout);
+            }
+        });
+        delete op;
+        assertEq(0, server.close());
+        client.close();
+    }
+
+    #! The shutdown of a listening socket ends the wait for a connection; the system call can report an error
+    acceptTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_wait_controller_op() requires a debug build");
+        }
+        Socket ls();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        Queue result();
+        background sub () {
+            try {
+                *Socket s = ls.accept(HangTimeout);
+                result.push(exists s ? "connection" : "time limit");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_socket_wait_controller_op", ls, HangTimeout), "the accept waits");
+        int rc = ls.shutdown();
+        if (rc) {
+            # macOS: a listening socket cannot be shut down (ENOTCONN), so only the close ends the accept
+            assertNeq("Linux", PlatformOS);
+        } else {
+            assertRegex("^SOCKET-", result.get(30s));
+        }
+        assertEq(0, ls.close());
+        if (rc) {
+            assertRegex("^SOCKET-", result.get(30s));
+        }
+    }
+
+    #! A connection attempt that a shutdown meets fails or goes on, and it never succeeds without a connection
+    connectTest() {
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0", True);
+        # nothing accepts the connections: the backlog holds one for each round
+        ls.listen(100);
+        string address = "127.0.0.1:" + ls.getSocketInfo(False).port;
+        for (int i = 0; i < 50; ++i) {
+            Socket client();
+            Queue result();
+            Counter ready(2);
+            background sub () {
+                ready.dec();
+                ready.waitForZero();
+                try {
+                    client.connect(address, HangTimeout);
+                    result.push("connected");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            ready.dec();
+            ready.waitForZero();
+            client.shutdown();
+            string how = result.get(HangTimeout);
+            if (how == "connected") {
+                assertTrue(client.isOpen());
+            } else {
+                assertRegex("^SOCKET-(CONNECT-ERROR|CLOSED)$", how);
+            }
+            client.close();
+            assertFalse(client.isOpen());
+        }
+    }
+
+    #! The shutdown of a socket ends its attempt to connect to one address, which waits for the listener
+    connectWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_wait_controller_op() requires a debug build");
+        }
+        if (PlatformOS != "Linux") {
+            testSkip("only Linux leaves a connection attempt waiting when the backlog is full");
+        }
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen(1);
+        string address = "127.0.0.1:" + ls.getSocketInfo(False).port;
+        # Linux takes one connection more than the backlog
+        list<Socket> waiting = map new Socket(), xrange(0, 2);
+        map $1.connect(address, HangTimeout), waiting;
+        Socket client();
+        Queue result();
+        background sub () {
+            try {
+                client.connect(address, HangTimeout);
+                result.push("connected");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, HangTimeout), "the attempt waits");
+        # the I/O thread makes the first step of the attempt, the connect() call, after it took the operation; it runs
+        # these two operations of the same socket one after the other, so that the first step was made before the second
+        client.getSslVerifyMode();
+        client.getSslVerifyMode();
+        client.shutdown();
+        assertRegex("^SOCKET-(CONNECT-ERROR|CLOSED)$", result.get(30s));
+        client.close();
+        assertFalse(client.isOpen());
+        map $1.close(), waiting;
+    }
+
+    notOpenTest() {
+        Socket s();
+        assertEq(0, s.shutdown(), "never opened");
+        (Socket client, Socket server) = connectPair();
+        client.close();
+        assertEq(0, client.shutdown(), "closed");
+        server.close();
+        # the socket can be used again
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        client.connect("127.0.0.1:" + ls.getSocketInfo(False).port, HangTimeout);
+        server = ls.accept(HangTimeout);
+        client.send("again");
+        assertEq("again", server.recv(5, HangTimeout));
+        client.close();
+        server.close();
+    }
+}

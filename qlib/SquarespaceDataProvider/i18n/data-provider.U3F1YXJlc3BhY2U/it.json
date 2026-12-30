@@ -464,32 +464,36 @@
           "message": "Il tipo di articolo della riga"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.desc": {
-          "source": "The type of line item (e.g., `PHYSICAL`, `DIGITAL`, `SERVICE`, `GIFT_CARD`)",
-          "message": "Il tipo di articolo della riga (es. `PHYSICAL`, `DIGITAL`, `SERVICE`, `GIFT_CARD`)"
+          "source": "The type of line item: `PHYSICAL_PRODUCT` for a variant of a physical product of the shop, or `CUSTOM` for any other item",
+          "message": "Il tipo di riga: `PHYSICAL_PRODUCT` per una variante di un prodotto fisico del negozio, oppure `CUSTOM` per qualsiasi altro articolo"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.display_name": {
-          "source": "Quantity",
-          "message": "Quantità"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOlBIWVNJQ0FMX1BST0RVQ1Q.display_name": {
+          "source": "Physical product",
+          "message": "Prodotto fisico"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.short_desc": {
-          "source": "The quantity ordered",
-          "message": "La quantità ordinata"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOlBIWVNJQ0FMX1BST0RVQ1Q.desc": {
+          "source": "A variant of a physical product of the shop; `variantId` is required",
+          "message": "Una variante di un prodotto fisico del negozio; `variantId` è obbligatorio"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.desc": {
-          "source": "The quantity of this line item",
-          "message": "La quantità di questa riga"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOkNVU1RPTQ.display_name": {
+          "source": "Custom item",
+          "message": "Articolo personalizzato"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.display_name": {
-          "source": "Unit price paid",
-          "message": "Prezzo unitario pagato"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOkNVU1RPTQ.desc": {
+          "source": "An item that is not a product of the shop; `title` is its name",
+          "message": "Un articolo che non è un prodotto del negozio; `title` è il suo nome"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.short_desc": {
-          "source": "The unit price paid",
-          "message": "Il prezzo unitario pagato"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bm9uU2FsZVVuaXRQcmljZQ.display_name": {
+          "source": "Non-sale unit price",
+          "message": "Prezzo unitario non scontato"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.desc": {
-          "source": "The unit price paid for this line item",
-          "message": "Il prezzo unitario pagato per questo articolo"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bm9uU2FsZVVuaXRQcmljZQ.short_desc": {
+          "source": "The regular unit price",
+          "message": "Il prezzo unitario normale"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bm9uU2FsZVVuaXRQcmljZQ.desc": {
+          "source": "The unit price of this line item without a sale",
+          "message": "Il prezzo unitario di questa riga senza sconto"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6U3F1YXJlc3BhY2VNb25leURhdGFUeXBlOk1vbmV5IzJjNjNkYWJjNzZmYWU0MmE3MGE4MjczNTRlMTg4MjY0MDdmZDY1ZjZmODY2N2UwYzc3MDIwMDYyYTFmYWRlMGQ.field.Y3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -514,6 +518,54 @@
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6U3F1YXJlc3BhY2VNb25leURhdGFUeXBlOk1vbmV5IzJjNjNkYWJjNzZmYWU0MmE3MGE4MjczNTRlMTg4MjY0MDdmZDY1ZjZmODY2N2UwYzc3MDIwMDYyYTFmYWRlMGQ.field.dmFsdWU.desc": {
           "source": "The monetary amount as a string (e.g., \"9.99\")",
           "message": "L'importo monetario come stringa (es. \"9.99\")"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Quantità"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.short_desc": {
+          "source": "The quantity ordered",
+          "message": "La quantità ordinata"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of this line item",
+          "message": "La quantità di questa riga"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dGl0bGU.display_name": {
+          "source": "Title",
+          "message": "Titolo"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dGl0bGU.short_desc": {
+          "source": "The title of a custom line item",
+          "message": "Il titolo di una riga personalizzata"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dGl0bGU.desc": {
+          "source": "The title of a line item of the type `CUSTOM`",
+          "message": "Il titolo di una riga di tipo `CUSTOM`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.display_name": {
+          "source": "Unit price paid",
+          "message": "Prezzo unitario pagato"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.short_desc": {
+          "source": "The unit price paid",
+          "message": "Il prezzo unitario pagato"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.desc": {
+          "source": "The unit price paid for this line item",
+          "message": "Il prezzo unitario pagato per questo articolo"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dmFyaWFudElk.display_name": {
+          "source": "Variant ID",
+          "message": "ID variante"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dmFyaWFudElk.short_desc": {
+          "source": "The product variant ordered",
+          "message": "La variante di prodotto ordinata"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dmFyaWFudElk.desc": {
+          "source": "The ID of the product variant; Squarespace requires it for the line item type `PHYSICAL_PRODUCT`",
+          "message": "L’ID della variante di prodotto; Squarespace lo richiede per il tipo di riga `PHYSICAL_PRODUCT`"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y3VzdG9tZXJFbWFpbA.display_name": {
           "source": "Customer email",
@@ -776,8 +828,8 @@
           "message": "PENDING o FULFILLED"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.desc": {
-          "source": "`PENDING` or `FULFILLED`",
-          "message": "`PENDING` o `FULFILLED`"
+          "source": "`PENDING` or `FULFILLED`; `fulfilledOn` is required for `FULFILLED`",
+          "message": "`PENDING` o `FULFILLED`; `fulfilledOn` è obbligatorio per `FULFILLED`"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.allowed-value.c3RyaW5nOlBFTkRJTkc.desc": {
           "source": "Order is pending fulfillment",
@@ -786,6 +838,118 @@
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.allowed-value.c3RyaW5nOkZVTEZJTExFRA.desc": {
           "source": "Order has been fulfilled",
           "message": "L'ordine è stato evaso"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbGVkT24.display_name": {
+          "source": "Fulfilled on",
+          "message": "Evaso il"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbGVkT24.short_desc": {
+          "source": "When the order was fulfilled",
+          "message": "Quando è stato evaso l’ordine"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbGVkT24.desc": {
+          "source": "The date and time when the order was fulfilled; required if the fulfillment status is `FULFILLED`",
+          "message": "La data e l’ora in cui l’ordine è stato evaso; obbligatorio se lo stato di evasione è `FULFILLED`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.display_name": {
+          "source": "Fulfillments",
+          "message": "Evasioni"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.short_desc": {
+          "source": "The shipments of the order",
+          "message": "Le spedizioni dell’ordine"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.desc": {
+          "source": "The list of shipments of the order (max 100); without shipments an empty list is sent, because Squarespace requires the list",
+          "message": "L’elenco delle spedizioni dell’ordine (max 100); senza spedizioni viene inviato un elenco vuoto, perché Squarespace richiede l’elenco"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.Y2Fycmllck5hbWU.display_name": {
+          "source": "Carrier name",
+          "message": "Nome vettore"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.Y2Fycmllck5hbWU.short_desc": {
+          "source": "The shipping carrier name",
+          "message": "Il nome del corriere di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.Y2Fycmllck5hbWU.desc": {
+          "source": "The name of the shipping carrier (max 100 chars); Squarespace requires it",
+          "message": "Il nome del vettore di spedizione (max 100 caratteri); Squarespace lo richiede"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2VydmljZQ.display_name": {
+          "source": "Service",
+          "message": "Servizio"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2VydmljZQ.short_desc": {
+          "source": "The shipping service",
+          "message": "Il servizio di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2VydmljZQ.desc": {
+          "source": "The shipping service used (max 100 chars); Squarespace requires it",
+          "message": "Il servizio di spedizione utilizzato (max 100 caratteri); Squarespace lo richiede"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2hpcERhdGU.display_name": {
+          "source": "Ship date",
+          "message": "Data di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2hpcERhdGU.short_desc": {
+          "source": "The shipment date",
+          "message": "La data di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2hpcERhdGU.desc": {
+          "source": "The date the shipment was sent",
+          "message": "La data in cui la spedizione è stata inviata"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.display_name": {
+          "source": "Tracking number",
+          "message": "Numero di tracciamento"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.short_desc": {
+          "source": "The tracking number",
+          "message": "Il numero di tracciamento"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.desc": {
+          "source": "The shipment tracking number (max 100 chars); Squarespace requires it",
+          "message": "Il numero di tracciamento della spedizione (max 100 caratteri); Squarespace lo richiede"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdVcmw.display_name": {
+          "source": "Tracking URL",
+          "message": "URL di tracciamento"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdVcmw.short_desc": {
+          "source": "The tracking URL",
+          "message": "L'URL di tracciamento"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdVcmw.desc": {
+          "source": "The URL for tracking the shipment",
+          "message": "URL per tracciare la spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.display_name": {
+          "source": "Fulfillment notification",
+          "message": "Notifica di evasione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.short_desc": {
+          "source": "Whether the customer gets a fulfillment email",
+          "message": "Se il cliente riceve un’e-mail di evasione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.desc": {
+          "source": "Whether Squarespace sends a fulfillment notification email to the customer: `SEND` or `SKIP`",
+          "message": "Se Squarespace invia al cliente un’e-mail di notifica dell’evasione: `SEND` o `SKIP`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNFTkQ.display_name": {
+          "source": "Send an email",
+          "message": "Invia un’e-mail"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNFTkQ.desc": {
+          "source": "Send the email to the customer",
+          "message": "Invia l’e-mail al cliente"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNLSVA.display_name": {
+          "source": "No email",
+          "message": "Nessuna e-mail"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNLSVA.desc": {
+          "source": "Do not send an email",
+          "message": "Non inviare e-mail"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.display_name": {
           "source": "Inventory behavior",
@@ -806,6 +970,90 @@
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.allowed-value.c3RyaW5nOlNLSVA.desc": {
           "source": "Do not adjust inventory",
           "message": "Non modificare l'inventario"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.display_name": {
+          "source": "Shipping lines",
+          "message": "Righe di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.short_desc": {
+          "source": "The shipping method chosen",
+          "message": "Il metodo di spedizione scelto"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.desc": {
+          "source": "The shipping method chosen at checkout; Squarespace accepts one entry",
+          "message": "Il metodo di spedizione scelto al momento del pagamento; Squarespace accetta una sola voce"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.YW1vdW50.display_name": {
+          "source": "Shipping price",
+          "message": "Prezzo della spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.YW1vdW50.short_desc": {
+          "source": "The price of the shipping method",
+          "message": "Il prezzo del metodo di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.YW1vdW50.desc": {
+          "source": "The price of the shipping method with `currency` and `value`",
+          "message": "Il prezzo del metodo di spedizione con `currency` e `value`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.bWV0aG9k.display_name": {
+          "source": "Shipping method",
+          "message": "Metodo di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.bWV0aG9k.short_desc": {
+          "source": "The name of the shipping method",
+          "message": "Il nome del metodo di spedizione"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.bWV0aG9k.desc": {
+          "source": "The name of the shipping method chosen at checkout (max 100 chars)",
+          "message": "Il nome del metodo di spedizione scelto al momento del pagamento (max 100 caratteri)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.display_name": {
+          "source": "Discount lines",
+          "message": "Righe di sconto"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.short_desc": {
+          "source": "The discounts of the order",
+          "message": "Gli sconti dell’ordine"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.desc": {
+          "source": "The list of discounts applied at checkout",
+          "message": "L’elenco degli sconti applicati al momento del pagamento"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.YW1vdW50.display_name": {
+          "source": "Discount amount",
+          "message": "Importo dello sconto"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.YW1vdW50.short_desc": {
+          "source": "The amount of the discount",
+          "message": "L’importo dello sconto"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.YW1vdW50.desc": {
+          "source": "The amount of the discount with `currency` and `value`",
+          "message": "L’importo dello sconto con `currency` e `value`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.bmFtZQ.display_name": {
+          "source": "Discount name",
+          "message": "Nome dello sconto"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.bmFtZQ.short_desc": {
+          "source": "The name of the discount",
+          "message": "Il nome dello sconto"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.bmFtZQ.desc": {
+          "source": "The name of the discount applied at checkout",
+          "message": "Il nome dello sconto applicato al momento del pagamento"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.cHJvbW9Db2Rl.display_name": {
+          "source": "Promo code",
+          "message": "Codice promozionale"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.cHJvbW9Db2Rl.short_desc": {
+          "source": "The promo code of the discount",
+          "message": "Il codice promozionale dello sconto"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.cHJvbW9Db2Rl.desc": {
+          "source": "The promo code entered at checkout",
+          "message": "Il codice promozionale inserito al momento del pagamento"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1008,8 +1256,8 @@
           "message": "Il nome del corriere di spedizione"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.Y2Fycmllck5hbWU.desc": {
-          "source": "The name of the shipping carrier",
-          "message": "Il nome del vettore di spedizione"
+          "source": "The name of the shipping carrier (max 100 chars); Squarespace requires it",
+          "message": "Il nome del vettore di spedizione (max 100 caratteri); Squarespace lo richiede"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.c2VydmljZQ.display_name": {
           "source": "Service",
@@ -1020,8 +1268,8 @@
           "message": "Il servizio di spedizione"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.c2VydmljZQ.desc": {
-          "source": "The shipping service used",
-          "message": "Il servizio di spedizione utilizzato"
+          "source": "The shipping service used (max 100 chars); Squarespace requires it",
+          "message": "Il servizio di spedizione utilizzato (max 100 caratteri); Squarespace lo richiede"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.c2hpcERhdGU.display_name": {
           "source": "Ship date",
@@ -1044,8 +1292,8 @@
           "message": "Il numero di tracciamento"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.desc": {
-          "source": "The shipment tracking number",
-          "message": "Il numero di tracciamento della spedizione"
+          "source": "The shipment tracking number (max 100 chars); Squarespace requires it",
+          "message": "Il numero di tracciamento della spedizione (max 100 caratteri); Squarespace lo richiede"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.dHJhY2tpbmdVcmw.display_name": {
           "source": "Tracking URL",
@@ -2476,8 +2724,8 @@
           "message": "Il nome del file immagine o l'URL"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBsb2FkLXByb2R1Y3QtaW1hZ2U.option.ZmlsZU5hbWU.desc": {
-          "source": "The image file name or URL",
-          "message": "Il nome del file immagine o l'URL"
+          "source": "The image file name or URL; only this text is sent to Squarespace, not the content of the file",
+          "message": "Il nome del file immagine o l’URL; a Squarespace viene inviato solo questo testo, non il contenuto del file"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBsb2FkLXByb2R1Y3QtaW1hZ2U.option.YWx0VGV4dA.display_name": {
           "source": "Alt text",
@@ -2707,6 +2955,10 @@
           "source": "Filter by modification date",
           "message": "Filtra per data di modifica"
         },
+        "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYWZ0ZXI.desc": {
+          "source": "Inventory modified after this datetime. Squarespace does not document this filter for the inventory and can ignore or refuse it",
+          "message": "Inventario modificato dopo questa data e ora. Squarespace non documenta questo filtro per l’inventario e può ignorarlo o rifiutarlo"
+        },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYmVmb3Jl.display_name": {
           "source": "Modified before",
           "message": "Modificato prima del"
@@ -2714,6 +2966,10 @@
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYmVmb3Jl.short_desc": {
           "source": "Filter by modification date",
           "message": "Filtra per data di modifica"
+        },
+        "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYmVmb3Jl.desc": {
+          "source": "Inventory modified before this datetime. Squarespace does not document this filter for the inventory and can ignore or refuse it",
+          "message": "Inventario modificato prima di questa data e ora. Squarespace non documenta questo filtro per l’inventario e può ignorarlo o rifiutarlo"
         },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2824,12 +3080,24 @@
           "message": "Intervallo di polling"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.display_name": {
           "source": "Product created/updated",
@@ -2848,12 +3116,24 @@
           "message": "Intervallo di polling"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.display_name": {
           "source": "Transaction created/updated",
@@ -2872,12 +3152,24 @@
           "message": "Intervallo di polling"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         }
       }
     }

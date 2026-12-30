@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbTableReadHelper class definition
 
-/** DbTableReadHelper.qc Copyright 2026 Qore Technologies, s.r.o.
+/* DbTableReadHelper.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -83,6 +83,15 @@ class DbTableReadHelper {
             ds.rollback();
         } catch (hash<ExceptionInfo> ex) {
             # the error of the failed operation is the error to report
+        }
+    }
+
+    #! Returns the description of the columns of a statement, or @ref nothing if the driver cannot give it
+    static *hash<auto> getDescription(AbstractSQLStatement stmt) {
+        try {
+            return stmt.describe();
+        } catch (hash<ExceptionInfo> ex) {
+            # only a later request for the record type needs it, which then gives the error
         }
     }
 
@@ -308,11 +317,28 @@ class DbTableReadHelper {
             return DbTableReadHelper::getNumberValue(field, DP_SEARCH_OP_EQ, value, get_type);
         }
         # a typed hash without the members, such as a column operator, cannot be read with the "." operator
-        if (!value.hasKey("op") || !value.hasKey("arg")) {
+        if (!value.hasKey("op")) {
+            return value;
+        }
+        if (!value.hasKey("arg")) {
+            if (value.op.typeCode() == NT_STRING && (AbstractDataProvider::isKnownOperator(value.op)
+                    || SqlUtil::DefaultOpMap{value.op})) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field, value.op);
+            }
+            return value;
+        }
+        if (DbTableReadHelper::isOrOperator(value)) {
+            value.arg = map $1.typeCode() == NT_HASH
+                ? DbTableReadHelper::getNumberCondition($1, get_type) : $1, value.arg;
             return value;
         }
         if (value.op == OP_NOT) {
             value.arg = DbTableReadHelper::getNumberOperator(field, value.arg, get_type);
+        } else if (value.op == OP_IN_SELECT && value.arg.typeCode() == NT_HASH
+                && value.arg.hasKey("select_hash") && value.arg.select_hash.typeCode() == NT_HASH
+                && value.arg.select_hash.hasKey("where")) {
+            # validate operators inside op_in_select() subqueries on search, update, and delete (qore#10161)
+            DbTableReadHelper::checkSqlUtilSubqueryOperators(value.arg.select_hash.where);
         } else if (NumberCompareOps{value.op}) {
             value.arg = DbTableReadHelper::getNumberValue(field, value.op, value.arg, get_type);
         }
@@ -496,23 +522,34 @@ class DbTableReadHelper {
             }
             value = value.arg;
         }
-        if (value.typeCode() == NT_HASH && value.hasKey("op") && value.hasKey("arg")) {
-            switch (value.op) {
-                case OP_NOT:
-                    DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg, table);
-                    return;
+        if (value.typeCode() == NT_HASH && value.hasKey("op")) {
+            if (!value.hasKey("arg")) {
+                if (value.op.typeCode() == NT_STRING && (AbstractDataProvider::isKnownOperator(value.op)
+                        || SqlUtil::DefaultOpMap{value.op})) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", name, value.op);
+                }
+            } else {
+                switch (value.op) {
+                    case OP_NOT:
+                        if (value.arg.typeCode() == NT_HASH && value.arg.hasKey("op") && !value.arg.hasKey("arg")
+                                && value.arg.op.typeCode() == NT_STRING) {
+                            throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", name, value.arg.op);
+                        }
+                        DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg, table);
+                        return;
 
-                case OP_TRUNC_DATE:
-                    if (value.arg.typeCode() == NT_HASH && value.arg.hasKey("arg")) {
-                        DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg."arg", table);
-                    }
-                    return;
+                    case OP_TRUNC_DATE:
+                        if (value.arg.typeCode() == NT_HASH && value.arg.hasKey("arg")) {
+                            DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg."arg", table);
+                        }
+                        return;
 
-                case OP_IN_SELECT:
-                    if (table) {
-                        DbTableReadHelper::checkSqlUtilSubquery(table, value.arg);
-                    }
-                    return;
+                    case OP_IN_SELECT:
+                        if (table) {
+                            DbTableReadHelper::checkSqlUtilSubquery(table, value.arg);
+                        }
+                        return;
+                }
             }
         }
         if (*AbstractDataField field = rec{name}) {
@@ -528,6 +565,8 @@ class DbTableReadHelper {
             return;
         }
         auto where_cond = arg.select_hash.where;
+        # validate operator hashes in the subquery even when there is no blank text (qore#10161)
+        DbTableReadHelper::checkSqlUtilSubqueryOperators(where_cond);
         # the table is only looked up if it is needed
         if (!DbTableReadHelper::hasBlankText(where_cond)) {
             return;
@@ -548,6 +587,55 @@ class DbTableReadHelper {
         # a list has the alternatives of an "or"
         softlist<auto> conds = where_cond;
         map DbTableReadHelper::checkSqlUtilMutationWhere(rec, $1, subtable), conds, $1.typeCode() == NT_HASH;
+    }
+
+    #! Validates operator hashes inside a SqlUtil subquery where clause without looking up the subtable
+    private static checkSqlUtilSubqueryOperators(auto where_cond) {
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            return;
+        }
+        softlist<auto> conds = where_cond;
+        foreach auto cond in (conds) {
+            if (cond.typeCode() != NT_HASH) {
+                continue;
+            }
+            foreach hash<auto> i in (cond.pairIterator()) {
+                if (DbTableReadHelper::isOrOperator(i.value)) {
+                    DbTableReadHelper::checkSqlUtilSubqueryOperators(i.value.arg);
+                    continue;
+                }
+                DbTableReadHelper::checkSqlUtilSubqueryValue(i.key, i.value);
+            }
+        }
+    }
+
+    #! Validates a single value in a SqlUtil subquery where clause for operators without "arg"
+    private static checkSqlUtilSubqueryValue(string field, auto value) {
+        if (value.typeCode() != NT_HASH || !value.hasKey("op")) {
+            return;
+        }
+        if (!value.hasKey("arg")) {
+            if (value.op.typeCode() == NT_STRING && (AbstractDataProvider::isKnownOperator(value.op)
+                    || SqlUtil::DefaultOpMap{value.op})) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field, value.op);
+            }
+            return;
+        }
+        if (DbTableReadHelper::isOrOperator(value)) {
+            DbTableReadHelper::checkSqlUtilSubqueryOperators(value.arg);
+            return;
+        }
+        if (value.op == OP_NOT) {
+            if (value.arg.typeCode() == NT_HASH && value.arg.hasKey("op") && !value.arg.hasKey("arg")
+                    && value.arg.op.typeCode() == NT_STRING) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field, value.arg.op);
+            }
+            DbTableReadHelper::checkSqlUtilSubqueryValue(field, value.arg);
+        } else if (value.op == OP_IN_SELECT && value.arg.typeCode() == NT_HASH
+                && value.arg.hasKey("select_hash") && value.arg.select_hash.typeCode() == NT_HASH
+                && value.arg.select_hash.hasKey("where")) {
+            DbTableReadHelper::checkSqlUtilSubqueryOperators(value.arg.select_hash.where);
+        }
     }
 
     #! Checks the expression of an update or delete and the where clauses of its "in_select" operators
@@ -702,8 +790,8 @@ class DbTableReadHelper {
         if (public_options.columns == ("*",)) {
             remove public_options.columns;
         }
-        return new DefaultRecordIterator<hash<auto>>(native_iter, sqlite ? NOTHING : split.client, public_options,
-            DbTableReadHelper::getSearchRecordType(table, public_options), NOTHING, NOTHING);
+        return new DbFilteredRecordIterator(native_iter, sqlite ? NOTHING : split.client, public_options,
+            DbTableReadHelper::getSearchRecordType(table, public_options));
     }
 
     private {

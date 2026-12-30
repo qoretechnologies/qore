@@ -18,15 +18,15 @@
 public class CsvBoolValuesTest inherits QUnit::Test {
     public {
         #! the texts that are read as True
-        const TrueTexts = ("true", "True", "TRUE", "on", "ON", "yes", "Yes", "y", "Y", "enable", "Enabled", "1", "+1",
-            "-1", "7", "007", "1.0", "1e1", "18446744073709551616");
+        const TrueTexts = ("true", "True", "TRUE", "on", "ON", "yes", "Yes", "y", "Y", "enable", "Enabled",
+            "t", "T", "1", "+1", "-1", "7", "007", "1.0", "1e1", "18446744073709551616");
 
         #! the texts that are read as False
-        const FalseTexts = ("false", "False", "FALSE", "off", "Off", "no", "NO", "n", "N", "disable", "Disabled", "0",
-            "00", "-0", "0.0");
+        const FalseTexts = ("false", "False", "FALSE", "off", "Off", "no", "NO", "n", "N", "disable", "Disabled",
+            "f", "F", "0", "00", "-0", "0.0");
 
         #! the texts that are refused; all but the last four were read as False
-        const OtherTexts = ("x", "ja", "nein", "si", "wahr", "falsch", "t", "f", "tru", "yess", "none", "NULL", "-",
+        const OtherTexts = ("x", "ja", "nein", "si", "wahr", "falsch", "tf", "tru", "yess", "none", "NULL", "-",
             "?", "0.5", "áno", "да", "1abc", "1.5", "1,5", "enable1");
     }
 

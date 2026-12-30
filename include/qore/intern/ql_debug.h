@@ -610,6 +610,11 @@ DLLLOCAL void qore_dbg_ws_frame_state_waiting(int64_t n);
 DLLLOCAL void qore_dbg_ws_frame_state_buffered(int64_t n);
 //! a WebSocket stream frame state of a server stopped decoding, as the most messages that may wait are in its queue
 DLLLOCAL void qore_dbg_ws_frame_state_paused();
+//! counts an end of a server WebSocket stream that its frame state reported (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_ended();
+//! counts an end of a server WebSocket stream that its frame state noted while decoding waited
+//! (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_end_noted();
 //! the message in progress of a WebSocket stream of a server waits for the advance budget of its connection
 DLLLOCAL void qore_dbg_ws_advance_budget_waited();
 //! adds to the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())
@@ -763,8 +768,8 @@ typedef bool (*qore_dbg_conn_close_release_hook_t)(AbstractHttpPollConnectionPri
 DLLLOCAL extern std::atomic<qore_dbg_conn_close_release_hook_t> qore_dbg_conn_close_release_hook;
 
 //! called by AbstractHttpPollConnectionPriv::setClosed() on the first close of a connection: decrements the Counter
-//! armed by dbg_http_submit_after_close()
-DLLLOCAL void qore_dbg_http_note_closed();
+//! armed by dbg_http_submit_after_close() and reports \c "connection-closed" for \a target
+DLLLOCAL void qore_dbg_http_note_closed(const void* target = nullptr);
 //! called by HTTPClient::startPollSendRecv() right before it submits its request on a ready connection: waits until
 //! the Counter armed by dbg_http_submit_after_close() reaches zero (a connection was marked closed), then disarms it
 DLLLOCAL void qore_dbg_http_wait_submit_after_close();
@@ -948,6 +953,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! and is about to wait for completion (the closing thread, with no lock held; armed for the socket's
     //! AbstractPollableIoObjectBase; qore#9379)
     CancelSocketQueued,
+    //! AsyncIoControllerPriv::cancelSyncExec() pushed the Cancel of the operation of an interrupted exec() onto the I/O
+    //! thread's command queue and is about to wait for completion (the calling thread, with no lock held)
+    SyncExecCancelQueued,
     //! QoreSocketObjectQuicEnqueuePollOperation::continuePoll() completed a Request/RequestStreaming submit and is
     //! about to return nullptr to the controller (the I/O thread, with no lock held; armed for the socket's
     //! AbstractPollableIoObjectBase; qore#9379)
@@ -1043,6 +1051,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! (HttpClientConnectionBase::setIdleCloseHold(); the I/O thread, with no lock of the connection held; the point
     //! only reports it; qore#9677)
     IdleHeld,
+    //! a method of an HTTPClient that describes a connection selected the one that the client is bound to and is about
+    //! to query it (the calling thread, with no lock held; qore#9702)
+    ClientInfo,
+    //! the same method has the answer of the connection and is about to check that the connection is still open (the
+    //! calling thread, with no lock held; qore#9702)
+    ClientInfoRead,
     //! an HTTP/2 client poll operation submitted a request to its session and is about to register it (the submitting
     //! thread, which holds the operation's submission lock and not its stream lock: a read pass of the I/O thread is
     //! skipped meanwhile, and stream data that another thread sends sends the request with it; qore#9677)
@@ -1158,8 +1172,8 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_timer_after_claim_hold_armed;
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
 
-//! true while dbg_http_hold_at() has armed SyncExecSubmitted, CancelSocketQueued, or QuicEnqueueCompleted and no
-//! thread has reached it yet
+//! true while dbg_http_hold_at() has armed SyncExecSubmitted, CancelSocketQueued, SyncExecCancelQueued, or
+//! QuicEnqueueCompleted and no thread has reached it yet
 /** Read before the hold points on synchronous AsyncIoController::exec() / cancelAndCloseOnThread() and QUIC enqueue
     paths so that normal socket calls take no lock while none of these points is armed (qore#9379)
 */
@@ -1369,6 +1383,10 @@ DLLLOCAL extern std::atomic<qore_dbg_queue_push_locked_hook_t> qore_dbg_queue_pu
 DLLLOCAL QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, const QoreListNode* callers,
     int64 timeout_ms, const ResolvedCallReferenceNode* on_armed, const ResolvedCallReferenceNode* on_parked,
     ExceptionSink* xsink);
+
+//! returns the process-wide count of buffer<string> storage builds (assignStringStorageImpl); implemented in
+//! lib/QoreBufferNode.cpp
+DLLLOCAL int64 qore_dbg_get_buffer_string_storage_builds();
 #endif
 
 inline QoreRecordedValueReadLocker::QoreRecordedValueReadLocker(QoreThreadLock& lck, const void* target, bool value)

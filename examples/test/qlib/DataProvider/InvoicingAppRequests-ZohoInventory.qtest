@@ -1,0 +1,34 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+
+%requires FreshBooksRestClient
+%requires FreshBooksDataProvider
+%requires ZohoBooksRestClient
+%requires ZohoBooksDataProvider
+%requires ZohoInventoryRestClient
+%requires ZohoInventoryDataProvider
+%requires ZohoInvoiceRestClient
+%requires ZohoInvoiceDataProvider
+
+%include InvoicingAppRequests.qc
+
+%exec-class InvoicingAppRequestsTest
+
+#! runs the cases of ZohoInventory
+class InvoicingAppRequestsTest inherits InvoicingAppRequestsBase {
+    constructor() : InvoicingAppRequestsBase("ZohoInventory") {
+    }
+}

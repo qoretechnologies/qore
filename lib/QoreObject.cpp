@@ -43,6 +43,7 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreFormatPublicMembers.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreAllocFailure.h"
 #ifdef QORE_HAVE_ALLOC_TRACKING
@@ -180,6 +181,9 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     // an object of a builtin class records the restrictions of the code that created it, as its methods run where that
     // code is not on the stack (qore#7039); looked up only once a Program ever had a restriction
     bool restrictions_seen = qore_program_restrictions_seen.load(std::memory_order_relaxed);
+    if (restrictions_seen) {
+        creator_pgm_id = qore_current_frame_domain_restricted_pgm_id();
+    }
     // an object of a class of a Program that is not a module's (whose own code records nothing) that inherits a builtin
     // class records them for the calls of the builtin methods that it inherits only (qore#7039); made before the
     // provenance is captured, so that nothing that can throw is between the capture and the hand-over of the context of
@@ -648,9 +652,11 @@ void qore_object_private::invalidateIntern(QoreSafeVarRWWriteLocker& sl, Excepti
     internal_data = nullptr;
     QoreHashNode* td = data;
     data = nullptr;
-    // the other members of a valid recursive set that this invalidates are rechecked once the members are released
     if (!removeInvalidateRSetInternIfNotValid()) {
-        cleanupInValidSet(sl, xsink, pd, td, tid);
+        // hand the held rsection over to cleanupInValidSet() (see its definition); nothing between here and its
+        // rml.unlock() may throw or return (qore#9077, qore#9506)
+        sl.stay_locked();
+        cleanupInValidSet(xsink, pd, td, tid);
         return;
     }
     sl.unlock();
@@ -658,11 +664,20 @@ void qore_object_private::invalidateIntern(QoreSafeVarRWWriteLocker& sl, Excepti
     cleanup(xsink, pd, td, tid);
 }
 
-void qore_object_private::cleanupInValidSet(QoreSafeVarRWWriteLocker& sl, ExceptionSink* xsink, KeyList* pd,
-        QoreHashNode* td, QoreInternalDataSet* tid) {
+void qore_object_private::cleanupInValidSet(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td,
+        QoreInternalDataSet* tid) {
+    // called with the object's rsection held exclusively, handed over by the caller (stay_locked()): this function
+    // owns the kept members and releases the rsection itself, so the caller never passes its locker to this
+    // out-of-line function (which would put a stack-protector check and a larger frame on the hot deletion) and
+    // never puts the kept members (an array) on its own frame either; the rsection is held continuously from the
+    // caller through the set's invalidation and released here afterwards, so there is no release/retake window
+    // (qore#9077, qore#9506)
+    assert(rml.checkRSectionExclusive());
     RSetOrphans orphans;
+    // the set is invalidated with the rsection still held, keeping its other members to recheck
     removeInvalidateRSetIntern(orphans);
-    sl.unlock();
+    // release the rsection the caller handed over, before the members are released and the rest is rechecked
+    rml.unlock();
 
     cleanup(xsink, pd, td, tid);
     // releasing the members need not dereference another member of the set that the deletion invalidated: one held
@@ -846,6 +861,10 @@ QoreHashNode* qore_object_private::getSlice(const QoreListNode* l, ExceptionSink
     if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*theclass, class_ctx))
         class_ctx = nullptr;
     bool has_public_members = theclass->hasPublicMembersInHierarchy();
+
+    // the keys can be converted; a copy is released after the object's lock (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> key_list(l, xsink);
+    l = *key_list;
 
     QoreSafeVarRWReadLocker sl(rml);
 
@@ -1376,6 +1395,18 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
         takeAccessorMembersForMerge(*new_data, ext);
     }
 
+    // an iterator that the type of its member makes a list of is read before the object's lock is taken (qore#9672)
+    if (new_data && !vl && !QoreTypeInfo::storeValuesArePlain(**new_data)) {
+        const QoreHashNode* h = *new_data;
+        ReferenceHolder<QoreHashNode> converted(xsink);
+        if (mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
+            return;
+        }
+        if (converted) {
+            new_data = converted.release();
+        }
+    }
+
     // the reference elements of the values are bound before the object's lock is taken (qore#7391)
     QoreReferenceBindPairList bound;
     if (new_data && !new_data->empty() && mergeBindReferences<Lexical>(*new_data, class_ctx, vl, bound, xsink,
@@ -1542,6 +1573,13 @@ void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDeref
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy, uint8_t checked_state, bool walk, uint8_t prepared_state) {
+    // the members are read more than once; the copy is released after the locks (qore#9670)
+    if (QoreHashNode* copy = qore_hash_private::get(*h)->copyIfDesignated()) [[unlikely]] {
+        ReferenceHolder<QoreHashNode> holder(copy, xsink);
+        // std::bad_alloc
+        sdh.add(copy);
+        h = holder.release();
+    }
     // a constant of the whole process gets no member from any code (qore#6749)
     if (!h->empty() && checkMemberWrite(nullptr, h, runtime_get_class(), xsink)) {
         return;
@@ -1556,6 +1594,9 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         takeAccessorMembersForMerge(*rest, ext);
         h = *rest;
     }
+
+    // the values with the iterators converted, or none
+    ReferenceHolder<QoreHashNode> converted(xsink);
     // the reference elements of the values, bound before the object's lock is taken (qore#7391)
     QoreReferenceBindPairList bound;
     if (!h->empty()) {
@@ -1566,6 +1607,17 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         }
         // the sandboxed write rule looks up the sandboxes of the thread: decided before the lock is taken (qore#6842)
         SandboxWrite sandbox_write = sandboxedWriterDenied(class_ctx) ? SW_DENIED : SW_ALLOWED;
+
+        // an iterator that the type of its member makes a list of is read before the object's lock is taken (qore#9672)
+        if (!vl && !QoreTypeInfo::storeValuesArePlain(*h)
+                && mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
+            return;
+        }
+        // the lists made of the iterators are prepared as the other values were: what is checked is what is stored
+        // (qore#9701)
+        if (*converted && prepared_state && prepareMergeOperand(h, sdh, xsink)) [[unlikely]] {
+            return;
+        }
 
         if (mergeBindReferences<Lexical>(h, class_ctx, vl, bound, xsink, policy)) {
             bound.release(xsink);
@@ -2078,10 +2130,11 @@ bool qore_object_private::inOwnUpdateScope(bool governed) const {
         return false;
     }
     const QoreProgram* pgm = getProgram();
+    const QoreEnteredCode code = governed ? QoreEnteredCode::GOVERNED : QoreEnteredCode::SHARED_OBJECTS;
     // decided once, only for a scope of the object that another Program's code opened: -1: not decided
     int inherited = -1;
     for (const SharedUpdateScope& scope : qore_shared_update_scopes) {
-        if (scope.obj != this || qore_thread_sandboxed_entered_since(scope.marker, governed)) {
+        if (scope.obj != this || qore_thread_sandboxed_entered_since(scope.marker, code)) {
             continue;
         }
         if (scope.pgm == pgm) {
@@ -2108,7 +2161,7 @@ bool qore_object_private::inProgramUpdateScope() const {
     const SharedUpdateScope& scope = qore_shared_update_scopes.back();
     const QoreProgram* cur_pgm = ::getProgram();
     return cur_pgm && pgm == cur_pgm && scope.pgm == cur_pgm
-        && !qore_thread_sandboxed_entered_since(scope.marker, false)
+        && !qore_thread_sandboxed_entered_since(scope.marker)
         && !qore_thread_restricted_entered_since(scope.marker);
 }
 
@@ -2127,7 +2180,12 @@ int qore_object_private::registeredCallerDecision(bool submit) const {
     if (submit && inProgramUpdateScope()) {
         return 2;
     }
-    // the shared-object rule (qore#6843) refuses restricted code any change of a shared object; fails closed
+    // the shared-object rule (qore#6843) refuses restricted code any change of a shared object; fails closed.
+    // Left with qore_caller_is_restricted() (not functional-domain-only callers, qore#9015): an unsandboxed
+    // functional-domain-restricted caller trying to mutate a host shared object still hits checkSharedRuleIntern()
+    // right after and gets SHARED-OBJECT-ERROR with accurate wording instead of SANDBOX-REGISTRATION-ERROR, while
+    // its own objects (creator_pgm_id matching the writing Program's ID) stay changeable by it even after a library
+    // shares them.
     if (isShared()) {
         bool restricted;
         try {
@@ -2654,6 +2712,14 @@ int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink*
     return checkSharedRuleIntern(mem, xsink, del);
 }
 
+static const char* qore_shared_object_caller_desc() {
+    // Sandboxed callers keep the exact existing message (pinned by SharedObjectCppApi.expected);
+    // unsandboxed functional-domain-restricted callers get an accurate description (qore#9015)
+    return (!qore_thread_sandbox_allows_uncontrolled_apis(false) || qore_caller_is_restricted())
+        ? "code that is sandboxed or acts for sandboxed code"
+        : "code that is restricted in a functional domain";
+}
+
 int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* xsink, bool del) const {
     // an object that a process-wide registration accepted: a removal or deletion, or a change whose new value is not
     // known here, is refused to all code that a sandbox governs, also trusted (governed) code (qore#7882)
@@ -2678,10 +2744,11 @@ int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* x
     if (!isShared()) {
         return 0;
     }
-    // only restricted code (qore#7737): code that a trusted (governed) sandbox governs creates shared objects and
-    // changes them as trusted code (see qore_caller_creates_shared_objects()); fails closed: true if the governing
-    // sandbox cannot be resolved; false under a module initialization barrier for the code that loads library code
-    if (!qore_caller_is_restricted()) {
+    // restricted or functional-domain-restricted code (qore#7737, qore#9015): code that a trusted (governed) sandbox
+    // governs without functional-domain restrictions creates shared objects and changes them as trusted code (see
+    // qore_caller_creates_shared_objects()); fails closed: true if the governing sandbox cannot be resolved; false
+    // under a module initialization barrier for the code that loads library code
+    if (!isCallerRestrictedForShared()) {
         return 0;
     }
     // a change in an update scope for the object, by the code of the Program that opened it: not by code that the
@@ -2695,18 +2762,19 @@ int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* x
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s of class '%s'%s%s\n", del ? "delete" : "change",
             theclass->getName(), mem ? " member " : "", mem ? mem : "");
     }
+    const char* who = qore_shared_object_caller_desc();
     if (del) {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
             "delete an object of class '%s': the object is shared by every Program of the process",
-            theclass->getName());
+            who, theclass->getName());
     } else if (mem) {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
             "change member '%s' of an object of class '%s': the object is shared by every Program of the process",
-            mem, theclass->getName());
+            who, mem, theclass->getName());
     } else {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
             "change the members of an object of class '%s': the object is shared by every Program of the process",
-            theclass->getName());
+            who, theclass->getName());
     }
     return -1;
 }
@@ -2721,14 +2789,20 @@ int qore_object_private::checkOpenSharedUpdateScope(const QoreProgram* scope_pgm
             "for a shared object", theclass->getName());
         return -1;
     }
-    // the code that changes the object in the scope: the code of a Program that is not restricted
-    // (qore#7737); for an update closure also not the code of a class that restricted code declared, as the calling
-    // code is the scope's code (a C++ update is the module's own code, whose scope is that of the object's Program:
-    // its caller may be restricted, see qore_update_shared_object())
-    if (!scope_pgm || qore_program_is_restricted(scope_pgm) || (!native && qore_calling_class_is_restricted())) {
+    // the code that changes the object in the scope: the code of a Program that is not restricted or restricted in a
+    // functional domain (qore#7737, qore#9015); an unsandboxed module Program (qore_program_is_module_inline()) stays
+    // allowed even if it inherited a functional-domain PO when loaded first by a restricted script, matching the
+    // direct-write rule; for an update closure also not the code of a class that restricted code declared, as the
+    // calling code is the scope's code (a C++ update is the module's own code, whose scope is that of the object's
+    // Program: its caller may be restricted, see qore_update_shared_object())
+    if (qore_program_is_restricted_for_shared_scope(scope_pgm) || (!native && qore_calling_class_is_restricted())) {
         if (!native) {
-            xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed cannot open an update scope for an "
-                "object of class '%s'", theclass->getName());
+            const char* who = (!scope_pgm || qore_program_is_restricted(scope_pgm)
+                || qore_calling_class_is_restricted())
+                ? "code that is sandboxed"
+                : "code that is restricted in a functional domain";
+            xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot open an update scope for an "
+                "object of class '%s'", who, theclass->getName());
         } else if (pgm) {
             xsink->raiseException("SHARED-OBJECT-ERROR", "an update scope cannot be opened for an object of class "
                 "'%s' whose Program is restricted", theclass->getName());
@@ -2775,10 +2849,13 @@ QoreValue qore_object_private::runSharedUpdate(const ResolvedCallReferenceNode* 
     }
     // the closure runs in the Program that compiled it when its own Program (the Program that was current when it was
     // created) is another one (qore#7202, UserClosureFunction::evalForeignClosure()), else in its own Program; that is
-    // the Program of the code that changes the object in it.  Neither Program may be restricted (qore#7737)
+    // the Program of the code that changes the object in it.  Neither Program may be sandboxed (qore#7737), and the
+    // Program in which the closure runs may not be functional-domain-restricted unless it is an unsandboxed module
+    // Program (qore#9015)
     const QoreProgram* own_pgm = closure->getProgram();
     const QoreProgram* run_pgm = closure->runsForeign() ? qore_closure_code_program(closure) : own_pgm;
-    if (!own_pgm || !run_pgm || qore_program_is_restricted(own_pgm) || qore_program_is_restricted(run_pgm)) {
+    if (!own_pgm || !run_pgm || qore_program_is_restricted(own_pgm)
+            || qore_program_is_restricted_for_shared_scope(run_pgm)) {
         xsink->raiseException("SHARED-OBJECT-ERROR", "the update of an object of class '%s' must be a closure that a "
             "method of a class of the object creates in the code that opens the update scope", theclass->getName());
         return QoreValue();
@@ -2821,7 +2898,7 @@ QoreValue qore_object_private::runSharedUpdateNative(q_shared_object_update_t up
 int qore_object_private::checkSharedCallback(const ResolvedCallReferenceNode* callback, const char* what,
         ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern()
-    if (!isShared() || !qore_caller_is_restricted()) {
+    if (!isShared() || !isCallerRestrictedForShared()) {
         return 0;
     }
     // a closure that the code of a trusted library class created; not code of the caller or of another restricted
@@ -2831,20 +2908,24 @@ int qore_object_private::checkSharedCallback(const ResolvedCallReferenceNode* ca
         ? static_cast<const QoreClosureBase*>(callback) : nullptr;
     const qore_class_private* closure_class = closure ? closure->getClassContext() : nullptr;
     const QoreProgram* code_pgm = closure ? qore_closure_code_program(closure) : nullptr;
-    // sandbox_ctx is set for a class of restricted code (qore#7635); qore_program_is_restricted() refuses the closures
-    // of any restricted Program (qore#7737)
-    if (closure_class && !closure_class->sandbox_ctx && code_pgm && !qore_program_is_restricted(code_pgm)) {
+    // sandbox_ctx is set for a class of restricted code (qore#7635); qore_program_is_restricted_for_shared_scope()
+    // refuses the closures of any restricted or functional-domain-restricted non-module Program (qore#7737, qore#9015)
+    if (closure_class && !closure_class->sandbox_ctx && code_pgm
+            && !qore_program_is_restricted_for_shared_scope(code_pgm)) {
         return 0;
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s of an "
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s of an "
         "object of class '%s' with code that is not a closure of a trusted class: the object is shared by every "
-        "Program of the process", what, theclass->getName());
+        "Program of the process", qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 bool qore_caller_may_share_objects() {
-    // as qore_caller_creates_shared_objects(), but fails closed in the other direction (qore#7737)
-    if (!qore_caller_is_restricted()) {
+    // as qore_caller_creates_shared_objects(), but fails closed in the other direction and applies to
+    // functional-domain-restricted frames as well (qore#7737, qore#9015): a library module's own frame is not
+    // restricted by qore_caller_is_restricted_for_shared_objects(), while direct shareObject() calls from a
+    // domain-restricted Program are refused
+    if (!qore_caller_is_restricted_for_shared_objects()) {
         return true;
     }
     // in an update scope of a shared object only, as the class code of a shared object decides there what it shares
@@ -2861,8 +2942,9 @@ int qore_object_private::shareChecked(ExceptionSink* xsink, bool checked, const 
             fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: share an object of class '%s'\n",
                 theclass->getName());
         }
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot mark "
-            "an object of class '%s' as shared by every Program of the process", theclass->getName());
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot mark "
+            "an object of class '%s' as shared by every Program of the process",
+            qore_shared_object_caller_desc(), theclass->getName());
         return -1;
     }
     setShared();
@@ -2875,7 +2957,7 @@ int qore_object_private::shareChecked(ExceptionSink* xsink, bool checked, const 
     // mark makes an object a leaf there; code that a sandbox governs (a tenant, also one with no restrictions) and
     // restricted code that may share an object in an update scope (qore_caller_may_share_objects()) vouch for
     // nothing: a vouch makes the check of code that no sandbox governs skip the members (qore#8992)
-    if (checked && vouching_cls && !qore_caller_is_restricted() && !qore_caller_is_sandboxed()) {
+    if (checked && vouching_cls && !qore_caller_is_restricted_for_shared_objects() && !qore_caller_is_sandboxed()) {
         const QoreClass* own = theclass->getClass(vouching_cls->classID);
         if (own) {
             setVouchedBy(vouching_cls->classID);
@@ -2886,55 +2968,59 @@ int qore_object_private::shareChecked(ExceptionSink* xsink, bool checked, const 
 
 int qore_object_private::checkSharedMethodChange(const char* what, ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern()
-    if (!isShared() || !qore_caller_is_restricted()) {
+    if (!isShared() || !isCallerRestrictedForShared()) {
         return 0;
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s of an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s of an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedUpdateChange(const char* what, ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern(); the update-scope exemption of a member write (qore#8245)
-    if (!isShared() || !qore_caller_is_restricted() || inOwnUpdateScope(false)) {
+    if (!isShared() || !isCallerRestrictedForShared() || inOwnUpdateScope(false)) {
         return 0;
     }
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s'\n", what, theclass->getName());
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedSubmitChange(const char* what, ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern(); the exemption of work that the code of an update scope of the
     // object's own Program hands to it (qore#8245)
-    if (!isShared() || !qore_caller_is_restricted() || inProgramUpdateScope()) {
+    if (!isShared() || !isCallerRestrictedForShared() || inProgramUpdateScope()) {
         return 0;
     }
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s'\n", what, theclass->getName());
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedOwnerChange(const char* what, ExceptionSink* xsink) const {
     // decides as checkSharedMethodChange(); only the phrasing of \a what differs ("change the logger of")
-    if (!isShared() || !qore_caller_is_restricted()) {
+    if (!isShared() || !isCallerRestrictedForShared()) {
         return 0;
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedCopy(const qore_class_private& copy_cls, ExceptionSink* xsink) const {
     assert(isShared());
     // fails closed, as checkSharedChangeIntern(); no update-scope exemption, as checkSharedMethodChange()
-    if (!qore_caller_is_restricted()) {
+    if (!isCallerRestrictedForShared()) {
         return 0;
     }
     // the copy methods of the object's own class must run: a copy with the copy method of a base class (with
@@ -2946,14 +3032,15 @@ int qore_object_private::checkSharedCopy(const qore_class_private& copy_cls, Exc
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: copy of class '%s'\n", theclass->getName());
     }
+    const char* who = qore_shared_object_caller_desc();
     if (!own_class) {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot copy "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot copy "
             "an object of class '%s' with the copy method of class '%s': the object is shared by every Program of "
-            "the process", theclass->getName(), copy_cls.name.c_str());
+            "the process", who, theclass->getName(), copy_cls.name.c_str());
     } else {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot copy "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot copy "
             "an object of class '%s', as no class of the copy declares a copy() method in Qore code: the object is "
-            "shared by every Program of the process", copy_cls.name.c_str());
+            "shared by every Program of the process", who, copy_cls.name.c_str());
     }
     return -1;
 }
@@ -2970,9 +3057,9 @@ int qore_object_private::checkSharedSerialize(ExceptionSink* xsink, bool chain_s
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: serialize an object of class '%s'\n",
             theclass->getName());
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
         "serialize an object of class '%s': the object is shared by every Program of the process",
-        theclass->getName());
+        qore_shared_object_caller_desc(), theclass->getName());
     return -1;
 }
 
@@ -4381,6 +4468,71 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int mergeCheckBoundMember(const Qor
 }
 
 template <bool Lexical>
+int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, ReferenceHolder<QoreHashNode>& converted,
+        const qore_class_private* class_ctx, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+    // returns the type of the member if its value must be converted, otherwise nullptr; the errors of the access are
+    // raised by the merge itself
+    auto get_type = [&](const char* key, const QoreValue& value) -> const QoreTypeInfo* {
+        // the value is looked at first, as finding the type of the member costs more
+        const qore_type_t t = value.getType();
+        if (t == NT_OBJECT) {
+            bool priv;
+            if (!value.get<const QoreObject>()->getClass()->getClass(*QC_ABSTRACTITERATOR, priv)) {
+                return nullptr;
+            }
+        } else if ((t != NT_LIST && t != NT_HASH && t != NT_WEAKREF_LIST && t != NT_WEAKREF_HASH)
+            || QoreTypeInfo::storeValueIsPlain(value)) {
+            return nullptr;
+        }
+        ExceptionSink check_xsink;
+        const QoreTypeInfo* ti = nullptr;
+        const qore_class_private* member_class_ctx = nullptr;
+        if (checkMemberAccessGetTypeInfo(&check_xsink, key, class_ctx, member_class_ctx, ti)) {
+            check_xsink.clear();
+            return nullptr;
+        }
+        // no iterator is read for this type; "auto", for example, keeps the value as it is, and other types read only a
+        // value that is an iterator itself
+        const signed char check = QoreTypeInfo::getStoreCheck(ti);
+        if (check == QoreTypeInfo::StoreCheckPlain || (check == QoreTypeInfo::StoreCheckIterator && t != NT_OBJECT)) {
+            return nullptr;
+        }
+        return (t == NT_OBJECT || QoreTypeInfo::storeMayReadIterator(ti, value))
+            && QoreTypeInfo::storeReadsIterator(ti, value) ? ti : nullptr;
+    };
+    const qhlist_t& members = qore_hash_private::get(*h)->member_list;
+    if (std::none_of(members.begin(), members.end(), [&](const HashMember* m) {
+            return get_type(m->key.c_str(), m->val);
+        })) {
+        return 0;
+    }
+    // without a type: the values converted are not of the type that the members of the operand have
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    ConstHashIterator hi(h);
+    while (hi.next()) {
+        ValueHolder qv(hi.getReferenced(), xsink);
+        if (const QoreTypeInfo* ti = get_type(hi.getKey(), *qv)) {
+            // a sink of its own tells the errors of the conversion from an exception that the caller's sink holds
+            ExceptionSink convert_xsink;
+            if constexpr (Lexical) {
+                QoreTypeInfo::acceptInputMember(ti, hi.getKey(), *qv, &convert_xsink, policy);
+            } else {
+                QoreTypeInfo::acceptInputMember(ti, hi.getKey(), *qv, &convert_xsink);
+            }
+            if (convert_xsink) {
+                xsink->assimilate(convert_xsink);
+                return -1;
+            }
+        }
+        // a new hash replaces no value
+        qore_hash_private::get(**rv)->setKeyValueIntern(hi.getKey(), qv.release());
+    }
+    converted = rv.release();
+    h = *converted;
+    return 0;
+}
+
+template <bool Lexical>
 QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_object_private::mergeBindReferences(const QoreHashNode* h,
         const qore_class_private* class_ctx, const AutoVLock& vl, QoreReferenceBindPairList& bound,
         ExceptionSink* xsink, LexicalSemanticPolicy policy) {
@@ -4984,6 +5136,9 @@ void qore_scan_removed_value_objects(QoreValue v, RObject* root, ExceptionSink* 
         }
         return;
     }
+    // copies of the lists and hashes that weak references designate, which other threads can change meanwhile: they
+    // hold the values visited until the scans are made (qore#9670)
+    QoreWeakTargetHolder copies(xsink);
     std::vector<const AbstractQoreNode*> todo;
     std::unordered_set<const AbstractQoreNode*> visited;
     auto add = [&todo, &visited] (QoreValue val) {
@@ -5009,14 +5164,14 @@ void qore_scan_removed_value_objects(QoreValue v, RObject* root, ExceptionSink* 
                 break;
             }
             case NT_LIST: {
-                ConstListIterator li(static_cast<const QoreListNode*>(n));
+                ConstListIterator li(static_cast<const QoreListNode*>(copies.readable(n)));
                 while (li.next()) {
                     add(li.getValue());
                 }
                 break;
             }
             case NT_HASH: {
-                ConstHashIterator hi(static_cast<const QoreHashNode*>(n));
+                ConstHashIterator hi(static_cast<const QoreHashNode*>(copies.readable(n)));
                 while (hi.next()) {
                     add(hi.get());
                 }
@@ -6188,7 +6343,7 @@ bool qore_object_private::callerReadsNonPublicMembersIntern() const {
 }
 
 QoreHashNode* qore_object_private::copyDataForCaller(ExceptionSink* xsink, bool throw_exception) const {
-    if (callerReadsNonPublicMembers()) {
+    if (!QoreFormatPublicMembersHelper::active() && callerReadsNonPublicMembers()) {
         return copyData(xsink, throw_exception);
     }
     QoreSafeVarRWReadLocker sl(rml);
@@ -6926,11 +7081,27 @@ AbstractPrivateData* qore_object_private::getScanPrivateData(qore_classid_t key)
     return privateData->getReferencedPrivateData(key);
 }
 
+void qore_object_private::activateReleaseBudget(QoreObjectReleaseBudgetGuard& guard) const {
+    if (sandbox_provenance && (sandbox_provenance->manager || sandbox_provenance->provenance_manager)) {
+        guard.activate(sandbox_provenance->manager, sandbox_provenance->provenance_manager);
+    }
+}
+
 void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     printd(5, "qore_object_private::doDeleteIntern() execing destructor() obj: %p\n", obj);
 
     // the destructor can run while a value is converted
     QoreUncheckedConversionHelper checked(false);
+
+    // destructors run by releasing a governed object and its members share a per-owner budget (qore#9788);
+    // host objects start no scope so their destructors and calls into sandboxes remain independent, and a 1-pointer
+    // guard keeps the non-governed fast path to a single null check with no vector construction or out-of-line call
+    QoreObjectReleaseBudgetGuard release_budget;
+    if (sandbox_provenance) {
+        if (sandbox_provenance->manager || sandbox_provenance->provenance_manager) {
+            release_budget.activate(sandbox_provenance->manager, sandbox_provenance->provenance_manager);
+        }
+    }
 
     // increment reference count temporarily for destructor, unless the dereference that decided to delete the object
     // has taken it while marking the object (takeLastDeleteReference(), takeCollectDeleteReference()); an explicit
@@ -6973,10 +7144,11 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         td = data;
         data = nullptr;
 
-        // the deletion of an object in a valid recursive set rechecks the set's other members, in a function of its
-        // own, so that the deletion of any other object runs the instructions that it ran before (qore#9077)
         if (!removeInvalidateRSetInternIfNotValid()) [[unlikely]] {
-            cleanupInValidSet(al, xsink, pd, td, tid);
+            // hand the held rsection over to cleanupInValidSet() (see its definition); nothing between here and its
+            // rml.unlock() may throw or return (qore#9077, qore#9506)
+            al.stay_locked();
+            cleanupInValidSet(xsink, pd, td, tid);
             obj->deref(xsink);
             return;
         }
@@ -7077,6 +7249,9 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
 }
 
 void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int fast) {
+    if (qore_weak_lock_depth && qore_weak_defer_release(this, false, real, fast)) [[unlikely]] {
+        return;
+    }
     // Keep this object ALLOCATED for the duration of the call, and if an earlier dereference queued objects on the
     // DGC OOM retry list, drain it once this dereference finishes releasing all locks, helpers, and its weak
     // reference (qore#9057, qore#9629).
@@ -8627,7 +8802,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
 
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             q_concat_yaml_key(str, hi.getKey());
@@ -8659,7 +8834,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
         ConstHashIterator hi(*h);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             ++count;
@@ -8706,7 +8881,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             //if (!class_ctx && priv->checkMemberAccessIntern(hi.getKey(), false, false) == QOA_PRIV_ERROR)
             //   continue;
 
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), false)) {
                 break;
             }
             ++count;

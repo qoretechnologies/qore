@@ -1,0 +1,328 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires json
+%requires ../../TestInterpreter.qm
+
+%exec-class JsonSchemaPatternLimitsTest
+
+#! The patterns of a schema stop at the limits of the stack and of the Program, and otherwise match as before
+/** jsoncons matches \c pattern and \c patternProperties with \c std::regex; the module checks the stack and for a
+    cancellation in it.
+*/
+class JsonSchemaPatternLimitsTest inherits QUnit::Test {
+    private {
+        #! the time limit of a sandboxed Program in milliseconds
+        const LimitMs = 300;
+        #! the size of the long values and patterns
+        const Size = 100000;
+
+        #! the size of a small stack in bytes
+        const SmallStack = 512 * 1024;
+
+        #! the stack for the count of what a search needs: so large that the reserve of the stack check, which is the
+        #! same for every stack, cannot make up for a count that is too low
+        const CountedStack = 1024 * 1024;
+
+        #! patterns with values that match and values that do not
+        const Patterns = (
+            ("^[a-z]+$", ("a", "abc"), ("", "A", "ab1", " a")),
+            ("^(a|b)*$", ("", "a", "abba"), ("abc", "c")),
+            ("a|bc", ("a", "xxbc", "ba"), ("", "b", "c", "xb")),
+            ("b", ("b", "abc", "ab"), ("", "a", "AC")),
+            ("^$", ("",), ("a", " ")),
+            ("$", ("", "a"), ()),
+            ("", ("", "a"), ()),
+            ("^\\d{4}-\\d{2}-\\d{2}$", ("2026-12-28",), ("2026-12-2", "x2026-12-28", "2026-12-281")),
+            ("\\bcat\\b", ("cat", "a cat sat", "cat."), ("concat", "cats", "")),
+            ("\\Bcat", ("concat",), ("cat", "a cat")),
+            ("^(\\w+) \\1$", ("a a", "hello hello"), ("a b", "hello hell", "a a a")),
+            ("^(?=.*\\d)(?=.*[a-z]).{4,8}$", ("abc1", "1234abcd"), ("abcd", "1234", "a1", "123456789a")),
+            ("^(?!foo)", ("bar", "", "xfoo"), ("foo", "foobar")),
+            ("^a.c$", ("abc", "a c"), ("ac", "a\nc", "abbc")),
+            ("^a{2,3}$", ("aa", "aaa"), ("a", "aaaa")),
+            ("^a+?b*?c$", ("ac", "aabbc"), ("a", "bc")),
+            ("^[^,]+(,[^,]+)*$", ("a", "a,b,c"), ("", ",", "a,", "a,,b")),
+            ("^[\\w.+-]+@[\\w-]+\\.[\\w.-]+$", ("a.b+c@example.com",), ("a@b", "@example.com", "a b@example.com")),
+            ("^((25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.|$)){4}$", ("127.0.0.1", "255.255.255.255"), ("256.1.1.1", "1.2.3")),
+            ("\\u0061", ("a",), ("b",)),
+            ("^(|a)(|b)c$", ("c", "ac", "bc", "abc"), ("", "ab", "bac")),
+            ("^(?:|x){3}y$", ("y", "xy", "xxxy"), ("", "xxxxy")),
+            ("^a{0,20}?b$", ("b", "aab"), ("", strmul("a", 21) + "b")),
+            ("^(a)?(?:|b)c\\1?$", ("aca", "ac", "bc", "abca"), ("bca", "")),
+            ("^(\\w*?),(|\\d+?)$", (",", "ab,", "ab,12"), ("ab", "ab,c")),
+            ("^[]a]$", (), ("b", "")),
+            ("(?:^|,)x(?:,|$)", ("x", "a,x", "x,a", "a,x,b"), ("", "ax", "xa")),
+        );
+    }
+
+    constructor() : QUnit::Test("JsonSchemaPatternLimitsTest", "1.0", \ARGV) {
+        addCase("ordinary patterns give the results that they gave", \ordinaryTest());
+        addCase("a long value ends with the limit of the stack and not the process", \longValueTest());
+        addCase("a long pattern ends with the limit of the stack and not the process", \longPatternTest());
+        addCase("a short pattern with many repeats ends with the limit of the stack", \repeatTest());
+        addCase("the stack counted for a search is enough", \countedTest());
+        addCase("a match with no end stops at the time limit", \endlessTest());
+        addCase("a search can be cancelled after others ended with the limit of the stack", \cancelTest());
+        addCase("many unique elements stop at the time limit", \uniqueTest());
+        set_return_value(main());
+    }
+
+    #! Adds a test case, which is skipped on macOS
+    private addCase(string name, code test) {
+        addTestCase(name, PlatformOS == "Darwin" ? \skipCase() : test);
+    }
+
+    private skipCase() {
+        testSkip("the limits are set for libstdc++");
+    }
+
+    ordinaryTest() {
+        foreach list<auto> row in (Patterns) {
+            JsonSchema value({"type": "string", "pattern": row[0]});
+            JsonSchema key({
+                "type": "object",
+                "patternProperties": {row[0]: {"type": "integer"}},
+                "additionalProperties": {"type": "string"},
+            });
+            foreach string str in (row[1]) {
+                assertTrue(value.validate(str), sprintf("%y matches %y", row[0], str));
+                assertTrue(key.validate({str: 1}), sprintf("the key %y matches %y", str, row[0]));
+                assertFalse(key.validate({str: "x"}), sprintf("the value of the key %y, matches %y", str, row[0]));
+            }
+            foreach string str in (row[2]) {
+                assertFalse(value.validate(str), sprintf("%y does not match %y", row[0], str));
+                assertFalse(key.validate({str: 1}), sprintf("the key %y does not match %y", str, row[0]));
+                assertTrue(key.validate({str: "x"}), sprintf("the value of the key %y, no match of %y", str, row[0]));
+            }
+        }
+        # a value of a usual size needs no more of the stack than there is
+        JsonSchema value({"type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$"});
+        assertTrue(value.validate(strmul("QUJD", 500)));
+        assertFalse(value.validate(strmul("QUJD", 500) + "!"));
+        # and neither does a pattern of a usual size
+        string words = foldl $1 + "|" + $2, (map sprintf("word%d", $1), xrange(0, 500));
+        value = new JsonSchema({"type": "string", "pattern": "^(" + words + ")$"});
+        assertTrue(value.validate("word499"));
+        assertFalse(value.validate("word500x"));
+    }
+
+    longValueTest() {
+        string long_value = strmul("ab", Size / 2);
+        JsonSchema value({"type": "string", "pattern": "^(a|b)*$"});
+        assertThrows("STACK-LIMIT-EXCEEDED", \value.validate(), long_value);
+        JsonSchema key({"type": "object", "patternProperties": {"^(a|b)*$": {"type": "integer"}}});
+        assertThrows("STACK-LIMIT-EXCEEDED", \key.validate(), {long_value: 1});
+        # the schemas are still usable
+        assertTrue(value.validate("ab"));
+        assertFalse(value.validate("abc"));
+        assertTrue(key.validate({"ab": 1}));
+        assertFalse(key.validate({"ab": "x"}));
+    }
+
+    longPatternTest() {
+        foreach string pattern in (
+            strmul("(", Size) + "a" + strmul(")", Size),
+            strmul("(?:", Size) + "a" + strmul(")", Size),
+            strmul("a", Size),
+        ) {
+            string desc = pattern.substr(0, 4);
+            assertThrows("STACK-LIMIT-EXCEEDED", sub () {
+                JsonSchema value({"type": "string", "pattern": pattern});
+            }, NOTHING, desc);
+            assertThrows("STACK-LIMIT-EXCEEDED", sub () {
+                JsonSchema value({"type": "object", "patternProperties": {pattern: {"type": "integer"}}});
+            }, NOTHING, desc);
+            assertThrows("STACK-LIMIT-EXCEEDED", sub () {
+                JsonSchema value(sprintf("{\"type\": \"string\", \"pattern\": \"%s\"}", pattern));
+            }, NOTHING, desc);
+        }
+        JsonSchema value({"type": "string", "pattern": strmul("(", 100) + "a" + strmul(")", 100)});
+        assertTrue(value.validate("a"));
+        assertFalse(value.validate("b"));
+    }
+
+    repeatTest() {
+        # the search for these goes deep without reading a character; nothing is known of that from the length
+        foreach string pattern in ("^(){20000}$", "^(?:|){9000}b", "^(?:a??){9000}b", "^(?:()*){9000}$") {
+            foreach string str in ("", "a") {
+                # in a thread with a small stack, which would not do for the search
+                assertEq("STACK-LIMIT-EXCEEDED", smallStack({"type": "string", "pattern": pattern}, str),
+                    sprintf("%y with %y", pattern, str));
+                assertEq("STACK-LIMIT-EXCEEDED", smallStack({"type": "object", "patternProperties": {pattern:
+                    {"type": "integer"}}}, {str: 1}), sprintf("%y with the key %y", pattern, str));
+            }
+        }
+        # the same thread does for fewer repeats
+        assertEq("done", smallStack({"type": "string", "pattern": "^(){20}$"}, ""));
+        assertEq("done", smallStack({"type": "string", "pattern": "^(?:|){10}a"}, "a"));
+        # a pattern with a back reference can have a limited number of empty alternatives
+        foreach hash<auto> schema in ({"type": "string", "pattern": "^(b)?(?:|){17}\\1$"},
+            {"type": "object", "patternProperties": {"^(b)?(?:|){17}\\1$": {"type": "integer"}}}) {
+            assertThrows("JSON-SCHEMA-ERROR", "no more than 16 alternatives", sub () { JsonSchema s(schema); });
+        }
+        JsonSchema s({"type": "string", "pattern": "^(b)?(?:|){16}\\1$"});
+        assertTrue(s.validate("bb"));
+        assertFalse(s.validate("a"));
+        # without a back reference, there is no such limit
+        s = new JsonSchema({"type": "string", "pattern": "^(b)?(?:|){17}$"});
+        assertTrue(s.validate("b"));
+    }
+
+    countedTest() {
+        # the most branches that the check lets through in a thread with a small stack; the searches run in a process of
+        # their own, which fails if a version of the C++ library needs more of the stack than is counted for them
+        foreach string part in ("(?:|)", "(?:|a)", "(?:a??)", "(?:a*?)", "(?:(?:|a)|b)", "(?:$|)", "()", "(a?)",
+            "(?:()*)") {
+            TmpFile f(NOTHING, ".q");
+            f.file.write(sprintf("%%modern
+%%requires json
+sub main() {
+    Queue q();
+    code<string(int)> t = string sub (int n) {
+        JsonSchema s({'type': 'string', 'pattern': '^' + '%s' + '{' + n + '}'});
+        background sub () {
+            try {
+                s.validate('ab');
+                q.push('done');
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        return q.get();
+    };
+    set_default_thread_stack_size(%d);
+    int low = 1;
+    int high = 14000;
+    while (high - low > 1) {
+        int n = (low + high) / 2;
+        if (t(n) == 'done') {
+            low = n;
+        } else {
+            high = n;
+        }
+    }
+    printf('%%s %%s', low > 100 ? 'ok' : 'low', t(high));
+}
+main();
+", part, CountedStack));
+            f.file.close();
+            assertEq("ok STACK-LIMIT-EXCEEDED", backquote(sprintf("%s %s 2>&1",
+                TestInterpreter::qore_interpreter(), f.path)), part);
+        }
+    }
+
+    #! Compiles a schema in this thread and validates a value in one with a small stack
+    /** returns the error code or "done" if the value is valid
+    */
+    private string smallStack(hash<auto> schema, auto value) {
+        JsonSchema s(schema);
+        Queue q();
+        int old = set_default_thread_stack_size(SmallStack);
+        on_exit set_default_thread_stack_size(old);
+        background sub () {
+            try {
+                q.push(s.validate(value) ? "done" : "not valid");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        return q.get();
+    }
+
+    endlessTest() {
+        # the pattern tries both ways for each character of the value
+        assertEq("SANDBOX-TIMEOUT", limited("{'type': 'string', 'pattern': '^(a|a)*b$'}", "strmul('a', 60)"));
+        assertEq("SANDBOX-TIMEOUT", limited("{'type': 'object', 'patternProperties': {'^(a|a)*b$': "
+            "{'type': 'integer'}}}", "{strmul('a', 60): 1}"));
+        # and these for each of the empty alternatives, also where no character is read
+        foreach string pattern in ("^(?:|){40}b", "^a(?:|){40}b", "^(?:|){40}$c", "^(?:()|()){40}b",
+            "^(?:|){40}\\\\Ba") {
+            foreach string str in ("", "a", "ac") {
+                if (str == "" && pattern =~ /^\^a/) {
+                    continue;
+                }
+                assertEq("SANDBOX-TIMEOUT", limited("{'type': 'string', 'pattern': '" + pattern + "'}",
+                    "'" + str + "'"), sprintf("%y with %y", pattern, str));
+                assertEq("SANDBOX-TIMEOUT", limited("{'type': 'object', 'patternProperties': {'" + pattern + "': "
+                    "{'type': 'integer'}}}", "{'" + str + "': 1}"), sprintf("%y with the key %y", pattern, str));
+            }
+        }
+        # with nothing to do, the same Program ends
+        assertEq("done", limited("{'type': 'string', 'pattern': '^(a|a)*b$'}", "'aaa'"));
+        # patterns that take long to compile: the limit is reached before the last one, which is not valid
+        assertEq("SANDBOX-TIMEOUT", limited("{'type': 'object', 'patternProperties': (map {'(?:(?:){400}){18}' + $1: "
+            "{'type': 'integer'}}, xrange(0, 20)) + {'x(': {'type': 'integer'}}}", "{}"));
+        assertEq("JSON-SCHEMA-ERROR", limited("{'type': 'object', 'patternProperties': {'(?:){2}': "
+            "{'type': 'integer'}, 'x(': {'type': 'integer'}}}", "{}"));
+    }
+
+    cancelTest() {
+        list<JsonSchema> deep = map new JsonSchema({"type": "string", "pattern": $1}),
+            ("(a|c)*b", "(?:a|c)*b", "(a|c|d)*b", "(a)*b", "(a*)*b");
+        JsonSchema schema({"type": "string", "pattern": "^(a|a)*b$"});
+        Queue errors();
+        Queue result();
+        int old = set_default_thread_stack_size(SmallStack);
+        on_exit set_default_thread_stack_size(old);
+        int tid = background sub () {
+            try {
+                int count = 0;
+                # the characters before the deep part change the number of steps to the error, so that it comes at many
+                # positions between two checks for a cancellation, also right at one
+                for (int i = 0; i < 1000; ++i) {
+                    try {
+                        deep[i % 5].validate(strmul("d", i / 5) + strmul("a", 10000));
+                    } catch (hash<ExceptionInfo> ex) {
+                        count += ex.err == "STACK-LIMIT-EXCEEDED" ? 1 : 0;
+                    }
+                }
+                errors.push(count);
+                # it takes seconds, and ends if nothing stops it
+                schema.validate(strmul("a", 24));
+                result.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq(1000, errors.get());
+        # the search has begun, or begins soon; the result is the same in either case
+        usleep(200ms);
+        cancel_thread(tid, "the test is done");
+        assertEq("THREAD-CANCELLED", result.get());
+    }
+
+    uniqueTest() {
+        assertEq("SANDBOX-TIMEOUT", limited("{'type': 'array', 'uniqueItems': True}",
+            sprintf("(map $1, xrange(0, %d))", Size)));
+        assertEq("done", limited("{'type': 'array', 'uniqueItems': True}", "(1, 2, 3)"));
+        JsonSchema schema({"type": "array", "uniqueItems": True});
+        assertTrue(schema.validate((1, 2, 3)));
+        assertFalse(schema.validate((1, 2, 1)));
+        assertFalse(schema.validate(({"a": (1, 2)}, 2, {"a": (1, 2)})));
+    }
+
+    #! Validates a value in a Program with a time limit; returns the error code or "done"
+    private string limited(string schema, string value) {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("json");
+        p.parse(sprintf("string sub test() { JsonSchema s(%s); s.validate(%s); return 'done'; }", schema, value),
+            "limited");
+        try {
+            return p.callFunction("test");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

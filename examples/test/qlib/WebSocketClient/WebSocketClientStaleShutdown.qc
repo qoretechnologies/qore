@@ -1072,7 +1072,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             addProtoCase(proto + ": stale teardown after the next connect", \staleTeardownAfterConnectTest(), proto);
             addProtoCase(proto + ": teardown in progress across the next connect", \teardownAcrossConnectTest(), proto);
             addProtoCase(proto + ": destructor in the closing callback", \destructorInClosingCallbackTest(), proto);
-            addProtoCase(proto + ": destructor on the delivery task waits for a thread of the client",
+            addProtoCase(proto + ": destructor on the delivery task does not wait for a thread of the client",
                 \destructorOnDeliveryWithThreadTest(), proto);
             addProtoCase(proto + ": destructor during a teardown", \destructorDuringTeardownTest(), proto);
             addProtoCase(proto + ": destructor of an open connection", \destructorOpenTest(), proto);
@@ -1627,14 +1627,13 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     }
 
     #! The last reference is released in the closing callback, on the delivery task, while a thread of the client is
-    #! deferred by the start_thread hook: the destructor, on the delivery task, waits for that thread, and not for
-    #! itself
+    #! deferred by the start_thread hook: the destructor, on a thread that other deliveries need, does not wait for
+    #! that thread, whose code then does not run
     destructorOnDeliveryWithThreadTest(string proto) {
         GatedStarter starter();
         on_exit starter.dropPending();
         LifecycleCtx ctx = makeCtx(proto, {"start_thread": \starter.start()});
         connectChecked(ctx, proto);
-        Queue events = ctx.wsc.events;
         # a thread of the client whose code the hook defers
         starter.gate_next = True;
         Queue ran();
@@ -1647,24 +1646,12 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             deleted.push(gettid());
         };
         ctx.wsc.send("bye");
-        # the destructor, on the delivery task, waits for the deferred thread
-        getEventsSkipping(events, "waiting-threads");
-        assertEq(0, deleted.size(), "the destructor waits while the thread has not run");
-        starter.startPending();
-        assertTrue(ran.get(LifecycleWsClient::HandoffTimeout), "the deferred thread ran");
-        getEventsSkipping(events, "threads-done");
         int tid = deleted.get(LifecycleWsClient::HandoffTimeout);
-        assertTrue(tid > 0, "the client is destroyed on the delivery task once the thread ended");
+        assertTrue(tid > 0, "the client is destroyed on the delivery task while the thread is deferred");
+        starter.startPending();
+        assertEq(0, starter.ended.waitForZero(LifecycleWsClient::HandoffTimeout), "the deferred thread ended");
+        assertEq(0, ran.size(), "the code of the deferred thread did not run");
         assertEq(1, ctx.closed.getCount(), "the connection is reported closed once");
-    }
-
-    #! gets events until @a ev, ignoring the others
-    private getEventsSkipping(Queue events, string ev) {
-        while (True) {
-            if (events.get(LifecycleWsClient::HandoffTimeout) == ev) {
-                return;
-            }
-        }
     }
 
     #! A thread of the client is cancelled: it is uncounted when it ends, so the destructor does not wait for it
@@ -2878,9 +2865,11 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         ctx.wsc.fail_reestablish_once = True;
         ctx.wsc.send("bye");
         assertEq("attempt-failed", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
-        # the waiting reconnect makes no further attempt: it is woken when the new reconnect connects
+        # the waiting reconnect makes no further attempt: it is woken when the new reconnect takes its place
         assertTrue(ctx.wsc.reconnect(), "a reconnect is started");
-        getEvents(ctx.wsc, ("reconnect-done", "reconnect-done"));
+        # both end; getEvents() takes each name only once
+        assertEq("reconnect-done", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
+        assertEq("reconnect-done", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         assertTrue(ctx.wsc.isOpen(), "the new reconnect connected");
         assertEq(2, ctx.wsc.reestablish_attempts, "one failed attempt, then the new reconnect's attempt");
         checkCurrentConnection(ctx, 1);
@@ -5530,6 +5519,8 @@ class GatedStarter {
         *code pending;
         Counter started(1);
         Counter gate(1);
+        #! zero once the thread that the hook deferred has ended
+        Counter ended(1);
         #! a thread started without the gate is returned only once this counter is zero (taken by the next start)
         *Counter wait_before_return;
     }
@@ -5563,6 +5554,7 @@ class GatedStarter {
     }
 
     private runPendingReported() {
+        on_exit ended.dec();
         try {
             runPending();
         } catch (hash<ExceptionInfo> ex) {

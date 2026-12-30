@@ -348,8 +348,8 @@
           "message": "Recuperar información de elementos de pedido de Mews"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.desc": {
-          "source": "Retrieve order item information from Mews",
-          "message": "Recuperar información de elementos de pedido de Mews"
+          "source": "Retrieve order item information from Mews. Mews requires the ID of an order item, a service order, a service, or a bill, or a range of the created, updated, or closed date. A date range can have three months at most.",
+          "message": "Recuperar información de elementos de pedido de Mews. Mews requiere el ID de un elemento de pedido, de un pedido de servicio, de un servicio o de una factura, o un intervalo de la fecha de creación, de actualización o de cierre. Un intervalo de fechas puede abarcar tres meses como máximo."
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
           "source": "Closed date start",
@@ -380,16 +380,16 @@
           "message": "Inicio de fecha de creación"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "La fecha y hora más temprana de la fecha de actualización"
+          "source": "The earliest date and time of the created date",
+          "message": "La fecha y hora más temprana de la fecha de creación"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "La fecha y hora más temprana de la fecha de actualización; es decir, `CreatedUtc` >= <esta fecha>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "La fecha y hora más temprana de la fecha de creación; es decir, `CreatedUtc` >= <esta fecha>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "Fin de fecha de actualización"
+          "source": "Created date end",
+          "message": "Fin de fecha de creación"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -423,30 +423,6 @@
           "source": "The upper limit of the updated date (and time) range; i.e. `UpdatedUtc` < <this date>",
           "message": "El límite superior del rango de fecha (y hora) de actualización; es decir, `UpdatedUtc` < <esta fecha>"
         },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged date start",
-          "message": "Inicio de fecha de cobro"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the charged date",
-          "message": "La fecha y hora más temprana de la fecha de cobro"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
-          "message": "La fecha y hora más temprana de la fecha de cobro; es decir, `ChargedUtc` >= <esta fecha>"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged date end",
-          "message": "Fin de fecha de cobro"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
-          "source": "The upper limit of the charged date (and time) range",
-          "message": "El límite superior del rango de fecha (y hora) de cobro"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.desc": {
-          "source": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
-          "message": "El límite superior del rango de fecha (y hora) de cobro; es decir, `ChargedUtc` < <esta fecha>"
-        },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
           "source": "Consumed date start",
           "message": "Inicio de fecha de consumo"
@@ -460,16 +436,16 @@
           "message": "La fecha y hora más temprana de la fecha de consumo; es decir, `ConsumedUtc` >= <esta fecha>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated date end",
-          "message": "Fin de fecha de actualización"
+          "source": "Consumed date end",
+          "message": "Fin de fecha de consumo"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
           "source": "The upper limit of the consumed date (and time) range",
           "message": "El límite superior del rango de fecha (y hora) de consumo"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.desc": {
-          "source": "The upper limit of the consumed date (and time) range; i.e. `UpdatedUtc` < <this date>",
-          "message": "El límite superior del rango de fecha (y hora) de consumo; es decir, `UpdatedUtc` < <esta fecha>"
+          "source": "The upper limit of the consumed date (and time) range; i.e. `ConsumedUtc` < <this date>",
+          "message": "El límite superior del rango de fecha (y hora) de consumo; es decir, `ConsumedUtc` < <esta fecha>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
           "source": "Canceled date start",
@@ -644,16 +620,16 @@
           "message": "Inicio de fecha de creación"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "La fecha y hora más temprana de la fecha de actualización"
+          "source": "The earliest date and time of the created date",
+          "message": "La fecha y hora más temprana de la fecha de creación"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "La fecha y hora más temprana de la fecha de actualización; es decir, `CreatedUtc` >= <esta fecha>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "La fecha y hora más temprana de la fecha de creación; es decir, `CreatedUtc` >= <esta fecha>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "Fin de fecha de actualización"
+          "source": "Created date end",
+          "message": "Fin de fecha de creación"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -812,12 +788,12 @@
           "message": "Tipo de pago"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
-          "source": "The payment type(s) for the search",
-          "message": "El o los tipos de pago para la búsqueda"
+          "source": "The payment type for the search",
+          "message": "El tipo de pago para la búsqueda"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.desc": {
-          "source": "The payment type(s) for the search",
-          "message": "El o los tipos de pago para la búsqueda"
+          "source": "The payment type for the search",
+          "message": "El tipo de pago para la búsqueda"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
           "source": "Record limit",

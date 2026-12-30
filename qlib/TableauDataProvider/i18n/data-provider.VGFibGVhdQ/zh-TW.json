@@ -1276,20 +1276,8 @@
           "message": "在建立資料來源時觸發"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.desc": {
-          "source": "Fires when a new datasource is created in Tableau. Uses webhooks to detect events.",
-          "message": "當 Tableau 中建立新資料來源時觸發。使用 Webhook 偵測事件。"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "輪詢間隔"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "檢查新事件的頻率（至少 30 秒）"
+          "source": "Fires when a new datasource is created in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "當 Tableau 中建立新資料來源時觸發。需要站台管理員或伺服器管理員的連線；Tableau 會以 HTTPS 將事件傳送到此伺服器。觸發程序只在啟動和停止時使用存取權杖，而 Tableau 會讓 15 天未使用的權杖失效。"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.display_name": {
           "source": "Datasource deleted",
@@ -1300,20 +1288,8 @@
           "message": "在刪除資料來源時觸發"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.desc": {
-          "source": "Fires when a datasource is deleted in Tableau. Uses webhooks to detect events.",
-          "message": "在 Tableau 中刪除資料來源時觸發。使用 Webhook 偵測事件。"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "輪詢間隔"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "檢查新事件的頻率（至少 30 秒）"
+          "source": "Fires when a datasource is deleted in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "在 Tableau 中刪除資料來源時觸發。需要站台管理員或伺服器管理員的連線；Tableau 會以 HTTPS 將事件傳送到此伺服器。觸發程序只在啟動和停止時使用存取權杖，而 Tableau 會讓 15 天未使用的權杖失效。"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.display_name": {
           "source": "Datasource updated",
@@ -1324,20 +1300,8 @@
           "message": "在資料來源更新時觸發"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.desc": {
-          "source": "Fires when a datasource is updated in Tableau. Uses webhooks to detect events.",
-          "message": "當 Tableau 中的資料來源更新時觸發。使用 Webhook 偵測事件。"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "輪詢間隔"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "檢查新事件的頻率（至少 30 秒）"
+          "source": "Fires when a datasource is updated in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "當 Tableau 中的資料來源更新時觸發。需要站台管理員或伺服器管理員的連線；Tableau 會以 HTTPS 將事件傳送到此伺服器。觸發程序只在啟動和停止時使用存取權杖，而 Tableau 會讓 15 天未使用的權杖失效。"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.display_name": {
           "source": "Datasource refresh started",
@@ -1348,20 +1312,8 @@
           "message": "在資料來源重新整理開始時觸發"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.desc": {
-          "source": "Fires when a datasource extract refresh starts in Tableau. Uses webhooks to detect events.",
-          "message": "在 Tableau 中資料來源擷取重新整理開始時觸發。使用 Webhook 偵測事件。"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "輪詢間隔"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "檢查新事件的頻率（至少 30 秒）"
+          "source": "Fires when a datasource extract refresh starts in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "在 Tableau 中資料來源擷取重新整理開始時觸發。需要站台管理員或伺服器管理員的連線；Tableau 會以 HTTPS 將事件傳送到此伺服器。觸發程序只在啟動和停止時使用存取權杖，而 Tableau 會讓 15 天未使用的權杖失效。"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.display_name": {
           "source": "Datasource refresh succeeded",
@@ -1372,20 +1324,8 @@
           "message": "在資料來源重新整理成功時觸發"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.desc": {
-          "source": "Fires when a datasource extract refresh succeeds in Tableau. Uses webhooks to detect events.",
-          "message": "在 Tableau 中資料來源擷取重新整理成功時觸發。使用 Webhook 偵測事件。"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "輪詢間隔"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "檢查新事件的頻率（至少 30 秒）"
+          "source": "Fires when a datasource extract refresh succeeds in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "在 Tableau 中資料來源擷取重新整理成功時觸發。需要站台管理員或伺服器管理員的連線；Tableau 會以 HTTPS 將事件傳送到此伺服器。觸發程序只在啟動和停止時使用存取權杖，而 Tableau 會讓 15 天未使用的權杖失效。"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.display_name": {
           "source": "Datasource refresh failed",
@@ -1396,20 +1336,8 @@
           "message": "在資料來源重新整理失敗時觸發"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.desc": {
-          "source": "Fires when a datasource extract refresh fails in Tableau. Uses webhooks to detect events.",
-          "message": "在 Tableau 中資料來源擷取重新整理失敗時觸發。使用 Webhook 偵測事件。"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "輪詢間隔"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "檢查新事件的頻率（至少 30 秒）"
+          "source": "Fires when a datasource extract refresh fails in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "在 Tableau 中資料來源擷取重新整理失敗時觸發。需要站台管理員或伺服器管理員的連線；Tableau 會以 HTTPS 將事件傳送到此伺服器。觸發程序只在啟動和停止時使用存取權杖，而 Tableau 會讓 15 天未使用的權杖失效。"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.display_name": {
           "source": "New datasource",
@@ -1428,12 +1356,24 @@
           "message": "輪詢間隔"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.display_name": {
           "source": "New project",
@@ -1452,12 +1392,24 @@
           "message": "輪詢間隔"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
         }
       }
     }

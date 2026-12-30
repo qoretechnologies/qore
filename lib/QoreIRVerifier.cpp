@@ -4355,8 +4355,8 @@ static bool qore_ir_remove_root_keeps_storage(const LocalVar* lv) {
 }
 
 void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
-    // the write inventories are recomputed: the take-over analysis cached from them for the AOT IR is computed again
-    // when it is needed (see take_over_params_state)
+    // the write inventories are recomputed: the take-over analysis stored from them is made again before the IR is
+    // published (see take_over_params_state)
     take_over_params_state.store(0, std::memory_order_release);
     // the locals that a reference can reach other than from \var in this function: they are reference-capable
     // (localMayHoldReference()), and those that would otherwise be IR-only keep the reference in their own storage
@@ -5721,6 +5721,7 @@ bool qore_ir_collect_handler_written_locals(const QoreIRFunction& ir_func, std::
 // documented in QoreIR.h
 void qore_ir_compute_param_take_over(QoreIRFunction& ir_func, LocalVar* const* params, unsigned num_params) {
     ir_func.param_take_over = qore_ir_collect_take_over_params(ir_func, params, num_params, nullptr);
+    ir_func.take_over_params_state.store(ir_func.param_take_over ? 2 : 1, std::memory_order_release);
 }
 
 // documented in QoreIR.h

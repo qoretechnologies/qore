@@ -64,7 +64,7 @@ public class KeapContactDataType inherits HashDataType {
                 "desc": "The primary phone number of the contact",
             },
             "company_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Company ID",
                 "short_desc": "The associated company ID",
                 "desc": "The ID of the company associated with this contact",
@@ -101,7 +101,7 @@ public class KeapContactDataType inherits HashDataType {
                 "desc": "The name suffix (e.g., `Jr.`, `Sr.`, `III`)",
             },
             "owner_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Owner ID",
                 "short_desc": "The owner user ID",
                 "desc": "The ID of the user who owns this contact",
@@ -167,7 +167,7 @@ public class KeapContactDataType inherits HashDataType {
                 "desc": "A list of tag IDs applied to the contact",
             },
             "lead_source_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Lead source ID",
                 "short_desc": "The lead source ID",
                 "desc": "The ID of the lead source for this contact",
@@ -188,6 +188,42 @@ public class KeapContactDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "WEBFORM", "desc": "Created via web form"},
                     <AllowedValueInfo>{"value": "IMPORT", "desc": "Created via import"},
                 ),
+            },
+            "email_addresses": {
+                "type": new ListDataType(new KeapCompanyEmailDataType(AutoHashOrNothingType), True),
+                "display_name": "Email addresses",
+                "short_desc": "The contact's email addresses",
+                "desc": "All email addresses of the contact",
+            },
+            "phone_numbers": {
+                "type": new ListDataType(new KeapPhoneNumberDataType(AutoHashOrNothingType), True),
+                "display_name": "Phone numbers",
+                "short_desc": "The contact's phone numbers",
+                "desc": "All phone numbers of the contact",
+            },
+            "company": {
+                "type": new KeapCompanyRefDataType(AutoHashOrNothingType),
+                "display_name": "Company",
+                "short_desc": "The associated company",
+                "desc": "The company associated with this contact",
+            },
+            "leadsource_id": {
+                "type": SoftIntOrNothingType,
+                "display_name": "Leadsource ID",
+                "short_desc": "The lead source ID",
+                "desc": "The ID of the lead source for this contact",
+            },
+            "create_time": {
+                "type": DateOrNothingType,
+                "display_name": "Create time",
+                "short_desc": "When the contact was created",
+                "desc": "The timestamp when the contact was created",
+            },
+            "update_time": {
+                "type": DateOrNothingType,
+                "display_name": "Update time",
+                "short_desc": "When the contact was last updated",
+                "desc": "The timestamp when the contact was last updated",
             },
         };
     }

@@ -100,6 +100,43 @@ public class KeapContactsDataProvider inherits KeapDataProviderBase {
             },
         };
 
+        #! The fields of a contact that are requested
+        /** Keap leaves out some of them if they are not requested
+
+            @since KeapDataProvider 1.7
+        */
+        const ContactFields = (
+            "id", "given_name", "family_name", "middle_name", "preferred_name", "prefix", "suffix", "email_addresses",
+            "phone_numbers", "fax_numbers", "addresses", "company", "job_title", "website", "birth_date",
+            "anniversary_date", "spouse_name", "time_zone", "preferred_locale", "contact_type", "source_type",
+            "leadsource_id", "owner_id", "tag_ids", "custom_fields", "notes", "origin", "referral_code", "score_value",
+            "social_accounts", "utm_parameters", "links", "create_time", "update_time",
+        );
+
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "contacts",
+            "id_option": "contact_id",
+            "filters": {
+                "email": <KeapFilterInfo>{
+                    "name": "email",
+                    "fields": ("email_addresses.email",),
+                    "wildcard": True,
+                },
+                "given_name": <KeapFilterInfo>{"name": "given_name", "fields": ("given_name",), "wildcard": True},
+                "family_name": <KeapFilterInfo>{"name": "family_name", "fields": ("family_name",), "wildcard": True},
+            },
+            "orders": {
+                "date_created": "create_time",
+                "last_updated": "update_time",
+            },
+            "default_order": "create_time",
+            "fields": ContactFields,
+            "record_fields": ContactFields,
+        };
+
         #! Child provider map
         const ChildMap = {
             "create": Class::forName("KeapCreateContactDataProvider"),
@@ -142,64 +179,10 @@ public class KeapContactsDataProvider inherits KeapDataProviderBase {
         return (new KeapContactDataType()).getFields();
     }
 
-    public {
-        #! Optional contact properties to request from the API
-        /** These fields are not returned by default and must be explicitly requested
-            via the <tt>optional_properties</tt> query parameter
-        */
-        const OptionalContactProperties = (
-            "email_addresses", "phone_numbers",
-            "job_title", "website", "spouse_name", "preferred_name",
-            "preferred_locale", "source_type",
-            "owner_id", "middle_name", "prefix", "suffix", "time_zone",
-        );
-    }
-
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # Build optional_properties query string fragment
-        string opt_props_qs = (map sprintf("optional_properties=%s", $1),
-            OptionalContactProperties).join("&");
-
-        # If contact_id provided, get single record
-        if (search_options.contact_id) {
-            hash<auto> result = doRestRequest("GET",
-                "contacts/" + search_options.contact_id + "?" + opt_props_qs);
-            result = transformContactResponse(result);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
-        }
-
-        # Build query params
-        hash<auto> params;
-        if (search_options.email) {
-            params.email = search_options.email;
-        }
-        if (search_options.given_name) {
-            params.given_name = search_options.given_name;
-        }
-        if (search_options.family_name) {
-            params.family_name = search_options.family_name;
-        }
-        if (search_options.order_by) {
-            params.order_by = search_options.order_by;
-        }
-        if (search_options.order_direction) {
-            params.order_direction = search_options.order_direction;
-        }
-
-        *hash<string, AbstractDataField> record_type = (new KeapContactDataType()).getFields();
-        list<hash<auto>> all_records = fetchAllPages("contacts", "contacts", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), opt_props_qs, where_cond, search_options,
-            record_type, \transformContactResponse());
-        # Transform each record to extract email and phone
-        list<hash<auto>> transformed = map transformContactResponse($1), all_records;
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(transformed), where_cond,
-            search_options, record_type);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

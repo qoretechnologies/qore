@@ -256,22 +256,40 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
             "Class c = Class::forName('DataProviderActionCatalog'); c.getConstant('MaxLazyWorkers').getValue();",
         );
         foreach string snippet in (snippets) {
-            foreach hash<auto> caller in (({"name": "sandboxed", "opts": PO_NEW_STYLE, "sandbox": True},
-                    {"name": "restricted", "opts": PO_NEW_STYLE | PO_NO_FILESYSTEM, "sandbox": False})) {
-                Program p(caller.opts | PO_NO_CHILD_PO_RESTRICTIONS, True);
-                p.parse("%requires reflection\n%requires DataProvider\n"
-                    "class Evil inherits DataProviderActionCatalog { static f() { " + snippet + " } }\n"
-                    "sub from_subclass() { Evil::f(); }\n"
-                    "sub from_outside() { " + snippet + " }\n", "reflection-" + caller.name);
-                if (caller.sandbox) {
-                    p.setSandboxManager(new SandboxManager());
-                }
-                foreach string f in (("from_subclass", "from_outside")) {
-                    assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), (f,),
-                        sprintf("%s %s: %s", caller.name, f, snippet));
-                }
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            p.parse("%requires reflection\n%requires DataProvider\n"
+                "class Evil inherits DataProviderActionCatalog { static f() { " + snippet + " } }\n"
+                "sub from_subclass() { Evil::f(); }\n"
+                "sub from_outside() { " + snippet + " }\n", "reflection-sandboxed");
+            p.setSandboxManager(new SandboxManager());
+            foreach string f in (("from_subclass", "from_outside")) {
+                assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), (f,),
+                    sprintf("sandboxed %s: %s", f, snippet));
             }
         }
+        # code with restricting parse options without a SandboxManager: reads are allowed, while writes and calls
+        # to private:internal members/methods remain refused (qore#7938)
+        list<string> write_call_snippets = (
+            "Class c = Class::forName('DataProviderActionCatalog'); c.getStaticMember('lazy_worker_shutdown').setValue(True);",
+            "Class c = Class::forName('DataProviderActionCatalog'); c.getStaticVariant('stopLazyWorker').call();",
+            "Class c = Class::forName('DataProviderActionCatalog'); c.getStaticMethod('lazyWorkerMain').call();",
+        );
+        foreach string snippet in (write_call_snippets) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            p.parse("%requires reflection\n%requires DataProvider\n"
+                "class Evil inherits DataProviderActionCatalog { static f() { " + snippet + " } }\n"
+                "sub from_subclass() { Evil::f(); }\n"
+                "sub from_outside() { " + snippet + " }\n", "reflection-restricted");
+            foreach string f in (("from_subclass", "from_outside")) {
+                assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), (f,),
+                    sprintf("restricted %s: %s", f, snippet));
+            }
+        }
+        Program po_only(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        po_only.parse("%requires reflection\n%requires DataProvider\n"
+            "int sub read_const() { return Class::forName('DataProviderActionCatalog').getConstant('MaxLazyWorkers')"
+            ".getValue(); }\n", "reflection-restricted-read");
+        assertGt(0, po_only.callFunction("read_const"));
     }
 
     restrictedCallerTest() {
@@ -1526,7 +1544,7 @@ printf(\"gov failures: %y\\n\", (map $1.error, DataProviderActionCatalog::getIni
 # the action has no dynamic options for checkAppActionOptions() to build: the reader resolves its output type
 advance();
 printf(\"reader gov: %s\\n\", reader.callFunction(\"read_type_error\", app, \"govflaky\"));
-# an action whose only callback fails: the reader gets the failure of its dynamic options
+# an action whose only callback fails: the reader gets a general error, as the callback was not called for it
 DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"badopts\",
     \"path\": \"/badopts\", \"display_name\": \"badopts\", \"short_desc\": \"badopts\", \"desc\": \"badopts\",
     \"action_code\": DPAT_API,
@@ -1545,13 +1563,15 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
-            "reader bad: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"", "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"",
-            "bad again: 0", "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"",
-            "reader flaky: ACTION-OUTPUT-TYPE-ERROR \"FLAKY-TYPE\"", "flaky failures: [\"FLAKY-TYPE\"]",
+            "reader bad: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\"",
+            "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"",
+            "bad again: 0", "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\"",
+            "reader flaky: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\"",
+            "flaky failures: [\"FLAKY-TYPE\"]",
             "flaky again: True False \"built\" False", "reader flaky again: no error", "flaky failures again: []",
             "flaky duplicate: \"built\"", "gov duplicate: 0 True", "gov failures: [\"GOV-TYPE\"]",
-            "reader gov: ACTION-OUTPUT-TYPE-ERROR \"GOV-TYPE\"",
-            "reader badopts: BAD-OPTIONS null", "badopts: True \"BAD-OPTIONS\""), r.output);
+            "reader gov: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\"",
+            "reader badopts: DATA-PROVIDER-INITIALIZATION-FAILED null", "badopts: True \"BAD-OPTIONS\""), r.output);
     }
 
     # code that may not publish what it builds registers an action again that trusted code registered, when no worker
@@ -1705,8 +1725,9 @@ advance();
 printf(\"worker: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
 ");
         assertEq(0, r.rc, r.output);
-        assertLines(("registered: 1", "no worker: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
-            "no worker again: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+        assertLines(("registered: 1",
+            "no worker: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
+            "no worker again: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
             "trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 2", "worker: no error, calls: 3"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
@@ -1772,10 +1793,10 @@ printf(\"running again: %s, calls: %d\\n\", reader.callFunction(\"read\", app), 
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
-            "before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
-            "stopped: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "before the retry: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
+            "stopped: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
             "stopped, not attempted: DATA-PROVIDER-LAZY-INIT-ERROR null, calls: 1",
-            "running again: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+            "running again: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 2"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
 %endif
@@ -1835,8 +1856,8 @@ printf(\"started: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls)
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
-            "no start: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
-            "started: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+            "no start: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
+            "started: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 2"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock and thread start hook, which only debug builds have");
 %endif
@@ -1992,9 +2013,10 @@ shutdown.setValue(False);
 printf(\"running again: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
 ");
         assertEq(0, r.rc, r.output);
-        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1", "blocked: no error",
-            "stopped while queued: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
-            "running again: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
+            "blocked: no error",
+            "stopped while queued: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
+            "running again: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 2"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
 %endif
@@ -2081,7 +2103,7 @@ gate.dec();
 printf(\"blocked: %s\\n\", blocked.get(60s));
 ");
         assertEq(0, r.rc, r.output);
-        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
             "interrupted while queued: PROGRAM-INTERRUPTED", "blocked: no error"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
@@ -2178,7 +2200,8 @@ init_done.waitForZero();
 printf(\"blocked: %s\\n\", blocked.get(60s));
 ");
         assertEq(0, r.rc, r.output);
-        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1", "worker waits: True",
+        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
+            "worker waits: True",
             "in the cycle: SHARED-INIT-CYCLE null", "blocked: no error"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
@@ -2261,7 +2284,7 @@ printf(\"not loading: %s, calls: %d\\n\", reader.callFunction(\"read\", app), ca
             "loading, before the retry: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
             "loading, retry due: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
             "loading, not attempted: DATA-PROVIDER-LAZY-INIT-ERROR, calls: 1",
-            "not loading: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+            "not loading: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 2"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
 %endif
@@ -2337,11 +2360,13 @@ printf(\"not locked: %s, calls: %d\\n\", reader.callFunction(\"read\", app, \"ty
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
-            "locked, before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", lock held: True, calls: 1",
-            "locked, retry due: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", lock held: True, calls: 1",
+            "locked, before the retry: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", "
+                "lock held: True, calls: 1",
+            "locked, retry due: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", "
+                "lock held: True, calls: 1",
             "locked, not attempted: DATA-PROVIDER-LAZY-INIT-ERROR, lock held: True, calls: 1",
             "lock released: False",
-            "not locked: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+            "not locked: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 2"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
 %endif

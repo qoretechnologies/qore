@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestCertificates.qm
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires Logger
+
+%exec-class StreamListenerBusySandboxTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! A listener that reads all data that is there in each call
+class ReadingListener {
+    public {
+        #! the data to read
+        Queue data();
+
+        #! what was read, in order
+        list<auto> found();
+
+        #! the number of calls, and of those in progress; the highest number of calls in progress
+        int calls = 0;
+        int active = 0;
+        int most = 0;
+
+        #! run in each call, with the number of the call
+        *code<nothing(int)> hook;
+
+        #! counted down when the listener is destroyed
+        *Counter destroyed;
+    }
+
+    private {
+        Mutex m();
+    }
+
+    destructor() {
+        if (destroyed) {
+            destroyed.dec();
+        }
+    }
+
+    notifyIo() {
+        int call;
+        {
+            AutoLock al(m);
+            call = ++calls;
+            most = max(most, ++active);
+        }
+        on_exit {
+            AutoLock al(m);
+            --active;
+        }
+        while (!data.empty()) {
+            push found, data.get();
+        }
+        if (hook) {
+            hook(call);
+        }
+    }
+}
+
+#! Counts the errors of the calls that tasks make
+class TaskErrorLog inherits LoggerAppenderWithLayout {
+    public {
+        Queue errors();
+    }
+
+    constructor() : LoggerAppenderWithLayout("task-errors", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /^listener of stream/) {
+            errors.push(params);
+        }
+    }
+}
+
+#! holds the only reference to a stream
+class StreamHolder {
+    public {
+        *HttpClientStreamHandle stream;
+
+        #! the errors that the connection manager of the stream logs
+        TaskErrorLog log();
+
+        #! manager and target URL for tests that open additional streams
+        *HttpClientConnectionManager mgr;
+        *string url;
+        *HoldHandler handler;
+    }
+}
+
+#! answers "/held" only when the test releases it
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.url.path =~ /held/) {
+            release.get(60s);
+        }
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! The listener of a sandbox is called although the only callback worker of sandboxed code is taken for a time
+/** A test of its own: the controller of the process has one callback worker for each of its lanes here
+*/
+class StreamListenerBusySandboxTest inherits QUnit::Test {
+    constructor() : Test("StreamListenerBusySandbox", "1.0", \ARGV) {
+        # before the first callback: the workers' limit is read when the controller starts them
+        AsyncIoController::setMaxCallbackWorkers(1);
+        foreach string protocol in ("h2", "h3") {
+            addTestCase(protocol + ": a sandbox whose workers are busy until its time has passed", \run(),
+                (protocol, \busySandboxTest()));
+            addTestCase(protocol + ": the host replaces a listener whose call waits for a worker", \run(),
+                (protocol, \replacedTest()));
+        }
+        set_return_value(main());
+    }
+
+    #! Runs a test with a stream of a request that the server holds
+    private run(string protocol, code test) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HoldHandler handler();
+        on_exit handler.release.push(True);
+        server.setDefaultHandler("hold", handler);
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port;
+        if (protocol == "h3") {
+            try {
+                port = server.addQuicListener(info).port;
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
+        } else {
+            info.http_version = "2.0";
+            info.enable_h3 = False;
+            port = server.addListener(info).port;
+        }
+        server.waitForAsyncIo();
+        StreamHolder holder();
+        Logger logger("listener", LoggerLevel::getLevelError());
+        logger.addAppender(holder.log);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "logger": logger,
+        });
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+        holder.mgr = mgr;
+        holder.url = url;
+        holder.handler = handler;
+        holder.stream = mgr.acquireStream(url);
+        int id = holder.stream.submitAsync("GET", "/held").stream_id;
+        # not in the call: the stream would be referenced until the call returns
+        HttpClientConnection conn = holder.stream.getConnection();
+        test(conn, id, holder);
+    }
+
+    private static register(HttpClientConnection conn, int id, object listener) {
+        if (conn.getProtocol() == "h2") {
+            cast<Http2ClientConnection>(conn).registerStreamListener(id, listener);
+        } else {
+            cast<Http3ClientConnection>(conn).registerStreamNotifyAndListener(id, listener);
+        }
+    }
+
+    #! Makes a notification in a thread of its own; returns a queue with the error that it raised, if any
+    private static Queue notify(HttpClientConnection conn, int id) {
+        Queue rv();
+        background sub () {
+            try {
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                rv.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(ex.err);
+            }
+        }();
+        return rv;
+    }
+
+    #! The timer that is to call the listener is refused when it is due: the call is made all the same
+    busySandboxTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        const int Limit = 200;
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(Limit);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "busy");
+        ReadingListener listener();
+        Queue governed();
+        listener.hook = sub (int call) {
+            governed.push(SandboxManager::isSandboxed());
+        };
+        on_exit remove listener.hook;
+        pgm.callFunction("call_it", sub () {
+            register(conn, id, listener);
+        });
+
+        # the callback of another sandbox takes the only worker for sandboxed code
+        SandboxManager other();
+        Program other_pgm(PO_NEW_STYLE);
+        other_pgm.setSandboxManager(other);
+        other_pgm.parse("sub call_it(code c) { c(); }", "other");
+        Counter entered(1);
+        Counter gate(1);
+        other_pgm.callFunction("call_it", sub () {
+            Qore::AsyncIoController::addTimerDelay(0ms, sub () {
+                entered.dec();
+                gate.waitForZero();
+            });
+        });
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), "the worker is taken");
+            listener.data.push(1);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "the notification");
+            # the time of the sandbox passes while the timer waits
+            usleep(milliseconds(Limit * 2));
+            assertEq(0, listener.calls, "no call without a worker");
+        }
+        assertTrue(governed.get(HangGuard), "the call is made without another notification, in the sandbox");
+        assertEq((1,), listener.found, "the data is read");
+
+        # the stream was given back: the next notification is not only recorded
+        Qore::AsyncIoController::flushCallbacks();
+        listener.data.push(2);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard), "the next notification");
+        assertTrue(governed.get(HangGuard), "makes the next call");
+        assertEq((1, 2), listener.found, "all data in order");
+        assertEq(1, listener.most, "one call at a time");
+    }
+
+    #! The call that waits is made for the listener of the host, by the host and without the limit of the sandbox
+    replacedTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        const int Limit = 200;
+
+        # when a worker is there, the time of the sandbox has passed, the sandbox was stopped, its
+        # %Program is gone, or nothing of this
+        foreach string how in ("limit", "stopped", "ended", "running") {
+            *int limit = how == "limit" ? Limit : NOTHING;
+            SandboxManager sandbox();
+            if (limit) {
+                sandbox.setWallTimeLimit(limit);
+            }
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sandbox);
+            pgm.parse("sub call_it(code c) { c(); }", "waiting");
+            Counter entered(1);
+            Counter gate(1);
+            ReadingListener replaced();
+            ReadingListener listener();
+            Queue calls();
+            listener.hook = sub (int call) {
+                calls.push({
+                    "sandboxed": SandboxManager::isSandboxed(),
+                    "limited": exists get_call_context().timeLimitRemainingUs(),
+                });
+            };
+            on_exit remove listener.hook;
+            pgm.callFunction("call_it", sub () {
+                register(conn, id, replaced);
+            });
+            # the callback of another sandbox takes the only worker for sandboxed code
+            SandboxManager other();
+            Program other_pgm(PO_NEW_STYLE);
+            other_pgm.setSandboxManager(other);
+            other_pgm.parse("sub call_it(code c) { c(); }", "other");
+            other_pgm.callFunction("call_it", sub () {
+                Qore::AsyncIoController::addTimerDelay(0ms, sub () {
+                    entered.dec();
+                    gate.waitForZero();
+                });
+            });
+            {
+                on_exit gate.dec();
+                assertEq(0, entered.waitForZero(HangGuard), "the worker is taken");
+                assertEq(NOTHING, notify(conn, id).get(HangGuard), "the notification");
+                register(conn, id, listener);
+                if (limit) {
+                    usleep(milliseconds(limit * 2));
+                } else if (how == "stopped") {
+                    sandbox.requestInterrupt();
+                } else if (how == "ended") {
+                    delete pgm;
+                }
+            }
+            assertEq({"sandboxed": False, "limited": False}, calls.get(HangGuard), how + ": the call that waited");
+            assertEq(0, replaced.calls, how + ": the listener that was replaced is not called");
+            Qore::AsyncIoController::flushCallbacks();
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "the next notification");
+            assertEq({"sandboxed": False, "limited": False}, calls.get(HangGuard),
+                how + ": makes the next call");
+        }
+    }
+}

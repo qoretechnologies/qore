@@ -1,0 +1,60 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires CsvUtil
+
+%exec-class CsvErrorLineTest
+
+#! Tests the line that an error in a quoted field names
+class CsvErrorLineTest inherits QUnit::Test {
+    private {
+        #! the options of all iterators
+        const Options = {
+            "header_names": True,
+            "verify_columns": False,
+        };
+    }
+
+    constructor() : Test("CsvErrorLine test", "1.0") {
+        addTestCase("a quoted field that is never closed", \openQuote());
+        set_return_value(main());
+    }
+
+    private static readAll(AbstractCsvIterator i) {
+        while (i.next()) {
+            i.getValue();
+        }
+    }
+
+    private openQuote() {
+        TmpDir dir("csv-error-line");
+        string path = dir.path + "/data.csv";
+        # the records after the header and the line that the error names
+        foreach list<auto> i in ((
+            ("\"a,1\nb,2\nc,3\n", 2),
+            ("a,1\nb,\"2\nc,3\n", 3),
+            ("a,1\nb,2\nc,\"3\n", 4),
+            ("a,1\nb,2\nc,\"3", 4),
+            ("\"a\nx\",1\n\"b,2\nc,3\n", 4),
+        )) {
+            string data = "name,value\n" + i[0];
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(data);
+            f.close();
+            string expected = sprintf("^cannot find closing quote '\"' in field [12] \\(starting with 1\\); no more "
+                "line content in iterator: error iterating input line %d$", i[1]);
+            foreach AbstractCsvIterator it in ((new CsvDataIterator(data, Options), new CsvFileIterator(path, Options),
+                    new CsvIterator(new StringInputStream(data), NOTHING, Options))) {
+                assertThrows("SPLIT-ERROR", expected, \readAll(), it, sprintf("%y: %s", i[0], it.className()));
+            }
+        }
+    }
+}

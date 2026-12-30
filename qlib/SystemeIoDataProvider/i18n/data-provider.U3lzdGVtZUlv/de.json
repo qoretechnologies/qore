@@ -887,17 +887,17 @@
           "source": "Create a new custom contact field in Systeme.io",
           "message": "Neues benutzerdefiniertes Kontaktfeld in Systeme.io erstellen"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "Name"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "Field display name",
-          "message": "Feld-Anzeigename"
+          "message": "Anzeigename des Felds"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The display name of the custom contact field to create",
-          "message": "Der Anzeigename des zu erstellenden benutzerdefinierten Kontaktfelds"
+          "message": "Der Anzeigename des benutzerdefinierten Kontaktfelds, das erstellt werden soll"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.c2x1Zw.display_name": {
           "source": "Slug",
@@ -908,8 +908,8 @@
           "message": "Feld-Slug-Kennung"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.c2x1Zw.desc": {
-          "source": "The unique slug identifier for the custom contact field",
-          "message": "Die eindeutige Slug-Kennung für das benutzerdefinierte Kontaktfeld"
+          "source": "The unique slug identifier for the custom contact field: letters, digits, and `_`",
+          "message": "Die eindeutige Slug-Kennung für das benutzerdefinierte Kontaktfeld: Buchstaben, Ziffern und `_`"
         },
         "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.display_name": {
           "source": "Update contact field",
@@ -935,17 +935,17 @@
           "source": "The unique slug identifier of the custom contact field to update",
           "message": "Die eindeutige Slug-Kennung des zu aktualisierenden benutzerdefinierten Kontaktfelds"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "Name"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "New field display name",
-          "message": "Neuer Feld-Anzeigename"
+          "message": "Neuer Anzeigename des Felds"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The new display name for the custom contact field",
-          "message": "Der neue Anzeigename für das benutzerdefinierte Kontaktfeld"
+          "message": "Der neue Anzeigename des benutzerdefinierten Kontaktfelds"
         },
         "app.U3lzdGVtZUlv.action.ZGVsZXRlLWNvbnRhY3QtZmllbGQ.display_name": {
           "source": "Delete contact field",
@@ -1447,6 +1447,30 @@
           "source": "Fires when a new contact is created in Systeme.io",
           "message": "Wird ausgelöst, wenn ein neuer Kontakt in Systeme.io erstellt wird"
         },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "Nur Ereignisse ab diesem Datum melden"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+        },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
           "message": "Neues Tag"
@@ -1456,8 +1480,20 @@
           "message": "Auslösen, wenn ein neues Tag erstellt wird"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Wird ausgelöst, wenn ein neues Tag in Systeme.io erstellt wird"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Wird ausgelöst, wenn ein neues Tag in Systeme.io erstellt wird. Tags, die bei der ersten Abfrage vorhanden sind, werden nicht gemeldet; höchstens 10.000 Tags können überwacht werden."
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
         }
       }
     }

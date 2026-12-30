@@ -32,15 +32,27 @@
 #ifndef _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 #define _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 
+#include <optional>
 #include <qore/Qore.h>
 #include <qore/QoreSocketObject.h>
 
+#include <atomic>
+#include <memory>
 #include <utility>
 #include "qore/intern/QC_Socket.h"
+
+class SocketPollOperationBase;
 
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
 struct QoreTlsExporterArgs;
+class Http2Session;
+
+//! Returns the HTTP/2 session of the socket, or nullptr if it has none
+DLLLOCAL std::shared_ptr<Http2Session> qore_socket_object_get_h2_session(const QoreSocketObject* s);
+
+//! Wakes the asynchronous I/O controller for the socket; does nothing on an asynchronous I/O thread
+DLLLOCAL void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink);
 
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
@@ -72,6 +84,11 @@ public:
     //! for the operations that are const members of the socket object
     DLLLOCAL explicit qore_socket_object_private(const QoreSocketObject* n_so)
             : so(const_cast<QoreSocketObject*>(n_so)), priv(const_cast<QoreSocketObject*>(n_so)->priv) {
+    }
+
+    //! Records after a read pass of a server's operation that the socket had no more data; see HttpClientIdleCheck
+    DLLLOCAL void finishIdleReadPass(const QoreHashNode* poll_info) {
+        priv->idle_check.finishReadPass(*so, poll_info);
     }
 
     //! Returns the bytes of the socket's send buffer that the peer has not acknowledged, or 0 if unknown
@@ -189,6 +206,23 @@ public:
 
     DLLLOCAL QoreStringNode* getAlpnProtocolForAsyncPoll() const;
 
+    //! Returns true if ALPN protocols are set on the socket
+    DLLLOCAL bool hasAlpnProtocolsForAsyncPoll() const;
+
+    //! The result of checkServerKeyPairForAsyncPoll()
+    enum class ServerKeyPair {
+        Usable,     //!< there are a certificate and a private key that belong together
+        Missing,    //!< there is no certificate or no private key
+        Mismatch,   //!< the private key is not that of the certificate
+    };
+
+    //! Checks the certificate and the private key of a server's TLS handshake
+    /** @param c the certificate; if nullptr, that of the socket is checked
+        @param p the private key; if nullptr, that of the socket is checked
+    */
+    DLLLOCAL ServerKeyPair checkServerKeyPairForAsyncPoll(const QoreSSLCertificate* c,
+        const QoreSSLPrivateKey* p) const;
+
     DLLLOCAL bool isHttp2(ExceptionSink* xsink) const;
 
     //! Internal HTTP/2 client helper: enqueue request without waking the controller.
@@ -268,8 +302,33 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL int flushHttp2PendingDataForAsyncPoll(ExceptionSink* xsink);
+
+    //! Has the I/O thread of the socket make one step of a native poll operation, and waits for it
+    /** The continuePoll() of an operation whose steps use the session of the socket calls this first on every thread
+        that is not an I/O thread.  Such a step needs the I/O thread, which takes the operation's locks for its own
+        steps, for the renewal of the timeout and for an abort: a caller that waited for the I/O thread within its own
+        step, with these locks held, could wait for a thread that waits for it.
+
+        The caller must hold no lock that a step or the abort() of the operation takes.  On a worker that continues a
+        poll operation, which must not wait for the I/O thread, the step is refused before anything is changed.
+
+        @param polled_op the operation; its continuePoll() is called once on the I/O thread
+        @param closed returns true if the operation has ended; called on the current thread if the step was not made
+        @param cname the class name for exceptions
+        @param xsink for the exceptions of the step, which are raised as if the current thread had made it, or
+        SOCKET-SYNC-ON-IO-THREAD-ERROR (refused), SOCKET-CLOSED (canceled before it was made), or the exception of a
+        cancellation of the current thread
+
+        @return the poll information of the step; nullptr if it has none, or if the operation ended before the step
+    */
+    DLLLOCAL QoreHashNode* continuePollOnIoThread(SocketPollOperationBase* polled_op,
+            bool (*closed)(const SocketPollOperationBase* polled_op), const char* cname, ExceptionSink* xsink);
     //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
-    DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
+    DLLLOCAL int flushHttp2PendingDataOnClose(ExceptionSink* xsink);
+    //! Submits a lightweight flush operation on the current I/O thread when HTTP/2 output remains after a step
+    //! completes a request (qore#9967)
+    DLLLOCAL void submitHttp2SessionFlushOnIoThread(int initial_events,
+            std::shared_ptr<std::atomic<bool>> cancelled);
 
     //! Internal async-poll helper for HTTP/2 stream DATA enqueue.
     /** Public synchronous callers must use @ref sendHttp2StreamData(), which
@@ -521,7 +580,50 @@ public:
     //! verification settings when disabling accept-all (qore#8538)
     DLLLOCAL void acceptAllCertificates(bool accept_all, ExceptionSink* xsink);
 
+    //! Returns the SSL verification mode in effect (\c SSL_VERIFY_NONE if none is set)
+    DLLLOCAL int getSslVerifyMode(ExceptionSink* xsink) const;
+
+    //! Returns true if all peer certificates are accepted
+    DLLLOCAL bool getAcceptAllCertificates(ExceptionSink* xsink) const;
+
+    //! Sets the verification settings of a socket that is not in use yet: a new connection's before its first operation
+    /** The settings are made directly under the socket's lock, so no thread is waited for
+
+        @param mode the verification mode, or QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide mode; if nullptr,
+        the socket keeps the one that it has
+        @param accept_all if true, all peer certificates are accepted; without a value, the socket keeps its setting
+        @param xsink if the settings cannot be made, the exception is added here: the connection must not go on then
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int setSslVerificationForAsyncPoll(const int* mode, std::optional<bool> accept_all,
+        ExceptionSink* xsink);
+
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
+
+    //! Returns the certificate of the peer of the TLS connection in DER format (qore#9702)
+    /** Unlike getRemoteCertificate(), it does not depend on captureRemoteCertificates().
+
+        @return the certificate, or nullptr if the socket has no TLS connection or the peer sent no certificate, or
+        if an exception was raised
+    */
+    DLLLOCAL BinaryNode* getPeerCertificateDer(ExceptionSink* xsink) const;
+
+    //! Returns the certificate of the peer of a QUIC session of the socket in DER format (qore#9702)
+    /** @param session_id the session, > 0
+        @param xsink raises QUIC-SESSION-ERROR if there is no such session
+
+        @return the certificate, or nullptr if the peer sent no certificate or an exception was raised
+    */
+    DLLLOCAL BinaryNode* getQuicPeerCertificateDer(int64_t session_id, ExceptionSink* xsink);
+
+    //! Returns the result of the verification of the peer's certificate of a QUIC session of the socket (qore#9702)
+    /** @param session_id the session, > 0
+        @param xsink raises QUIC-SESSION-ERROR if there is no such session
+
+        @return the OpenSSL verification result, or -1 if the peer sent no certificate or an exception was raised
+    */
+    DLLLOCAL long verifyQuicPeerCertificate(int64_t session_id, ExceptionSink* xsink);
 
     //! Returns an exporter value of the socket's TLS connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
     /** @param args the arguments, checked with QoreTlsExporterArgs::set()
@@ -761,6 +863,12 @@ public:
     //! Debug-only: returns true, once for each connection set with dbgForceAcceptSetupError(), if the setup of a
     //! connection accepted from the listening socket is to fail
     DLLLOCAL bool dbgTakeAcceptSetupError();
+
+    //! Debug-only: the next write of the TLS transport fails with the given error number without writing
+    DLLLOCAL void dbgForceTlsTransportWriteError(int err);
+
+    //! Debug-only: the write of a TLS 1.3 server's session tickets fails with the given error number without writing
+    DLLLOCAL void dbgForceTlsTicketWriteError(int err);
 
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection

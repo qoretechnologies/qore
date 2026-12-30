@@ -1,0 +1,342 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# @file edifact-orders.qr answers EDIFACT purchase orders: ORDERS in, ORDRSP out
+
+/*  edifact-orders.qr Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+/*  A supplier receives purchase orders as an EDIFACT interchange with ORDERS messages.  This program checks each line
+    against its own articles, prices and stock, and answers each order with an ORDRSP message: a line is accepted,
+    changed or refused.
+
+    usage: edifact-orders.qr [<orders file> [<answer file>]]
+
+    Without arguments, it answers the orders at the end of this file.
+*/
+
+%requires EdifactUtil
+
+#! What the supplier sells
+hashdecl Article {
+    string name;
+    #! the price of one piece
+    number price;
+    int stock;
+}
+
+#! One line of an order, as the buyer sent it
+hashdecl OrderLine {
+    string line_no;
+    #! the GTIN, the number in the bar code
+    string gtin;
+    *int quantity;
+    *number price;
+}
+
+#! One ORDERS message
+hashdecl Order {
+    string number;
+    string buyer;
+    *date delivery;
+    string currency;
+    list<hash<OrderLine>> lines;
+}
+
+#! The answer to a line; the values are the codes of the data element 1229 in the segment LIN
+enum LineAction : string {
+    Changed = "3",
+    Accepted = "5",
+    Refused = "7",
+}
+
+#! The answers for the report
+const ActionText = {
+    LineAction::Changed: "changed",
+    LineAction::Accepted: "accepted",
+    LineAction::Refused: "refused",
+};
+
+#! What the supplier says to one line
+hashdecl LineAnswer {
+    hash<OrderLine> line;
+    LineAction action;
+    #! what is delivered on the date of the order
+    int deliver = 0;
+    #! what follows later
+    int backorder = 0;
+    number price = 0n;
+    #! why the line is not accepted as it is
+    list<string> reasons = ();
+}
+
+#! The articles by GTIN; in your program, this is a table of your ERP system
+hash<string, hash<Article>> articles = {
+    "9520001010019": <Article>{"name": "Coffee, 1 kg", "price": 11.90n, "stock": 400},
+    "9520001010026": <Article>{"name": "Green tea, 250 g", "price": 4.35n, "stock": 80},
+    "9520001010033": <Article>{"name": "Cocoa, 500 g", "price": 6.20n, "stock": 1000},
+};
+
+main();
+
+sub main() {
+    # without a file, read the orders at the end of the program
+    EdifactAbstractIterator i = ARGV[0] ? new EdifactFileIterator(ARGV[0]) : new EdifactDataIterator(SampleOrders);
+    list<hash<Order>> orders = read_orders(i);
+    list<list<hash<LineAnswer>>> answers = map answer_order($1), orders;
+    map print_answer($1, answers[$#]), orders;
+
+    OutputStream out = ARGV[1] ? new FileOutputStream(ARGV[1]) : new StdoutOutputStream();
+    write_answers(new EdifactWriter(out, {"line_break": True}), i.getInterchange(), orders, answers);
+}
+
+#! Reads the orders of an interchange; nothing is answered if a part of it is missing
+list<hash<Order>> sub read_orders(EdifactAbstractIterator i) {
+    list<hash<Order>> orders = ();
+    hash<Order> order;
+    # the current line of the order, and the number of segments in the message
+    int n = -1;
+    int segments = 0;
+    bool complete = False;
+
+    while (i.next()) {
+        list<auto> e = i.getElements();
+        ++segments;
+        switch (i.getTag()) {
+            case "UNH":
+                check(e[1][0] == "ORDERS", "message %s is %s, not ORDERS", e[0][0], e[1][0]);
+                order = <Order>{"currency": "EUR", "lines": ()};
+                n = -1;
+                segments = 1;
+                break;
+            case "BGM":
+                order.number = e[1][0];
+                break;
+            case "DTM":
+                # 2: the delivery date that the buyer asks for
+                if (e[0][0] == "2" && n < 0) {
+                    order.delivery = date(e[0][1], "YYYYMMDD");
+                }
+                break;
+            case "NAD":
+                if (e[0][0] == "BY") {
+                    order.buyer = e[1][0];
+                }
+                break;
+            case "CUX":
+                order.currency = e[0][1];
+                break;
+            case "LIN":
+                # the segments that follow describe this line, until the next LIN
+                order.lines[++n] = <OrderLine>{"line_no": e[0][0], "gtin": e[2][0]};
+                break;
+            case "QTY":
+                if (e[0][0] == "21") {
+                    check(n >= 0, "order %s has a quantity before its first line", order.number);
+                    # a negative quantity would add to the stock
+                    check(e[0][1] =~ /^[1-9][0-9]*$/, "order %s: the quantity %s is not a number of pieces",
+                        order.number, e[0][1]);
+                    order.lines[n].quantity = int(e[0][1]);
+                }
+                break;
+            case "PRI":
+                if (e[0][0] == "AAA") {
+                    check(n >= 0, "order %s has a price before its first line", order.number);
+                    # the sender chooses the decimal sign
+                    order.lines[n].price = number(replace(e[0][1], i.getDelimiters().decimal_notation, "."));
+                }
+                break;
+            case "CNT":
+                # 2: the number of lines in the order
+                check(e[0][0] != "2" || int(e[0][1]) == order.lines.size(), "order %s has %d lines, not %s",
+                    order.number, order.lines.size(), e[0][1]);
+                break;
+            case "UNT":
+                check(int(e[0][0]) == segments, "order %s has %d segments, not %s", order.number, segments, e[0][0]);
+                check(order.delivery && !(select order.lines, !$1.quantity),
+                    "order %s has no delivery date, or a line without a quantity", order.number);
+                orders += order;
+                break;
+            case "UNZ":
+                complete = int(e[0][0]) == orders.size();
+                break;
+        }
+    }
+    check(complete, "the interchange ends early: %d orders read", orders.size());
+    return orders;
+}
+
+#! Refuses the whole interchange
+sub check(bool ok, string message, ...) {
+    if (!ok) {
+        throw "ORDER-ERROR", vsprintf(message, argv);
+    }
+}
+
+#! Decides what to say to each line, and reserves the stock
+list<hash<LineAnswer>> sub answer_order(hash<Order> order) {
+    return map answer_line($1), order.lines;
+}
+
+hash<LineAnswer> sub answer_line(hash<OrderLine> line) {
+    hash<LineAnswer> rv({"line": line, "action": LineAction::Accepted});
+    *hash<Article> article = articles{line.gtin};
+    if (!article) {
+        rv.action = LineAction::Refused;
+        rv.reasons += "we do not sell this article";
+        return rv;
+    }
+
+    rv.price = article.price;
+    if (line.price && line.price != article.price) {
+        rv.action = LineAction::Changed;
+        rv.reasons += sprintf("the price is %.2f, not %.2f", article.price, line.price);
+    }
+
+    # deliver what is there; the rest follows
+    rv.deliver = min(line.quantity, article.stock);
+    rv.backorder = line.quantity - rv.deliver;
+    if (rv.backorder) {
+        rv.action = LineAction::Changed;
+        rv.reasons += sprintf("%d of %d are in stock", rv.deliver, line.quantity);
+    }
+    articles{line.gtin}.stock -= rv.deliver;
+    return rv;
+}
+
+#! The value of what is delivered now
+number sub line_amount(hash<LineAnswer> a) {
+    return a.price * a.deliver;
+}
+
+number sub order_amount(list<hash<LineAnswer>> answers) {
+    return foldl $1 + $2, (map line_amount($1), answers);
+}
+
+#! Shows the decisions to a person
+sub print_answer(hash<Order> order, list<hash<LineAnswer>> answers) {
+    printf("Order %s from %s, delivery on %s\n", order.number, order.buyer, order.delivery.format("YYYY-MM-DD"));
+    foreach hash<LineAnswer> a in (answers) {
+        printf("  %2s  %-18s %4d x %6.2f = %8.2f  %-8s %s\n", a.line.line_no, articles{a.line.gtin}.name ?? a.line.gtin,
+            a.deliver, a.price, line_amount(a), ActionText{a.action}, a.reasons.join("; "));
+    }
+    printf("  total %s %.2f\n\n", order.currency, order_amount(answers));
+}
+
+#! Writes one ORDRSP message for each order
+sub write_answers(EdifactAbstractWriter w, hash<auto> from, list<hash<Order>> orders,
+        list<list<hash<LineAnswer>>> answers) {
+    # the answer goes back to the sender of the orders
+    w.writeInterchangeHeader(<EdifactInterchangeInfo>{
+        "sender_id": from.recipient_id,
+        "sender_qualifier": from.recipient_qualifier,
+        "recipient_id": from.sender_id,
+        "recipient_qualifier": from.sender_qualifier,
+        "control_reference": "R" + from.control_reference,
+    });
+    map write_answer(w, string($# + 1), $1, answers[$#], from.recipient_id), orders;
+    w.writeInterchangeTrailer();
+}
+
+sub write_answer(EdifactAbstractWriter w, string reference, hash<Order> order, list<hash<LineAnswer>> answers,
+        string supplier) {
+    w.writeMessageHeader(<EdifactMessageInfo>{
+        "message_reference": reference,
+        "message_type": "ORDRSP",
+        "message_version": "D",
+        "message_release": "01B",
+    });
+    # 231: a response to a purchase order; 29: accepted as it is, 4: with changes, 27: not accepted
+    string function = "4";
+    if (!(select answers, $1.action != LineAction::Accepted)) {
+        function = "29";
+    } else if (!(select answers, $1.action != LineAction::Refused)) {
+        function = "27";
+    }
+    w.writeSegment("BGM", (("231",), ("R-" + order.number,), (function,)));
+    w.writeSegment("DTM", (("137", now().format("YYYYMMDD"), "102"),));
+    w.writeSegment("DTM", (("2", order.delivery.format("YYYYMMDD"), "102"),));
+    w.writeSegment("RFF", (("ON", order.number),));
+    w.writeSegment("NAD", (("BY",), (order.buyer, "", "9")));
+    w.writeSegment("NAD", (("SU",), (supplier, "", "9")));
+    w.writeSegment("CUX", (("2", order.currency, "9"),));
+
+    foreach hash<LineAnswer> a in (answers) {
+        w.writeSegment("LIN", ((a.line.line_no,), (string(a.action),), (a.line.gtin, "SRV")));
+        # 21: ordered, 113: to be delivered, 83: to follow
+        w.writeSegment("QTY", (("21", string(a.line.quantity)),));
+        if (a.action != LineAction::Refused) {
+            w.writeSegment("QTY", (("113", string(a.deliver)),));
+            if (a.backorder) {
+                w.writeSegment("QTY", (("83", string(a.backorder)),));
+            }
+            w.writeSegment("MOA", (("203", sprintf("%.2f", line_amount(a))),));
+        }
+        if (a.reasons) {
+            w.writeSegment("FTX", (("LIN",), ("",), ("",), (a.reasons.join("; "),)));
+        }
+        if (a.action != LineAction::Refused) {
+            w.writeSegment("PRI", (("AAA", sprintf("%.2f", a.price)),));
+        }
+    }
+
+    w.writeSegment("UNS", (("S",),));
+    w.writeSegment("MOA", (("79", sprintf("%.2f", order_amount(answers))),));
+    w.writeSegment("CNT", (("2", string(answers.size())),));
+    w.writeMessageTrailer();
+}
+
+#! Two orders in one interchange; the numbers are GS1 numbers for demonstrations
+const SampleOrders = "UNA:+.? '
+UNB+UNOC:3+9520001000010:14+9520002000019:14+270104:0815+4711'
+UNH+1+ORDERS:D:01B:UN'
+BGM+220+PO-7001+9'
+DTM+137:20270104:102'
+DTM+2:20270111:102'
+NAD+BY+9520001000010::9'
+NAD+SU+9520002000019::9'
+CUX+2:EUR:9'
+LIN+1++9520001010019:SRV'
+QTY+21:120'
+PRI+AAA:11.90'
+LIN+2++9520001010026:SRV'
+QTY+21:100'
+PRI+AAA:4.10'
+LIN+3++9520001010095:SRV'
+QTY+21:12'
+UNS+S'
+CNT+2:3'
+UNT+18+1'
+UNH+2+ORDERS:D:01B:UN'
+BGM+220+PO-7002+9'
+DTM+137:20270104:102'
+DTM+2:20270118:102'
+NAD+BY+9520001000010::9'
+NAD+SU+9520002000019::9'
+CUX+2:EUR:9'
+LIN+1++9520001010033:SRV'
+QTY+21:250'
+PRI+AAA:6.20'
+UNS+S'
+CNT+2:1'
+UNT+13+2'
+UNZ+2+4711'
+";

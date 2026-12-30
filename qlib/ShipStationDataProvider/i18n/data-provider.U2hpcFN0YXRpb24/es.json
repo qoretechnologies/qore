@@ -4208,8 +4208,8 @@
           "message": "Activar cuando se crea o actualiza un pedido"
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information.",
-          "message": "Se activa cuando se crea un nuevo pedido o se actualiza un pedido existente en ShipStation. Proporciona los detalles del pedido sin la información de los artículos de línea."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Se activa cuando se crea un nuevo pedido o se actualiza un pedido existente en ShipStation. Proporciona los detalles del pedido sin la información de los artículos de línea. El servicio no firma sus entregas; la dirección que las recibe es aleatoria y nueva en cada inicio."
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4232,8 +4232,8 @@
           "message": "Activar cuando se crea o actualiza un pedido (incluye artículos)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items.",
-          "message": "Se activa cuando se crea un nuevo pedido o se actualiza un pedido existente en ShipStation. Proporciona los detalles completos del pedido, incluidos todos los artículos de línea."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Se activa cuando se crea un nuevo pedido o se actualiza un pedido existente en ShipStation. Proporciona los detalles completos del pedido, incluidos todos los artículos de línea. El servicio no firma sus entregas; la dirección que las recibe es aleatoria y nueva en cada inicio."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4256,8 +4256,8 @@
           "message": "Activar cuando se cree una etiqueta de envío"
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address.",
-          "message": "Se activa cuando se genera una etiqueta de envío para un pedido. Proporciona detalles del envío, incluidos el número de seguimiento, el transportista y la dirección de envío."
+          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Se activa cuando se genera una etiqueta de envío para un pedido. Proporciona detalles del envío, incluidos el número de seguimiento, el transportista y la dirección de envío. El servicio no firma sus entregas; la dirección que las recibe es aleatoria y nueva en cada inicio."
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4280,8 +4280,8 @@
           "message": "Activar cuando se crea una etiqueta de envío (incluye artículos)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment.",
-          "message": "Se activa cuando se genera una etiqueta de envío para un pedido. Proporciona los detalles completos del envío, incluidos el número de seguimiento, el transportista, la dirección de envío y todos los artículos del envío."
+          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Se activa cuando se genera una etiqueta de envío para un pedido. Proporciona los detalles completos del envío, incluidos el número de seguimiento, el transportista, la dirección de envío y todos los artículos del envío. El servicio no firma sus entregas; la dirección que las recibe es aleatoria y nueva en cada inicio."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",

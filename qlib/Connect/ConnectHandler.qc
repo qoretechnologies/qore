@@ -53,7 +53,14 @@ public hashdecl ConnectServerMethodInfo {
     to registered handler closures.
 
     Supports multiple codecs simultaneously via a codec registry keyed by name.
-    Content-Type header determines which codec is used for each request.
+    The \c Content-Type header determines which codec is used for each request;
+    requests with a missing or unsupported \c Content-Type (including
+    \c application/grpc* and \c application/grpc-web*) are answered with HTTP 415.
+
+    To serve gRPC or gRPC-Web clients alongside Connect clients on the same
+    endpoint, override @ref handleRequest() in a subclass to detect gRPC /
+    gRPC-Web requests with @ref GrpcDetection and dispatch them to
+    @ref GrpcProtocolAdapter::handleGrpcRequest() (see @ref connect_grpc_interop).
 
     @par Example:
     @code{.py}
@@ -77,7 +84,7 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
     private {
         #! Codec registry: codec name -> codec instance
         hash<string, AbstractConnectCodec> m_codecs;
-        #! Default codec (used when no specific codec is requested)
+        #! Initial codec registered by the constructor or setDefaultCodec()
         AbstractConnectCodec m_default_codec;
         #! Method registry: "service/method" -> method info
         hash<string, hash<ConnectServerMethodInfo>> m_methods;
@@ -96,7 +103,9 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
 
     #! Create a Connect handler
     /** @param auth optional authenticator (use new AbstractAuthenticator() for no auth)
-        @param codec optional default codec (defaults to YamlConnectCodec)
+        @param codec optional initial codec registered in the codec registry (defaults to
+        @ref YamlConnectCodec); requests must carry a matching Connect \c Content-Type header
+        (requests with a missing or unsupported \c Content-Type are answered with HTTP 415)
     */
     constructor(*HttpServer::AbstractAuthenticator auth, *AbstractConnectCodec codec)
             : HttpServer::AbstractHttpRequestHandler(auth) {
@@ -110,6 +119,8 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
 
     #! Register a unary RPC handler
     /** Handler signature: \c auto \c sub(auto \c request, hash<auto> \c metadata)
+
+        If the handler returns NOTHING, the response is an empty message encoded with the request codec.
 
         @param service the service name (e.g., \c "Greeter")
         @param method the method name (e.g., \c "SayHello")
@@ -412,8 +423,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         m_codecs{codec.name()} = codec;
     }
 
-    #! Set the default codec
-    /** @param codec the default codec (also added to registry if not present)
+    #! Register a codec and record it as the handler's default codec
+    /** Registers \a codec in the handler's codec registry if not already present.
+
+        @note Since %Connect 1.26, @ref handleRequest() selects the codec solely from the request's
+        \c Content-Type header and answers requests with a missing or unsupported \c Content-Type
+        with HTTP 415 rather than falling back to the default codec; this method is retained for API
+        compatibility and ensures \a codec is registered.
+
+        @param codec the codec to register
     */
     setDefaultCodec(AbstractConnectCodec codec) {
         m_default_codec = codec;
@@ -608,8 +626,10 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Only POST is valid for Connect RPC
         if (hdr.method != "POST") {
-            return makeErrorResponse(405, CONNECT_ERROR_UNIMPLEMENTED,
+            hash<HttpResponseInfo> response = makeErrorResponse(405, CONNECT_ERROR_UNIMPLEMENTED,
                 sprintf("method %y not allowed; POST required", hdr.method));
+            response.hdr.Allow = "POST";
+            return response;
         }
 
         # Extract service/method from path
@@ -649,27 +669,29 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse Content-Type to determine codec and streaming mode
         string content_type = http_get_field(hdr, "content-type") ?? "";
         *hash<auto> ct_info = ConnectHelper::parseContentType(content_type);
+        if (!ct_info) {
+            return <HttpResponseInfo>{
+                "code": 415,
+                "body": content_type.val()
+                    ? sprintf("unsupported content type: %y", content_type)
+                    : "missing Content-Type header",
+                "hdr": {"Content-Type": "text/plain"},
+            };
+        }
 
         # Resolve codec
-        AbstractConnectCodec codec;
-        if (ct_info) {
-            *AbstractConnectCodec found = m_codecs{ct_info.codec_name};
-            if (!found) {
-                return <HttpResponseInfo>{
-                    "code": 415,
-                    "body": sprintf("unsupported codec: %y", ct_info.codec_name),
-                    "hdr": {"Content-Type": "text/plain"},
-                };
-            }
-            codec = found;
-        } else {
-            # No recognized content type — use default codec
-            codec = m_default_codec;
+        *AbstractConnectCodec codec = m_codecs{ct_info.codec_name};
+        if (!codec) {
+            return <HttpResponseInfo>{
+                "code": 415,
+                "body": sprintf("unsupported codec: %y", ct_info.codec_name),
+                "hdr": {"Content-Type": "text/plain"},
+            };
         }
 
         # Determine if request is streaming or datagram based on content type
-        bool streaming = ct_info ? ct_info.streaming : False;
-        bool datagram = ct_info ? (ct_info.datagram ?? False) : False;
+        bool streaming = ct_info.streaming;
+        bool datagram = ct_info.datagram ?? False;
 
         bool restricted = ConnectHandler::methodIsRestricted(method_info);
         # the socket of the request of a method of restricted code starts or sends no response while the server has a
@@ -799,14 +821,16 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Check deadline after handler returns
         if (deadline && now_us() > deadline) {
-            return makeErrorResponse(408, CONNECT_ERROR_DEADLINE_EXCEEDED, "deadline exceeded");
+            return makeErrorResponse(ConnectError::httpStatusForError(CONNECT_ERROR_DEADLINE_EXCEEDED),
+                CONNECT_ERROR_DEADLINE_EXCEEDED, "deadline exceeded");
         }
 
         # Serialize response
-        binary response_body = codec.serialize(response);
+        binary response_body = codec.serialize(response ?? {});
         return <HttpResponseInfo>{
             "code": 200,
-            "body": response_body,
+            # HttpServer changes an empty binary body to 204. Keep 200 for a zero-byte protobuf message.
+            "body": response_body.size() ? response_body : new BinaryInputStream(response_body),
             "hdr": {
                 "Content-Type": ConnectContentTypePrefix + codec.name(),
             },

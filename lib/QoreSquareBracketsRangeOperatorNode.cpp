@@ -276,6 +276,21 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
         return sliceThroughReference(seq_value, start_value, stop_value, broken_list_range, negative_offsets, xsink);
     }
 
+    // a slice of a list that another thread changes through a weak reference has the elements that the list had at one
+    // time: its size, which gives the range, is read under the lock that its elements are read under (qore#9670)
+    bool designated = seq_type == NT_LIST && qore_list_private::get(*seq->get<const QoreListNode>())
+        ->weak_holders.load(std::memory_order_seq_cst);
+    if (designated && broken_list_range) [[unlikely]] {
+        // the range is not bounded by the list, so it is not read under the lock
+        ReferenceHolder<QoreListNode> copy(qore_list_private::get(*seq->get<const QoreListNode>())
+            ->copyIfDesignated(), xsink);
+        if (copy) {
+            return slice(QoreValue(*copy), start_value, stop_value, broken_list_range, negative_offsets, xsink);
+        }
+        designated = false;
+    }
+    QoreWeakReadGuard guard(designated);
+
     bool empty = !getEffectiveRange(*seq, start, stop, seq_size, *start_index, *stop_index, broken_list_range,
         negative_offsets, xsink);
     if (*xsink)
@@ -297,16 +312,22 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
                 // stepping past it, which would overflow (qore#8330)
                 if (start < stop) {
                     for (int64 i = start; ; ++i) {
-                        qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink);
-                        assert(!*xsink);
+                        // an element that the list refuses ends the range: the list is released with the
+                        // exception (qore#9987)
+                        if (qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink)) {
+                            return QoreValue();
+                        }
                         if (i == stop) {
                             break;
                         }
                     }
                 } else {
                     for (int64 i = start; ; --i) {
-                        qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink);
-                        assert(!*xsink);
+                        // an element that the list refuses ends the range: the list is released with the
+                        // exception (qore#9987)
+                        if (qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink)) {
+                            return QoreValue();
+                        }
                         if (i == stop) {
                             break;
                         }
@@ -343,7 +364,9 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
             if (start < stop) {
                 bin->append(((char*)seq->get<const BinaryNode>()->getPtr()) + start, length);
             } else {
-                bin->preallocate(length);
+                if (bin->preallocate(length, xsink)) {
+                    return QoreValue();
+                }
                 for (int64 i = start; i >= stop; --i) {
                     char* p = (char*)bin->getPtr() + start - i;
                     *p = ((char*)seq->get<const BinaryNode>()->getPtr())[i];
@@ -404,6 +427,7 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterat
         FunctionalValueType& value_type, ExceptionSink* xsink, LexicalSemanticPolicy semantic_policy) {
     value_type = list;
 
+    qore_weak_loop_sequence(seq);
     if (seq->getType() == NT_LIST || seq->getType() == NT_BUFFER) {
         bool broken_list_range = semantic_policy.brokenListRange();
         int64 start, stop, seq_size;

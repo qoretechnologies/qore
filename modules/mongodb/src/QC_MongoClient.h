@@ -512,15 +512,14 @@ private:
         if (qore_mongo_check_uri_tls_files(new_uri.get(), xsink)) {
             return;
         }
-        // the authentication mechanisms that make the driver connect by itself are refused to sandboxed code when
-        // the client is created, before any connection (qoretechnologies/qore#6911)
+        // the authentication mechanisms that make the driver connect by itself or use process credentials are refused
+        // to sandboxed code when the client is created, before any connection
         if (creation.isSandboxed()) {
             const char* reason = qore_mongo_driver_connection_reason(new_uri.get());
             if (!reason) {
-                // GSSAPI is allowed only with an unrestricted network policy (qoretechnologies/qore#6912)
                 QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
                 ExceptionSink gss_xsink;
-                reason = qore_mongo_gssapi_reason(new_uri.get(), smh.get(), &gss_xsink);
+                reason = qore_mongo_gssapi_reason(new_uri.get(), smh.get(), true, &gss_xsink);
                 gss_xsink.clear();
             }
             if (reason) {

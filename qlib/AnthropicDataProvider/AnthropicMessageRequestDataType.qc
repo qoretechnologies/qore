@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AnthropicDataProvider module definition
 
-/** AnthropicMessageRequestDataType.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AnthropicMessageRequestDataType.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -296,7 +296,9 @@ public class AnthropicOutputFormatDataType inherits HashDataType {
                 "display_name": "Schema",
                 "short_desc": "JSON Schema for the output format",
                 "desc": "A JSON Schema object that constrains the model's output to match the specified structure",
-                "type": new AnthropicJsonSchemaDataType(AutoHashOrNothingType),
+                # there is no output format without a schema, so none is made from the default value of the type
+                "type": new AnthropicJsonSchemaDataType(),
+                "required": True,
             },
         };
     }
@@ -364,7 +366,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "short_desc": "Input messages for the conversation",
                 "desc": "Input messages for the conversation. Each message is a hash with `role` "
                     "(`user` or `assistant`) and `content` (string or list of content blocks)",
-                "type": new ListDataType("AnthropicMessageList", new AnthropicMessageItemDataType(), True),
+                "type": new ListDataType("AnthropicMessageList", new AnthropicMessageItemDataType()),
                 "required": True,
             },
             "max_tokens": {
@@ -417,7 +419,8 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
             "stream": {
                 "display_name": "Stream",
                 "short_desc": "Whether to stream the response using Server-Sent Events",
-                "desc": "Whether to incrementally stream the response using Server-Sent Events (SSE)",
+                "desc": "Whether to incrementally stream the response using Server-Sent Events (SSE). A batch never "
+                    "streams its responses: the value has no effect there",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "tools": {
@@ -470,8 +473,8 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "display_name": "Output schema",
                 "short_desc": "JSON Schema for structured output",
                 "desc": "A JSON Schema object that constrains the model's output to match the specified structure. "
-                    "Enables structured, machine-readable responses. Note: for `object` types, "
-                    "`additionalProperties` must be set to `false`.\n\n"
+                    "Enables structured, machine-readable responses. Note: an `object` inside the properties needs "
+                    "`additionalProperties: false`.\n\n"
                     "Example:\n"
                     "```\n"
                     "type: object\n"
@@ -485,7 +488,6 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                     "required:\n"
                     "  - sentiment\n"
                     "  - score\n"
-                    "additionalProperties: false\n"
                     "```",
                 "type": new AnthropicJsonSchemaDataType(AutoHashOrNothingType),
             },
@@ -509,7 +511,9 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "display_name": "Thinking mode",
                 "short_desc": "Whether extended thinking is enabled",
                 "desc": "Whether extended thinking is enabled or disabled. Extended thinking allows the model "
-                    "to reason through complex problems step by step before responding",
+                    "to reason through complex problems step by step before responding.\n\n"
+                    "The mode `enabled` needs a value for `thinking_budget_tokens`. Newer models, from Claude Opus 4.7 "
+                    "on, refuse this mode: use `adaptive` there",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "enabled", "display_name": "Enabled",
@@ -524,7 +528,8 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "display_name": "Thinking budget tokens",
                 "short_desc": "Maximum tokens for thinking",
                 "desc": "The maximum number of tokens to use for extended thinking. Must be at least `1024` "
-                    "and less than `max_tokens`. Only applicable when thinking mode is `enabled`",
+                    "and less than `max_tokens`. Only applicable when thinking mode is `enabled`. The budget is "
+                    "required there, and `max_tokens` needs a larger value than its default of `1024` then",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             # Flattened skill option (transformed in prepareRequest)

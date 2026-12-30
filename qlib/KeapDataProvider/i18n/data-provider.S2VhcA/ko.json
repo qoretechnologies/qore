@@ -552,8 +552,8 @@
           "message": "연락처 이메일 주소"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "The contact's email address",
-          "message": "연락처의 이메일 주소"
+          "source": "The contact's first email address. The other addresses of the contact stay as they are",
+          "message": "연락처의 첫 번째 이메일 주소입니다. 연락처의 다른 주소는 그대로 유지됩니다"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
           "source": "First name",
@@ -580,8 +580,8 @@
           "message": "연락처 전화번호"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.desc": {
-          "source": "The contact's phone number",
-          "message": "연락처의 전화번호"
+          "source": "The contact's first phone number. The other numbers of the contact stay as they are",
+          "message": "연락처의 첫 번째 전화번호입니다. 연락처의 다른 번호는 그대로 유지됩니다"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
           "source": "Middle name",
@@ -1031,6 +1031,10 @@
           "source": "Associated contact",
           "message": "연결된 연락처"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Y29udGFjdF9pZA.desc": {
+          "source": "The ID of the contact of the opportunity. Keap requires it",
+          "message": "기회의 연락처 ID입니다. Keap에서 필수입니다"
+        },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.display_name": {
           "source": "Stage ID",
           "message": "단계 ID"
@@ -1038,6 +1042,10 @@
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.short_desc": {
           "source": "Pipeline stage",
           "message": "파이프라인 단계"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.desc": {
+          "source": "The ID of the pipeline stage of the opportunity. Keap requires it",
+          "message": "기회의 파이프라인 단계 ID입니다. Keap에서 필수입니다"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
           "source": "Estimated close time",
@@ -1290,6 +1298,38 @@
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.short_desc": {
           "source": "Date/time of the order",
           "message": "주문 일시"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.desc": {
+          "source": "The date and time of the order. If it is empty, the time of the step is used",
+          "message": "주문 날짜와 시간입니다. 비어 있으면 단계의 시간이 사용됩니다"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.display_name": {
+          "source": "Order type",
+          "message": "주문 유형"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.short_desc": {
+          "source": "The order type",
+          "message": "주문의 유형"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.desc": {
+          "source": "The type of the order. If it is empty, `OFFLINE` is used",
+          "message": "주문의 유형입니다. 비어 있으면 `OFFLINE`이 사용됩니다"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.display_name": {
+          "source": "Offline",
+          "message": "오프라인"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.desc": {
+          "source": "Offline order",
+          "message": "오프라인 주문"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.display_name": {
+          "source": "Online",
+          "message": "온라인"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.desc": {
+          "source": "Online order",
+          "message": "온라인 주문"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.display_name": {
           "source": "Promo codes",
@@ -1615,6 +1655,18 @@
           "source": "The type of note",
           "message": "메모 유형"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "사용자 ID"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user who creates the note",
+          "message": "노트를 만드는 사용자"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user who creates the note. If it is empty, the user of the connection is used",
+          "message": "노트를 만드는 사용자의 ID입니다. 비어 있으면 연결의 사용자가 사용됩니다"
+        },
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.display_name": {
           "source": "Update a note",
           "message": "노트 업데이트"
@@ -1658,6 +1710,18 @@
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.Ym9keQ.short_desc": {
           "source": "Note body",
           "message": "메모 본문"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "사용자 ID"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user of the note",
+          "message": "노트의 사용자"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user of the note. If it is empty, the user who created the note stays",
+          "message": "노트의 사용자 ID입니다. 비어 있으면 노트를 만든 사용자가 유지됩니다"
         },
         "app.S2VhcA.action.ZGVsZXRlLW5vdGU.display_name": {
           "source": "Delete a note",
@@ -2035,6 +2099,18 @@
           "source": "Associated contact",
           "message": "연결된 연락처"
         },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.display_name": {
+          "source": "File association",
+          "message": "파일 연결"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.short_desc": {
+          "source": "What the file belongs to",
+          "message": "파일이 속한 대상"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.desc": {
+          "source": "The kind of record that the file belongs to. If it is empty and there is a contact, `CONTACT` is used; without a contact, Keap requires a value here",
+          "message": "파일이 속한 레코드의 종류입니다. 비어 있고 연락처가 있으면 `CONTACT`가 사용되며, 연락처가 없으면 Keap에서 여기에 값을 요구합니다"
+        },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
           "source": "Is public",
           "message": "공개 여부"
@@ -2116,20 +2192,36 @@
           "message": "권한"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "권한으로 필터링"
+          "source": "Not used any more",
+          "message": "더 이상 사용되지 않음"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "Keap이 파일의 소유자를 더 이상 알려주지 않으므로 `BOTH`만 가능합니다. 공개 파일 또는 비공개 파일에는 **공개 여부**를 사용하세요"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "사용자 소유 파일"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "불가능: Keap은 파일의 소유자를 알려주지 않습니다"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "회사 소유 파일"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "불가능: Keap은 파일의 소유자를 알려주지 않습니다"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "사용자 및 회사 파일 모두"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "공개 여부"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "공개 액세스로 필터링"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "공개 액세스로 파일 필터링(공개 파일은 `True`, 비공개 파일은 `False`)"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2267,6 +2359,30 @@
           "source": "Triggers when a new contact is created in Keap",
           "message": "Keap에서 새 연락처가 생성될 때 트리거됩니다"
         },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+        },
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "연락처 업데이트됨"
@@ -2278,6 +2394,30 @@
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Keap",
           "message": "Keap에서 연락처가 업데이트될 때 트리거됩니다"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
         },
         "app.S2VhcA.action.dGFnLWFwcGxpZWQ.display_name": {
           "source": "Tag applied",
@@ -2291,6 +2431,42 @@
           "source": "Triggers when a tag is applied to a contact in Keap",
           "message": "Keap에서 연락처에 태그가 적용될 때 트리거됨"
         },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.display_name": {
+          "source": "Tag ID",
+          "message": "태그 ID"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.short_desc": {
+          "source": "Optional tag ID to filter contacts by",
+          "message": "연락처를 필터링할 태그 ID(선택 사항)"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.desc": {
+          "source": "If provided, only watch for contacts with this specific tag applied",
+          "message": "지정하면 이 태그가 적용된 연락처만 감시합니다"
+        },
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.display_name": {
           "source": "Opportunity added",
           "message": "기회 추가됨"
@@ -2302,6 +2478,30 @@
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.desc": {
           "source": "Triggers when a new opportunity is created in Keap",
           "message": "Keap에서 새 기회가 생성될 때 트리거됨"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
         },
         "app.S2VhcA.action.b3JkZXItYWRkZWQ.display_name": {
           "source": "Order added",
@@ -2315,6 +2515,30 @@
           "source": "Triggers when a new order is created in Keap",
           "message": "Keap에서 새 주문이 생성될 때 트리거됨"
         },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+        },
         "app.S2VhcA.action.dGFzay1jcmVhdGVk.display_name": {
           "source": "Task created",
           "message": "작업 생성됨"
@@ -2327,6 +2551,30 @@
           "source": "Triggers when a new task is created in Keap",
           "message": "Keap에서 새 작업이 생성될 때 트리거됨"
         },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+        },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.display_name": {
           "source": "Note added",
           "message": "메모 추가됨"
@@ -2338,6 +2586,42 @@
         "app.S2VhcA.action.bm90ZS1hZGRlZA.desc": {
           "source": "Triggers when a new note is added in Keap",
           "message": "Keap에서 새 메모가 추가될 때 트리거됨"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.display_name": {
+          "source": "Contact ID",
+          "message": "연락처 ID"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "새 메모를 감시할 연락처. 비어 있으면 모든 연락처"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "이 연락처의 새 메모만 보고됩니다. 이 필드가 비어 있으면 모든 연락처의 새 메모가 보고됩니다"
         }
       }
     }

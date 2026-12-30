@@ -20,7 +20,10 @@
 
 %exec-class GenericApiCallSandboxTest
 
-#! Records the requests; answers token requests with a new token and other requests with "OK" for the current token
+#! Records the requests; answers token requests with a new token and other requests with "OK" for a valid token
+/** A new token does not end the ones before: a client does not renew a login that is less than a minute old, also one
+    that it took over from another client, so clients with logins of their own must not end each other's tokens
+*/
 class TokenHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received: method, path, authorization, the test header and the body
@@ -28,9 +31,11 @@ class TokenHandler inherits AbstractHttpRequestHandler {
     }
 
     private {
-        #! the number of the current token
+        #! the number of the last token
         int token_no = 0;
-        #! the lock for token_no
+        #! the number of the first token that is valid
+        int first_valid = 1;
+        #! the lock for token_no and first_valid
         Mutex lck();
     }
 
@@ -48,13 +53,14 @@ class TokenHandler inherits AbstractHttpRequestHandler {
                 {"access_token": tok, "token_type": "Bearer", "expires_in": 3600}),
                 {"Content-Type": "application/json"}));
         }
-        string current;
+        *string tok = ((hdr.authorization ?? "") =~ x/^Bearer t([0-9]+)$/)[0];
+        bool valid;
         {
             lck.lock();
             on_exit lck.unlock();
-            current = sprintf("Bearer t%d", token_no);
+            valid = tok && tok.toInt() >= first_valid && tok.toInt() <= token_no;
         }
-        if (hdr.authorization != current) {
+        if (!valid) {
             requests.push(sprintf("%s %s 401", hdr.method, hdr.path));
             return cast<hash<HttpHandlerResponseInfo>>(makeResponse(401, make_json({"error": "invalid_token"}),
                 {"Content-Type": "application/json"}));
@@ -69,11 +75,11 @@ class TokenHandler inherits AbstractHttpRequestHandler {
             {"Content-Type": "application/json"}));
     }
 
-    #! makes the current token invalid, so that the next request gets a 401 response and the client a new token
+    #! makes all tokens invalid, so that the next request gets a 401 response and the client a new token
     invalidate() {
         lck.lock();
         on_exit lck.unlock();
-        ++token_no;
+        first_valid = token_no + 1;
     }
 
     #! returns the requests received since the last call

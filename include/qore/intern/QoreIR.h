@@ -1218,6 +1218,10 @@ enum class QoreIROpcode : uint16_t {
     //! interpreter keeps it (qore#6638, qore#8702)
     ReleasePlainLocalRead = 443,
     //! Take an argument's own reference, copying a list or hash designated by a weak reference.
+    /** With a second operand, the source again: the capture of the list that an indexed loop walks (qore#9670).  The
+        statement keeps the source until the loop has ended, so that native code takes no reference to a source that
+        something holds for the whole loop, and gives the source itself unless a weak reference designates it.
+    */
     CopyCallArg = 444,
     //! Release the owned source of CopyCallArg. With a second operand (the argument), keep the original call
     //! temporary in the statement scope when the argument took a copy.
@@ -6099,12 +6103,13 @@ public:
         before the next member, so that the layout of the function does not change
     */
     bool param_take_over = false;
-    //! Whether a parameter of the function takes its argument over, for the IR of the AOT compiler, which does not
-    //! set param_take_over: 0 if not computed yet, 1 if none does, 2 if one does; computed by the code generation of
-    //! the calls of the function (see qore_ir_fast_entry_refuses_given_args() in QoreIRToLLVM.cpp) and reset to 0 by
+    //! Whether a parameter of the function takes its argument over, also for IR made from an AOT image, which does not
+    //! set param_take_over: 0 if not computed yet, 1 if none does, 2 if one does; set before the IR is published for
+    //! its variant (qore_ir_compute_param_take_over(), UserVariantBase::setCachedIR()) and read by the code generation
+    //! of the calls of the function (see qore_ir_fast_entry_refuses_given_args() in QoreIRToLLVM.cpp); reset to 0 by
     //! every change of the write inventories that it is computed from (computeIROnlyLocals(), the scalar replacement
-    //! of containers), in the padding after param_take_over
-    mutable std::atomic<int8_t> take_over_params_state{0};
+    //! of containers), which is made only before the IR is published, in the padding after param_take_over
+    std::atomic<int8_t> take_over_params_state{0};
 
     // Set of LocalVar* pointers that are already instantiated by the caller
     // (tiered compilation: params from setupCall(), argvid/selfid from evalTiered(),

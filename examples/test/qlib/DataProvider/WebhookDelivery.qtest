@@ -1,0 +1,853 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires TestCertificates
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires LinearRestClient
+%requires LinearDataProvider
+%requires WooCommerceRestClient
+%requires WooCommerceDataProvider
+%requires Logger
+%requires json
+
+%exec-class WebhookDeliveryTest
+
+#! The address of the webhook, which knows who may deliver
+const Address = "https://hooks.example.invalid/7f3a9c-random-part";
+
+#! The answer of a service to a request
+hash<RestClient::RestResponseInfo> sub answer(hash<auto> body) {
+    return <RestClient::RestResponseInfo>{"body": body};
+}
+
+#! Refuses a request in the form of a REST client, whose exception has the request
+sub refuse(hash<auto> body) {
+    throw "REST-RESPONSE-ERROR", "HTTP 400 response received", {"status_code": 400, "request_body": make_json(body)};
+}
+
+#! Answers each request with the given status
+class StatusHandler inherits AbstractHttpRequestHandler {
+    public {
+        int code = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": code, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+    }
+}
+
+class FakeLinearClient inherits LinearRestClient::LinearRestClientIo {
+    public {
+        #! the input of each webhook that was registered
+        list<hash<auto>> registered = ();
+        #! raised instead of an answer
+        bool fail;
+        #! what Linear says about the new webhook
+        bool success = True;
+    }
+
+    constructor() : LinearRestClientIo({"token": "fake"}) {
+    }
+
+    hash<auto> graphql(string query, *hash<auto> variables, *hash<auto> hdr) {
+        if (query =~ /mutation CreateWebhook/) {
+            registered += variables.input;
+            if (fail) {
+                refuse(registered.last());
+            }
+            return {"body": {"data": {"webhookCreate": {"success": success, "webhook": {"id": "wh-1"}}}}};
+        }
+        return {"body": {"data": {"webhookDelete": {"success": True}}}};
+    }
+}
+
+class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClientIo {
+    public {
+        #! the input of each webhook that was registered
+        list<hash<auto>> registered = ();
+        #! the paths that were read
+        list<string> read = ();
+        #! raised instead of an answer
+        bool fail;
+        #! raised instead of the answer to a GET request
+        bool fail_read;
+        #! the code of the exception
+        string read_error = "REST-RESPONSE-ERROR";
+        #! the options of the last request that had some
+        *hash<auto> options;
+        #! the answer to such a request, if it is not the order
+        *hash<RestClient::RestResponseInfo> next;
+    }
+
+    constructor() : WooCommerceRestClientIo({
+        "store_url": "https://shop.example.invalid",
+        "consumer_key": "ck_fake",
+        "consumer_secret": "cs_fake",
+    }) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (method == "POST") {
+            registered += body;
+            if (fail) {
+                refuse(registered.last());
+            }
+            return answer({"id": 42});
+        }
+        if (method == "GET") {
+            read += path;
+            if (fail_read) {
+                throw read_error, "the shop has no such order";
+            }
+            return answer({"id": 7, "number": "7"});
+        }
+        return answer({});
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
+            *hash<auto> hdr, *hash<auto> call_opts) {
+        read += path;
+        options = call_opts;
+        if (fail_read) {
+            throw read_error, "the shop has no such order: note-4711";
+        }
+        return next ?? <RestClient::RestResponseInfo>{"status_code": 200, "body": {"id": 7, "number": "7"}};
+    }
+}
+
+#! Counts the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m\n")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! One trigger, and what its service sends
+class Trigger {
+    public {
+        DelayedObservable provider;
+        EventCounter observer();
+        MemoryAppender log();
+        #! the name of the signature header as the service writes it
+        string header;
+        string encoding = "hex";
+        #! the client, which has what was registered
+        object client;
+    }
+
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+        switch (name) {
+            case "Linear issue created":
+            case "Linear issue updated":
+                client = new FakeLinearClient();
+                header = "Linear-Signature";
+                provider = new LinearDataProvider::LinearIssueEventDataProvider(client,
+                    {"event_type": name =~ /created/ ? "issue-created" : "issue-updated"});
+                break;
+            case "Linear comment created":
+                client = new FakeLinearClient();
+                header = "Linear-Signature";
+                provider = new LinearDataProvider::LinearCommentEventDataProvider(client);
+                break;
+            case "WooCommerce order created":
+                client = new FakeWooCommerceClient();
+                header = "X-WC-Webhook-Signature";
+                encoding = "base64";
+                provider = new WooCommerceDataProvider::WooCommerceOrderCreatedEventDataProvider(client);
+                break;
+            case "WooCommerce payment complete":
+                client = new FakeWooCommerceClient();
+                header = "X-WC-Webhook-Signature";
+                encoding = "base64";
+                provider = new WooCommerceDataProvider::WooCommercePaymentCompleteEventDataProvider(client);
+                break;
+        }
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        cast<AbstractDataProvider>(provider).setLogger(logger);
+        provider.registerObserver(observer);
+    }
+
+    #! Returns the body of a delivery; its bytes are not those that make_json() writes
+    string getBody(int offset_ms = 0) {
+        int now = clock_getmillis() + offset_ms;
+        switch (name) {
+            case "Linear issue created":
+                return sprintf("{ \"action\": \"create\",\n  \"type\": \"Issue\", \"webhookTimestamp\": %d, "
+                    "\"data\": {\"id\": \"i-\\u00e4\", \"identifier\": \"ENG-1\", "
+                    "\"title\": \"Note-4711\"} }", now);
+            case "Linear issue updated":
+                return sprintf("{ \"action\": \"update\",\n  \"type\": \"Issue\", \"webhookTimestamp\": %d, "
+                    "\"data\": {\"id\": \"i-\\u00e4\", \"identifier\": \"ENG-1\", "
+                    "\"title\": \"Note-4711\"} }", now);
+            case "Linear comment created":
+                return sprintf("{ \"action\": \"create\",\n  \"type\": \"Comment\", \"webhookTimestamp\": %d, "
+                    "\"data\": {\"id\": \"c-\\u00e4\", \"issue\": {\"identifier\": \"ENG-1\"}, "
+                    "\"body\": \"Note-4711\"} }", now);
+            case "WooCommerce order created":
+                return "{ \"id\": 7,\n  \"number\": \"\\u00e4\", \"customer_note\": \"Note-4711\" }";
+        }
+        return "{ \"action\": \"woocommerce_payment_complete\",\n  \"arg\": 7 }";
+    }
+
+    #! Returns the secret that the service has for the current webhook
+    string getSecret() {
+        return client.registered.last().secret;
+    }
+
+    #! Returns the headers of a delivery as the service writes them
+    hash<string, string> sign(string body, *string secret) {
+        return {header: WebhookSignature::sign(secret ?? getSecret(), body, "sha256", encoding)};
+    }
+}
+
+#! Sends a request on after most of the time, and does not answer the next one
+class SlowRedirectHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! has an element when the second request came
+        Queue redirected();
+        #! ends the second request
+        Queue done();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /first/) {
+            sleep(10s);
+            return <HttpResponseInfo>{"code": 302, "hdr": {"Location": "/second"}, "body": ""};
+        }
+        redirected.push(True);
+        done.get(60s);
+        return makeResponse(200, "");
+    }
+}
+
+#! Hands each request to the callback of the webhook, with the headers that were asked for and the body as it arrived
+class WebhookHandler inherits AbstractHttpRequestHandler {
+    private {
+        code deliver;
+    }
+
+    constructor(code deliver) {
+        self.deliver = deliver;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        deliver(hdr, body ?? "");
+        return makeResponse(200, "");
+    }
+}
+
+#! The triggers use a delivery only if their service has signed it
+class WebhookDeliveryTest inherits QUnit::Test {
+    private {
+        const Triggers = (
+            "Linear issue created",
+            "Linear issue updated",
+            "Linear comment created",
+            "WooCommerce order created",
+            "WooCommerce payment complete",
+        );
+
+        #! What the module asked the infrastructure for
+        *hash<auto> config;
+
+        #! Called when a webhook exists and the module has not registered it with the service yet
+        *code created;
+    }
+
+    constructor() : Test("WebhookDelivery test", "1.0") {
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            config = asked;
+            if (created) {
+                created();
+            }
+            return {"url": Address, "ctx": 1};
+        }, sub (hash<auto> info) {
+            remove config;
+        });
+        foreach string name in (Triggers) {
+            addTestCase(name + ": a signed delivery is an event", \signedTest(), (name,));
+            addTestCase(name + ": a delivery that is not signed by the service is refused", \refusedTest(), (name,));
+            addTestCase(name + ": the parsed body alone is refused", \parsedTest(), (name,));
+            addTestCase(name + ": each webhook has a secret of its own", \secretTest(), (name,));
+            addTestCase(name + ": nothing is accepted while no webhook is registered", \unregisteredTest(), (name,));
+            addTestCase(name + ": deliveries while the trigger restarts", \restartTest(), (name,));
+            addTestCase(name + ": requests of the service's form over HTTP", \wireTest(), (name,));
+        }
+        foreach string name in (Triggers[0..2]) {
+            addTestCase(name + ": a delivery of another time is refused", \timeTest(), (name,));
+            addTestCase(name + ": Linear does not make the webhook", \noSuccessTest(), (name,));
+        }
+        addTestCase("WooCommerce: the test request for a new webhook", \pingTest());
+        foreach string name in (Triggers[3..4]) {
+            addTestCase(name + ": an infrastructure with a queue", \queueTest(), (name,));
+        }
+        addTestCase("argument of a custom action", \actionArgumentTest());
+        addTestCase("errors that can be gone later", \temporaryErrorTest());
+        addTestCase("the time to read a delivery includes redirects", \redirectTimeTest());
+        set_return_value(main());
+    }
+
+    #! Delivers a request as an infrastructure does that knows the key, or as one that does not
+    private deliver(data body, hash<string, string> request_headers, bool knows_key = True) {
+        *hash<string, bool> asked = map {$1.lwr(): True}, config.signature_headers;
+        if (!knows_key || !asked) {
+            config.callback(parse_json(body.toString()));
+            return;
+        }
+        hash<string, string> hdr = map {$1.key.lwr(): $1.value}, request_headers.pairIterator(), asked{$1.key.lwr()};
+        config.callback({"hdr": hdr, "body": body});
+    }
+
+    signedTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body) + {"Authorization": "Bearer other"});
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+        deliver(binary(body), trigger.sign(body));
+        assertEq(2, trigger.observer.events.size(), trigger.log.text);
+        # the spelling of the header does not matter, also if the infrastructure keeps it
+        config.callback({"hdr": {trigger.header.upr(): trigger.sign(body).firstValue()}, "body": body});
+        assertEq(3, trigger.observer.events.size(), trigger.log.text);
+        assertEq(trigger.observer.events[0], trigger.observer.events[1]);
+        if (name =~ /payment/) {
+            assertEq(("orders/7", "orders/7", "orders/7"), map $1 =~ x/(orders\/7)/[0], trigger.client.read);
+        } else {
+            assertEq(parse_json(body), trigger.observer.events[0]);
+        }
+        # neither the address nor the secret is logged
+        assertEq(-1, trigger.log.text.find("7f3a9c"), trigger.log.text);
+        assertEq(-1, trigger.log.text.find(trigger.getSecret()));
+    }
+
+    refusedTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = trigger.getBody();
+        hash<string, string> hdr = trigger.sign(body);
+        string header = trigger.header;
+        # the same content in other bytes
+        deliver(make_json(parse_json(body)), hdr);
+        # no signature, an empty one, and some that are none
+        deliver(body, {});
+        deliver(body, {header: ""});
+        deliver(body, {header: "no-signature-9417"});
+        deliver(body, {header: hdr{header} + "0"});
+        deliver(body, {header: "sha256=" + hdr{header}});
+        # one of another body, and one with another secret
+        deliver(body, trigger.sign(body + " "));
+        deliver(body, trigger.sign(body, "other"));
+        # one in another header
+        deliver(body, {"X-Hub-Signature-256": hdr{header}});
+        assertEq((), trigger.observer.events);
+        if (name =~ /payment/) {
+            assertEq((), trigger.client.read, "nothing is read for a delivery that is refused");
+        }
+        assertEq(9, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
+        assertEq(-1, trigger.log.text.find("no-signature-9417"));
+        assertEq(-1, trigger.log.text.find(hdr{header}));
+        assertEq(-1, trigger.log.text.find("ENG-1"));
+        assertEq(-1, trigger.log.text.find("Note-4711"));
+        assertRegex("the signature in its .* is not right", trigger.log.text);
+
+        # signed bodies that are no JSON object
+        foreach string bad in (("{", "[1]", "null", "7", "")) {
+            deliver(bad, trigger.sign(bad));
+        }
+        assertEq((), trigger.observer.events);
+
+        # the right one is taken after that
+        deliver(body, hdr);
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    parsedTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body), False);
+        # a parsed body beside the right header
+        config.callback({"hdr": trigger.sign(body), "body": parse_json(body)});
+        # a parsed body that is not an object
+        foreach auto value in (("text", 7, (1,), True, NOTHING, NULL)) {
+            config.callback(value);
+        }
+        assertEq((), trigger.observer.events);
+        assertEq(8, (trigger.log.text =~ x/(raw body is not available)/g).size(), trigger.log.text);
+    }
+
+    secretTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        string first = trigger.getSecret();
+        assertRegex("^[0-9a-f]{64}$", first);
+        assertEq((trigger.header.lwr(),), config.signature_headers);
+        trigger.provider.stopEvents();
+
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+        assertNeq(first, trigger.getSecret());
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body, first));
+        assertEq((), trigger.observer.events, "the secret of the last webhook is not accepted any more");
+        deliver(body, trigger.sign(body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    unregisteredTest(string name) {
+        Trigger trigger(name);
+        string body = trigger.getBody();
+        int deliveries = 0;
+        created = sub () {
+            # the service does not have the secret yet: a signature with an empty one is not right either
+            deliver(body, trigger.sign(body, ""));
+            deliver(body, {});
+            deliveries += 2;
+        };
+        on_exit remove created;
+        trigger.provider.observersReady();
+        assertEq(2, deliveries);
+        *hash<auto> old = config;
+        trigger.provider.stopEvents();
+        old.callback({"hdr": trigger.sign(body), "body": body});
+        assertEq((), trigger.observer.events);
+
+        # a registration that fails leaves no webhook and no secret behind
+        remove created;
+        trigger.client.fail = True;
+        created = sub () { old = config; };
+        *hash<ExceptionInfo> error;
+        try {
+            trigger.provider.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertRegex("HTTP 400", error.desc);
+        assertEq({"status_code": 400}, error.arg, "the error does not have the request with the secret");
+        assertNothing(config);
+        old.callback({"hdr": trigger.sign(body), "body": body});
+        assertEq((), trigger.observer.events);
+        assertRegex("dropping a delivery: the trigger was stopped", trigger.log.text);
+    }
+
+    #! sends what the service sends to a server on this host
+    wireTest(string name) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("webhook", new WebhookHandler(sub (hash<auto> hdr, data body) {
+            hash<string, bool> asked = map {$1.lwr(): True}, config.signature_headers;
+            config.callback({"hdr": (map {$1.key: $1.value}, hdr.pairIterator(), asked{$1.key}), "body": body});
+        }));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": 30s, "connect_timeout": 30s});
+
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+        string body = trigger.getBody();
+        # the other headers that the services send
+        hash<auto> hdr = name =~ /Linear/ ? {
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "Linear-Webhook",
+            "Linear-Delivery": "234d1a4e-b617-4388-90fe-adc3633d6b72",
+            "Linear-Event": name =~ /comment/ ? "Comment" : "Issue",
+        } : {
+            "Content-Type": "application/json",
+            "User-Agent": "WooCommerce/9.4.2 Hookshot (WordPress/6.7)",
+            "X-WC-Webhook-Source": "https://shop.example.invalid/",
+            "X-WC-Webhook-Topic": name =~ /payment/ ? "action.woocommerce_payment_complete" : "order.created",
+            "X-WC-Webhook-Resource": name =~ /payment/ ? "action" : "order",
+            "X-WC-Webhook-Event": name =~ /payment/ ? "woocommerce_payment_complete" : "created",
+            "X-WC-Webhook-ID": "42",
+            "X-WC-Webhook-Delivery-ID": "9d2c0b5e4da9e57ffd5ca78f9655dd96",
+        };
+        # with another secret, and without a signature
+        string forged = trigger.sign(body, "other").firstValue();
+        client.post("/7f3a9c", body, hdr + {trigger.header: forged});
+        client.post("/7f3a9c", body, hdr);
+        assertEq((), trigger.observer.events);
+        assertEq(2, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
+        foreach string text in ((forged, "Note-4711", "ENG-1", "7f3a9c", trigger.getSecret())) {
+            assertEq(-1, trigger.log.text.find(text), text);
+        }
+        client.post("/7f3a9c", body, hdr + trigger.sign(body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    restartTest(string name) {
+        Trigger trigger(name);
+        string body = trigger.getBody();
+        hash<string, string> forged = trigger.sign(body, "other");
+        # the callbacks of all webhooks of the trigger, as a delivery can be on its way when its webhook is deleted
+        list<code> callbacks = ();
+        Counter started(2);
+        Counter done(2);
+        bool stop;
+        list<string> errors = ();
+        code sender = sub () {
+            on_exit done.dec();
+            started.dec();
+            while (!stop) {
+                try {
+                    map $1({"hdr": forged, "body": body}), callbacks;
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += ex.err;
+                    break;
+                }
+            }
+        };
+        background sender();
+        background sender();
+        started.waitForZero();
+        for (int i = 0; i < 20; ++i) {
+            trigger.provider.observersReady();
+            callbacks += config.callback;
+            trigger.provider.stopEvents();
+        }
+        stop = True;
+        done.waitForZero();
+        assertEq((), errors);
+        assertEq((), trigger.observer.events);
+        assertEq(20, (map {$1.secret: True}, trigger.client.registered).size(), "each webhook had its own secret");
+    }
+
+    noSuccessTest(string name) {
+        Trigger trigger(name);
+        trigger.client.success = False;
+        *hash<auto> old;
+        created = sub () { old = config; };
+        on_exit remove created;
+        assertThrows("LINEAR-WEBHOOK-ERROR", \trigger.provider.observersReady());
+        assertNothing(config);
+        string body = trigger.getBody();
+        old.callback({"hdr": trigger.sign(body), "body": body});
+        assertEq((), trigger.observer.events);
+    }
+
+    timeTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        foreach int offset in ((-301000, 360000)) {
+            string body = trigger.getBody(offset);
+            deliver(body, trigger.sign(body));
+        }
+        # without a time, and with one that is none
+        string no_time = replace(trigger.getBody(), "webhookTimestamp", "other");
+        deliver(no_time, trigger.sign(no_time));
+        string text_time = regex_subst(trigger.getBody(), "\"webhookTimestamp\": ([0-9]+)",
+            "\"webhookTimestamp\": \"$1\"");
+        deliver(text_time, trigger.sign(text_time));
+        assertEq((), trigger.observer.events);
+        assertEq(4, (trigger.log.text =~ x/(check the clock of this server)/g).size(), trigger.log.text);
+
+        # within the time
+        string body = trigger.getBody(-200000);
+        deliver(body, trigger.sign(body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    pingTest() {
+        Trigger trigger("WooCommerce order created");
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        deliver("webhook_id=42", {});
+        deliver(binary("webhook_id=42"), {});
+        assertEq(-1, trigger.log.text.find("dropping"), trigger.log.text);
+        assertEq(2, (trigger.log.text =~ x/(ignoring the test request)/g).size(), trigger.log.text);
+
+        # nothing else is taken for one
+        foreach string body in (("webhook_id=", "webhook_id=4x", "webhook_id=42&id=7", "webhook_id=42\n",
+                "xwebhook_id=42", "webhook_id=" + strmul("4", 29),
+                "{\"webhook_id\": 42}")) {
+            deliver(body, {});
+        }
+        deliver("webhook_id=42", {trigger.header: "x"});
+        assertEq(8, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
+        assertEq((), trigger.observer.events);
+    }
+    #! What an infrastructure with a queue calls: the service has its answer before the order is read
+    queueTest(string name) {
+        Trigger trigger(name);
+        *string early;
+        created = sub () { early = config.delivery_queue.accept({}); };
+        trigger.provider.observersReady();
+        remove created;
+        assertEq(NT_STRING, early.typeCode());
+        on_exit trigger.provider.stopEvents();
+        hash<auto> queue = config.delivery_queue;
+        bool reads = name =~ /payment/;
+        assertEq(reads, exists queue.read);
+        # WooCommerce does not send a delivery again
+        assertFalse(queue.hasKey("id_header"));
+
+        string body = trigger.getBody();
+        hash<auto> request = {"hdr": trigger.sign(body), "body": body};
+        assertNothing(queue.accept(request));
+        assertEq((), trigger.client.read);
+        assertEq((), trigger.observer.events);
+        code process = sub (auto r) {
+            if (reads) {
+                queue.process(r, queue.read(r));
+            } else {
+                queue.process(r);
+            }
+        };
+        process(request);
+        # as in the present way
+        config.callback(request);
+        assertEq(2, trigger.observer.events.size(), trigger.log.text);
+        assertEq(trigger.observer.events[1], trigger.observer.events[0]);
+
+        # a delivery that is not signed is refused; the test request is accepted and has no event
+        foreach hash<auto> bad in (({}, {"hdr": {}, "body": body}, {"hdr": trigger.sign(body, "other"), "body": body},
+                {"hdr": trigger.sign("[1]"), "body": "[1]"}, {"hdr": trigger.sign(body), "body": parse_json(body)})) {
+            auto reason = queue.accept(bad);
+            assertEq(NT_STRING, reason.typeCode(), sprintf("%y", keys bad));
+            assertEq(-1, reason.find("4711"), reason);
+        }
+        hash<auto> ping = {"hdr": {}, "body": "webhook_id=42"};
+        assertNothing(queue.accept(ping));
+        process(ping);
+        assertEq(2, trigger.observer.events.size());
+
+        if (reads) {
+            assertGt(0, trigger.client.options.timeout);
+            assertGe(trigger.client.options.timeout, 60000);
+            # without an ID there is no event and no request
+            string other = "{\"action\": \"woocommerce_payment_complete\", \"arg\": \"note-4711\"}";
+            int size = trigger.client.read.size();
+            process({"hdr": trigger.sign(other), "body": other});
+            assertEq(size, trigger.client.read.size());
+            foreach list<auto> i in (((408, "RETRY"), (429, "RETRY"), (503, "RETRY"), (302, "ERROR"), (404, "ERROR"),
+                    (200, "ERROR"))) {
+                trigger.client.next = <RestClient::RestResponseInfo>{
+                    "status_code": i[0],
+                    "headers": {"retry-after": "17"},
+                    "body": "note-4711",
+                };
+                try {
+                    queue.read(request);
+                    fail(sprintf("no exception: %y", i));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("WEBHOOK-READ-" + i[1], ex.err, ex.desc);
+                    assertRegex("orders/7 of a delivery .* status " + i[0], ex.desc);
+                    assertEq(-1, ex.desc.find("4711"), ex.desc);
+                    assertEq(i[0] == 429 ? {"retry_after": 17} : NOTHING, ex.arg);
+                }
+            }
+            trigger.client.fail_read = True;
+            foreach hash<auto> i in ({"HTTPCLIENT-TIMEOUT": "WEBHOOK-READ-RETRY", "SOCKET-CLOSED": "WEBHOOK-READ-RETRY",
+                    "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED": "WEBHOOK-READ-ERROR",
+                    "OTHER": "WEBHOOK-READ-ERROR", "THREAD-CANCELLED": "THREAD-CANCELLED",
+                    "PROGRAM-INTERRUPTED": "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT": "SANDBOX-TIMEOUT",
+                    "SANDBOX-MEMORY-LIMIT": "SANDBOX-MEMORY-LIMIT"}.pairIterator()) {
+                trigger.client.read_error = i.key;
+                assertThrows(i.value, queue.read, request);
+            }
+        }
+        assertEq(2, trigger.observer.events.size());
+
+        # a delivery that waited while the trigger was started again is still processed, but no new one is accepted
+        if (reads) {
+            trigger.client.fail_read = False;
+            remove trigger.client.next;
+        }
+        trigger.provider.stopEvents();
+        assertRegex("the trigger was stopped", queue.accept(request));
+        process(request);
+        assertEq(3, trigger.observer.events.size());
+    }
+
+    #! The first answer takes most of the time, and the server that it names does not answer
+    redirectTimeTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        SlowRedirectHandler handler();
+        server.setDefaultHandler("slow", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo client({"url": "http://127.0.0.1:" + port});
+        WebhookReadLimit limit(20s);
+        int start = clock_get_monotonic_us();
+        assertThrows("HTTPCLIENT-TIMEOUT", \client.restDoRequestWithOptions(),
+            ("GET", "first", NOTHING, NOTHING, limit.getRequestOptions()));
+        int seconds = (clock_get_monotonic_us() - start) / 1000000;
+        handler.done.push(True);
+        assertEq(True, handler.redirected.get(30s));
+        # with a new time for the second request, it would be 30 seconds
+        assertLt(27, seconds);
+        assertThrows("WEBHOOK-READ-RETRY", \limit.getRequestOptions());
+    }
+
+    #! With the errors of both REST clients
+    temporaryErrorTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        StatusHandler handler();
+        server.setDefaultHandler("status", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        # nothing listens on a port that a bound socket holds
+        Socket closed();
+        closed.bindINET("127.0.0.1", 0);
+        int closed_port = closed.getSocketInfo().port;
+
+        hash<auto> opts = {"max_request_retries": 0};
+        foreach code<auto(string)> get in ((
+            auto sub (string url) { return (new RestClient({"url": url})).get("status"); },
+            auto sub (string url) { return (new RestClientIo(opts + {"url": url})).restGet("status"); },
+        )) {
+            foreach hash<auto> i in ({"400": False, "401": False, "404": False, "408": True, "422": False, "500": True,
+                "503": True}.pairIterator()) {
+                handler.code = i.key.toInt();
+                try {
+                    get("http://127.0.0.1:" + port);
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(i.value, WebhookDelivery::isTemporaryError(ex), i.key + ": " + ex.err);
+                    # a status of its own goes first
+                    assertTrue(WebhookDelivery::isTemporaryError(ex, 429));
+                    assertFalse(WebhookDelivery::isTemporaryError(ex, 404));
+                }
+            }
+            try {
+                get("http://127.0.0.1:" + closed_port);
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(WebhookDelivery::isTemporaryError(ex), ex.err + ": " + ex.desc);
+            }
+        }
+        # a certificate that is refused can be right again soon; the delivery would be lost
+        string url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+        try {
+            (new RestClientIo(opts + {"url": url, "ssl_verify_cert": True})).restGet("status");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-SSL-ERROR", ex.err, ex.desc);
+            assertTrue(WebhookDelivery::isTemporaryError(ex), ex.desc);
+        }
+        # the status of an answer goes first
+        foreach int status in (503, 404) {
+            try {
+                throw "SOCKET-SSL-ERROR", "invented", {"status_code": status, "ssl_verify_error": 18};
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(status == 503, WebhookDelivery::isTemporaryError(ex));
+            }
+        }
+
+        foreach hash<auto> i in ({"HTTPCLIENT-TIMEOUT": True, "SOCKET-TIMEOUT": True, "SSL-ERROR": True,
+            "QUIC-CONNECT-TIMEOUT": True,
+            "QOREADDRINFO-GETINFO-ERROR": True, "RUNTIME-TYPE-ERROR": False, "DESERIALIZATION-ERROR": False,
+            "ASYNC-IO-ERROR": True, "READ-HTTP-CHUNK-ERROR": True, "HTTPCLIENT-OPTION-ERROR": False,
+            "HTTPCLIENT-URL-ERROR": False, "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE": False,
+            "HTTPCLIENT-REQUEST-HEADER-ERROR": False, "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR": False,
+            "HTTPCLIENT-REQUEST-ERROR": True, "PERMISSION-DENIED": False}.pairIterator()) {
+            foreach auto arg in ((NOTHING, "x", {"status_code": "x"}, {"a": 1})) {
+                try {
+                    throw i.key, "invented", arg;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(i.value, WebhookDelivery::isTemporaryError(ex), i.key);
+                }
+            }
+        }
+        # a typed argument without a status
+        try {
+            throw "RUNTIME-TYPE-ERROR", "invented", <DateTimeInfo>{};
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(WebhookDelivery::isTemporaryError(ex));
+        }
+    }
+
+    actionArgumentTest() {
+        Trigger trigger("WooCommerce payment complete");
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        # what is no ID is neither read from the shop nor logged
+        foreach string arg in (("{\"note\": \"Note-4711\"}", "[\"Note-4711\"]", "true", "4.5", "0", "null", "-7",
+                "\"Note-4711\"", "\"12 Note-4711\"", "\"1 2\"", "\" 12\"", "\"7/../4711\"", "\"7\\n\"", "\"0\"",
+                "\"\"")) {
+            string body = "{\"action\": \"woocommerce_payment_complete\", \"arg\": " + arg + "}";
+            deliver(body, trigger.sign(body));
+        }
+        assertEq((), trigger.observer.events);
+        assertEq(15, (trigger.log.text =~ x/(cannot enrich)/g).size(), trigger.log.text);
+        assertEq((), trigger.client.read);
+        assertEq(-1, trigger.log.text.find("Note-4711"), trigger.log.text);
+
+        foreach string arg in (("7", "\"7\"", "\"007\"")) {
+            string body = "{\"action\": \"woocommerce_payment_complete\", \"arg\": " + arg + "}";
+            deliver(body, trigger.sign(body));
+        }
+        assertEq(3, trigger.observer.events.size(), trigger.log.text);
+        assertEq(("orders/7", "orders/7", "orders/7"), trigger.client.read);
+
+        # an answer that is an error gives no event
+        trigger.client.fail_read = True;
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body));
+        assertEq(3, trigger.observer.events.size());
+        assertRegex("error enriching orders/7: ", trigger.log.text);
+
+        # the end of the thread or the Program and a used up time are no errors of the shop
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT")) {
+            trigger.client.read_error = err;
+            assertThrows(err, \deliver(), (body, trigger.sign(body)));
+            assertEq(3, trigger.observer.events.size());
+            assertEq(1, (trigger.log.text =~ x/(error enriching)/g).size(), err);
+        }
+
+        # one answer can be too large for the limit of the memory: an error would come with each delivery
+        trigger.client.read_error = "SANDBOX-MEMORY-LIMIT";
+        deliver(body, trigger.sign(body));
+        assertEq(3, trigger.observer.events.size());
+        assertEq(2, (trigger.log.text =~ x/(error enriching)/g).size(), trigger.log.text);
+    }
+}

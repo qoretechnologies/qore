@@ -35,6 +35,18 @@
           "source": "FTP connection",
           "message": "Connessione FTP"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.desc": {
+          "source": "The maximum size in bytes of a file or a directory listing that is received into memory; if the server sends more, the transfer fails; `0` or no value means no limit",
+          "message": "La dimensione massima in byte di un file o di un elenco di directory ricevuto in memoria; se il server invia più dati, il trasferimento non riesce; `0` o nessun valore significa nessun limite"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
+          "source": "Maximum response body size",
+          "message": "Dimensione massima del corpo della risposta"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
+          "source": "Sets the maximum size of a file or a listing received into memory",
+          "message": "Imposta la dimensione massima di un file o di un elenco ricevuto in memoria"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; only used if no username or password is set in the URL and if the `username` option is also used",
           "message": "La password per l'autenticazione; usata solo se non è impostata alcun nome utente o password nell'URL e se è inoltre usata l'opzione `username`"

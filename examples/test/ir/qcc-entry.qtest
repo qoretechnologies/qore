@@ -128,17 +128,18 @@ class QccEntryTest inherits QUnit::Test {
         string exe = TestBuildTools::shell_quote(tmp.path + "/app");
         foreach string opt in (("", "-e start")) {
             hash<auto> r = run_executable(sprintf("%s %s -o %s %s %s", qcc, opt, exe, lib, app));
+            if (!opt.val()) {
+                # no source has a function main(): refused by the link (qore#10439)
+                assertNeq(0, r.rc);
+                assertRegex("no source defines the entry function 'main\\(\\)'", r.stderr);
+                assertNothing(stat(tmp.path + "/app"));
+                continue;
+            }
             assertEq(0, r.rc, r.stderr);
             r = run_executable(exe);
-            if (opt.val()) {
-                assertEq(0, r.rc, r.stderr);
-                assertEq("called", r.stdout);
-                assertEq("", r.stderr);
-            } else {
-                assertNeq(0, r.rc);
-                assertEq("", r.stdout);
-                assertRegex("NO-FUNCTION", r.stderr);
-            }
+            assertEq(0, r.rc, r.stderr);
+            assertEq("called", r.stdout);
+            assertEq("", r.stderr);
         }
     }
 }

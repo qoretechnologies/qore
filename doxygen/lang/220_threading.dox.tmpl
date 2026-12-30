@@ -178,6 +178,10 @@ x=null@endverbatim
     that other threads release when they end or between their tasks are released before the Program's data is
     deleted (see @ref thread_local_lifetime).
 
+    A method of a module's class that runs on an object of a subclass that the Program declares is code of the module,
+    not of the Program, so the deletion does not wait for it: when the Program is deleted while the method runs, the
+    method ends with a \c PROGRAM-ERROR exception at its next method call on the object.
+
     A thread started with the @ref background "background operator" leaves the Program that started it when its code
     has ended, before it frees its thread-local data, so the Program can be deleted while the thread frees its data,
     and the destructors that freeing it runs at the thread's end run in no Program of the thread's own: each runs in
@@ -198,6 +202,10 @@ x=null@endverbatim
     constant, still holds it: its destructor runs once and can call the code of the Program, and an exception that it
     raises is raised by the deletion; a holder outside the Program then holds a deleted object.  Objects of builtin
     classes and of the classes of binary modules, which do not depend on the Program, are not deleted.
+
+    An object that is held only by the value of a @ref switch_case_values "switch case" that was computed when the parse
+    was committed, or by such values and constants, is deleted at the same time; one that something else holds as well
+    is not deleted because a case holds it.
 
     @anchor program_deletion_types
     A value can outlive the Program whose classes, @ref hashdecl "hashdecls" and enums its type names: a value of
@@ -769,9 +777,9 @@ background sub () {
       callback that sandboxed code supplied) runs with cancellation not deferred
     - a sandboxed object released by a trusted destructor, or inside
       @ref Qore::defer_thread_cancel() "defer_thread_cancel()", does not run its destructor under that deferral either
-    - a @ref sandbox_resources "sandbox limit" is not deferred in a trusted destructor: when the wall time or CPU
-      time of the sandbox call that runs the destructor is used up, or its memory limit is exceeded, the destructor
-      ends with \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT at its next check point
+    - a @ref sandbox_resources "sandbox limit" is deferred in a trusted destructor only for a limited time and amount
+      of memory, which all cleanups of the call share (see @ref sandbox_limit_cleanup); the destructor then ends with
+      \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT at its next check point
 
     A class is sandboxed if the %Program that defines it has a @ref Qore::SandboxManager "SandboxManager", or had
     one, or was created by sandboxed code (a %Program that sandboxed code creates has no sandbox manager of its own,

@@ -163,6 +163,27 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         return doApiRequest("GET", getRequestPath(path, params)).body;
     }
 
+    #! Returns an iterator for the record with the ID in the \c id search option
+    /** @param path the API path of the collection
+        @param where_cond the search criteria
+        @param search_options the search options
+        @param record_type the type of the record
+
+        @return an iterator for the record
+
+        @throw SEARCH-OPTION-ERROR the ID has no value; without the ID, the search would find other records
+        @throw WOOCOMMERCE-API-ERROR the server returned an error response, for example, as there is no such record
+    */
+    private AbstractDataProviderRecordIterator<hash<auto>> getRecordById(string path, *hash<auto> where_cond,
+            hash<auto> search_options, hash<string, AbstractDataField> record_type) {
+        if (!exists search_options.id) {
+            throw "SEARCH-OPTION-ERROR", "the \"id\" option has no value";
+        }
+        auto record = doGet(sprintf("%s/%d", path, search_options.id));
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((record,)), where_cond, search_options,
+            record_type);
+    }
+
     #! Makes a GET request returning both body and pagination headers
     /** @param path the API path
         @param params optional query parameters
@@ -266,7 +287,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                     throwApiError(ex.arg);
                 }
                 bool retriable = DataProviderRetryUtil::isRetriableTransportError(ex,
-                    IdempotentMethods{method} ? IdempotentRetrySet : RetrySet);
+                    IdempotentMethods{method} ? IdempotentRetrySet : RetrySet)
+                    && RestClientIo::RestClientIo::canRepeatRequest(method, ex);
                 if (retriable && ++retries <= MaxRetries) {
                     log(LoggerLevel::WARN, "WooCommerce %s %s: %s; retrying (%d/%d)", method, path,
                         log_get_masked_exception_summary(ex), retries, MaxRetries);

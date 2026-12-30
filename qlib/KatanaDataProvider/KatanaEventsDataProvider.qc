@@ -9,7 +9,7 @@
 public namespace KatanaDataProvider {
 
 #! Container data provider grouping all Katana event/watch providers.
-/** Children include both native-webhook-style events (polled and filtered by status)
+/** Children include both the events that Katana also has as webhook events (polled and filtered by status)
     and generic polling watch providers (new/updated record streams).
 */
 public class KatanaEventsDataProvider inherits KatanaDataProviderBase {
@@ -17,17 +17,20 @@ public class KatanaEventsDataProvider inherits KatanaDataProviderBase {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": "events",
-            "desc": "Container for Katana event/watch providers. Native Katana webhook event "
-                "types and generic new/updated record streams are exposed as children.",
+            "desc": "Container for Katana event/watch providers. Events of sales and purchase orders "
+                "and generic new/updated record streams are exposed as children; all of them poll Katana.",
             "type": "KatanaEventsDataProvider",
             "supports_children": True,
             "children_can_support_observers": True,
             "constructor_options": BaseConstructorOptions,
         };
 
+        #! The names of the options that belong to the connection; the actions of the events do not have them
+        const ConnectionOptions = keys KatanaDataProviderBase::BaseConstructorOptions;
+
         #! Child event-name → watch class map (30 entries)
         const ChildMap = {
-            # Native webhook-style events (14)
+            # Events of sales and purchase orders (14)
             EVENT_SO_CREATED:
                 Class::forName("KatanaDataProvider::KatanaWatchSalesOrderCreatedDataProvider"),
             EVENT_SO_UPDATED:
@@ -132,12 +135,17 @@ public class KatanaEventsDataProvider inherits KatanaDataProviderBase {
     }
 
     #! Returns a child data provider by name
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
+    */
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
             return;
         }
-        return cls.newObject(rest);
+        return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
     }
 
     #! Returns data provider static info

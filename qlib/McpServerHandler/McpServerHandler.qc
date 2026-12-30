@@ -800,6 +800,9 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @param extra extra free-form info to store for the tool
         @param prov a data provider to resolve reference data for allowed values, if any
 
+        @throw TOOL-ARG-ERROR the description, or that of a type in it, is shortened
+        (@ref DataProvider::DataTypeInfo::shortened "shortened")
+
         @par Example:
         @code{.py}
 # the option's type is described in the data provider index; the Stripe module is not loaded
@@ -1318,7 +1321,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     */
     private hash<HttpResponseInfo> rejectLegacyRequest(hash<auto> cx, hash<auto> hdr, *data b) {
         if (cx.hdr.method == "GET" || cx.hdr.method == "DELETE") {
-            return AbstractHttpRequestHandler::makeResponse(405,
+            return AbstractHttpRequestHandler::makeResponse({"Allow": "POST"}, 405,
                 sprintf("this MCP endpoint only supports POST; MCP protocol sessions and the "
                     "GET event stream were removed in %s", MCP_Version_Latest));
         }
@@ -1662,7 +1665,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             if (clientAcceptsSse(hdr)) {
                 return ServerSentEventHandler::handleRequest(cx, hdr, b);
             }
-            return AbstractHttpRequestHandler::makeResponse(405, "Client does not accept SSE responses");
+            return AbstractHttpRequestHandler::makeResponse({"Allow": "GET, POST, DELETE"}, 405,
+                "Client does not accept SSE responses");
         }
 
         # A body carrying an ID and a result or error, but no method, is the client's answer to
@@ -2363,8 +2367,10 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
     #! Forgets the summary that setOwnSummary() noted for the current thread
     private:internal static nothing clearOwnSummary() {
-        AutoLock al(own_summaries_m);
-        remove own_summaries{gettid().toString()};
+        defer_thread_cancel(sub () {
+            AutoLock al(own_summaries_m);
+            remove own_summaries{gettid().toString()};
+        });
     }
 
     #! Returns @ref True if the text is the summary that throwClientError() made on the current thread
@@ -3427,7 +3433,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         if (input) {
             # a type with fields that the input type refers to more than once, including recursively, is described
             # once in the schema's "$defs" and referred to with "$ref", so that the schema grows with the type graph
-            _mcp_tddefs = <McpSchemaDefinitionState>{};
+            _mcp_tddefs = <McpSchemaDefinitionState>{"identities": new DataTypeIdentities()};
             on_exit remove _mcp_tddefs;
             McpServerHandler::countTypeReferences(input, \_mcp_tddefs.counts);
             input_desc = getTypeDescriptionIntern("input", input, prov);
@@ -3772,7 +3778,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             remove _mcp_tdmap;
             remove _mcp_tdtrunc;
         }
-        string ck = get_object_unique_hash(t) + "-" + name;
+        string ck = McpServerHandler::getTypeIdentity(t) + "-" + name;
         if (*hash<auto!> cached = _mcp_tdmap{ck}) {
             return cached.value;
         }
@@ -3790,7 +3796,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     private *hash<auto> getTypeDescriptionImpl(string name, AbstractDataProviderType t,
             *AbstractDataProvider prov, *hash<string, bool> tmap) {
         if (*hash<string, AbstractDataField> fields = t.getFields()) {
-            string uh = get_object_unique_hash(t);
+            string uh = McpServerHandler::getTypeIdentity(t);
             # a type that the input type refers to more than once, including recursively, is described once in the
             # schema's "$defs" and referred to with "$ref"
             if (_mcp_tddefs.counts{uh} > 1) {
@@ -3965,13 +3971,21 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         };
     }
 
+    #! Returns the identity of a type in the schema being built
+    /** The type of a member of a hashdecl is a new object each time that it is read, so a hashdecl that refers to itself
+        has no end of type objects (qore#10289)
+    */
+    private static string getTypeIdentity(AbstractDataProviderType t) {
+        return _mcp_tddefs.identities ? _mcp_tddefs.identities.get(t) : get_object_unique_hash(t);
+    }
+
     #! Counts the references to each type with fields that a type refers to, by the type's identity
     /** The types below a type are counted the first time it is reached, so a type referred to from more than one
         place, or recursively, has a count of two or more
     */
     private static countTypeReferences(AbstractDataProviderType t, reference<hash<string, int>> counts) {
         if (t.getFields()) {
-            string uh = get_object_unique_hash(t);
+            string uh = McpServerHandler::getTypeIdentity(t);
             if (counts{uh}++) {
                 return;
             }
@@ -4077,6 +4091,12 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         if (info.type_ref) {
             info = McpServerHandler::getReferencedTypeInfo(info);
         }
+        # what the type is made of is not known, so it must not be published as a type without fields
+        if (info.shortened) {
+            throw "TOOL-ARG-ERROR", sprintf("the description of type %s is shortened: it does not say what the type is "
+                "made of; use a complete description, such as the one with a type table that "
+                "DataTypeGraphBuilder::getDescription() returns", AbstractDataProvider::getErrorName(info.name));
+        }
         # a type that the description refers to more than once, including with a recursion marker, is described
         # once in the schema's "$defs" and referred to with "$ref"
         if ((info.fields || (info.recursive && info.base_type == "hash")) && info.unique_key.val()
@@ -4101,10 +4121,11 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             };
         }
         if (info.base_type == "list" && info.element_type
-            && exists (*hash<auto> h = getTypeInfoDescriptionIntern("items", info.element_type, prov, \memo))) {
+            && exists (*hash<auto> h = getTypeInfoDescription("items", "array items", info.element_type,
+                prov, \memo))) {
             return McpServerHandler::addConstraints({
                 "type": "array",
-                "items": getTypeInfoDescription("items", "array items", info.element_type, prov, \memo),
+                "items": h,
             }, info.constraints);
         }
 
@@ -5691,12 +5712,12 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!exists rid) {
             return;
         }
-        {
+        defer_thread_cancel(sub () {
             AutoWriteLock al(rwl);
             if (smap{cx.mcp_session}) {
                 remove smap{cx.mcp_session}.activeRequests{rid};
             }
-        }
+        });
         clearRequestCancellation(cx.mcp_session, rid);
     }
 
@@ -5706,16 +5727,18 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!exists rid) {
             return;
         }
-        AutoWriteLock al(rwl);
-        if (smap{sessionId}) {
-            remove smap{sessionId}.cancellations{rid};
-        }
-        if (cancelledRequestTombstones{sessionId}) {
-            remove cancelledRequestTombstones{sessionId}{rid};
-            if (!cancelledRequestTombstones{sessionId}) {
-                remove cancelledRequestTombstones{sessionId};
+        defer_thread_cancel(sub () {
+            AutoWriteLock al(rwl);
+            if (smap{sessionId}) {
+                remove smap{sessionId}.cancellations{rid};
             }
-        }
+            if (cancelledRequestTombstones{sessionId}) {
+                remove cancelledRequestTombstones{sessionId}{rid};
+                if (!cancelledRequestTombstones{sessionId}) {
+                    remove cancelledRequestTombstones{sessionId};
+                }
+            }
+        });
     }
 
     #! Returns the cancel registry key of a request in a session
@@ -5781,10 +5804,10 @@ hash<auto> sub myTool(*hash<auto> args) {
             smap{sessionId}.pendingRequests{requestId} = pending;
         }
 
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoWriteLock al(rwl);
             remove smap{sessionId}.pendingRequests{requestId};
-        }
+        });
 
         # Send the request
         conn.sendRequestWithId(id, method, params);
@@ -7054,6 +7077,8 @@ thread_local int _mcp_tdtrunc;
 
 #! The definitions of the shared and recursive types of a tool input schema being built
 hashdecl McpSchemaDefinitionState {
+    #! The identities of the types, if the schema is built from a type
+    *DataTypeIdentities identities;
     #! The number of references to each type with fields, by its identity
     hash<string, int> counts = {};
     #! The name of the definition of each type described in "$defs", by its identity

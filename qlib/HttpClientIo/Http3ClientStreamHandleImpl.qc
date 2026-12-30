@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http3ClientStreamHandleImpl.qc HTTP/3 client stream handle implementation
 
-/** Http3ClientStreamHandleImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http3ClientStreamHandleImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -108,12 +108,22 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             the session on close signals end-of-stream.
         */
         *Queue datagram_queue;
+
+        #! The one-shot watch of a datagram channel's HTTP response
+        *string datagram_watch;
     }
 
     #! Destructor — unregisters the datagram queue if one was registered
     /** The session of the connection also releases the records it keeps for the stream
     */
     destructor() {
+        if (datagram_watch) {
+            try {
+                Qore::AsyncIoController::cancelByOwner(owner: datagram_watch);
+            } catch () {
+                # The controller may already have stopped.
+            }
+        }
         if (exists datagram_queue && exists stream_id) {
             *int sid = h3conn.getSessionId();
             if (sid) {
@@ -896,13 +906,62 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         conn.notifyPendingData();
     }
 
+    #! Opens an HTTP/3 datagram channel and wakes a datagram reader if the request is refused
+    /** Like @ref HttpClientStreamHandle::submitAsyncWithNotifier() with an empty body. The caller must first
+        wait for the connection to be ready. If the response status is not 200, @ref readDatagram() returns
+        @ref nothing after queued messages so the caller can inspect the response. A successful response leaves
+        the queue open for datagrams arriving after the end of the stream.
+
+        @param method HTTP method
+        @param path request path
+        @param headers request headers
+        @return the future of the HTTP response
+        @throw HTTPCLIENT-NOT-READY the connection is not ready or no longer takes requests
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use or the QUIC session is unavailable
+        @since HttpClientIo 1.47
+    */
+    Future submitDatagramChannel(string method, string path, hash<auto> headers) {
+        EventNotifier notifier();
+        hash<auto> result = submitAsyncWithNotifier(method, path, headers, binary(), notifier);
+        on_error cancel();
+        registerDatagramQueue();
+        # The watch owns only the queue and the raw future. In particular it cannot keep this handle
+        # alive or decode the response on the controller's callback worker.
+        datagram_watch = "http3-datagram:" + get_object_unique_hash(self);
+        Qore::AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": notifier,
+            "spop": new DatagramResponseWatch(notifier, ended_future, datagram_queue),
+            "owner": datagram_watch,
+            "to": -1,
+            "has_on_complete": True,
+        });
+        return result.future;
+    }
+
+    #! A registered queue remains readable after the session has ended
+    private registerDatagramQueue() {
+        if (datagram_queue) {
+            return;
+        }
+        if (!exists stream_id) {
+            throw "HTTPCLIENT-STATE-ERROR", "stream not yet established";
+        }
+        int sid = h3conn.getSessionId();
+        if (!sid) {
+            throw "HTTPCLIENT-STATE-ERROR", "QUIC session not yet established";
+        }
+        Queue q(-1);
+        HttpClientIoSocketAccess::socketOf(h3conn.getPollOperation()).registerQuicDatagramQueue(sid, stream_id, q);
+        datagram_queue = q;
+    }
+
     #! Read the next incoming QUIC datagram on this stream's channel (RFC 9221/9297)
     /** Blocks up to @a timeout_ms for a datagram on a per-stream \c Queue
         populated by the I/O thread.  No handler-thread socket I/O, no C++-level
         condition-variable wait across the Qore/C++ boundary — matches the
         \c Channel-based pattern used for HTTP/3 stream body data.
 
-        The Queue is created and registered on the first call; it stays registered
+        The Queue is registered on submission of a datagram channel or on the first read; it stays registered
         for the lifetime of this stream handle and is unregistered by the destructor.
 
         The Queue holds up to 1024 datagrams and 1 MiB that have not been read; further ones are dropped.  Before the
@@ -914,20 +973,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         when the QUIC session has closed (the session pushes a @c NOTHING sentinel).
     */
     *binary readDatagram(timeout timeout_ms = 30s) {
-        if (!exists stream_id) {
-            throw "HTTPCLIENT-STATE-ERROR", "stream not yet established";
-        }
-        int sid = h3conn.getSessionId();
-        if (!sid) {
-            throw "HTTPCLIENT-STATE-ERROR", "QUIC session not yet established";
-        }
-        # Lazy-register the per-stream delivery Queue.  Without a maximum size, the
-        # session's limits for unread datagrams apply (1024 values and 1 MiB); the
-        # I/O thread never blocks on the Queue: it drops a datagram above a limit.
-        if (!exists datagram_queue) {
-            datagram_queue = new Queue(-1);
-            (HttpClientIoSocketAccess::socketOf(h3conn.getPollOperation())).registerQuicDatagramQueue(sid, stream_id, datagram_queue);
-        }
+        registerDatagramQueue();
         try {
             auto v = datagram_queue.get(timeout_ms);
             # NOTHING sentinel from session-close; everything else is the datagram
@@ -1112,6 +1158,38 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             sid = stream_id;
         }
         return exists sid ? h3conn.getStreamLastDataUs(sid) : 0;
+    }
+
+    #! @see HttpClientStreamHandle::isIdle()
+    bool isIdle(int since_us, int idle_us) {
+        *int sid;
+        {
+            AutoLock al(lock);
+            sid = stream_id;
+        }
+        return exists sid
+            ? h3conn.isStreamIdle(sid, since_us, idle_us)
+            : HttpClientStreamHandle::isIdle(since_us, idle_us);
+    }
+}
+
+#! Wakes a datagram reader on refusal or cancellation, after already queued datagrams
+class DatagramResponseWatch inherits AsyncSocketIo::NotifierPollOperation {
+    private {
+        Future response;
+        Queue messages;
+    }
+
+    constructor(EventNotifier notifier, Future response, Queue messages)
+            : AsyncSocketIo::NotifierPollOperation(notifier) {
+        self.response = response;
+        self.messages = messages;
+    }
+
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        if (!response.isDone() || response.isError() || response.get().status_code != 200) {
+            messages.push(NOTHING);
+        }
     }
 }
 

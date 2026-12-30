@@ -49,7 +49,7 @@ template <bool Lexical>
 static QORE_LEXICAL_REFLECTION_INLINE QoreValue PseudoMethod_call_VAVV_impl(LexicalSemanticPolicy policy, QoreObject* self, QoreReflectionMethod* m, const QoreListNode* args, RuntimeConfig& runtime_cfg, ExceptionSink* xsink, QoreValue val) {
     // the privileges of the calling code
     QoreReflectionCaller caller;
-    if (reflection_check_program_access(caller, m->pgm, "execute code in", xsink)) {
+    if (reflection_check_program_write_access(caller, m->pgm, "execute code in", xsink)) {
         return QoreValue();
     }
     // we have to explictly test value compatibility here, otherwise QoreClass::evalPseudoMethod() will throw
@@ -88,7 +88,7 @@ template <bool Lexical>
 static QORE_LEXICAL_REFLECTION_INLINE QoreValue PseudoMethod_callArgs_VAC15_softlist_auto__impl(LexicalSemanticPolicy policy, QoreObject* self, QoreReflectionMethod* m, const QoreListNode* args, RuntimeConfig& runtime_cfg, ExceptionSink* xsink, QoreValue val, const QoreListNode* argv) {
     // the privileges of the calling code
     QoreReflectionCaller caller;
-    if (reflection_check_program_access(caller, m->pgm, "execute code in", xsink)) {
+    if (reflection_check_program_write_access(caller, m->pgm, "execute code in", xsink)) {
         return QoreValue();
     }
     // we have to explictly test value compatibility here, otherwise QoreClass::evalPseudoMethod() will throw

@@ -82,6 +82,7 @@ class GroupByBlocksTest inherits QUnit::Test {
         addTestCase("a block without a group or aggregate column", \missingColumns());
         addTestCase("ColumnarResult blocks", \columnarBlocks());
         addTestCase("DataFrame blocks mixed with records", \mixedShapes());
+        addTestCase("records and blocks in every order", \orderOfForms());
         addTestCase("a pipeline of several DataFrame blocks", \pipelineBlocks());
         addTestCase("no group-by fields: one group", \oneGroup());
         addTestCase("a group-by field named like a native result column", \resultColumnNames());
@@ -89,7 +90,31 @@ class GroupByBlocksTest inherits QUnit::Test {
         addTestCase("NaN and infinite sums across blocks", \nanSums());
         addTestCase("sums of groups whose earlier values were null", \seededNulls());
         addTestCase("group values whose native groups are not those of the row path", \keyEquivalence());
+        addTestCase("decimal group keys and aggregates", \decimalGroups());
         set_return_value(main());
+    }
+
+    private decimalGroups() {
+        hash<auto> opts = {"group_by": "g", "aggregates": "n=count(),total=sum(v),mean=avg(v),lo=min(v),hi=max(v)"};
+        list<hash<auto>> rows = (
+            {"g": 1.00000000000000000001n, "v": 0.1n},
+            {"g": 1.00000000000000000002n, "v": 9007199254740993.01n},
+            {"g": 1.000000000000000000010n, "v": 0.2n},
+        );
+        list<hash<auto>> expected = (
+            {"g": rows[0].g, "n": 2, "total": 0.3n, "mean": 0.15n, "lo": 0.1n, "hi": 0.2n},
+            {"g": rows[1].g, "n": 1, "total": rows[1].v, "mean": rows[1].v, "lo": rows[1].v, "hi": rows[1].v},
+        );
+        assertEq(expected, rowResults(opts, rows));
+        hash<auto> cols = {"g": (map $1.g, rows), "v": (map $1.v, rows)};
+        assertEq(expected, blockResults(new QoreGroupByProcessor(opts), (cols,), DataProviderShape::HashOfLists));
+        ColumnarResult block = ColumnarResult::fromColumnHash(cols, {
+            "g": {"schema": {"kind": "decimal128", "precision": 24, "scale": 20}},
+            "v": {"schema": {"kind": "decimal128", "precision": 24, "scale": 2}},
+        });
+        assertEq(expected, blockResults(new QoreGroupByProcessor(opts), (block,), DataProviderShape::BufferColumns));
+        DataFrame::DataFrame df = DataFrame::DataFrame::fromColumnarResult(block);
+        assertEq(expected, blockResults(new QoreGroupByProcessor(opts), (df,)));
     }
 
     #! deterministic records: group g (5 values), int i, float v, string s
@@ -258,6 +283,57 @@ class GroupByBlocksTest inherits QUnit::Test {
         map proc.processRecord($1), recs[50..69];
         proc.processRecordsShape(new DataFrame::DataFrame(recs[70..119]), DataProviderShape::DataFrameBlock);
         assertSameResults(rowResults(opts, recs), proc.flushRecords(), "mixed");
+    }
+
+    #! gives records to a processor in one of the forms that it accepts
+    private static addAs(string form, QoreGroupByProcessor proc, list<hash<auto>> recs) {
+        switch (form) {
+            case "records":
+                map proc.processRecord($1), recs;
+                return;
+            case "bulk":
+                proc.processRecordsBulk(AbstractDataProcessor::recordsToHashList(recs));
+                return;
+            case "lists":
+                proc.processRecordsShape(AbstractDataProcessor::recordsToHashList(recs),
+                    DataProviderShape::HashOfLists);
+                return;
+            case "DataFrame":
+                proc.processRecordsShape(new DataFrame::DataFrame(recs), DataProviderShape::DataFrameBlock);
+                return;
+        }
+        proc.processRecordsShape(ColumnarResult::fromColumnHash(new DataFrame::DataFrame(recs).toColumnHash(),
+            NOTHING), DataProviderShape::BufferColumns);
+    }
+
+    #! nothing is lost if the records come in different forms; bulk records after a kept block were
+    orderOfForms() {
+        # the first group is only in the first part, the last one only in the last part
+        list<hash<auto>> recs = makeRecords(30) + ({"g": "end", "i": 1, "v": 0.5, "s": "x"},);
+        recs[0].g = "start";
+        # a single DataFrame block is kept for the flush with the second aggregates, not with the first ones
+        map checkOrders({"group_by": "g", "aggregates": $1}, recs),
+            (AllAggregates, "n=count(),total=sum(v),mean=avg(v),lo=min(v),hi=max(v)");
+    }
+
+    private checkOrders(hash<auto> opts, list<hash<auto>> recs) {
+        list<hash<auto>> expected = rowResults(opts, recs);
+        assertEq(7, expected.lsize());
+        list<string> forms = ("records", "bulk", "lists", "DataFrame", "ColumnarResult");
+        foreach string first in (forms) {
+            foreach string second in (forms) {
+                QoreGroupByProcessor proc(opts);
+                addAs(first, proc, recs[0..14]);
+                addAs(second, proc, recs[15..]);
+                assertSameResults(expected, proc.flushRecords() ?? (), first + ", " + second);
+                foreach string third in (forms) {
+                    addAs(first, proc, recs[0..9]);
+                    addAs(second, proc, recs[10..19]);
+                    addAs(third, proc, recs[20..]);
+                    assertSameResults(expected, proc.flushRecords() ?? (), first + ", " + second + ", " + third);
+                }
+            }
+        }
     }
 
     pipelineBlocks() {

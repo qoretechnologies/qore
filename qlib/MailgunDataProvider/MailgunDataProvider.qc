@@ -96,7 +96,7 @@ public class MailgunDataProvider inherits MailgunDataProviderBase {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (cls) {
-            return cls.newObject(rest, api_domain);
+            return giveSigningKeyTo(cast<MailgunDataProviderBase>(cls.newObject(rest, api_domain)));
         }
     }
 

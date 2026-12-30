@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore TallyDataProvider module definition
 
-/** TallyUpdateWebhookDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TallyUpdateWebhookDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -74,6 +74,7 @@ public class TallyUpdateWebhookRequestDataType inherits HashDataType {
                 "short_desc": "Updated signing secret",
                 "desc": "Updated secret for payload signing",
                 "type": AbstractDataProviderTypeMap."*string",
+                "sensitive": True,
             },
             "httpHeaders": {
                 "display_name": "HTTP headers",

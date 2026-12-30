@@ -1,0 +1,1045 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires FilePoller
+%requires FtpPoller
+%requires QoreLlmTypes
+%requires WebSocketHandler
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires McpServerHandler
+%requires DebugCmdLine
+%requires ProviderIndex
+%requires MllpUtil
+%requires Logger
+
+# ProviderIndex has no worker processes without this module
+%try-module process
+%define NoProcess
+%endtry
+
+%exec-class QlibOnExitCancelledCleanupTest
+
+#! Minimal FilePoller subclass that lets the test cancel the polling thread mid-poll
+class CancelFilePoller inherits FilePoller::FilePoller {
+    public {
+        Counter entered(1);
+        Counter hold(1);
+        bool pause_in_event = True;
+    }
+
+    constructor(string dir) : FilePoller::FilePoller(dir, ".*", {"poll_interval": 1}) {
+    }
+
+    singleFileEvent(hash<FilePollerFileEventInfo> event) {
+        if (pause_in_event) {
+            pause_in_event = False;
+            entered.dec();
+            hold.waitForZero();
+        }
+    }
+
+    postSingleFileEvent(hash<FilePollerFileEventInfo> event) {
+    }
+}
+
+#! Minimal FtpPoller subclass using a dummy FtpClient (no server) that lets the test cancel runInline() and stop()
+class CancelFtpPoller inherits FtpPoller::FtpPoller {
+    public {
+        Counter entered(1);
+        Counter hold(1);
+        bool pause_in_run = True;
+    }
+
+    constructor() : FtpPoller::FtpPoller(new FtpClient("ftp://127.0.0.1:1"),
+            {"poll_interval": 1, "start_thread": int sub (code<nothing()> f) { return background f(); }}) {
+    }
+
+    private setup(FtpClient n_ftp) {
+        ftp = n_ftp;
+    }
+
+    private setupNewConnection() {
+    }
+
+    private bool runOnce() {
+        if (pause_in_run) {
+            pause_in_run = False;
+            entered.dec();
+            hold.waitForZero();
+        } else {
+            stopNoWait();
+        }
+        return False;
+    }
+
+    singleFileEvent(hash<FtpPollerFileEventInfo> event) {
+    }
+
+    postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {
+    }
+}
+
+#! Inline executor for LlmAsyncOperation that runs drain() in the calling thread
+class InlineLlmExecutor inherits QoreLlmUtils::LlmAsyncExecutor {
+    execute(code<nothing()> task) {
+        task();
+    }
+}
+
+#! WebSocketHandler subclass that pauses in deregisterConnectionImpl() so the test can cancel the thread
+class CancelWsHandler inherits WebSocketHandler::WebSocketHandler {
+    public {
+        Counter entered(1);
+        Counter hold(1);
+    }
+
+    constructor() : WebSocketHandler::WebSocketHandler() {
+    }
+
+    deregisterConnectionImpl(WebSocketConnection wsc) {
+        entered.dec();
+        hold.waitForZero();
+    }
+
+    nothing runFinishForTest(WebSocketConnection wsc, string cid) {
+        finishConnection(wsc, cid);
+    }
+}
+
+#! Minimal DebugCommandLine subclass whose processCmdLineIntern() and doCommand() block until cancelled
+class CancelDebugCmdLine inherits DebugCmdLine::DebugCommandLine {
+    public {
+        Counter cmd_entered(1);
+        Counter cmd_hold(1);
+        Counter go_entered(1);
+        Counter go_hold(1);
+    }
+
+    constructor() : DebugCmdLine::DebugCommandLine() {
+        jsonOutput = True;
+    }
+
+    public bool processCmdLineIntern(string line) {
+        cmd_entered.dec();
+        cmd_hold.waitForZero();
+        return True;
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        go_entered.dec();
+        go_hold.waitForZero();
+        return {};
+    }
+
+    public printfImpl(string fmt, ...) {
+    }
+
+    callPauseAfterTimeoutForTest() {
+        pauseAfterTimeout();
+    }
+}
+
+#! Minimal McpServerHandler subclass to exercise cancellation cleanup helpers
+class CancelMcpHandler inherits McpServerHandler::McpServerHandler {
+    constructor() : McpServerHandler::McpServerHandler() {
+    }
+
+    hash<auto> callSendRequestForTest(string sid, McpServerHandler::McpServerConnection conn) {
+        return sendClientRequestAndWait(sid, conn, "test/method", {}, 30000);
+    }
+
+    *hash<auto> callResourcesReadForTest(hash<auto> cx, *hash<auto> params) {
+        return resourcesRead(cx, params);
+    }
+
+    callExecuteToolInBackgroundForTest(string sessionId, string taskId, hash<McpToolInfo> info, *hash<auto> params,
+            hash<auto> cx) {
+        executeToolInBackground(sessionId, taskId, info, params, cx);
+    }
+}
+
+#! Minimal HttpAsyncTarget stub for HttpAsyncSocketIoController cancellation cleanup tests
+class DummyHttpAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{"code": 200};
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+}
+
+#! HttpAsyncSocketIoController subclass that pauses in submitAcceptOp() / submitConnectionOp() and captures deferred callbacks
+class CancelHttpAsyncController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    public {
+        Counter accept_entered(1);
+        Counter accept_hold(1);
+        Counter conn_entered(1);
+        Counter conn_hold(1);
+        *code<nothing()> deferred_cb;
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController io_ctrl, LoggerInterface logger)
+            : HttpServerAsyncIo::HttpAsyncSocketIoController(io_ctrl, logger) {
+    }
+
+    private submitAcceptOp(*Socket listener, *HttpServerAsyncIo::HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner, int registration = 0) {
+        accept_entered.dec();
+        accept_hold.waitForZero();
+    }
+
+    private bool deferRequestResult(string owner, timeout delay, code<nothing()> cb) {
+        deferred_cb = cb;
+        return True;
+    }
+
+    private submitConnectionOp(string uh, hash<auto> cinfo) {
+        conn_entered.dec();
+        conn_hold.waitForZero();
+    }
+}
+
+#! Dummy McpServerConnection subclass for CancelMcpHandler::sendClientRequestAndWait()
+class DummyMcpConn inherits McpServerHandler::McpServerConnection {
+    public {
+        Counter sent(1);
+    }
+
+    constructor(McpServerHandler::McpServerHandler h, string sid)
+            : McpServerHandler::McpServerConnection(h, new Socket(), {}, {"mcp-session-id": sid}, "cid-1") {
+    }
+
+    sendRequestWithId(int id, string method, *hash<auto> params) {
+        sent.dec();
+    }
+}
+
+#! Tests that qlib cleanup in on_exit / on_error blocks that takes a lock completes in a cancelled thread (qore#10170)
+class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
+    constructor() : QUnit::Test("QlibOnExitCancelledCleanupTest", "1.0", \ARGV) {
+        addTestCase("FilePoller runInline() clears state.run when thread is cancelled", \testFilePoller());
+        addTestCase("FtpPoller runInline() clears state.run and stop() clears stop_disconnect when cancelled",
+            \testFtpPoller());
+        addTestCase("QoreLlmTypes LlmAsyncOperation::drain() clears task_tid when cancelled", \testLlmTypes());
+        addTestCase("WebSocketHandler finishConnection() removes ending{cid} when cancelled", \testWebSocketHandler());
+        addTestCase("WebSocketHandler sendWaiting() removes waiting broadcast entry when cancelled",
+            \testWebSocketSendWaiting());
+        addTestCase("McpServerHandler sendRequestToClient() removes pendingRequests entry when cancelled",
+            \testMcpServerHandler());
+        addTestCase("McpServerHandler resourcesRead() removes activeRequests entry when cancelled",
+            \testMcpEndActiveRequest());
+        addTestCase("McpServerHandler executeToolInBackground() clears request cancellation when cancelled",
+            \testMcpClearRequestCancellation());
+        addTestCase("DebugCmdLine processCmdLine() and goThread() clean up locks when cancelled", \testDebugCmdLine());
+        addTestCase("DebugCmdLine pauseAfterTimeout() clears stopPending when cancelled",
+            \testDebugCmdLinePauseAfterTimeout());
+        addTestCase("DebugCmdLine processEvent() updates liveThreads via noteLiveThread() when cancelled",
+            \testDebugCmdLineNoteLiveThread());
+        addTestCase("HttpServer runStop() clears stopping and stop_tid when cancelled", \testHttpServerRunStop());
+        addTestCase("HttpServerAsyncIo waitPoolStop() clears pool_stop_wait when cancelled",
+            \testHttpAsyncWaitPoolStop());
+        addTestCase("HttpServerAsyncIo addListener() removes listener entry when cancelled",
+            \testHttpAsyncAddListener());
+        addTestCase("HttpServerAsyncIo delayed handleRequestResult() removes unsent connection when cancelled",
+            \testHttpAsyncCloseUnsentConnection());
+        addTestCase("ProviderIndex runWorkerBatch() removes worker_processes entry when cancelled",
+            \testProviderIndex());
+        addTestCase("MllpListener serveClient() cleans up client state when cancelled", \testMllpListener());
+        set_return_value(main());
+    }
+
+    private auto getPrivateMember(object obj, string cls_name, string member_name) {
+        return cast<NormalMember>(Class::forName(cls_name).getMember(member_name)).getValue(obj);
+    }
+
+    private setPrivateMember(object obj, string cls_name, string member_name, auto val) {
+        cast<NormalMember>(Class::forName(cls_name).getMember(member_name)).setValue(obj, val);
+    }
+
+    private auto getStaticPrivateMember(string cls_name, string member_name) {
+        return cast<StaticMember>(Class::forName(cls_name).getMember(member_name)).getValue();
+    }
+
+    testFilePoller() {
+        TmpDir tmp("filepoller-cancel-");
+        File f();
+        f.open2(tmp.path + "/a.txt", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("hello");
+        f.close();
+
+        CancelFilePoller poller(tmp.path);
+        Queue q();
+        int tid = background sub () {
+            try {
+                poller.startInline();
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        poller.entered.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        object rs = getPrivateMember(poller, "FilePoller::FilePoller", "run_state");
+        assertFalse(rs.run, "FilePoller state.run must be False after cancelled startInline()");
+    }
+
+    testFtpPoller() {
+        # 1. Cancelled runInline() clears state.run
+        {
+            CancelFtpPoller poller();
+            Queue q();
+            int tid = background sub () {
+                try {
+                    poller.startInline();
+                    q.push("NONE");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            poller.entered.waitForZero();
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", q.get(15s));
+
+            object rs = getPrivateMember(poller, "FtpPoller::FtpPoller", "run_state");
+            assertFalse(rs.run, "FtpPoller state.run must be False after cancelled startInline()");
+        }
+
+        # 2. Cancelled stop() clears run_state.stop_disconnect
+        {
+            CancelFtpPoller poller();
+            object sc = getPrivateMember(poller, "FtpPoller::FtpPoller", "sc");
+            sc.add();
+            on_exit sc.done();
+
+            Queue q();
+            int tid = background sub () {
+                try {
+                    poller.stop();
+                    q.push("NONE");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            object rs = getPrivateMember(poller, "FtpPoller::FtpPoller", "run_state");
+            date deadline = now_us() + 10s;
+            while (!rs.stop_disconnect && now_us() < deadline) {
+                usleep(2ms);
+            }
+            assertTrue(rs.stop_disconnect, "stop() must have set stop_disconnect");
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", q.get(15s));
+            assertFalse(rs.stop_disconnect, "FtpPoller run_state.stop_disconnect must be False after cancelled stop()");
+        }
+    }
+
+    testLlmTypes() {
+        InlineLlmExecutor exec();
+        QoreLlmUtils::LlmAsyncOperation op(exec);
+        Counter entered(1);
+        Counter hold(1);
+        on_exit if (hold.getCount() > 0) {
+            hold.dec();
+        }
+        setPrivateMember(op, "QoreLlmUtils::LlmAsyncOperation", "pending", ({
+            "task": sub () {
+                entered.dec();
+                hold.waitForZero();
+            },
+            "is_final": False,
+            "handle": 0,
+        },));
+        NormalMethod drain_m = cast<NormalMethod>(
+            Class::forName("QoreLlmUtils::LlmAsyncOperation").getMethod("drain"));
+        Queue q();
+        int tid = background sub () {
+            try {
+                drain_m.call(op);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        entered.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        int task_tid = getPrivateMember(op, "QoreLlmUtils::LlmAsyncOperation", "task_tid");
+        assertEq(0, task_tid, "LlmAsyncOperation task_tid must be 0 after cancelled drain()");
+    }
+
+    testWebSocketHandler() {
+        CancelWsHandler handler();
+        WebSocketConnection wsc(handler);
+        string cid = "cancel-ws-1";
+        Queue q();
+        int tid = background sub () {
+            try {
+                handler.runFinishForTest(wsc, cid);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        handler.entered.waitForZero();
+        cancel_thread(tid);
+        # finishConnection() catches exceptions from deregisterConnectionImpl() internally, so after the on_exit
+        # runs with cancellation deferred it returns cleanly ("NONE") without throwing from on_exit
+        assertEq("NONE", q.get(15s));
+
+        hash<auto> ending = getPrivateMember(handler, "WebSocketHandler::WebSocketHandler", "ending");
+        assertFalse(ending.hasKey(cid),
+            "WebSocketHandler ending{cid} must be removed after cancelled finishConnection()");
+    }
+
+    testWebSocketSendWaiting() {
+        CancelWsHandler handler();
+        WebSocketConnection wsc(handler);
+        string key = get_object_unique_hash(wsc);
+
+        # Register wsc in ch and pre-seed an earlier waiting broadcast (id 1000) so sendAll() queues the frame
+        # via broadcast.wait() and blocks in sendWaiting() -> waitForEarlierBroadcasts() until cancelled
+        setPrivateMember(handler, "WebSocketHandler::WebSocketHandler", "ch", {"c1": wsc});
+        handler.addWaitingBroadcast(wsc, 1000);
+        on_exit {
+            setPrivateMember(handler, "WebSocketHandler::WebSocketHandler", "waiting_broadcasts", {});
+            setPrivateMember(handler, "WebSocketHandler::WebSocketHandler", "ch", {});
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                handler.sendAll("hi");
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        date deadline = now_us() + 10s;
+        while ((getPrivateMember(handler, "WebSocketHandler::WebSocketHandler", "waiting_broadcasts"){key}.size() < 2)
+                && now_us() < deadline) {
+            usleep(2ms);
+        }
+        assertEq(2,
+            getPrivateMember(handler, "WebSocketHandler::WebSocketHandler", "waiting_broadcasts"){key}.size(),
+            "sendAll() must enqueue its broadcast ID behind the earlier waiting broadcast");
+        usleep(20ms);
+
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        hash<auto> wb = getPrivateMember(handler, "WebSocketHandler::WebSocketHandler", "waiting_broadcasts");
+        assertEq((1000,), wb{key},
+            "WebSocketHandler sendWaiting() must remove cancelled broadcast ID from waiting_broadcasts");
+    }
+
+    testMcpServerHandler() {
+        CancelMcpHandler handler();
+        string sid = "cancel-mcp-sid";
+        setPrivateMember(handler, "McpServerHandler::McpServerHandler", "smap", {
+            sid: {
+                "pendingRequests": {},
+            },
+        });
+        DummyMcpConn conn(handler, sid);
+        Queue q();
+        int tid = background sub () {
+            try {
+                handler.callSendRequestForTest(sid, conn);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        conn.sent.waitForZero();
+        usleep(20ms);
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        hash<auto> smap = getPrivateMember(handler, "McpServerHandler::McpServerHandler", "smap");
+        assertEq(0, smap{sid}.pendingRequests.size(),
+            "McpServerHandler pendingRequests must be empty after cancelled sendRequestToClient()");
+    }
+
+    testMcpEndActiveRequest() {
+        CancelMcpHandler handler();
+        string sid = "cancel-mcp-active-sid";
+        setPrivateMember(handler, "McpServerHandler::McpServerHandler", "smap", {
+            sid: {
+                "activeRequests": {},
+                "cancellations": {},
+            },
+        });
+
+        Counter entered(1);
+        Counter hold(1);
+        on_exit if (hold.getCount() > 0) {
+            hold.dec();
+        }
+        handler.registerResource("test://cancel-res", "cancel-res", "cancel test", "text/plain",
+            auto sub (hash<auto> cx, string uri) {
+                entered.dec();
+                hold.waitForZero();
+                return "ok";
+            });
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                handler.callResourcesReadForTest({"mcp_session": sid, "jsonid": 7}, {"uri": "test://cancel-res"});
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        entered.waitForZero();
+        cancel_thread(tid);
+        q.get(15s);
+
+        hash<auto> smap = getPrivateMember(handler, "McpServerHandler::McpServerHandler", "smap");
+        assertFalse(smap{sid}.activeRequests.hasKey("7"),
+            "McpServerHandler resourcesRead() must remove activeRequests{7} when cancelled");
+    }
+
+    testMcpClearRequestCancellation() {
+        CancelMcpHandler handler();
+        string sid = "cancel-mcp-bg-sid";
+        setPrivateMember(handler, "McpServerHandler::McpServerHandler", "smap", {
+            sid: {
+                "tasks": {
+                    "t1": <McpTaskInfo>{
+                        "taskId": "t1",
+                        "status": McpTaskStatus::Working,
+                        "createdAt": now_us(),
+                        "lastUpdatedAt": now_us(),
+                        "ttl": 60000,
+                        "pollInterval": 1000,
+                        "method": "tools/call",
+                        "sessionId": sid,
+                        "cancelled": False,
+                    },
+                },
+                "cancellations": {
+                    "9": <McpCancellationInfo>{
+                        "requestId": "9",
+                        "reason": "stale",
+                        "receivedAt": now_us(),
+                    },
+                },
+            },
+        });
+        setPrivateMember(handler, "McpServerHandler::McpServerHandler", "cancelledRequestTombstones", {
+            sid: {
+                "9": True,
+            },
+        });
+
+        Counter entered(1);
+        Counter hold(1);
+        on_exit if (hold.getCount() > 0) {
+            hold.dec();
+        }
+        hash<McpToolInfo> tool_info = <McpToolInfo>{
+            "name": "cancel-bg-tool",
+            "description": "cancel test",
+            "tool": auto sub (*hash<auto> args) {
+                entered.dec();
+                hold.waitForZero();
+                return {"ok": True};
+            },
+        };
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                handler.callExecuteToolInBackgroundForTest(sid, "t1", tool_info,
+                    {"name": "cancel-bg-tool", "arguments": {}}, {"mcp_session": sid, "jsonid": 9});
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        entered.waitForZero();
+        cancel_thread(tid);
+        q.get(15s);
+
+        hash<auto> smap = getPrivateMember(handler, "McpServerHandler::McpServerHandler", "smap");
+        assertFalse(smap{sid}.cancellations.hasKey("9"),
+            "McpServerHandler executeToolInBackground() must remove cancellations{9} when cancelled");
+        hash<auto> tombstones = getPrivateMember(handler, "McpServerHandler::McpServerHandler",
+            "cancelledRequestTombstones");
+        assertFalse(exists tombstones{sid}{"9"},
+            "McpServerHandler executeToolInBackground() must remove cancelledRequestTombstones{sid}{9} when cancelled");
+    }
+
+    testDebugCmdLine() {
+        # 1. processCmdLine() removes commandOutput{tid}
+        {
+            CancelDebugCmdLine cmd();
+            Queue q();
+            int tid = background sub () {
+                try {
+                    cmd.processCmdLine("help");
+                    q.push("NONE");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            cmd.cmd_entered.waitForZero();
+            cancel_thread(tid);
+            q.get(15s);
+
+            hash<auto> co = getPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "commandOutput");
+            assertFalse(co.hasKey(string(tid)),
+                "DebugCmdLine commandOutput{tid} must be removed after cancelled processCmdLine()");
+        }
+
+        # 2. goThread() clears stopArmed and removes resumingThreads{pid}{tid}
+        {
+            CancelDebugCmdLine cmd();
+            cmd.setContextValue("programId", 1);
+            cmd.waitsForStops = True;
+            Queue q();
+            int tid = background sub () {
+                try {
+                    cmd.goThread({"cmd": "thread/go/run", "tid": 2, "wait": True}, "step");
+                    q.push("NONE");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            cmd.go_entered.waitForZero();
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", q.get(15s));
+
+            assertFalse(getPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "stopArmed"),
+                "DebugCmdLine stopArmed must be False after cancelled goThread()");
+            hash<auto> rt = getPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "resumingThreads");
+            assertFalse(exists rt{"1"}{"2"},
+                "DebugCmdLine resumingThreads must remove entry after cancelled goThread()");
+        }
+    }
+
+    testDebugCmdLinePauseAfterTimeout() {
+        CancelDebugCmdLine cmd();
+        cmd.setContextValue("programId", 1);
+        setPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "stopPending", True);
+        on_exit if (cmd.go_hold.getCount() > 0) {
+            cmd.go_hold.dec();
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                cmd.callPauseAfterTimeoutForTest();
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        cmd.go_entered.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        assertFalse(getPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "stopPending"),
+            "DebugCmdLine pauseAfterTimeout() must clear stopPending via cancelStop() when cancelled");
+    }
+
+    testDebugCmdLineNoteLiveThread() {
+        CancelDebugCmdLine cmd();
+        # Pre-seed a live thread entry and hold stopAllLock so processEvent() blocks on stopAllLock
+        # after installing on_exit noteLiveThread(data)
+        setPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "liveThreads", {"42": True});
+        Counter ltc = getPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "liveThreadCount");
+        ltc.inc();
+        Mutex stop_all_lock = getPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "stopAllLock");
+
+        Queue q();
+        {
+            AutoLock al(stop_all_lock);
+            int tid = background sub () {
+                try {
+                    cmd.processEvent({
+                        "type": DebugResponseType::Event,
+                        "cmd": DebugEventCmd::Interrupt,
+                        "func": "detach",
+                        "pgmid": 1,
+                        "tid": 42,
+                    });
+                    q.push("NONE");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            usleep(20ms);
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", q.get(15s));
+        }
+
+        hash<auto> lt = getPrivateMember(cmd, "DebugCmdLine::DebugCommandLine", "liveThreads");
+        assertFalse(lt.hasKey("42"),
+            "DebugCmdLine processEvent() must remove liveThreads{42} via noteLiveThread() when cancelled");
+        assertEq(0, ltc.getCount(),
+            "DebugCmdLine liveThreadCount must be 0 after cancelled processEvent() detach");
+    }
+
+    testHttpServerRunStop() {
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("http-cancel-test", LoggerLevel::getLevelError()),
+        });
+        # Ensure we reset stopping/controller_stop_threads cleanly even if the assertion fails so destructor won't hang
+        Counter cst = getPrivateMember(srv, "HttpServer::HttpServer", "controller_stop_threads");
+        cst.inc();
+        on_exit {
+            if (cst.getCount() > 0) {
+                cst.dec();
+            }
+            if (getPrivateMember(srv, "HttpServer::HttpServer", "stopping")) {
+                Mutex sm = getPrivateMember(srv, "HttpServer::HttpServer", "stop_m");
+                Condition sc = getPrivateMember(srv, "HttpServer::HttpServer", "stop_cond");
+                AutoLock al(sm);
+                setPrivateMember(srv, "HttpServer::HttpServer", "stopping", False);
+                setPrivateMember(srv, "HttpServer::HttpServer", "stop_tid", NOTHING);
+                sc.broadcast();
+            }
+            srv.stop();
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                srv.stop();
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        date deadline = now_us() + 10s;
+        while (!exists getPrivateMember(srv, "HttpServer::HttpServer", "stop_tid") && now_us() < deadline) {
+            usleep(2ms);
+        }
+        # stop() runs the stop in a thread of its own and waits for it (qore#10345)
+        *int stop_tid = getPrivateMember(srv, "HttpServer::HttpServer", "stop_tid");
+        assertEq(Type::Int, stop_tid.type(), "runStop() must have recorded stop_tid before waiting");
+        assertNeq(tid, stop_tid, "the stop runs in a thread of its own");
+
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        # the stop goes on in its own thread; another stop() waits until it has ended
+        if (cst.getCount() > 0) {
+            cst.dec();
+        }
+        srv.stop();
+        assertFalse(getPrivateMember(srv, "HttpServer::HttpServer", "stopping"),
+            "HttpServer stopping must be False after cancelled runStop()");
+        assertNothing(getPrivateMember(srv, "HttpServer::HttpServer", "stop_tid"),
+            "HttpServer stop_tid must be NOTHING after cancelled runStop()");
+    }
+
+    testHttpAsyncWaitPoolStop() {
+        HttpAsyncSocketIoController ctrl(AsyncSocketIo::getGlobalAsyncIoController(),
+            new Logger("http-async-cancel", LoggerLevel::getLevelError()));
+        object pool = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "handler_pool");
+        Counter task_started(1);
+        Counter task_release(1);
+        on_exit {
+            if (task_release.getCount() > 0) {
+                task_release.dec();
+            }
+            if (exists getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "pool_stop_wait")) {
+                RWLock m = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "m");
+                AutoWriteLock al(m);
+                setPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "pool_stop_wait", NOTHING);
+            }
+            ctrl.stop();
+        }
+
+        # Submit a blocking task to the handler pool so waitPoolStop() waits in w.wait() until cancelled
+        cast<ThreadPool>(pool).submit(sub () {
+            task_started.dec();
+            task_release.waitForZero();
+        });
+        task_started.waitForZero();
+
+        NormalMethod wait_pool_stop = cast<NormalMethod>(
+            Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getMethod("waitPoolStop"));
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                wait_pool_stop.call(ctrl, pool);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        date deadline = now_us() + 10s;
+        while (!exists getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "pool_stop_wait")
+                && now_us() < deadline) {
+            usleep(2ms);
+        }
+        assertTrue(exists getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "pool_stop_wait"),
+            "waitPoolStop() must have set pool_stop_wait");
+        # Give waitPoolStop() a moment to start the pool stop thread and enter w.wait()
+        usleep(20ms);
+
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        assertNothing(getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "pool_stop_wait"),
+            "HttpAsyncSocketIoController pool_stop_wait must be NOTHING after cancelled waitPoolStop()");
+    }
+
+    testHttpAsyncAddListener() {
+        CancelHttpAsyncController ctrl(AsyncSocketIo::getGlobalAsyncIoController(),
+            new Logger("http-async-addlistener-cancel", LoggerLevel::getLevelError()));
+        DummyHttpAsyncTarget target();
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        string lhash = get_object_unique_hash(listener);
+        on_exit {
+            if (ctrl.accept_hold.getCount() > 0) {
+                ctrl.accept_hold.dec();
+            }
+            try { listener.close(); } catch () {}
+            ctrl.stop();
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                ctrl.addListener(listener, target);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        ctrl.accept_entered.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        hash<auto> listeners = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "listeners");
+        assertFalse(listeners.hasKey(lhash),
+            "HttpAsyncSocketIoController addListener() must remove listeners{lhash} when cancelled");
+        hash<auto> lstates = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+            "listener_states");
+        assertFalse(lstates.hasKey(lhash),
+            "HttpAsyncSocketIoController addListener() must remove listener_states{lhash} when cancelled");
+    }
+
+    testHttpAsyncCloseUnsentConnection() {
+        CancelHttpAsyncController ctrl(AsyncSocketIo::getGlobalAsyncIoController(),
+            new Logger("http-async-unsent-cancel", LoggerLevel::getLevelError()));
+        DummyHttpAsyncTarget target();
+        Socket srv_sock();
+        srv_sock.bind("127.0.0.1:0");
+        srv_sock.listen();
+        Socket cli_sock();
+        cli_sock.connect("127.0.0.1:" + srv_sock.getSocketInfo().port, 5s);
+        Socket sock = srv_sock.accept(5s);
+        string uh = get_object_unique_hash(sock);
+        on_exit {
+            if (ctrl.conn_hold.getCount() > 0) {
+                ctrl.conn_hold.dec();
+            }
+            try { sock.close(); } catch () {}
+            try { cli_sock.close(); } catch () {}
+            try { srv_sock.close(); } catch () {}
+            ctrl.stop();
+        }
+
+        NormalMethod handle_res = cast<NormalMethod>(
+            Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getMethod("handleRequestResult"));
+        hash<auto> linfo = {"listener": NOTHING, "ssl": False};
+        hash<HttpRequestResultInfo> result = <HttpRequestResultInfo>{
+            "response_delay": 100ms,
+            "return_to_idle": True,
+        };
+        # First call records connections{uh} in ResponseDelay state and passes the delayed closure to deferRequestResult()
+        handle_res.call(ctrl, sock, uh, linfo, {}, result, target);
+        assertTrue(exists ctrl.deferred_cb, "deferRequestResult() must capture the delayed response closure");
+        hash<auto> conns_before = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+            "connections");
+        assertTrue(conns_before.hasKey(uh), "handleRequestResult() must record delayed connection in connections{uh}");
+
+        # Run the delayed closure on a worker thread that blocks in submitConnectionOp() and gets cancelled
+        code<nothing()> cb = ctrl.deferred_cb;
+        Queue q();
+        int tid = background sub () {
+            try {
+                cb();
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        ctrl.conn_entered.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        hash<auto> conns_after = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+            "connections");
+        assertFalse(conns_after.hasKey(uh),
+            "HttpAsyncSocketIoController delayed response on_error must remove connections{uh} via closeUnsentConnection() when cancelled");
+    }
+
+    testProviderIndex() {
+%ifdef NoProcess
+        testSkip("the process module is not available");
+%else
+        TmpDir tmp("pidx-cancel-");
+        StaticMethod run_worker = cast<StaticMethod>(
+            Class::forName("ProviderIndex::ProviderIndex").getMethod("runWorker"));
+        int gen = getStaticPrivateMember("ProviderIndex::ProviderIndex", "cancel_generation");
+        string batch_id = "cancel-batch-1";
+        string batch_path = tmp.path + DirSep + batch_id + "-batch.msgpack";
+
+        on_exit {
+            # Ensure no child sleep process is left running even if the test fails
+            Mutex wl = getStaticPrivateMember("ProviderIndex::ProviderIndex", "worker_lock");
+            *object proc;
+            {
+                AutoLock al(wl);
+                hash<auto> wp = getStaticPrivateMember("ProviderIndex::ProviderIndex", "worker_processes");
+                if (exists wp{batch_path}) {
+                    proc = wp{batch_path};
+                }
+            }
+            if (proc) {
+                try {
+                    proc.terminate();
+                    proc.wait();
+                } catch () {
+                }
+            }
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                run_worker.call({"id": batch_id}, ("/bin/sh", "-c", "exec sleep 30"), tmp.path, 30000, gen);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        # Wait for the worker Process to be registered in worker_processes
+        *object spawned;
+        date deadline = now_us() + 10s;
+        while (!spawned && now_us() < deadline) {
+            hash<auto> wp = getStaticPrivateMember("ProviderIndex::ProviderIndex", "worker_processes");
+            if (exists wp{batch_path}) {
+                spawned = wp{batch_path};
+                break;
+            }
+            usleep(5ms);
+        }
+        assertTrue(exists spawned, "runWorkerBatch() must register spawned worker Process");
+
+        cancel_thread(tid);
+        # Terminate the spawned sleep process so p.wait() returns into the cancelled thread's on_exit
+        # (and so the child never outlives the test)
+        try {
+            spawned.terminate();
+            spawned.wait();
+        } catch () {
+        }
+        q.get(15s);
+
+        hash<auto> wp_after = getStaticPrivateMember("ProviderIndex::ProviderIndex", "worker_processes");
+        assertFalse(wp_after.hasKey(batch_path),
+            "ProviderIndex worker_processes must remove batch_path after cancelled runWorker()");
+%endif
+    }
+
+    testMllpListener() {
+        Counter handler_entered(1);
+        Counter handler_hold(1);
+        # the handler is called in the thread of the client
+        Queue client_tids();
+
+        MllpUtil::MllpListener listener("127.0.0.1:0");
+        listener.start(*string sub (string msg) {
+            client_tids.push(gettid());
+            handler_entered.dec();
+            handler_hold.waitForZero();
+            return msg;
+        });
+
+        Socket client();
+        on_exit {
+            if (handler_hold.getCount() > 0) {
+                handler_hold.dec();
+            }
+            try {
+                client.close();
+            } catch () {
+            }
+            # Ensure active_clients doesn't hang listener.stop() if assertion fails on unpatched code
+            Counter ac = getPrivateMember(listener, "MllpUtil::MllpListener", "active_clients");
+            while (ac.getCount() > 0) {
+                ac.dec();
+            }
+            listener.stop(5s);
+        }
+
+        client.connect("127.0.0.1:" + listener.getPort(), 5s);
+        # Send one MLLP-framed HL7 message: VT (0x0b) + payload + FS (0x1c) + CR (0x0d)
+        client.send(binary("\x0bMSH|^~\\&|A|B|C|D||ORM^O01|1|P|2.5\x1c\x0d"));
+        handler_entered.waitForZero();
+
+        assertEq(1, getPrivateMember(listener, "MllpUtil::MllpListener", "clients").size(),
+            "MllpListener must track the active client");
+
+        cancel_thread(client_tids.get());
+
+        # serveClient()'s on_exit removes the client, and the thread is counted down last: when the counter is 0, the
+        # client is gone
+        Counter ac = getPrivateMember(listener, "MllpUtil::MllpListener", "active_clients");
+        assertEq(0, ac.waitForZero(30s), "serveClient()'s on_exit must finish");
+
+        assertEq(0, getPrivateMember(listener, "MllpUtil::MllpListener", "clients").size(),
+            "MllpListener clients must be empty after cancelled serveClient()");
+        assertEq(0, ac.getCount(),
+            "MllpListener active_clients must be 0 after cancelled serveClient()");
+    }
+}

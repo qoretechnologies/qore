@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 client connections with a held async I/O thread
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#10349: data that has arrived and was not read yet, because the I/O thread of the connection is late, is not idle
+# time: the stream stays open, and is closed as idle only when that thread has found no more data to read
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires WebSocketUtil
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class IdleTimeoutLateIoThreadTest
+
+const HangGuard = 60s;
+
+#! The response body: the test pushes the parts of it to the Queue; nothing ends it
+class PartStream inherits InputStream {
+    private {
+        Queue parts;
+        binary buf = binary();
+    }
+
+    constructor(Queue parts) {
+        self.parts = parts;
+    }
+
+    *binary read(int limit) {
+        if (!buf) {
+            auto part = parts.get();
+            if (!exists part) {
+                return;
+            }
+            buf = binary(part);
+        }
+        binary rv = buf.substr(0, limit);
+        buf = rv.size() < buf.size() ? buf.substr(limit) : binary();
+        return rv;
+    }
+
+    int peek() {
+        return -1;
+    }
+}
+
+class PartHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the parts for the path of the request
+        hash<string, Queue> parts;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *Queue q = parts{cx.raw_path};
+        if (!q) {
+            return <HttpResponseInfo>{"code": 200, "body": "ok"};
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream"},
+            "body": new PartStream(q),
+        };
+    }
+}
+
+class IdleObserver inherits DataProvider::Observer {
+    public {
+        Queue data_events();
+        Queue closed();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_DATA) {
+            data_events.push(data_.data);
+        } else if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            closed.push(data_);
+        }
+    }
+}
+
+#! Tells the test when an idle check has ended
+class CheckedObservable inherits HttpClientStreamingIo::SseObservable {
+    public {
+        #! the times when the checks started, in microseconds
+        Queue checks();
+        #! False if the stream never counts as idle, however long a thread of the test or the server pauses
+        bool checking = False;
+    }
+
+    constructor(HttpClientConnectionManager mgr, string url, string path, timeout idle_timeout)
+            : SseObservable(mgr, url, "GET", path, NOTHING, NOTHING, {"idle_timeout": idle_timeout}) {
+    }
+
+    #! Returns True if the idle checks and the connection are handled by different I/O threads
+    bool isSplit() {
+        return call_function("dbg_async_io_route_thread", notifier)
+            != call_function("dbg_async_io_route_thread", stream.getConnectionView().getSocket());
+    }
+
+    private bool drainEvents(int id, int start_us) {
+        int start = clock_get_monotonic_us();
+        if (!checking) {
+            # as if an event had just arrived
+            last_event_us = start;
+        }
+        bool rv = SseObservable::drainEvents(id, start_us);
+        checks.push(start);
+        return rv;
+    }
+}
+
+#! A stream that answers the idle checks as the test says
+class AnsweredStream inherits HttpClientStreamHandle {
+    public {
+        #! the idle periods of the calls of isIdle()
+        Queue asked();
+        #! the answers; True once there are no more
+        Queue answers();
+        #! the frames sent
+        Queue sent();
+    }
+
+    constructor(HttpClientStreamHandle sh) : HttpClientStreamHandle(sh.getConnection()) {
+    }
+
+    *int getStreamId() {
+        return 1;
+    }
+
+    installFrameState(Queue msg_queue, *data initial_body, int max_message_size = 0) {
+    }
+
+    bool isIdle(int since_us, int idle_us) {
+        asked.push(idle_us);
+        *hash<auto> answer = answers.tryGet();
+        return answer ? answer.value : True;
+    }
+
+    int markFrameStateCloseSent() {
+        return 0;
+    }
+
+    sendData(data data, bool end_stream = False) {
+        sent.push(data);
+    }
+
+    hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers, *data body) {
+        throw "UNSUPPORTED", "not used by the test";
+    }
+
+    hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
+            EventNotifier notifier) {
+        throw "UNSUPPORTED", "not used by the test";
+    }
+}
+
+#! A stream handle that implements only what is needed
+class BaseStream inherits AnsweredStream {
+    public {
+        int last_data_us = 0;
+    }
+
+    constructor(HttpClientStreamHandle sh) : AnsweredStream(sh) {
+    }
+
+    int getLastDataUs() {
+        return last_data_us;
+    }
+
+    bool isIdle(int since_us, int idle_us) {
+        return HttpClientStreamHandle::isIdle(since_us, idle_us);
+    }
+}
+
+public class IdleTimeoutLateIoThreadTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        PartHandler handler();
+        #! the URLs of the listeners
+        hash<string, string> urls;
+        Sequence paths(1);
+
+        const IdleMs = 300;
+    }
+
+    constructor() : QUnit::Test("IdleTimeoutLateIoThreadTest", "1.0") {
+        foreach string protocol in ("h1", "h2", "h3") {
+            addTestCase(protocol + ": data that was not read yet is no idle time", \handleTest(), protocol);
+            addTestCase(protocol + ": SseObservable stays open while the I/O thread is late", \observableTest(),
+                protocol);
+        }
+        addTestCase("WebSocketClient closes only a connection whose stream is idle", \webSocketTest());
+        addTestCase("a stream handle without the check goes by the clock", \baseTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("parts", handler);
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        urls.h1 = sprintf("http://127.0.0.1:%d", server.addListener(info).port);
+        info += {
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        };
+        info.http_version = "auto";
+        urls.h2 = sprintf("https://127.0.0.1:%d", server.addListener(info).port);
+        info.http_version = "3.0";
+        urls.h3 = sprintf("https://127.0.0.1:%d", server.addListener(info).port);
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private HttpClientConnectionManager getManager(string protocol) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    #! Returns a new path and its Queue
+    private hash<auto> getPath() {
+        string path = sprintf("/sse-%d", paths.next());
+        Queue q();
+        handler.parts{path} = q;
+        return {"path": path, "queue": q};
+    }
+
+    private needDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+    }
+
+    #! Waits until the stream is idle
+    private waitIdle(HttpClientStreamHandle stream, int since_us) {
+        # calls are counted, not the time: a pause of the machine adds none.  They take at least 7.5 seconds, less than
+        # the 15 seconds after which an HTTP/3 connection wakes by itself for its keep-alive
+        int calls = 0;
+        while (!stream.isIdle(since_us, IdleMs * 1000)) {
+            if (++calls == 1500) {
+                throw "TIMEOUT", "the stream is not reported idle";
+            }
+            usleep(5ms);
+        }
+    }
+
+    private handleTest(string protocol) {
+        needDebug();
+        HttpClientConnectionManager mgr = getManager(protocol);
+        hash<auto> p = getPath();
+        on_exit p.queue.push(NOTHING);
+        HttpClientStreamHandle stream = mgr.acquireStream(urls{protocol});
+        on_exit stream.cancel();
+        Queue events = stream.startSseStreaming("GET", p.path);
+        p.queue.push("data: 1\n\n");
+        assertEq("1", events.get(HangGuard).data);
+
+        Counter reached(1);
+        Counter release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        {
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_at", protocol + "-io-dispatch", reached, release);
+            int since = clock_get_monotonic_us();
+            p.queue.push("data: 2\n\n");
+            assertEq(0, reached.waitForZero(HangGuard), "the I/O thread has the data and is late");
+            usleep(milliseconds(IdleMs * 2));
+            assertGt(IdleMs * 1000, clock_get_monotonic_us() - max(since, stream.getLastDataUs()),
+                "the idle period has elapsed by the clock");
+            assertFalse(stream.isIdle(since, IdleMs * 1000), "the I/O thread has not answered");
+            assertFalse(stream.isIdle(since, IdleMs * 1000), "the I/O thread has still not answered");
+        }
+        assertEq("2", events.get(HangGuard).data, "the event is delivered");
+        assertFalse(stream.isIdle(0, HangGuard.durationMicroseconds()), "the data has just arrived");
+
+        # nothing is sent any more: the I/O thread answers that there is no data
+        int start = stream.getLastDataUs();
+        waitIdle(stream, 0);
+        assertGe(IdleMs * 1000, clock_get_monotonic_us() - start, "the idle period has elapsed");
+        assertEq(start, stream.getLastDataUs(), "no data came");
+    }
+
+    private observableTest(string protocol) {
+        needDebug();
+        HttpClientConnectionManager mgr = getManager(protocol);
+        hash<auto> p;
+        CheckedObservable obs;
+        IdleObserver observer;
+        on_exit {
+            if (obs) {
+                obs.stopEvents();
+            }
+        }
+        on_exit p.queue.push(NOTHING);
+        # the threads are chosen by the hashes of the objects: other objects are taken until the threads differ
+        for (int i = 0; ; ++i) {
+            assertLt(100, i, "the operations are on different I/O threads");
+            p = getPath();
+            obs = new CheckedObservable(mgr, urls{protocol}, p.path, milliseconds(IdleMs));
+            observer = new IdleObserver();
+            obs.registerObserver(observer);
+            obs.observersReady();
+            if (obs.isSplit()) {
+                break;
+            }
+            p.queue.push(NOTHING);
+            obs.stopEvents();
+        }
+        p.queue.push("data: 1\n\n");
+        assertEq("1", observer.data_events.get(HangGuard));
+
+        Counter reached(1);
+        Counter release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        {
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_at", protocol + "-io-dispatch", reached, release);
+            p.queue.push("data: 2\n\n");
+            assertEq(0, reached.waitForZero(HangGuard), "the I/O thread has the data and is late");
+            # two idle checks after the idle period has elapsed
+            obs.checking = True;
+            int late = clock_get_monotonic_us() + IdleMs * 1000;
+            for (int n = 0; n < 2 && observer.closed.empty();) {
+                if (obs.checks.get(HangGuard) > late) {
+                    ++n;
+                }
+            }
+            assertNothing(observer.closed.tryGet(), "the stream was not closed");
+        }
+        assertEq("2", observer.data_events.get(HangGuard), "the event is delivered");
+
+        # nothing is sent any more
+        hash<auto> closed = observer.closed.get(HangGuard);
+        assertEq("idle-timeout", closed.reason, sprintf("%y", closed));
+    }
+
+    #! The WebSocket connections on HTTP/2 and HTTP/3; one on HTTP/1.1 reads its socket before it checks the time
+    private webSocketTest() {
+        HttpClientConnectionManager mgr = getManager("h1");
+        HttpClientStreamHandle sh = mgr.acquireStream(urls.h1);
+        on_exit sh.cancel();
+        AnsweredStream stream(sh);
+        stream.answers.push(False);
+        stream.answers.push(False);
+        # the operation counts from its creation, in whole milliseconds
+        int start = clock_get_monotonic_us() / 1000 * 1000;
+        WebSocketClientHcioPollOp op(stream);
+        on_exit op.setIdleTimeout(0);
+        op.setIdleTimeout(IdleMs);
+        op.start();
+        for (int i = 0; i < 3; ++i) {
+            assertEq(IdleMs * 1000, stream.asked.get(HangGuard), sprintf("check %d", i + 1));
+            assertGe(IdleMs * 1000, clock_get_monotonic_us() - start, "the idle period has elapsed");
+        }
+        # the close frame follows the third check
+        binary frame = stream.sent.get(HangGuard);
+        assertEq(0x80 | WSOP_Close, get_byte(frame, 0) & 0xff);
+        assertTrue(stream.asked.empty(), "no check follows");
+    }
+
+    private baseTest() {
+        HttpClientConnectionManager mgr = getManager("h1");
+        HttpClientStreamHandle sh = mgr.acquireStream(urls.h1);
+        on_exit sh.cancel();
+        BaseStream stream(sh);
+        int now = clock_get_monotonic_us();
+        assertTrue(stream.isIdle(now - 2000000, 1000000));
+        assertFalse(stream.isIdle(now, 1000000000));
+        stream.last_data_us = now;
+        assertFalse(stream.isIdle(now - 2000000000, 1000000000), "the last data counts");
+    }
+}

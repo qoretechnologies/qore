@@ -129,6 +129,12 @@ public class ConnectClient {
     private:internal {
         #! Maximum cumulative decompressed bytes of compressed frames per stream (0 = no limit)
         int m_max_decompressed_body_size;
+
+        #! the identity of the object that the connections belong to
+        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
+            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        */
+        *string holder_id;
     }
 
     #! Create a Connect client
@@ -147,6 +153,7 @@ public class ConnectClient {
         the target of the client for the borrower
     */
     constructor(string url, *AbstractConnectCodec codec, *hash<ConnectClientOptions> opts) {
+        holder_id = get_object_unique_hash(self);
         m_url = url;
         if (!codec) {
             codec = new YamlConnectCodec();
@@ -254,7 +261,10 @@ public class ConnectClient {
         @param request the request data
         @param opts optional call options (timeout, metadata)
 
-        @return the deserialized response
+        @return the deserialized response (HTTP 200 only). An empty protobuf message has zero bytes.
+
+        For any other status the error code comes from a valid Connect error body, or from
+        @ref Connect::ConnectError::errorForHttpStatus if none is available.
 
         @throw CONNECT-ERROR if the server returns an error
         @throw CONNECT-MESSAGE-SIZE-ERROR the response exceeds the maximum message size (\c max_message_size)
@@ -285,33 +295,8 @@ public class ConnectClient {
                 sprintf("Connect call to %s failed: %s: %s", path, ex.err, ex.desc);
         }
 
-        # Check HTTP status
-        int status = response.status_code ?? 200;
-        if (status >= 400) {
-            # Try to parse JSON error body
-            *hash<ConnectErrorInfo> err;
-            try {
-                if (response.body) {
-                    string body_str;
-                    if (response.body.typeCode() == NT_BINARY) {
-                        body_str = response.body.toString("utf-8");
-                    } else {
-                        body_str = response.body;
-                    }
-                    err = ConnectError::parseError(body_str);
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
-                    rethrow;
-                }
-                # Ignore parse errors — construct error from HTTP status
-            }
-            if (!err) {
-                err = <ConnectErrorInfo>{
-                    "code": ConnectError::errorForHttpStatus(status),
-                    "message": sprintf("HTTP %d", status),
-                };
-            }
+        *hash<ConnectErrorInfo> err = connect_response_error(response);
+        if (err) {
             throw "CONNECT-ERROR", err.message ?? err.code, err;
         }
 
@@ -332,7 +317,8 @@ public class ConnectClient {
                 return m_codec.deserialize(body_bin);
             }
         }
-        return NOTHING;
+        # A protobuf message with no fields has a valid zero-byte encoding.
+        return m_codec.name() == "proto" ? m_codec.deserialize(binary()) : NOTHING;
     }
 
     #! Server streaming: single request, stream of responses
@@ -448,7 +434,7 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the message exceeds max datagram size
         @throw CONNECT-TIMEOUT if the server does not acknowledge within the timeout
         (default 30s; override with \c opts.timeout_ms)
-        @throw CONNECT-DATAGRAM-ERROR if the server returned an error
+        @throw CONNECT-DATAGRAM-ERROR if the server refused the call, with the @ref ConnectErrorInfo as argument
     */
     nothing sendDatagram(string service, string method, auto message,
             *hash<ConnectCallOptions> opts) {
@@ -494,7 +480,10 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
         # Wait for the server to close the anchor stream (fire-and-forget)
         timeout wait_ms = opts.timeout_ms ?? 30s;
         try {
-            result.future.get(wait_ms);
+            *hash<ConnectErrorInfo> err = connect_response_error(result.future.get(wait_ms));
+            if (err) {
+                throw "CONNECT-DATAGRAM-ERROR", err.message ?? err.code, err;
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "FUTURE-TIMEOUT") {
                 stream.cancel();
@@ -529,7 +518,10 @@ if (exists reply) {
         @param method the method name
         @param opts optional call options (metadata)
 
-        @return a @ref ConnectDatagramStream for sending and receiving datagrams
+        @return a @ref ConnectDatagramStream for sending and receiving datagrams.
+        Opening the channel is asynchronous. Once a refusal arrives, the stream reports it from
+        @ref ConnectDatagramStream::read() and @ref ConnectDatagramStream::send() and
+        @ref ConnectDatagramStream::isOpen() returns @ref False.
 
         @throw CONNECT-DATAGRAM-NOT-SUPPORTED if the connection does not support
         QUIC datagrams
@@ -554,10 +546,11 @@ if (exists reply) {
         # Submit async POST to establish the anchor stream (RFC 9297).
         # The request body is empty — all payload flows as QUIC datagrams.
         # The Future resolves when the server closes the anchor stream.
-        stream.submitAsync("POST", path, headers, binary());
+        Future response = cast<HttpClientIo::Http3ClientStreamHandle>(stream).submitDatagramChannel(
+            "POST", path, headers);
 
         return new ConnectDatagramStream(stream, m_codec, m_max_message_size,
-            opts.encoding);
+            opts.encoding, response);
     }
 
     #! Shut down the client and release resources
@@ -565,8 +558,26 @@ if (exists reply) {
         m_mgr.closeAll();
     }
 
+    #! A client cannot be copied: its connections belong to it alone (qore#10009)
+    /** To get another client with connections of its own, create one with the same arguments
+
+        @throw COPY-ERROR always
+
+        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
+
+        @since Connect 1.22
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied, as its connections belong to it alone: create another one",
+            self.className());
+    }
+
     #! Destructor — ensures resources are released
     destructor() {
+        # not for a copy that was refused
+        if (holder_id != get_object_unique_hash(self)) {
+            return;
+        }
         try {
             m_mgr.closeAll();
         } catch (hash<ExceptionInfo> ex) {

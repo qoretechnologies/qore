@@ -25,7 +25,7 @@
 # minimum required Qore version
 %requires qore >= 2.0
 %requires(reexport) DebugUtil
-%requires Util
+%requires Util >= 3.15
 %requires yaml
 %requires json
 %requires Logger >= 1.12
@@ -34,7 +34,7 @@
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.2.1";
+    version = "0.2.3";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -48,6 +48,15 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @subsection dcl_v0_2_3 v0.2.3
+    - the values given in commands are read with
+      @ref DebugCmdLine::DebugCommandLine::readCommandValue() "DebugCommandLine::readCommandValue()", which reads plain
+      values only; a command-line tool can override it for its own user's input
+
+    @subsection dcl_v0_2_2 v0.2.2
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection dcl_v0_2_1 v0.2.1
     - percent signs in the statements and conditions of a debugged program are shown as they are
@@ -459,7 +468,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                             hash<auto> data;
                             try {
                                 foreach string str in (args) {
-                                    auto v = parse_to_qore_value(str);
+                                    auto v = dcl.readCommandValue(str);
                                     if (v.typeCode() == NT_STRING && !data) {
                                         data.cmd = v;
                                         continue;
@@ -2134,19 +2143,19 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             string tid = string(data.tid);
             list<string> others = beginResume(pid, tid, resumesWithWait(data));
             # a wait that the command did not take over, as after an error before it was sent, ends
-            on_exit {
+            on_exit defer_thread_cancel(sub () {
                 AutoLock al(stopLock);
                 if (stopArmed) {
                     stopArmed = False;
                     stopPending = False;
                     stopCond.broadcast();
                 }
-            }
+            });
             # a thread that the debug server does not resume, as one that is not stopped, is no longer resumed
-            on_error {
+            on_error defer_thread_cancel(sub () {
                 AutoLock al(stopAllLock);
                 remove resumingThreads{pid}{tid};
-            }
+            });
             foreach string other in (others) {
                 if (other == tid) {
                     continue;
@@ -2670,8 +2679,20 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             }
         }
 
+        #! Reads a value that the user gives in a command
+        /** This implementation reads plain values only (see @ref Util::parse_to_qore_value() "parse_to_qore_value()");
+            a command-line tool, whose commands are its own user's input, can override it to read other forms as well
+
+            @param str the text of the value
+
+            @return the value
+        */
+        public auto readCommandValue(string str) {
+            return parse_to_qore_value(str);
+        }
+
         public auto parseValue() {
-            return AbstractDebugControl::serialize(parse_to_qore_value(argv.lsize() == 1 ? argv[0] : argv));
+            return AbstractDebugControl::serialize(readCommandValue(argv.lsize() == 1 ? argv[0] : argv));
         }
 
         public auto getContextValue(string key) {
@@ -3328,10 +3349,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool rv = True;
             string output;
             try {
-                on_exit {
+                on_exit defer_thread_cancel(sub () {
                     AutoLock al(commandOutputLock);
                     output = remove commandOutput{tid};
-                }
+                });
                 rv = processCmdLineIntern(line);
             } catch (hash<ExceptionInfo> ex) {
                 # the error is given in the result
@@ -3413,9 +3434,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
 
         #! Stops waiting for a thread to stop
         cancelStop() {
-            AutoLock al(stopLock);
-            stopPending = False;
-            stopCond.broadcast();
+            defer_thread_cancel(sub () {
+                AutoLock al(stopLock);
+                stopPending = False;
+                stopCond.broadcast();
+            });
         }
 
         #! Waits until a thread pauses, the thread that is waited for stops being debugged, or the program ends
@@ -3614,15 +3637,17 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 return;
             }
             string tid = string(data.tid);
-            AutoLock al(liveLock);
-            if (started) {
-                if (!liveThreads{tid}) {
-                    liveThreads{tid} = True;
-                    liveThreadCount.inc();
+            defer_thread_cancel(sub () {
+                AutoLock al(liveLock);
+                if (started) {
+                    if (!liveThreads{tid}) {
+                        liveThreads{tid} = True;
+                        liveThreadCount.inc();
+                    }
+                } else if (remove liveThreads{tid}) {
+                    liveThreadCount.dec();
                 }
-            } else if (remove liveThreads{tid}) {
-                liveThreadCount.dec();
-            }
+            });
         }
 
         #! Notes that the \c quit command that is processed leaves a program running; see getQuitNote()

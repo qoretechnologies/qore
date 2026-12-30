@@ -150,7 +150,9 @@ QORE_INTERN_ALWAYS_INLINE int QoreExtractOperatorNode::extractOn(LValueHelper& v
         ValueEvalOptimizedRefHolder& eoffset, ValueEvalOptimizedRefHolder& elength, ValueEvalOptimizedRefHolder& exp,
         QoreValue& result, ExceptionSink* xsink) const {
     if (!converted.isNothing()) [[unlikely]] {
-        val.saveTemp(converted);
+        // the operand with the values that the last round converted (qore#9672)
+        val.saveTemp(exp.takeReferencedValue());
+        exp.setValue(converted, true);
     }
 
     // if value is not a list or string, throw exception
@@ -238,10 +240,12 @@ QORE_INTERN_ALWAYS_INLINE int QoreExtractOperatorNode::extractOn(LValueHelper& v
                     val.saveTemp(detached);
                     ins = detached;
                 }
+                val.readInsertedList(ins);
                 // an element type that can bind a reference: the values are checked with a probe before the list
                 // is changed (qore#7391)
                 std::optional<QoreReferenceBindProbe> probe;
-                if (qore_list_private::get(*vl)->elementMayBindReference()) [[unlikely]] {
+                if (qore_list_private::get(*vl)->elementStoreNeedsProbe(ins, true)
+                        || val.operandMayRunCode()) [[unlikely]] {
                     LexicalSemanticPolicy policy;
                     if constexpr (Lexical) {
                         policy = getSemanticPolicy();
@@ -250,6 +254,8 @@ QORE_INTERN_ALWAYS_INLINE int QoreExtractOperatorNode::extractOn(LValueHelper& v
                     if (qore_container_store_probe(val, ins, true, Lexical ? &policy : nullptr, probe)) {
                         return -1;
                     }
+                    // the values converted with no lock held can hold an object that the values given do not
+                    val.changedScannedValue(ins);
                 }
                 if constexpr (Lexical) {
                     rv = qore_list_private::replace(*vl, offset, length, ins, true,

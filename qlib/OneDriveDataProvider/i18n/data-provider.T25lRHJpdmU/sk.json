@@ -1086,6 +1086,18 @@
         "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.desc": {
           "source": "Fires when a file or folder is created, modified, or deleted in OneDrive. Uses delta queries to track changes efficiently",
           "message": "Spustí sa pri vytvorení, úprave alebo odstránení súboru či priečinka v službe OneDrive. Používa rozdielové dopyty na efektívne sledovanie zmien"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Interval dopytovania v sekundách"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Interval dotazovania v sekundách (minimum `30`, predvolené `60`)"
         }
       }
     }

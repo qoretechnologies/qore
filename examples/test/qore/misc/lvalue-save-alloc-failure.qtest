@@ -151,6 +151,197 @@ hash<auto> sub input_released_after_lock() {
     gl = (1, 2);
     return run(sub () { gl = (new LockReader(),); }) + {\"sizes\": gh.sizes, \"size\": gl.size()};
 }
+
+# returns what another thread reads from a list that a weak reference designates; the time is only there to end the
+# program if the thread cannot read it
+string sub read_in_other_thread() {
+    list<auto> other = (1, 2, 3);
+    auto other_ref := other;
+    Queue q();
+    background sub () {
+        q.push(other_ref.size() + other_ref[1]);
+    }();
+    try {
+        return \"read \" + q.get(20s);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the allocation of the storage for the new element fails while the path of the store is resolved: the lock of the
+# changes through weak references is released, and other threads can read (qore#9670)
+hash<auto> sub weak_path() {
+    hash<auto> h = {\"l\": (1, \"x\")};
+    auto w := h;
+    *string err;
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", 1, 4000);
+    try {
+        w.l[5000] = 1;
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", 0, 4000);
+    return {\"err\": err, \"size\": h.l.size(), \"other\": read_in_other_thread()};
+}
+
+# a store through a weak reference that needs the initializer of a hashdecl first checks the value with the lock held
+# and releases the check's references to its object after the lock; each allocation of the store fails once: the object
+# is stored or released once, and other threads can read (qore#9670)
+hashdecl Held {
+    auto r;
+    int n = next_number();
+}
+
+int sub next_number() {
+    return 1;
+}
+
+hash<auto> sub weak_release() {
+    int wrong = 0;
+    int stored = 0;
+    int refused = 0;
+    for (int i = 1; i <= 8; ++i) {
+        hash<string, list<hash<Held>>> h = {};
+        auto w := h;
+        hash<auto> r = run(sub () { hash<auto> e = {\"r\": new Reader()}; list<auto> l = (e,); w.a = l; }, i);
+        if (r.err) {
+            ++refused;
+        } else {
+            ++stored;
+        }
+        if (r.dtors != (r.err ? 1 : 0) || h.a.size() != (r.err ? 0 : 1)) {
+            ++wrong;
+        }
+        h = {};
+        if (dtors != 1) {
+            ++wrong;
+        }
+    }
+    return {\"wrong\": wrong, \"stored\": stored > 0, \"refused\": refused > 0, \"other\": read_in_other_thread()};
+}
+
+# a store through a weak reference that replaces an object: it needs no memory to keep the object until after the lock,
+# so no failed allocation refuses it; the object is released once
+hash<auto> sub weak_replaced() {
+    int wrong = 0;
+    int stored = 0;
+    for (int i = 1; i <= 8; ++i) {
+        hash<auto!> h = {\"r\": new Reader()};
+        auto w := h;
+        hash<auto> r = run(sub () { w.r = 1; }, i);
+        if (!r.err) {
+            ++stored;
+        }
+        if (r.dtors != 1 || h.r !== 1) {
+            ++wrong;
+        }
+    }
+    return {\"wrong\": wrong, \"stored\": stored, \"other\": read_in_other_thread()};
+}
+
+# the conversion of a value for a store through a weak reference that needs the initializer of a hashdecl is made
+# before the store, with no lock held; each creation of a hash member fails once, so that one of the checks under the
+# lock, the conversion or the store cannot be made: the code catches the exception, nothing is stored, the object in the
+# value is released once, and other threads can read (qore#9670)
+hashdecl Made {
+    int a;
+    auto r;
+    int n = next_number();
+}
+
+hashdecl MadeOuter {
+    list<hash<Made>> infos;
+}
+
+# the store makes these members: a and r of the hashdecl in the attempt with the lock held, which ends where the
+# initializer would run, then those of the exception that ends it (their number depends on the call stack; one that is
+# refused changes nothing, as the exception is dropped), then all three of the hashdecl in the conversion with no lock
+# held and, for += of a hash, one in the converted operand and one in the hash that is changed
+hash<auto> sub weak_convert(string kind) {
+    hash<auto> rv;
+    int wrong = 0;
+    int refused = 0;
+    int stored = 0;
+    # more than the members that any of the stores makes
+    for (int i = 1; i <= 100; ++i) {
+        auto target;
+        switch (kind) {
+            case \"element\":
+            case \"list\": target = new list<list<hash<Made>>>(); break;
+            case \"hash\": target = new hash<string, list<hash<Made>>>(); break;
+            case \"hashdecl\": target = <MadeOuter>{}; break;
+        }
+        auto w := target;
+        hash<auto> e = {\"a\": i, \"r\": new Reader()};
+        list<auto> v = (e,);
+        remove e;
+        # the operand is made before the allocations fail: only the store can be refused
+        auto operand;
+        switch (kind) {
+            case \"element\": operand = v; break;
+            case \"list\": operand = (v,); break;
+            case \"hash\": operand = {\"m\": v}; break;
+            case \"hashdecl\": operand = {\"infos\": v}; break;
+        }
+        remove v;
+        dtors = 0;
+        *string err;
+        # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+        call_function(\"dbg_fail_allocation\", i, -1);
+        try {
+            if (kind == \"element\") {
+                push w, operand;
+            } else {
+                w += operand;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the hook fails one creation only, so that of the members of this hash is not refused
+            err = ex.err;
+        }
+        # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+        call_function(\"dbg_fail_allocation\", 0, -1);
+        remove operand;
+        bool is_stored = kind == \"hashdecl\" ? target.infos.size() > 0 : target.size() > 0;
+        if (err) {
+            ++refused;
+            if (err != \"MEMORY-ALLOCATION-ERROR\") {
+                rv.error = err;
+            }
+        } else {
+            ++stored;
+        }
+        # the object is released with the value if nothing was stored
+        if (is_stored != !err || dtors != (err ? 1 : 0)) {
+            ++wrong;
+        }
+        remove w;
+        remove target;
+        if (dtors != 1) {
+            ++wrong;
+        }
+    }
+    return rv + {\"wrong\": wrong, \"refused\": refused, \"stored\": stored > 0,
+        \"other\": read_in_other_thread()};
+}
+
+# a function for each kind of store, as the result of each function is printed before the next one is called
+hash<auto> sub weak_convert_element() {
+    return weak_convert(\"element\");
+}
+
+hash<auto> sub weak_convert_list() {
+    return weak_convert(\"list\");
+}
+
+hash<auto> sub weak_convert_hash() {
+    return weak_convert(\"hash\");
+}
+
+hash<auto> sub weak_convert_hashdecl() {
+    return weak_convert(\"hashdecl\");
+}
 ";
 
 #! the result of each function of the code: every saved value released once, after the lock, and no exception
@@ -169,6 +360,16 @@ const Expected = {
     "weak_assign_source": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
     # the member is taken from the hash before it is saved, also by native code: released after the lock
     "self_member_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
+    # nothing is stored, and the lock is not left behind
+    "weak_path": {"err": "MEMORY-ALLOCATION-ERROR", "size": 2, "other": "read 5"},
+    # the object is stored or released once, whichever allocation fails
+    "weak_release": {"wrong": 0, "stored": True, "refused": True, "other": "read 5"},
+    "weak_replaced": {"wrong": 0, "stored": 8, "other": "read 5"},
+    # nothing is stored if a member that the conversion or the store makes is refused; each of them is, once
+    "weak_convert_element": {"wrong": 0, "refused": 5, "stored": True, "other": "read 5"},
+    "weak_convert_list": {"wrong": 0, "refused": 5, "stored": True, "other": "read 5"},
+    "weak_convert_hash": {"wrong": 0, "refused": 7, "stored": True, "other": "read 5"},
+    "weak_convert_hashdecl": {"wrong": 0, "refused": 7, "stored": True, "other": "read 5"},
 };
 
 public class LvalueSaveAllocFailureTest inherits QUnit::Test {

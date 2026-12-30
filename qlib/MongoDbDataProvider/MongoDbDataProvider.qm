@@ -39,7 +39,7 @@
 module MongoDbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.4";
     desc = "user module providing a data provider API for MongoDB servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -322,6 +322,15 @@ while (iter.next()) {
     @endcode
 
     @section mongodbdataprovider_relnotes Release Notes
+
+    @subsection mongodbdataprovider_v1_4 MongoDbDataProvider v1.4
+    - @ref MongoDbDataProvider::MongoDbCollectionDataProvider "Collection searches" now report an unsupported
+      data provider operator, an unset filter value or an empty logical predicate list before sending a query
+
+    @subsection mongodbdataprovider_v1_3 MongoDbDataProvider v1.3
+    - collection bulk creation now inserts ordered batches and returns generated IDs without changing input records
+      (see @ref MongoDbDataProvider::MongoDbCollectionDataProvider::getBulkInserter "getBulkInserter()",
+      <a href="https://github.com/qoretechnologies/qore/issues/10430">issue 10430</a>)
 
     @subsection mongodbdataprovider_v1_2 MongoDbDataProvider v1.2
     - the \c find, \c aggregate and vector search actions return at most 64 MiB of BSON documents and raise

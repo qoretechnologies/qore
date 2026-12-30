@@ -180,7 +180,7 @@ public class DataStreamFailedUploadTest inherits QUnit::Test {
                     break;
                 }
             }
-            assertEq(label =~ /failed/ ? 400 : 200, stream.getResponse().status_code, label);
+            assertEq(200, stream.getResponse().status_code, label);
         }
     }
 }

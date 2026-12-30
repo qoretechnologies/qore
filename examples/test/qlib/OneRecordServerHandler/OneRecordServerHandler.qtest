@@ -1080,11 +1080,22 @@ auto sub create(object handler, string body) {
         Qore::HTTPClient raw({"url": base_url, "error_passthru": True});
         hash<auto> info;
         hash<auto> raw_hdrs = {"Content-Type": MimeTypeOneRecord};
-        raw.send("{}", "PUT", "/logistics-objects/" + id, raw_hdrs, False, \info);
-        assertEq(405, info."response-headers".status_code, "PUT returns 405");
+        string path = "/logistics-objects/" + id;
+        foreach list row in (
+            (path, "GET, HEAD, PATCH, POST"),
+            (path + "/logistics-events", "GET, POST"),
+            (path + "/logistics-events/one", "GET"),
+            (path + "/audit-trail", "GET"),
+            ("/action-requests/one", "GET, HEAD, PATCH, DELETE"),
+            ("/subscriptions", "GET, POST")
+        ) {
+            raw.send("{}", "PUT", row[0], raw_hdrs, False, \info);
+            assertEq(405, info."response-headers".status_code, row[0]);
+            assertEq(row[1], info."response-headers".allow, row[0]);
+        }
 
-        # DELETE on /logistics-objects/{id} should be 405
-        raw.send("", "DELETE", "/logistics-objects/" + id, raw_hdrs, False, \info);
+        raw.send("", "DELETE", path, raw_hdrs, False, \info);
         assertEq(405, info."response-headers".status_code, "DELETE on LO returns 405");
+        assertEq("GET, HEAD, PATCH, POST", info."response-headers".allow);
     }
 }

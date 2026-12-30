@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore TallyDataProvider module definition
 
-/** TallyWebhookDataType.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TallyWebhookDataType.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -51,6 +51,7 @@ public class TallyWebhookDataType inherits HashDataType {
                 "short_desc": "Secret for payload signing",
                 "desc": "Optional secret used to sign webhook payloads for verification",
                 "type": AbstractDataProviderTypeMap."*string",
+                "sensitive": True,
             },
             "httpHeaders": {
                 "display_name": "HTTP headers",

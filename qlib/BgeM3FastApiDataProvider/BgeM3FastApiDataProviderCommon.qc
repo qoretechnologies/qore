@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore BgeM3FastApiDataProvider module definition
 
-/** BgeM3FastApiDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
+/* BgeM3FastApiDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -146,7 +146,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
                         return rest.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, method)) {
                     continue;
                 }
                 rethrow ex.err, sprintf("%s (request path: %y)", ex.desc,
@@ -156,9 +156,10 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
     }
 
     #! Returns @ref True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # retry on I/O errors
@@ -192,6 +193,19 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
             return cast<BgeM3RestClient::BgeM3RestClientBase>(rest).getModel();
         }
         return "bge-m3";
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

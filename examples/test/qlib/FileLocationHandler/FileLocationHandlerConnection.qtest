@@ -263,6 +263,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         addTestCase("tier 1b negative", \tier1bNegativeTest());
         addTestCase("client-bound handlers", \boundHandlerTest());
         addTestCase("resources with metadata", \resourceTest());
+        addTestCase("locations that can be read once", \readOnceTest());
         addTestCase("negative", \negativeTest());
         addTestCase("restricted caller", \restrictedCallerTest());
 
@@ -331,6 +332,15 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         # the handler must be reachable through the new public accessor
         assertTrue(FileLocationHandler::getHandler("conn") instanceof AbstractFileLocationHandler);
         assertThrows("SCHEME-ERROR", \FileLocationHandler::getHandler(), "no-such-scheme-here");
+    }
+
+    #! A connection that leads to a local file gives the answer for that file
+    readOnceTest() {
+        mkfifo(tmp.path + DirSep + "pipe", 0600);
+        makeFile("read-again.txt");
+        assertTrue(FileLocationHandler::isReadOnceLocation(p("pipe")));
+        assertFalse(FileLocationHandler::isReadOnceLocation(p("read-again.txt")));
+        assertThrows("LOCATION-ERROR", "empty path", \FileLocationHandler::isReadOnceLocation(), "conn://files/");
     }
 
     locationParsingTest() {
@@ -749,9 +759,9 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         }, "f.txt", False);
         assertEq("ftps", r.scheme);
         assertEq("ftp.example.com/base/f.txt", r.location);
-        # the TLS verification and the CA certificates are the connection's, also without a setting (qore#8744,
-        # qore#10227)
-        assertEq(("ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert"), r.fixed_opts);
+        # the TLS verification, the CA certificates and the limit of the data received are the connection's, also
+        # without a setting (qore#8744, qore#10227, qore#10295)
+        assertEq(("max_response_body_size", "ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert"), r.fixed_opts);
         assertFalse(exists r.opts);
 
         # credentials supplied as options rather than in the URL are merged in

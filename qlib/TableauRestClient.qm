@@ -33,7 +33,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module TableauRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling Tableau REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -41,8 +41,9 @@ module TableauRestClient {
     init = sub () {
         ConnectionSchemeCache::registerScheme("tableaures", TableauRestConnection::ConnectionScheme);
     };
-    # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
-    domains = "PROCESS_CONTROL";
+    # the module registers process-wide functionality in its initialization (connection schemes, LLM provider
+    # factories), and lets the next client sign in also in a thread that is cancelled
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 /** @mainpage TableauRestClient Module
@@ -81,7 +82,57 @@ hash<auto> result = tableau.get("projects");
 printf("Projects: %y\n", result.body.projects);
     @endcode
 
+    @section tableaurestclientsessions Sessions
+
+    Tableau ends the session of a Personal Access Token when somebody signs in with the same token again.  Therefore
+    all clients of a process that have the same address, the same credentials, and the same TLS options use one session:
+    a client only signs in if there is none.  The address is compared as it is written, so it should be the same text
+    everywhere, also with or without the port.
+
+    One client signs in at a time.  The others wait until it has a session or could not sign in, but no longer than
+    their own sign-in could take, which is their connect timeout and their timeout together: then their request ends
+    with the error \c TABLEAU-SESSION-TIMEOUT.  Each thread waits for itself, also if several threads use one client.
+    A timeout that is given for a single request does not shorten this wait.
+
+    All code uses a session of the process if there is one, also restricted code, which is code in a sandbox that does
+    not trust it (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()").  If there is none and
+    a client signs in, it depends on the code who can use the new session; the first row that applies counts:
+
+    |!Client|!Code that uses it|!Who can use the new session
+    |its class is declared in a restricted %Program|any|only this %Program
+    |created by the code itself, by the host or by other trusted code|code that the host trusts, also in a sandbox \
+        (for example for its limits)|all code of the process
+    |created by the code itself, or by the host for it|restricted code|its \
+        @ref sandbox_isolation_domains "isolation domain", or its %Program if it has none
+    |created by other restricted code|restricted code|only this client
+
+    A session is also only for its client if the restricted code belongs to several isolation domains together.  A copy
+    of a client that restricted code created counts as created by that code, whoever makes the copy; a copy of a client
+    of trusted code counts as created by the code that copies it.  A client that the host creates for restricted code
+    counts as created by the host, also if it has the connection manager of the restricted code.
+
+    If two isolation domains use the same token at the same time and the process has no session for it, nearly each of
+    their requests ends the session of the other one, so it is better to use a token of its own for each isolation
+    domain.
+
+    Another process or another system with the same token still ends this session.  Therefore a request that is refused
+    with the HTTP status 401 is repeated with a new session, up to
+    @ref TableauRestClient::TableauRestClientBase::MaxSessionRepeats "MaxSessionRepeats" times.  The first repetition is
+    made at once, the others after a random wait that gets longer.  A refused sign-in is not repeated.  It is better to
+    use a token of its own for each system.
+
     @section tableaurestclientrelnotes Release Notes
+
+    @subsection tableaurestclientv1_3 TableauRestClient v1.3
+    - all clients of a process with the same address and credentials use one session; before, each client signed in for
+      itself and so ended the sessions of the others, and requests failed with the HTTP status 401 if three or more
+      clients were used at the same time
+    - a session that restricted code gets by signing in is not used by other code
+    - a request that is refused with the HTTP status 401 is repeated more than once, as another process can sign in with
+      the same token; each repetition is sent to the site of its session; see @ref tableaurestclientsessions
+    - for subclasses: \c signIn() returns a hash with the session token and the site LUID and does not store them; the
+      clients have no member \c session_expiry, and
+      @ref TableauRestClient::TableauRestClientIo "TableauRestClientIo" has no \c session_token and no \c auth_lock
 
     @subsection tableaurestclientv1_2 TableauRestClient v1.2
     - the synchronous client signs in again when the server refuses its session, and a request that was already answered
@@ -103,6 +154,10 @@ public namespace TableauRestClient {
 /** Has the following keys:
     - \c client: the unique hash of the client
     - \c session: the session token to send, or no value for a request without the session of the client
+    - \c method: the HTTP method of a request with a session
+    - \c repeats: how often the request was repeated by @ref TableauRestClientBase::repeatRequest()
+    - \c renewing: @ref True while a new session is made for the request, and after this failed
+    - \c shared: the session of the process that the synchronous client got for the current thread
 */
 thread_local *hash<auto> tableau_request;
 
@@ -142,6 +197,41 @@ public class TableauRestClientBase {
             # HTTP/2 may not send it, so force HTTP/1.1
             "http_version": "1.1",
         };
+
+        #! How often a request that is refused with the HTTP status 401 is repeated with a new session
+        /** @since TableauRestClient 1.3
+        */
+        const MaxSessionRepeats = 6;
+
+        #! The longest wait in milliseconds before the second repetition; it doubles with each further one
+        /** @since TableauRestClient 1.3
+        */
+        const SessionRepeatDelay = 500;
+    }
+
+    private {
+        #! The restricted code that created this client, if any
+        /** For a copy, the one that created the original, or if trusted code did, the one that made the copy
+        */
+        *string creator = TableauSessions::getCreator();
+    }
+
+    #! Gives a copy of this client the creator of this client, whose options and connection manager the copy has
+    /** A copy of a client of trusted code counts as created by the code that copies it
+
+        @param copy the copy
+
+        @return the copy
+    */
+    private RestClient::AbstractRestClient keepCreator(RestClient::AbstractRestClient copy) {
+        if (copy instanceof TableauRestClientBase) {
+            TableauRestClientBase base = cast<TableauRestClientBase>(copy);
+            # otherwise the copy keeps the code that makes it as its creator
+            if (exists creator) {
+                base.creator = creator;
+            }
+        }
+        return copy;
     }
 
     #! returns options for @ref TableauRestClient::TableauRestClient::constructor()
@@ -180,13 +270,75 @@ public class TableauRestClientBase {
 
     #! Sets the session of the request that the current thread makes with this client
     /** @param session the session token, or no value for a request without the session of the client, such as a sign-in
+        @param method the HTTP method of a request with a session
+        @param repeats how often the request was repeated by @ref repeatRequest()
 
         @return the value to restore in \c tableau_request after the request
     */
-    private *hash<auto> setRequestSession(*string session) {
+    private *hash<auto> setRequestSession(*string session, *string method, int repeats = 0) {
         *hash<auto> rv = tableau_request;
-        tableau_request = {"client": get_object_unique_hash(self), "session": session};
+        tableau_request = {
+            "client": get_object_unique_hash(self),
+            "session": session,
+            "method": method,
+            "repeats": repeats,
+        };
         return rv;
+    }
+
+    #! Returns @ref True if a redirect already answered the request that the current thread makes with this client
+    /** Such a request is not sent again: the common code of the REST clients requests only the target of the redirect
+        with a new session, if it can (see @ref restclient_refused_redirects).
+
+        @param redirects the redirects that the request followed, if any
+
+        @since TableauRestClient 1.3
+    */
+    private bool isAnsweredByRedirect(*softlist<auto> redirects) {
+        return exists RestClient::RedirectedRequest::getRefused(tableau_request.method ?? "GET", redirects);
+    }
+
+    #! Returns @ref True if a refused request can be sent once more with a new session
+    /** The first repetition is made at once, as the session has just ended in most cases.  If the new session is
+        refused as well, another process with the same access token can have ended it in the meantime; then this method
+        waits before it returns @ref True.
+
+        @param refused if the answer refuses the session
+        @param redirects the redirects that the request followed, if any
+        @param repeats how often the request was repeated; it is increased if the request can be sent once more
+
+        @since TableauRestClient 1.3
+    */
+    private bool repeatRequest(bool refused, *softlist<auto> redirects, reference<int> repeats) {
+        # the error of a sign-in has the HTTP status 401 too, if Tableau refuses the access token
+        if (!refused || tableau_request.renewing || repeats >= MaxSessionRepeats) {
+            return False;
+        }
+        if (!repeats) {
+            if (isAnsweredByRedirect(redirects)) {
+                return False;
+            }
+        } else {
+            # the server of a redirect can refuse each session, as it can be another one
+            if (redirects || DataProvider::DataProviderRetryUtil::retriesSuppressed()) {
+                return False;
+            }
+            # several processes with the same access token end each other's sessions as long as they stay in step
+            waitForSession(milliseconds(rand() % (SessionRepeatDelay << (repeats - 1)) + 1));
+        }
+        ++repeats;
+        return True;
+    }
+
+    #! Waits before a request is repeated with a new session
+    /** A subclass can override it, for example a test that records the waits instead of waiting
+
+        @param delay the time to wait
+
+        @since TableauRestClient 1.3
+    */
+    private waitForSession(date delay) {
+        usleep(delay);
     }
 
     #! Returns the headers with the session of the current request, if it has one, in place of any such header
@@ -225,6 +377,294 @@ public class TableauRestClientBase {
     }
 }
 
+#! A session that Tableau gave for a Personal Access Token
+hashdecl TableauSessionInfo {
+    #! The session token
+    string token;
+
+    #! The ID of the site
+    string site_luid;
+
+    #! When a client signs in again
+    date expiry;
+
+    #! @ref True if restricted code signed in: then the session is not used by other code
+    bool restricted;
+}
+
+#! The sessions of the process
+/** Tableau ends the session of an access token when the token is used to sign in again, so all clients of the process
+    with the same address and the same credentials use one session.
+
+    A session that restricted code gets by signing in is kept with another key, which only the code of the same
+    isolation domain or %Program has, as it is up to that code what its client does then.  It looks for a session of the
+    process first.
+
+    Only plain data is stored, as an object would belong to the code that signs in first, and end with it.
+*/
+class TableauSessions {
+    public {
+        #! How long a session is used (Tableau Cloud ends it after 120 minutes, Tableau Server after 240)
+        const Lifetime = 100m;
+
+        #! The largest number of sessions that are kept, for restricted code and for other code each
+        /** Without its session, a client signs in again
+        */
+        const MaxSessions = 1000;
+
+        #! How long a connection can take with the default connect timeout of the system, in milliseconds
+        const SystemConnectTimeout = 130000;
+    }
+
+    private:internal {
+        #! The sessions by their key, from the one that was used first to the one used last
+        /** See @ref getKey() and @ref getOwnKey()
+        */
+        static hash<string, hash<TableauSessionInfo>> sessions = {};
+
+        #! The keys for which a client is signing in
+        static hash<string, bool> signing_in = {};
+
+        #! Protects @ref sessions and @ref signing_in
+        static Mutex sessions_lock();
+
+        #! Signaled when a client has signed in, or could not
+        static Condition signed_in();
+    }
+
+    #! Returns a digest of all that the sessions of a client depend on but the address
+    /** Nobody gets a session without knowing the secret.  Clients that were created with other TLS options have other
+        sessions, so a client that checks the server's certificate does not use the session of one that does not.  The
+        digest does not have what is changed later with the methods of a client, nor the TLS options of a connection
+        manager that a client shares with others.  Each part has its length in front, so no two lists of parts give the
+        same digest.
+
+        @param opts the options of the client
+    */
+    static string getClientKey(hash<auto> opts) {
+        hash<auto> tls = RestClient::rest_service_tls_options(opts);
+        list<string> parts = (opts.token_name, opts.token_secret, opts.content_url ?? "")
+            + (map TableauSessions::getKeyPart(tls{$1}), RestClient::ServiceTlsOptions);
+        return SHA256((map sprintf("%d:%s", $1.size(), $1), parts).join(""));
+    }
+
+    #! Returns a text for the value of a TLS option
+    private:internal static string getKeyPart(auto value) {
+        if (value instanceof SSLTrustStore) {
+            return "store:" + value.getId();
+        }
+        if (value instanceof SSLCertificate) {
+            return value.getPEM();
+        }
+        return sprintf("%y", value);
+    }
+
+    #! Returns the key of the sessions of a client for an address
+    /** @param client_key the digest of the client (see @ref getClientKey())
+        @param url the address of the API, which can change in the life of a client
+    */
+    static string getKey(string client_key, string url) {
+        return SHA256(client_key + url);
+    }
+
+    #! Returns the owner of the sessions that the calling code gets, if it is restricted
+    /** @return the isolation domain or the %Program of the code; no value if the code is not restricted, and an empty
+        string if it is, but cannot be told from other restricted code
+    */
+    private:internal static *string getCallerOwner() {
+        # this also covers a client that restricted code created, whoever calls it
+        if (!SandboxManager::isRestricted()) {
+            return;
+        }
+        try {
+            if (*string domain = SandboxManager::getCallerIsolationDomain()) {
+                return "domain " + domain;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the code of several isolation domains together belongs to none of them
+            if (ex.err != "SANDBOX-ISOLATION-ERROR") {
+                rethrow;
+            }
+            return "";
+        }
+        *int program_id = SandboxManager::isCallingCodeSandboxed() ? SandboxManager::getCallerProgramId() : NOTHING;
+        return exists program_id ? "program " + program_id : "";
+    }
+
+    #! Returns the restricted code that creates a client, if it is not trusted code that creates the client for it
+    /** @return as @ref getCallerOwner()
+    */
+    static *string getCreator() {
+        return SandboxManager::isCallingCodeSandboxed() ? getCallerOwner() : NOTHING;
+    }
+
+    #! Returns the key for a session that the client gets by signing in
+    /** @param client the client
+        @param creator the restricted code that created the client, if any (see @ref getCreator())
+        @param key the key of the session (see @ref getKey())
+
+        @return \a key, or another key if restricted code uses, created, or declared the client
+    */
+    private:internal static string getOwnKey(object client, *string creator, string key) {
+        *string owner = getOwner(client, creator);
+        return owner ? SHA256(key + owner) : key;
+    }
+
+    #! Returns who can use the session that the client gets by signing in, or nothing if all code of the process can
+    private:internal static *string getOwner(object client, *string creator) {
+        if (SandboxManager::isFromRestrictedProgram(client)) {
+            # its class can sign in in a way of its own, whoever calls it
+            if (*int program_id = SandboxManager::getSandboxedProgramId(client)) {
+                return "program " + program_id;
+            }
+        } else {
+            *string owner = getCallerOwner();
+            # a client that other restricted code created keeps its session, as its options and its connection manager
+            # are those of that code
+            if (!exists owner || (owner && (!exists creator || creator == owner))) {
+                return owner;
+            }
+        }
+        return "client " + get_object_unique_hash(client);
+    }
+
+    #! Returns the current session, signing in if there is none
+    /** Only one client signs in for a key at a time; the others wait until it has a session or could not sign in
+
+        @param client the client
+        @param creator the restricted code that created the client, if any (see @ref getCreator())
+        @param key the key of the session
+        @param limit_ms how long to wait for other clients in all, in milliseconds; 0 means no limit (see
+        @ref getWaitLimit())
+        @param sign_in signs in and returns a hash with the session token in \c token and the site LUID in
+        \c site_luid
+
+        @throw TABLEAU-SESSION-TIMEOUT there was no session at the end of the wait
+    */
+    static hash<TableauSessionInfo> get(object client, *string creator, string key, int limit_ms, code sign_in) {
+        string own_key = getOwnKey(client, creator, key);
+        # in place before the key is taken, so that nothing can end this call with the key taken
+        bool taken = False;
+        on_exit if (taken) {
+            release(own_key);
+        }
+        if (*hash<TableauSessionInfo> session = getCurrent(key, own_key, limit_ms, \taken)) {
+            return session;
+        }
+        hash<auto> session = sign_in();
+        hash<TableauSessionInfo> rv = <TableauSessionInfo>{
+            "token": session.token,
+            "site_luid": session.site_luid,
+            "expiry": now_us() + Lifetime,
+            "restricted": own_key != key,
+        };
+        store(own_key, rv);
+        return rv;
+    }
+
+    #! Returns how long a client waits for others that sign in, in milliseconds, or 0 for no limit
+    /** This is the longest time that its own sign-in could take, so it does not end while a slow server still answers
+
+        @param connect_timeout_ms the connect timeout of the client; a negative number means the one of the system
+        @param timeout_ms the timeout of the client; a negative number means no limit
+    */
+    static int getWaitLimit(int connect_timeout_ms, int timeout_ms) {
+        if (timeout_ms < 0) {
+            return 0;
+        }
+        return (connect_timeout_ms < 0 ? SystemConnectTimeout : connect_timeout_ms) + timeout_ms;
+    }
+
+    #! Lets the next client sign in for a key
+    /** A thread that is cancelled, or whose program is interrupted, gets no lock.  Without the deferral, the key would
+        stay taken, and no client could use the credentials again.
+    */
+    private:internal static release(string key) {
+        defer_thread_cancel(sub () {
+            AutoLock al(sessions_lock);
+            remove signing_in{key};
+            signed_in.broadcast();
+        });
+    }
+
+    #! Stores a new session
+    private:internal static store(string key, hash<TableauSessionInfo> session) {
+        date now = now_us();
+        AutoLock al(sessions_lock);
+        # restricted code does not push out the sessions of other code
+        list<string> others = ();
+        foreach string old in (keys sessions) {
+            if (sessions{old}.expiry <= now) {
+                # the sessions of connections that were changed or deleted go away here
+                remove sessions{old};
+            } else if (sessions{old}.restricted == session.restricted && old != key) {
+                others += old;
+            }
+        }
+        if (others.size() >= MaxSessions) {
+            remove sessions{others[0]};
+        }
+        sessions{key} = session;
+    }
+
+    #! Returns the current session, or nothing if the caller must sign in; waits while another client signs in
+    /** @param key the key of the session
+        @param own_key the key for a session that the caller gets by signing in (see @ref getOwnKey())
+        @param limit_ms how long to wait for other clients in all, in milliseconds; 0 means no limit
+        @param taken set to @ref True if the caller must sign in and then call @ref release() with \a own_key
+    */
+    private:internal static *hash<TableauSessionInfo> getCurrent(string key, string own_key, int limit_ms,
+            reference<bool> taken) {
+        AutoLock al(sessions_lock);
+        # one end for the whole wait, as each sign-in wakes this thread, also one for another key
+        date end = now_us() + milliseconds(limit_ms);
+        bool ended = False;
+        while (True) {
+            foreach string k in ((key, own_key)) {
+                *hash<TableauSessionInfo> session = sessions{k};
+                if (session && now_us() < session.expiry) {
+                    # it becomes the last one
+                    remove sessions{k};
+                    sessions{k} = session;
+                    return session;
+                }
+            }
+            # also if nobody signs in now: while Tableau does not answer, the clients would try one after the other
+            if (ended) {
+                throw "TABLEAU-SESSION-TIMEOUT", sprintf("other clients with the same access token could not sign in "
+                    "to Tableau in %d ms, which is the connect timeout and the timeout of this client together",
+                    limit_ms);
+            }
+            # other code does not wait for restricted code
+            if (!signing_in{key} && !signing_in{own_key}) {
+                taken = True;
+                signing_in{own_key} = True;
+                return NOTHING;
+            }
+            # no limit is 0 here too
+            signed_in.wait(sessions_lock, limit_ms ? max((end - now_us()).durationMilliseconds(), 1) : 0);
+            ended = limit_ms && now_us() >= end;
+        }
+    }
+
+    #! Forgets a session that Tableau refused, unless another client has signed in in the meantime
+    /** @param client the client
+        @param creator the restricted code that created the client, if any (see @ref getCreator())
+        @param key the key of the session
+        @param token the session token
+    */
+    static invalidate(object client, *string creator, string key, string token) {
+        string own_key = getOwnKey(client, creator, key);
+        AutoLock al(sessions_lock);
+        # nobody can use a session that has ended, so restricted code can forget one of the process too
+        foreach string k in ((key, own_key)) {
+            if (sessions{k}.token == token) {
+                remove sessions{k};
+            }
+        }
+    }
+}
+
 #! This class provides the REST client API for communication with Tableau servers
 /** Tableau uses a REST API with Personal Access Token (PAT) session-based authentication.
 
@@ -255,16 +695,19 @@ public class TableauRestClient inherits RestClient::RestClient, TableauRestClien
         #! The API version
         string api_version;
 
-        #! The session token from sign-in
+        #! A digest of the credentials and the TLS options, which the sessions of this client depend on
+        string client_key;
+
+        #! The session token of the last request
         *string session_token;
 
-        #! The site LUID from sign-in
+        #! The site LUID of the last request
         *string site_luid;
 
-        #! The session expiry time
-        *date session_expiry;
+        #! @ref True if the session is one of the process, and not one that a subclass has set
+        bool shared_session = False;
 
-        #! Mutex for thread-safe authentication
+        #! Protects the session of the last request; not held while the client signs in or waits for another one
         Mutex auth_lock();
     }
 
@@ -304,7 +747,22 @@ TableauRestClient tableau({
         token_secret = opts.token_secret;
         content_url = opts.content_url ?? "";
         api_version = opts.api_version ?? DefaultApiVersion;
+        client_key = TableauSessions::getClientKey(opts);
         setAssumedEncoding("UTF-8");
+    }
+
+    #! Returns a copy of this client for another URL
+    /** If restricted code created this client, the copy counts as created by that code too, whoever makes the copy;
+        otherwise it counts as created by the code that makes the copy
+
+        @param new_url the URL of the copy
+
+        @return the copy
+
+        @since TableauRestClient 1.3
+    */
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        return keepCreator(RestClient::copyWithUrl(new_url));
     }
 
     #! Returns the site LUID (signs in if necessary)
@@ -317,26 +775,44 @@ TableauRestClient tableau({
         - ensures the client is signed in (lazy sign-in)
         - prefixes the path with <tt>sites/{site-luid}/</tt>
         - adds the \c X-Tableau-Auth header
-        - signs in again and sends the request once more if the server refuses the session with HTTP 401; see
-          @ref restclient_refused_redirects for a request that was already answered with a redirect
+        - signs in again and repeats the request if the server refuses the session with HTTP 401 (see
+          @ref tableaurestclientsessions); see @ref restclient_refused_redirects for a request that was already answered
+          with a redirect
 
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     hash<auto> doRequest(string method, string path, auto body,
             *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr) {
-        *string session_id;
         # Paths that don't need auth or site prefix
-        if (path !~ /^auth\// && path != "serverinfo") {
+        if (path =~ /^auth\// || path == "serverinfo") {
+            *hash<auto> outer = setRequestSession();
+            on_exit tableau_request = outer;
+            return RestClient::doRequest(method, path, body, \info, decode_errors, hdr);
+        }
+        int repeats = 0;
+        while (True) {
             hash<auto> session = getSession();
-            session_id = session.token;
-            path = "sites/" + session.site_luid + "/" + path;
+            *hash<auto> outer = setRequestSession(session.token, method, repeats);
+            on_exit tableau_request = outer;
+            try {
+                hash<auto> rv = RestClient::doRequest(method, "sites/" + session.site_luid + "/" + path, body, \info,
+                    decode_errors, addSessionHeader(hdr));
+                # a refused request ends without an error if the client passes error responses on, or if only the body
+                # of the answer says that the session is refused (see the option "rest_body_auth_error_check")
+                bool refused = exists rv.status_code && isAuthTokenError(rv.status_code,
+                    info."response-headers" ?? {}, True, info."body-content-type", rv.body);
+                if (!repeatRequest(refused, info.redirects, \repeats)) {
+                    return rv;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (!repeatRequest(get_exception_arg_hash(ex.arg).status_code == 401, info.redirects, \repeats)) {
+                    rethrow;
+                }
+            }
+            invalidateSession();
         }
-        *hash<auto> outer = setRequestSession(session_id);
-        on_exit tableau_request = outer;
-        if (session_id) {
-            hdr = addSessionHeader(hdr);
-        }
-        return RestClient::doRequest(method, path, body, \info, decode_errors, hdr);
     }
 
     #! Adds the session token to each request that is sent with the session of the client
@@ -348,6 +824,10 @@ TableauRestClient tableau({
     private bool needsRefresh(*hash<ExceptionInfo> ex, *hash<auto> info, *bool body_deserialized, auto body) {
         if (!getRequestSession()) {
             return RestClient::needsRefresh(ex, info, body_deserialized, body);
+        }
+        # each other request is made again by doRequest(), with the site of its new session
+        if (tableau_request.repeats || !isAnsweredByRedirect(info.redirects)) {
+            return False;
         }
         *int status_code = info."response-code" ?? info."response-header".status_code;
         return exists status_code && isAuthTokenError(status_code, info."response-headers", body_deserialized,
@@ -369,18 +849,39 @@ TableauRestClient tableau({
         - \c site_luid: the site LUID
 
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     private hash<auto> getSession() {
-        ensureAuthenticated();
-        AutoLock al(auth_lock);
-        # another request can have invalidated the session in the meantime
-        return getSessionLocked();
+        {
+            *hash<auto> outer = setRequestSession();
+            on_exit tableau_request = outer;
+            ensureAuthenticated();
+            # other code can use this client at the same time, with a session of its own
+            if (*hash<auto> session = tableau_request.shared) {
+                return session;
+            }
+        }
+        # a session that a subclass has set
+        {
+            AutoLock al(auth_lock);
+            if (session_token) {
+                return {"token": session_token, "site_luid": site_luid};
+            }
+        }
+        # another request has invalidated the session in the meantime
+        return getSharedSession();
     }
 
     #! Ensures the client has a valid session token
     private ensureAuthenticated() {
-        AutoLock al(auth_lock);
-        getSessionLocked();
+        {
+            AutoLock al(auth_lock);
+            if (session_token && !shared_session) {
+                return;
+            }
+        }
+        getSharedSession();
     }
 
     #! Invalidates the current session
@@ -389,23 +890,36 @@ TableauRestClient tableau({
     */
     private invalidateSession() {
         AutoLock al(auth_lock);
-        *string session = getRequestSession();
-        if (!session || session_token == session) {
+        *string session = getRequestSession() ?? session_token;
+        if (session) {
+            TableauSessions::invalidate(self, creator, TableauSessions::getKey(client_key, getUrl()), session);
+        }
+        if (session_token == session) {
             remove session_token;
             remove site_luid;
-            remove session_expiry;
+            shared_session = False;
         }
     }
 
-    #! Returns the current session after signing in if necessary; must be called with the auth lock held
-    private hash<auto> getSessionLocked() {
-        if (!session_token || (session_expiry && now_us() >= session_expiry)) {
-            signIn();
-        }
-        return {
-            "token": session_token,
-            "site_luid": site_luid,
+    #! Returns the session of the process or of the restricted code, signing in if there is none
+    /** Must be called without the auth lock, so that each thread waits for other clients for itself
+    */
+    private hash<auto> getSharedSession() {
+        hash<TableauSessionInfo> session = TableauSessions::get(self, creator,
+            TableauSessions::getKey(client_key, getUrl()),
+            TableauSessions::getWaitLimit(getConnectTimeout(), getTimeout()), \signIn());
+        hash<auto> rv = {
+            "token": session.token,
+            "site_luid": session.site_luid,
         };
+        if (tableau_request.client == get_object_unique_hash(self)) {
+            tableau_request.shared = rv;
+        }
+        AutoLock al(auth_lock);
+        session_token = session.token;
+        site_luid = session.site_luid;
+        shared_session = True;
+        return rv;
     }
 
     #! Gets a new session for the current request, whose session the server refused
@@ -414,15 +928,22 @@ TableauRestClient tableau({
     */
     private renewRequestSession() {
         invalidateSession();
+        # stays if the sign-in fails: then the request is not repeated
+        tableau_request.renewing = True;
         hash<auto> session = getSession();
         # restored by the method that makes the request
         tableau_request.session = session.token;
+        remove tableau_request.renewing;
     }
 
     #! Signs in to Tableau with PAT credentials
     /** Uses the parent RestClient::doRequest() to avoid recursion through our override
+
+        @return a hash with the session token in \c token and the site LUID in \c site_luid
+
+        @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
     */
-    private signIn() {
+    private hash<auto> signIn() {
         hash<auto> body = {
             "credentials": {
                 "personalAccessTokenName": token_name,
@@ -441,11 +962,7 @@ TableauRestClient tableau({
         on_exit exitTokenRequest(max_redirects);
         hash<auto> response = RestClient::doRequest("POST", "auth/signin", body,
             \sign_in_info, True);
-        hash<auto> session = TableauRestClientBase::getSignInResult(response.body);
-        session_token = session.token;
-        site_luid = session.site_luid;
-        # Conservative expiry: 100 minutes (Cloud actual: 120 min, Server: 240 min)
-        session_expiry = now_us() + 100m;
+        return TableauRestClientBase::getSignInResult(response.body);
     }
 }
 
@@ -718,17 +1235,11 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
         #! The API version
         string api_version;
 
-        #! The session token from sign-in
-        *string session_token;
+        #! A digest of the credentials and the TLS options, which the sessions of this client depend on
+        string client_key;
 
-        #! The site LUID from sign-in
+        #! The site LUID of the last session of this client
         *string site_luid;
-
-        #! The session expiry time
-        *date session_expiry;
-
-        #! Mutex for thread-safe authentication
-        Mutex auth_lock();
     }
 
     #! Creates the object with the given options
@@ -757,6 +1268,21 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
         token_secret = opts.token_secret;
         content_url = opts.content_url ?? "";
         api_version = opts.api_version ?? DefaultApiVersion;
+        client_key = TableauSessions::getClientKey(opts);
+    }
+
+    #! Returns a copy of this client for another URL
+    /** If restricted code created this client, the copy counts as created by that code too, whoever makes the copy;
+        otherwise it counts as created by the code that makes the copy
+
+        @param new_url the URL of the copy
+
+        @return the copy
+
+        @since TableauRestClient 1.3
+    */
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        return keepCreator(RestClientIo::copyWithUrl(new_url));
     }
 
     #! Returns the site LUID, if the client has signed in
@@ -771,8 +1297,9 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
         - ensures the client is signed in (lazy sign-in)
         - prefixes the path with <tt>sites/{site-luid}/</tt>
         - adds the \c X-Tableau-Auth header
-        - signs in again and sends the request once more if the server refuses the session with HTTP 401; see
-          @ref restclient_refused_redirects for a request that was already answered with a redirect
+        - signs in again and repeats the request if the server refuses the session with HTTP 401 (see
+          @ref tableaurestclientsessions); see @ref restclient_refused_redirects for a request that was already answered
+          with a redirect
 
         @param method the HTTP method
         @param path the URI path relative to the API URL
@@ -783,6 +1310,8 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
 
         @throw REST-RESPONSE-ERROR the server returned an error response (also raised if signing in fails)
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
         return restDoRequestTarget(method, <RestClient::RestRequestTarget>{"path": path}, body, hdr);
@@ -802,15 +1331,33 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
                 return RestClientIo::restDoRequest(method, target.path, body, hdr);
             }
         }
-        hash<auto> session = getSession();
-        if (target.mode == RestClient::RestPathMode::ApiRelative) {
-            target.path = "sites/" + session.site_luid + "/" + target.path;
+        int repeats = 0;
+        while (True) {
+            hash<auto> session = getSession();
+            hash<RestClient::RestRequestTarget> request_target = target;
+            if (target.mode == RestClient::RestPathMode::ApiRelative) {
+                request_target.path = "sites/" + session.site_luid + "/" + target.path;
+            }
+            hash<RestClient::RestRequestContext> request_context = resolveRequestTarget(request_target, method);
+            *hash<auto> outer = setRequestSession(session.token, method, repeats);
+            on_exit tableau_request = outer;
+            try {
+                hash<RestClient::RestResponseInfo> rv = RestClientIo::restDoRequestIntern(method, request_target.path,
+                    body, hdr, False, NOTHING, NOTHING, request_context);
+                # a refused request ends without an error if the client passes error responses on, or if only the body
+                # of the answer says that the session is refused (see the option "rest_body_auth_error_check")
+                bool refused = rv.status_code == 401 || RestClientIo::isBodyAuthError(rv);
+                if (!repeatRequest(refused, rv.redirects, \repeats)) {
+                    return rv;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<auto> arg = get_exception_arg_hash(ex.arg);
+                if (!repeatRequest(arg.status_code == 401, arg.redirects, \repeats)) {
+                    rethrow;
+                }
+            }
+            invalidateSession(getRequestSession());
         }
-        hash<RestClient::RestRequestContext> request_context = resolveRequestTarget(target, method);
-        *hash<auto> outer = setRequestSession(session.token);
-        on_exit tableau_request = outer;
-        return RestClientIo::restDoRequestIntern(method, target.path, body, hdr, False, NOTHING, NOTHING,
-            request_context);
     }
 
     #! Adds the session token to each request that is sent with the session of the client
@@ -820,9 +1367,24 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
         return RestClientIo::prepareRequest(method, \path, body, \hdr, request_context);
     }
 
+    #! Returns True if the common code can send a refused request again with a new session or token
+    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+        # each other request is made again by restDoRequestTarget(), with the site of its new session
+        return RestClientIo::canRenewToken(resp, hdr)
+            && (!getRequestSession() || isAnsweredByRedirect(resp.redirects));
+    }
+
+    #! Returns True if the common code can handle an answer whose body says that the session or token is refused
+    private bool isBodyAuthError(hash<RestClient::RestResponseInfo> resp) {
+        # as in canRenewToken()
+        return RestClientIo::isBodyAuthError(resp)
+            && (!getRequestSession() || isAnsweredByRedirect(resp.redirects));
+    }
+
     #! Returns True if the current request can be sent again with a new session or token
     private bool canRetryAuth() {
-        return getRequestSession() ? True : RestClientIo::canRetryAuth();
+        # a request that was repeated already is not sent once more by the common code
+        return getRequestSession() ? !tableau_request.repeats : RestClientIo::canRetryAuth();
     }
 
     #! Signs in again for the current request, or gets a new token for a request without the session of the client
@@ -846,15 +1408,17 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
 
         @throw REST-RESPONSE-ERROR signing in failed
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     private hash<auto> getSession() {
-        AutoLock al(auth_lock);
-        if (!session_token || (session_expiry && now_us() >= session_expiry)) {
-            signIn();
-        }
+        hash<TableauSessionInfo> rv = TableauSessions::get(self, creator,
+            TableauSessions::getKey(client_key, getUrl()),
+            TableauSessions::getWaitLimit(getConnectTimeout(), getTimeout()), \signIn());
+        site_luid = rv.site_luid;
         return {
-            "token": session_token,
-            "site_luid": site_luid,
+            "token": rv.token,
+            "site_luid": rv.site_luid,
         };
     }
 
@@ -865,12 +1429,7 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
         @param token the session token that was rejected
     */
     private invalidateSession(string token) {
-        AutoLock al(auth_lock);
-        if (session_token == token) {
-            remove session_token;
-            remove site_luid;
-            remove session_expiry;
-        }
+        TableauSessions::invalidate(self, creator, TableauSessions::getKey(client_key, getUrl()), token);
     }
 
     #! Gets a new session for the current request, whose session the server refused
@@ -879,19 +1438,24 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
     */
     private renewRequestSession() {
         invalidateSession(getRequestSession());
+        # stays if the sign-in fails: then the request is not repeated
+        tableau_request.renewing = True;
         hash<auto> session = getSession();
         # restored by the method that makes the request
         tableau_request.session = session.token;
+        remove tableau_request.renewing;
     }
 
-    #! Signs in to Tableau with PAT credentials; must be called with the auth lock held
+    #! Signs in to Tableau with PAT credentials
     /** Uses RestClientIo::restDoCredentialRequest() to avoid recursion through the override in this class; the request
         does not follow redirects
+
+        @return a hash with the session token in \c token and the site LUID in \c site_luid
 
         @throw REST-RESPONSE-ERROR signing in failed
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
     */
-    private signIn() {
+    private hash<auto> signIn() {
         hash<auto> body = {
             "credentials": {
                 "personalAccessTokenName": token_name,
@@ -906,11 +1470,7 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
         on_exit tableau_request = outer;
         # the sign-in request, with the token secret, does not follow redirects (see @ref restclient_token_redirects)
         hash<RestClient::RestResponseInfo> response = restDoCredentialRequest("POST", "auth/signin", body);
-        hash<auto> session = TableauRestClientBase::getSignInResult(response.body);
-        session_token = session.token;
-        site_luid = session.site_luid;
-        # Conservative expiry: 100 minutes (Cloud actual: 120 min, Server: 240 min)
-        session_expiry = now_us() + 100m;
+        return TableauRestClientBase::getSignInResult(response.body);
     }
 }
 }

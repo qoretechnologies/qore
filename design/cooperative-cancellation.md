@@ -41,8 +41,8 @@ DLLEXPORT bool qore_check_cancel(ExceptionSink* xsink,
 
 This function:
 1. Checks the per-thread cancellation flag (one atomic load — cheap)
-2. Checks the program-level interrupt via `QoreSandboxManagerHelper`, only while an interrupt is requested of any
-   sandbox manager (see "Cost of a check" below)
+2. Checks the program-level interrupt via `QoreSandboxManagerHelper`, and then that of the enclosing sandboxes, only
+   while an interrupt is requested of any sandbox manager (see "Cost of a check" and "Enclosing sandboxes" below)
 3. Raises the appropriate exception (`THREAD-CANCELLED` or `PROGRAM-INTERRUPTED`) if either is set
 4. Returns `false` with zero overhead when neither is active
 
@@ -171,8 +171,8 @@ normally don't need these — use `qore_check_cancel()` instead.
 // Interrupts and cancel callbacks use the governing sandbox (All); policy checks use Policy.
 QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
 if (smh) {
-    smh->isInterruptRequested();          // non-throwing check
-    smh->checkIOInterrupt(xsink, "op");   // throwing check
+    smh->isInterruptRequested();          // non-throwing check of this sandbox only
+    smh->checkIOInterrupt(xsink, "op");   // throwing check of this sandbox only
     smh->registerCancelCallback(ctx, cb); // register cancel callback
     smh->unregisterCancelCallback(ctx);   // unregister cancel callback
 }
@@ -706,15 +706,56 @@ bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
         return true;
     }
 
-    // 2. Check program-level interrupt
-    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    if (smh && smh->checkIOInterrupt(xsink, operation)) {
-        return true;
-    }
-
-    return false;
+    // 2. Check program-level interrupt: the governing sandbox and the enclosing ones
+    return qore_check_program_interrupt(xsink, operation);
 }
 ```
+
+### Enclosing sandboxes
+
+Code can run inside of more than one sandbox: a sandboxed Program calls a Program that has a sandbox of its own.  One
+of them governs the thread (`QoreSandboxManagerHelper`), as a rule the innermost.  An interrupt that is requested of
+any of them ends the code: `qore_check_program_interrupt()` asks the governing manager first and then the sandbox of
+each call that the thread is in (`visit_thread_call_sandboxes()`).
+
+- **The request stays where it was made.**  Only the flag of the interrupted manager is read.  Nothing is set in the
+  manager of the inner Program, so other callers of the inner Program go on, and `clearInterrupt()` of the interrupted
+  manager is enough for the code to run again.
+- **Code that catches the exception does not end the request**: the next check raises it again, in the inner code and,
+  when the exception or the call has returned there, in the outer code.
+- **What the code starts takes the enclosing sandboxes with it.**  A thread, a task of a pool, a timer and an
+  asynchronous operation run later, when the calls that enclosed their start are no longer on the thread, so the
+  context that is captured for them (`QoreSandboxContext`) records the enclosing managers with a reference
+  (`QoreEnclosingSandboxes`), each one once and without the governing one.  The provenance of an object or a closure
+  does not record them: what is made in a call and used by somebody else later is not part of that call.
+- **A trusted build and the initialization of a module do not run for their caller**, so the walk ends there
+  (`QoreModuleInitSandboxBarrierHelper`), also for what they start.  Code of the caller that a build calls (a closure
+  that the caller gave it) is part of the caller's call: when code runs in the build that a sandbox governs that
+  governed the caller of the build, the walk goes on below the barrier, by the rule that charges its memory to the
+  caller's call (`QoreSandboxBudgetStack::enterInBuild()`).  With a build in a build, it can be code
+  of the caller of either one, unless it is the inner build's own code (`find_build_caller()`).  A call that only masks
+  a policy (`SandboxManager::createSystemPolicyCall()`) runs for its caller and is ended with it.
+- **An operation that began elsewhere** and is continued on this thread is part of the call that started it only, so the
+  walk ends there.  Two contexts are applied to code that still runs in the call around it, and are marked with a
+  `QoreCallBoundary`, below which the walk goes on:
+  - a governed call (`SandboxManager::callGoverned()`, `callGovernedComposed()`) is part of the call that makes it, and
+    so is what it starts;
+  - work in a call context (`with_call_context()`, `QoreCallContextHelper`) is ended by the sandboxes of the context and
+    by those of the code that runs it.  What the work starts takes those of the context only (see "Interrupts" in
+    design/call-context.md).
+- **Cancel callbacks**: a driver registers its callback with the governing manager.
+  `QoreSandboxManager::registerCancelCallback()` registers it also with each enclosing manager of the calling thread
+  that it does not know yet, and `unregisterCancelCallback()` removes it from all of them, so no module has to know
+  about enclosing sandboxes.  The callback runs at most once for a registration, however many of the managers are
+  interrupted, and however often; with one manager, each request calls it.  The entries are kept in one registry of the
+  process, as the layout of `QoreSandboxManager` is part of the C++ API.
+
+`SandboxManager::isInterruptRequested()` answers for its own manager only.
+
+**Cost**: while no interrupt is requested of any manager, a check does not look for a sandbox at all (see "Cost of a
+check"), with one sandbox or several.  While one is requested somewhere in the process, a check of code in a sandbox
+that is not itself interrupted makes the walk over the calls of its thread in addition to the lookup of the governing
+manager.  A capture makes the walk once, and allocates only if there is an enclosing sandbox.
 
 ### `qore_cancel_thread()` Implementation
 
@@ -841,6 +882,69 @@ Every execution mode checks at the same elements, but for the native folds:
 
 Code compiled by `qcc` in a module is trusted (a sandbox loads native code only where the host allows it), so its checks
 do not raise; they do for compiled code that a C++ host registers in a restricted Program (`qore_aot_script_register()`).
+
+#### Walk limits: long operations on one value
+
+Comparisons, conversions, searches and matches can do much work in one operation on one value.  Such operations call
+`qore_check_walk_limits(xsink, operation, parts)`, with the work done since the last call.  `q_check_stack()` makes the
+same check for one container in 16 (`QORE_WALK_CHECK_INTERVAL`, counted for the thread, over all walks), so every
+recursive function that has it for its stack (comparison, conversion to a complex type, serialization, JSON, YAML,
+CBOR) is covered.  A list of indexes or a range that selects characters of a string counts the characters walked over,
+as each one is found from the start of the string (`QoreSquareBracketsOperatorNode::checkStringIndexLimits()`).
+
+The check raises what the element limits raise, with two differences:
+
+- **code of the host and of trusted modules stops here too**, after `QORE_WALK_PAST_LIMIT` (100000) parts past the
+  limit.  Up to there, its cleanup can look at its values.  The parts are counted only while a limit or an interrupt of
+  a sandbox that governs the thread is pending, and anew when the thread has left its last sandbox call;
+- it is not limited to the operators, so the exception names the operation, or `"nested value"` for `q_check_stack()`.
+
+A deferral of the cancellation suppresses it as well, and the destructor of a trusted class completes in spite of an
+interrupt, as with `qore_check_cancel()`.
+
+Conversions that copy a value (`copy_strip_complex_types()`, `auto_cast()` and others) use `QoreSharedCopies`: after
+100000 copied elements, a container that is in the value more than once is copied once, and the copy is shared as the
+source is.  A loop that copies the elements of a container one by one uses one table for all of them.  These copies have
+no exception sink and no check: their time is that of the size of the value.
+
+A match of a value with a type (the choice of a variant for a call, `instanceof` and `cast` with a soft list) has no
+exception sink either, and an answer at the limit would be a wrong answer.  `QoreElementMatches` remembers the result
+for each container and element type after 1000 containers, so a container that is in the value more than once is matched
+once with each type.
+
+The look for an iterator in a value that is stored (`QoreTypeInfo::storeReadsIterator()`) runs with the lock of the
+target held and has no exception sink.  It remembers each container with the type that it is stored with, likewise after
+1000 containers, for this one look.  The faster look before it (`storeMayReadIterator()`) gives up after 1000000
+entries inside the value and leaves the answer to it.
+
+A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
+with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of
+a text that is split, and calls `memmem(3)` after them.
+
+**Regular expressions.**  A match in a call that a sandbox governs (`qore_sandbox_governs_call()`) goes through
+`QoreRegexBase::matchLimited()`; any other match is unchanged.  PCRE2 can be stopped only by a callout, and callouts
+before each item make a match several times slower, so there are two steps:
+
+1. the pattern is compiled with one callout at its start, which PCRE2 calls before each attempt, and the check is made
+   there.  PCRE2 passes over the callout when it looks for the characters with which a match can start, so its search for
+   the next start offset is as fast as before.  The match limit is lowered: that of JIT code counts for each attempt,
+   and a step can read the whole subject, so the limit falls with the size of the subject;
+2. a match that reaches the lowered limit is made again, from the attempt that reached it, with code compiled with
+   `PCRE2_AUTO_CALLOUT`, whose callout before each item makes the check.
+
+The results are those of an unlimited match.  A pattern with `\G` or a backtracking verb goes to the second step
+directly, as its result can depend on where the search starts.  A pattern that is too large to be compiled with a callout
+before each item (a list of about 900 words) runs with the code of the first step instead, with a match limit that a list
+of words does not reach: PCRE2's own one, and less for a long subject, but at least 100000 steps.  An attempt that needs
+more ends with `REGEX-ERROR`.  The code of both steps is compiled when it is first needed, and kept with
+the pattern.
+
+**Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
+with a cancellation point between the steps, but not before the first one.
+
+`examples/test/qore/security/sandbox-long-operations.qtest` calls every function, pseudo-method and operator that a
+sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes it
+fail, and so does a new class that has neither a row nor a decision that it needs none.
 
 #### Loop statements in the IR and in native code
 
@@ -1229,19 +1333,19 @@ deferral depth, pushed for the destructor code of a trusted class.  `qore_check_
 ```cpp
 if (td && td->cancel_defer_count) return false;      // cleanup critical sections, thread teardown
 bits = thread_list.getCancelBits(tid);
-if (bits & QCR_SANDBOX_LIMIT) { /* raise an expired budget or a memory limit */ }
-if (td && td->dtor_cancel_defer_count) return false; // a trusted destructor: never a sandbox limit
-/* thread cancellation, program interrupt */
+if (bits & QCR_SANDBOX_LIMIT) { /* raise an expired budget or a memory limit, unless a cleanup has time left */ }
+if (td && td->inTrustedDestructor()) return false;   // a trusted destructor
+/* thread cancellation, program interrupt (unless an exit block of trusted code has time left) */
 ```
 
-- **A sandbox limit is never deferred in a destructor.**  CPU and wall-time budgets and memory limits
+- **A sandbox limit is deferred only for a bounded time.**  CPU and wall-time budgets and memory limits
   are enforced only through `qore_check_cancel()` (`QCR_SANDBOX_LIMIT`), so a destructor deferral that
   returned before that check would let a destructor in a sandbox call run unbounded: a trusted
   destructor waiting for something that sandboxed code controls, or looping in code that sandboxed
-  code supplies.  An expired budget or a memory limit therefore raises `SANDBOX-TIMEOUT` /
-  `SANDBOX-MEMORY-LIMIT` at the destructor's next cancellation point, and the pending cancellation
-  stays pending.  The destructor is then cut short, which is the accepted cost: the call it runs in
-  is over its limits.
+  code supplies.  The cleanups of trusted code have a time and an amount of memory that all of them
+  share; see "Cleanup after a limit" in `sandbox-resource-limits.md`.  After that, an expired budget or a
+  memory limit raises `SANDBOX-TIMEOUT` / `SANDBOX-MEMORY-LIMIT` at the destructor's next cancellation
+  point, and the pending cancellation stays pending.
 - **Waits register while only the destructor deferral is active, for a sandbox limit only.**
   `qore_is_cancel_deferred()` reports only `cancel_defer_count`, so condition waits, descriptor waits
   and sleeps in a trusted destructor stay registered for a wakeup: a sandbox limit wakes them at once.
@@ -1492,9 +1596,10 @@ again (`QoreThreadList::clearScopeCancel()`), as `clearSandboxLimit()` does: a r
 seen by that walk or sets the bit again afterwards; if the walk sees one, it is delivered at once.  A test hook
 (`dbg_cancel_scope_clear_window()`) makes a request between the two walks.
 
-**Delivery order.**  At a check, broadest first: a full deferral delivers nothing; a sandbox limit; a trusted
-destructor's deferral delivers nothing below it; an external request that applies; a Program interrupt; the
-outermost requested scope.  `THREAD-CANCELLED` has an untyped hash (`hash<auto>`) with the keys of
+**Delivery order.**  At a check, broadest first: a full deferral delivers nothing; a sandbox limit, unless a cleanup
+of trusted code has time left (see "Cleanup after a limit" in `sandbox-resource-limits.md`); a trusted destructor's
+deferral delivers nothing below it; an external request that applies; a Program interrupt, with the same exception for
+an exit block; the outermost requested scope.  `THREAD-CANCELLED` has an untyped hash (`hash<auto>`) with the keys of
 `hash<ThreadCancelInfo>` as its `arg` (`source` `"thread"` or `"scope"`, `reason`, `scope_id`, `expired`, `tid`):
 handlers of any exception read keys of other errors' arguments (`ex.arg.status_code ?? -1`), which a hashdecl
 refuses with `INVALID-MEMBER` (qore#8313); `thread_cancel_info()` returns the keys as a `hash<ThreadCancelInfo>`.
@@ -1595,8 +1700,8 @@ conditions.
 | `clear_all_program_thread_local_data()` | worker recycling (backstop for both pools) | no |
 | `ThreadPoolThread::worker()`, before `task->run()` | `ThreadPool`: a request made while no task ran | no |
 | `ThreadPoolThread::worker()`, after the task's `handleExceptions()` | `ThreadPool` tasks | no |
-| `QoreCallDispatcher::workerLoop()`, before the dispatch | async I/O: a request made while no item ran | no |
-| `QoreCallDispatcher::workerLoop()`, after the dispatch | async I/O work items | no |
+| `QoreCallDispatchLane::workerLoop()`, before the dispatch | async I/O: a request made while no item ran | no |
+| `QoreCallDispatchLane::workerLoop()`, after the dispatch | async I/O work items | no |
 
 Each site also releases the [cancellation scopes](#cancellation-scopes) linked since the task began (all of them at a
 `terminating` site); `clear_thread_cancel()` never does.

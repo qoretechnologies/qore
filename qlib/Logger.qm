@@ -28,13 +28,13 @@
 %modern
 %no-debugging
 
-%requires Util
+%requires Util >= 3.18
 
 # import native code for logger
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.12";
+    version = "1.13";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -213,7 +213,11 @@ module Logger {
     @ref sandbox_registered_objects).  A custom appender that keeps state (events in a member, counters, a buffer)
     therefore shares itself (@ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" in its
     constructor) and changes that state only in an update scope of its own methods
-    (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"):
+    (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()").  Because
+    @ref Qore::SandboxManager::shareObject() "shareObject()" and
+    @ref Qore::SandboxManager::updateSharedObject() "updateSharedObject()" require code without a functional-domain
+    restriction (or a user module), a custom appender using the \c CaptureAppender pattern below must be defined in
+    code without a functional-domain restriction or in a user module:
 
     @code{.py}
 class CaptureAppender inherits LoggerAppenderWithLayout {
@@ -345,6 +349,18 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_13 v1.13
+    - @ref Logger::log_mask_value() "log_mask_value()" and the functions and classes that use it give only a masked
+      excerpt of a value of more than 5,000 parts, and say so; a hash or list counts in each place where it is used;
+      of a request target in it, only a path of plain text is given
+    - @ref Logger::log_get_masked_exception_string() "log_get_masked_exception_string()" gives a masked excerpt of each
+      exception if all together are that large
+    - more than 1,000 query parameter names from request contexts in a value (its \c query_log_mask keys), counted
+      with the names given by the caller, mask everything after the path of a request target
+    - added a constructor of @ref Logger::LogUrlNameChecker "LogUrlNameChecker" for names that are prepared already
+    - @ref Logger::log_get_masked_excerpt() "log_get_masked_excerpt()" masks strings of more than 1024 bytes whole
+      before it cuts them, until they have 256 KiB together, and gives only the size of any further one
 
     @section logger_v1_12 v1.12
     - added @ref Logger::log_get_masked_exception_summary() "log_get_masked_exception_summary()" and
@@ -6256,7 +6272,7 @@ bool sub log_is_sensitive_query_param_intern(string name, *hash<string, bool> na
         return True;
     }
     # most names have no parts, and need no checker
-    return log_has_name_separator(name) && (new LogUrlNameChecker(keys names)).isSensitiveName(name);
+    return log_has_name_separator(name) && (new LogUrlNameChecker(names ?? {})).isSensitiveName(name);
 }
 
 # raises an exception again if it ends the thread or its Program, and so says nothing about the text that was checked
@@ -6429,6 +6445,17 @@ public class LogUrlNameChecker {
     */
     constructor(*softlist<string> names) {
         self.names = log_query_param_cmp_names(names);
+    }
+
+    #! creates the object with names that are prepared already
+    /** @param names further names to take as sensitive, beside the defaults, as the keys of a hash in the form in which
+        they are compared, each with the value @ref True "True" (a key with @ref False "False" adds no name); they are
+        not copied, so that the time taken does not depend on their number
+
+        @since Logger 1.13
+    */
+    constructor(hash<string, bool> names) {
+        self.names = names;
     }
 
     #! Returns @ref True "True" if a parameter name is sensitive
@@ -6859,8 +6886,18 @@ public auto sub log_mask_query_args(auto args, LogQueryMasking mode = LogQueryMa
 # masks the arguments of a request; see log_mask_query_args()
 auto sub log_mask_query_args_intern(auto args, LogQueryMasking mode, *hash<string, bool> names) {
     if (log_type_code(args) == NT_HASH && mode != LogQueryMasking::Full) {
+        # of too many arguments, only the ones that are in an excerpt are looked at: each one has two parts or more
+        *int max = args.size() > LogMaskMaxParts / 2 ? LoggerUtil::MaxSummaryElements : NOTHING;
         hash<auto!> rv = {};
         foreach hash<auto> item in (args.pairIterator()) {
+            if (exists max && $# == max) {
+                # with the masking of an excerpt: the arguments that are left out can have a request context
+                auto masked = log_get_masked_excerpt_of_large(rv);
+                if (log_type_code(masked) == NT_HASH) {
+                    masked."_info_" = sprintf("%d hash keys omitted", args.size() - max);
+                }
+                return masked;
+            }
             bool sensitive = False;
             # an object has a value: it is not asked, as a method of its class would run
             if (log_type_code(item.value) == NT_OBJECT || item.value.val()) {
@@ -6875,11 +6912,12 @@ auto sub log_mask_query_args_intern(auto args, LogQueryMasking mode, *hash<strin
                     }
                 }
             }
-            rv{item.key} = sensitive ? "<masked>" : item.value;
+            # the name of a pair, as in {"name": "password", "value": "..."}, can be one of the arguments left out
+            rv{item.key} = sensitive || (exists max && log_is_pair_value_key(item.key)) ? "<masked>" : item.value;
         }
         args = rv;
     }
-    return log_mask_value_intern(args, 0, LogUrlKeyKind::None, False, mode, names);
+    return log_mask_value_bounded(args, mode, names);
 }
 
 #! The masking of the query values of the request targets and arguments that are logged
@@ -6937,7 +6975,7 @@ public class LogQueryMask {
     /** @note this method does not throw exceptions for any value of \a value
     */
     auto maskValue(auto value) {
-        return log_mask_value_intern(value, 0, LogUrlKeyKind::None, False, mode, cmp_names);
+        return log_mask_value_bounded(value, mode, cmp_names);
     }
 
     #! returns a copy of the arguments of a request that is safe to log; see @ref log_mask_query_args()
@@ -6994,7 +7032,7 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     # checker: this function runs for every request that is logged
     *LogUrlNameChecker checker;
     if (log_url_needs_checker(work, start)) {
-        checker = new LogUrlNameChecker(keys names);
+        checker = new LogUrlNameChecker(names ?? {});
     }
     # the segments of the path, after the authority of a URL (qore#9628)
     if (checker) {
@@ -8259,7 +8297,9 @@ logger.debug("request args: %y", log_mask_value(args));
       carry credentials; this applies to a key with such a name at any depth
     - in a hash with a \c query_log_mask key (the request context of an HTTP server), its
       masking applies to the request targets in the hash where it is stricter: its mode if it masks every value, and
-      its \c names, which always apply; a masking that cannot be read masks every query value
+      its \c names, which always apply; a masking that cannot be read masks every query value; if it adds names and
+      there are more than 1,000 with them, everything after the path of a request target is masked, and a path with
+      other characters than letters, digits, \c "/", \c "_", \c ".", \c "~" and \c "-" is masked whole
     - strings are processed with @ref log_mask_data(), as they can be serialized data; one that cannot be processed
       is replaced by a message giving its size
     - binary values are replaced by a message giving their size, as the bytes of a credential are not hidden by being
@@ -8270,6 +8310,11 @@ logger.debug("request args: %y", log_mask_value(args));
       <tt>{"name": "password", "value": "..."}</tt>), and the second element of a list of two elements whose first is
       a sensitive name (as <tt>("password", "...")</tt>), whose first element is masked as any other value
     - hashes and lists more than 32 levels deep are replaced by a message
+    - of a value that is too large to be masked whole, only a masked excerpt is given, as with
+      @ref log_get_masked_excerpt(), with messages where data is omitted: a value of more than 5,000 parts, as counted
+      by @ref Qore::value_exceeds() "value_exceeds()", which counts a list or hash in each place where it is used; of a
+      request target in the excerpt, everything after the path is masked, and a path with other characters than
+      letters, digits, \c "/", \c "_", \c ".", \c "~" and \c "-" is masked whole
     - an object is replaced by a message giving its class, as its members can hold credentials
     - a key that is not valid text is replaced by a message, and its value is \c "<masked>"; a pair whose name is not
       valid text is taken as a pair with a sensitive name
@@ -8290,8 +8335,7 @@ logger.debug("request args: %y", log_mask_value(args));
 public auto sub log_mask_value(auto value, LogQueryMasking query_mode = LogQueryMasking::NameMasked,
         *softlist<string> query_names) {
     try {
-        return log_mask_value_intern(value, 0, LogUrlKeyKind::None, False, query_mode,
-            log_query_param_cmp_names(query_names));
+        return log_mask_value_bounded(value, query_mode, log_query_param_cmp_names(query_names));
     } catch () {
         # fails closed: a value that cannot be masked is described without its data
         return sprintf("<masked: %s>", log_get_value_summary(value));
@@ -8300,7 +8344,10 @@ public auto sub log_mask_value(auto value, LogQueryMasking query_mode = LogQuery
 
 #! returns the string of an exception for a log, as with @ref Util::get_exception_string() "get_exception_string()", with its credentials masked
 /** The description and the argument of an exception, such as the response headers and body that an HTTP or REST
-    client gives in the argument of an error, are masked as with @ref log_mask_value() before the string is made
+    client gives in the argument of an error, are masked as with @ref log_mask_value() before the string is made.  If
+    the exception, with the ones chained to it and its source exceptions, has more than 5,000 parts (see
+    @ref Qore::value_exceeds() "value_exceeds()"), the string has only a masked excerpt of each exception and says so;
+    an exception that can be more than 32 levels deep (from the 16th on) is then given as nested too deeply
 
     @par Example:
     @code{.py}
@@ -8318,11 +8365,111 @@ logger.error("%s", log_get_masked_exception_string(ex));
 */
 public string sub log_get_masked_exception_string(hash<auto> ex) {
     try {
-        return get_exception_string(log_mask_value(ex));
+        # if all exceptions together are too large to be masked whole, only a masked excerpt of each one is given, so
+        # that the work has a limit for any number of them
+        if (value_exceeds(ex, LogMaskMaxParts)) {
+            # one for all exceptions, so that the work does not grow with their number
+            int text = LogExcerptMaxText;
+            # an exception is at most two levels below the one given before it, as a source exception is in the
+            # argument: with the depth taken as that, no exception is given that is masked as nested too deeply in a
+            # whole value
+            int depth = -2;
+            return get_exception_string(ex, hash<auto> sub (hash<auto> h) {
+                    depth += 2;
+                    return log_get_masked_exception_excerpt(h, \text, depth);
+                })
+                + "\n(the exception is too large: parts of it are omitted)";
+        }
+        # masked as one value: a request context sets the masking of all exceptions in it
+        return get_exception_string(log_mask_exception(ex));
     } catch () {
         return sprintf("<masked exception: %s>", log_type_code(ex.err) == NT_STRING ? log_mask_data(ex.err) : "unknown");
     }
 }
+
+# returns an exception with its credentials masked; see log_get_masked_exception_string()
+hash<auto> sub log_mask_exception(hash<auto> ex) {
+    auto rv = log_mask_value(ex);
+    if (log_type_code(rv) != NT_HASH) {
+        throw "LOG-MASK-ERROR", "the exception cannot be masked";
+    }
+    return rv;
+}
+
+# returns a masked excerpt of an exception; "text" is the number of bytes that the longer strings of all exceptions in
+# the same text can still have, and "depth" the level of the exception in the value; see
+# log_get_masked_exception_string()
+hash<auto> sub log_get_masked_exception_excerpt(hash<auto> ex, reference<int> text, int depth) {
+    # the entries of its call stack are two levels below it
+    if (depth >= 30) {
+        return {"type": "User", "err": "<masked: nested too deeply>"};
+    }
+    hash<auto> rv = log_get_exception_head(ex, \text);
+    if (log_type_code(ex.callstack) == NT_LIST) {
+        list<auto> stack = ();
+        foreach auto e in (ex.callstack) {
+            if ($# == LoggerUtil::MaxSummaryElements) {
+                break;
+            }
+            if (log_type_code(e) == NT_HASH) {
+                push stack, log_get_exception_head(e, \text);
+            }
+        }
+        rv.callstack = stack;
+    }
+    rv = log_mask_exception(rv);
+    # the text of the argument has at most LogExcerptMaxElements parts
+    if (exists ex.arg) {
+        rv.arg = log_get_masked_excerpt_text(ex.arg, LogQueryMasking::MaskAll, \text, LogExceptionMaskSize,
+            LogExcerptNames, depth + 1);
+    }
+    return rv;
+}
+
+# returns the keys of an exception or of an entry of its call stack that its string has; a longer string is masked
+# before it is cut, and only its size is given if "text" has no bytes for it
+hash<auto> sub log_get_exception_head(hash<auto> h, reference<int> text) {
+    hash<auto> rv = {};
+    foreach string key in (LogExceptionHeadKeys) {
+        # an exception and an entry of its call stack are hashdecl instances, from which no other key can be read; they
+        # are not copied, as the same hash of any size can be used in many places
+        if (!h.hasKey(key)) {
+            continue;
+        }
+        auto v = h{key};
+        switch (log_type_code(v)) {
+            case NT_STRING: {
+                string str = log_get_excerpt_string(v, \text, LogExceptionMaskSize);
+                if (str.size() > LogExceptionMaskSize) {
+                    # as any value is masked: with the URLs whose user information has a space or a quote
+                    str = log_mask_value(str);
+                    if (str.size() > LogExcerptMaskSize) {
+                        str = str.substr(0, LogExcerptMaskSize) + "...";
+                    }
+                }
+                rv{key} = str;
+                break;
+            }
+            case NT_NOTHING:
+                break;
+            case NT_INT:
+                rv{key} = v;
+                break;
+            default:
+                # an error code and a description can be of any type
+                rv{key} = sprintf("<omitted: %s>", log_get_value_summary(v));
+                break;
+        }
+    }
+    return rv;
+}
+
+# the size of a string in the excerpt of an exception that is masked in any case, also if the strings of other
+# exceptions took all bytes; most error codes, names and descriptions are shorter
+const LogExceptionMaskSize = 256;
+
+# the keys of an exception and of an entry of its call stack that are in the string of an exception
+const LogExceptionHeadKeys = ("type", "err", "desc", "file", "line", "lang", "source", "offset", "function");
 
 #! returns the error code and the description of an exception for a log, with their credentials masked
 /** For a log message of one line about an exception, such as the error of a request to a service
@@ -8421,18 +8568,22 @@ string sub log_get_masked_exception_text(auto value) {
 
 #! returns a masked excerpt of a value of any size, for a log or an exception text
 /** The value is cut down to an excerpt of a size that does not depend on the size of the value: at most 20 elements
-    of each hash and list and at most 100 in all, and the first 1024 characters of each string and key name; binary
-    data of more than 100 bytes and an object are described; the excerpt is masked with @ref log_mask_value(), and
-    then each string of the result is cut to its first 100 characters, as with
-    @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()"; a string is masked before it is cut to
-    100 characters, so that a credential at the end of the excerpt is masked whole.  The time taken does not depend on
+    of each hash and list and at most 100 in all; binary data of more than 100 bytes and an object are described; the
+    excerpt is masked with @ref log_mask_value(), and then each string of the result is cut to its first 100
+    characters, as with @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()".  A string is always
+    masked whole before it is cut, as what tells that a text is a credential can be after it.  Strings and key names of
+    more than 1024 bytes are masked until they have 256 KiB together; of any further one only the size is given, and the
+    value of such a key is masked.  The time taken does not depend on
     the size of the value, so that it can be used where a peer gives the value, such as the body of a message that
     cannot be handled, also where it is not logged.
 
     A hash that is a pair with a sensitive name (see @ref log_mask_value()) is found before it is cut, so its value
     is masked also when the cut drops its name; the name keys are compared without regard to case.  This check fails
-    closed to bound its work: in a hash of more than 256 keys, or with a name of more than 256 characters, the value
-    keys (\c value, \c values, \c val, \c data and \c content) are masked.
+    closed to bound its work: in a hash of more than 256 keys or about 2.5 MB of keys and values, or with
+    a name of more than 256 characters, the value keys (\c value, \c values, \c val, \c data and \c content) are
+    masked.  The masking in a request context (its \c query_log_mask key) applies whole if it has at most 32 parts (see
+    @ref value_exceeds()), and it then counts as one element of the hash that is masked.  If it is larger, only the path
+    of a request target in the context is given, and nothing of a path that is not plain text.
 
     @par Example:
     @code{.py}
@@ -8449,13 +8600,51 @@ logger.error("cannot handle message %y", log_get_masked_excerpt(buf));
     @since Logger 1.3, as the implementation of \c http_get_masked_excerpt() of the \c HttpServerUtil module
 */
 public auto sub log_get_masked_excerpt(auto value) {
+    int text = LogExcerptMaxText;
+    return log_get_masked_excerpt_text(value, LogQueryMasking::NameMasked, \text, LogExcerptMaskSize);
+}
+
+# returns the masked excerpt of a value that is masked whole if it is not too large; it can lack the key of a request
+# context that asks for a stricter masking of the request targets in it or adds names, so these are masked as
+# log_mask_excerpt_target() does
+auto sub log_get_masked_excerpt_of_large(auto value) {
+    int text = LogExcerptMaxText;
+    return log_get_masked_excerpt_text(value, LogQueryMasking::MaskAll, \text, LogExcerptMaskSize, LogExcerptNames);
+}
+
+# in place of the names of query parameters: the names are not known, see log_mask_excerpt_target(); a request context
+# adds its names to it
+const LogExcerptNames = {"\n": True};
+# the most parts of the masking in a request context that an excerpt has whole; see value_exceeds()
+const LogExcerptMaxQueryLogMaskParts = 32;
+# in place of a larger masking in a request context: all values are masked, and the names are those of LogExcerptNames
+const LogExcerptQueryLogMask = {"mode": LogQueryMasking::MaskAll, "names": "\n"};
+
+# masks a request target for which the names of the sensitive parameters are not known: only a path of plain text is
+# given, without anything that can be a name with a value or an encoded character, and nothing after it
+string sub log_mask_excerpt_target(string target) {
+    *string path = (target =~ x/^([A-Za-z0-9_.~\/-]*)(?:[?;#]|\z)/)[0];
+    if (!exists path) {
+        return "<masked>";
+    }
+    return path.size() == target.size() ? path : path + target.substr(path.size(), 1) + "<masked>";
+}
+
+# returns a masked excerpt of a value; strings of more than "mask_size" bytes are masked while "text" has bytes for
+# them; see log_get_masked_excerpt() and log_get_masked_excerpt_of_large()
+auto sub log_get_masked_excerpt_text(auto value, LogQueryMasking query_mode, reference<int> text, int mask_size,
+        *hash<string, bool> names, int depth = 0) {
     try {
         int budget = LogExcerptMaxElements;
-        auto masked = log_mask_value(log_get_excerpt(value, \budget, LogExcerptMaskSize,
-            LoggerUtil::MaxSummaryElements));
-        # the masked excerpt has at most LogExcerptMaxElements elements, with the messages of omitted elements
+        # it has fewer than LogMaskMaxParts parts, so it is masked whole
+        auto masked = log_mask_value_intern(log_get_excerpt(value, \budget, \text, mask_size,
+            LoggerUtil::MaxSummaryElements), depth, LogUrlKeyKind::None, False, query_mode, names);
+        # the masked excerpt has at most LogExcerptMaxElements elements, with the messages of omitted elements, but for
+        # the masking in a request context
         budget = LogExcerptMaxElements * 2;
-        return log_get_excerpt(masked, \budget, LoggerUtil::MaxSummaryLogStringSize, LogExcerptMaxElements * 2);
+        int cut = LogExcerptCut;
+        return log_get_excerpt(masked, \budget, \cut, LoggerUtil::MaxSummaryLogStringSize,
+            LogExcerptMaxElements * 2);
     } catch () {
         return log_get_value_summary(value);
     }
@@ -8471,6 +8660,7 @@ const LogTypeCodes = {
     "hash": NT_HASH,
     "list": NT_LIST,
     "object": NT_OBJECT,
+    "number": NT_NUMBER,
 };
 
 # returns the type code of a value as typeCode() does for the types that the masking functions examine (NT_INT for
@@ -8481,17 +8671,48 @@ int sub log_type_code(auto v) {
     return LogTypeCodes{typename(v)} ?? NT_INT;
 }
 
-# the size of each string of an excerpt that is masked; see log_get_masked_excerpt()
+# the size of a string of an excerpt that is masked in any case; see log_get_masked_excerpt()
 const LogExcerptMaskSize = 1024;
+# the bytes of all longer strings of an excerpt that are masked
+const LogExcerptMaxText = 256 * 1024;
+# the bytes of a key name of an excerpt that count as another element
+const LogExcerptKeySize = 16 * 1024;
+# the most parts of a number of an excerpt; see value_exceeds()
+const LogExcerptMaxNumberParts = 4;
+# in place of the bytes that are left: the strings are masked already, and are cut
+const LogExcerptCut = -1;
 
-# returns an excerpt of a value: strings and key names cut to the given size, at most the given number of elements of
-# each hash and list and the budget in all; see log_get_masked_excerpt()
-auto sub log_get_excerpt(auto v, reference<int> budget, int max_string, int max_elements) {
+# returns a string or key name for an excerpt; see log_get_excerpt()
+/* INVARIANT: a string that is not masked yet is never cut: a part of it can lack what tells that it is a credential,
+   such as the "@" after a password in a URL
+*/
+string sub log_get_excerpt_string(string str, reference<int> text, int max_string) {
+    int size = str.size();
+    if (size <= max_string) {
+        return str;
+    }
+    if (text == LogExcerptCut) {
+        return str.substr(0, max_string) + "...";
+    }
+    if (size > text) {
+        return sprintf("<omitted: string of %d bytes>", size);
+    }
+    text -= size;
+    return str;
+}
+
+# returns an excerpt of a value: at most the given number of elements of each hash and list and the budget in all, and
+# strings and key names of more than the given size only while bytes for them are left, or cut to this size if "text" is
+# LogExcerptCut; see log_get_masked_excerpt()
+auto sub log_get_excerpt(auto v, reference<int> budget, reference<int> text, int max_string, int max_elements) {
     switch (log_type_code(v)) {
         case NT_STRING:
-            return v.size() > max_string ? v.substr(0, max_string) + "..." : v;
+            return log_get_excerpt_string(v, \text, max_string);
         case NT_BINARY:
             return v.size() > LoggerUtil::MaxSummaryLogStringSize ? sprintf("binary data (%d bytes)", v.size()) : v;
+        case NT_NUMBER:
+            # a number of a few bytes can have a text of any size
+            return value_exceeds(v, LogExcerptMaxNumberParts) ? "<omitted: number>" : v;
         case NT_OBJECT:
             return sprintf("%s object", get_class_name(v));
         case NT_HASH: {
@@ -8499,17 +8720,37 @@ auto sub log_get_excerpt(auto v, reference<int> budget, int max_string, int max_
             int count = 0;
             # a pair is found in the whole hash, before it is cut: the cut can drop its name
             bool pair = log_is_sensitive_pair_quick(v);
+            # the masking in a request context applies whole, or in the strictest form if it is not small
+            *hash<auto> query_log_mask;
+            if (text != LogExcerptCut && v.hasKey("query_log_mask") && log_type_code(v.query_log_mask) == NT_HASH) {
+                query_log_mask = value_exceeds(v.query_log_mask, LogExcerptMaxQueryLogMaskParts)
+                    ? LogExcerptQueryLogMask
+                    : v.query_log_mask;
+            }
             foreach hash<auto> i in (v.pairIterator()) {
                 if (count == max_elements || budget <= 0) {
                     rv."_info_" = sprintf("%d hash keys omitted", v.size() - count);
                     break;
                 }
                 ++count;
-                --budget;
-                rv{log_get_excerpt(i.key, \budget, max_string, max_elements)}
-                    = (pair && log_is_pair_value_key(i.key))
+                # a long key counts as many elements, as it is copied in each place where the hash is used
+                budget -= 1 + i.key.size() / LogExcerptKeySize;
+                if (query_log_mask && i.key == "query_log_mask") {
+                    rv.query_log_mask = query_log_mask;
+                    continue;
+                }
+                string key = log_get_excerpt_string(i.key, \text, max_string);
+                # nobody can see any more if the value of a key without its name is sensitive
+                bool no_name = text != LogExcerptCut && key != i.key;
+                if (no_name) {
+                    key = sprintf("<omitted: key %d of %d bytes>", count, i.key.size());
+                }
+                rv{key} = (no_name || (pair && log_is_pair_value_key(i.key)))
                     ? "<masked>"
-                    : log_get_excerpt(i.value, \budget, max_string, max_elements);
+                    : log_get_excerpt(i.value, \budget, \text, max_string, max_elements);
+            }
+            if (query_log_mask && !rv.hasKey("query_log_mask")) {
+                rv.query_log_mask = query_log_mask;
             }
             return rv;
         }
@@ -8523,7 +8764,13 @@ auto sub log_get_excerpt(auto v, reference<int> budget, int max_string, int max_
                 }
                 ++count;
                 --budget;
-                push rv, log_get_excerpt(e, \budget, max_string, max_elements);
+                push rv, log_get_excerpt(e, \budget, \text, max_string, max_elements);
+                # the first element of a pair is a name; see log_mask_value()
+                if (count == 1 && v.size() == 2 && text != LogExcerptCut && log_type_code(e) == NT_STRING
+                    && rv[0] != e) {
+                    push rv, "<masked>";
+                    break;
+                }
             }
             return rv;
         }
@@ -8555,7 +8802,8 @@ bool sub log_is_loggable_key_name(string key) {
       \c "$", \c "@" or \c ":", without a run of 6 digits or a run of 16 or more letters, digits, \c "_" and
       \c "-" with a digit and a letter (as \c abcd1234-efgh5678), and
       without the prefix of an API key or a token (such as \c "sk-", \c "ghp_", \c "xoxb-", \c "AKIA" or the
-      \c "eyJ" of a JWT); any other name is given as \c "<key of N bytes>"; at most 32 names are given
+      \c "eyJ" of a JWT); any other name is given as \c "<key of N bytes>"; at most 32 names are given, and none if
+      the hash is large (more than about 5000 keys, or 2.5 MB of keys and values)
     - a list gives the number of its elements
     - a string and binary data give their size in bytes
     - any other value gives its type alone, such as \c "int" or \c "date"
@@ -8584,8 +8832,12 @@ public string sub log_get_value_summary(auto value) {
             return "no value";
         case NT_HASH: {
             int count = value.size();
+            if (log_has_many_key_parts(value, LogSummaryMaxKeyParts)) {
+                return sprintf("hash of %d key%s", count, count == 1 ? "" : "s");
+            }
             list<string> names = ();
-            foreach string key in (keys value) {
+            # the names are not made to a list first, as there can be any number of them
+            foreach string key in (value.keyIterator()) {
                 if (names.size() == 32) {
                     push names, "...";
                     break;
@@ -8603,6 +8855,21 @@ public string sub log_get_value_summary(auto value) {
             return sprintf("binary of %d byte%s", value.size(), value.size() == 1 ? "" : "s");
     }
     return typename(value);
+}
+
+# the most parts of the keys and the values of a hash, without what is in its lists and hashes, for its key names to be
+# given; see log_get_value_summary() and value_exceeds()
+const LogSummaryMaxKeyParts = 10000;
+
+# returns True if the keys and the values of a hash, without what is in its lists and hashes, have more parts than
+# given; each key that is read from a hash is copied, and the same hash can be read in many places
+bool sub log_has_many_key_parts(hash<auto> h, int parts) {
+    try {
+        return value_exceeds(h, parts, 1);
+    } catch () {
+        # such as a hash that another thread changes through a weak reference: it is not read
+        return True;
+    }
 }
 
 #! returns a copy of a string with the credentials that URLs in it can carry masked
@@ -8745,14 +9012,19 @@ bool sub log_is_sensitive_pair(hash<auto> h) {
 # the most keys of a hash that log_is_sensitive_pair_quick() checks; see log_get_masked_excerpt()
 const LogPairQuickMaxKeys = 256;
 
+# the most parts of the keys and the values of a hash, without what is in its lists and hashes, whose keys
+# log_is_sensitive_pair_quick() reads: 2.5 MB of keys and values
+const LogPairQuickMaxParts = 10000;
+
 # the most characters of a pair name that log_is_sensitive_pair_quick() checks
 const LogPairQuickMaxName = 256;
 
 # returns True if a hash names a value with a sensitive name, as log_is_sensitive_pair(), with work bounded whatever
-# the size of the hash and of its values, failing closed: a hash with more than LogPairQuickMaxKeys keys, and a name
-# longer than LogPairQuickMaxName characters, are taken as sensitive pairs; see log_get_masked_excerpt()
+# the size of the hash and of its values, failing closed: a hash with more than LogPairQuickMaxKeys keys or
+# LogPairQuickMaxParts parts, and a name longer than LogPairQuickMaxName characters, are taken as sensitive pairs; see
+# log_get_masked_excerpt()
 bool sub log_is_sensitive_pair_quick(hash<auto> h) {
-    if (h.size() > LogPairQuickMaxKeys) {
+    if (h.size() > LogPairQuickMaxKeys || log_has_many_key_parts(h, LogPairQuickMaxParts)) {
         return True;
     }
     foreach string key in (keys h) {
@@ -9003,6 +9275,23 @@ bool sub log_is_request_target_key(string key) {
     return key =~ /^(?:path|orig_path|raw_path|masked_path)$/i;
 }
 
+# the most parts of a value that is masked whole; see log_mask_value()
+/* INVARIANT: every visit of a part is counted, also of a list or hash that was visited before, as it is masked in each
+   place where it is used, by the rules of that place
+*/
+const LogMaskMaxParts = 5000;
+
+# the most query parameter names, those of the caller included, after a request context in a value added some; see
+# log_mask_value()
+const LogMaskMaxContextNames = 1000;
+
+# masks a value; of one that is too large, a masked excerpt is returned, which masks more; see log_mask_value()
+auto sub log_mask_value_bounded(auto value, LogQueryMasking query_mode, *hash<string, bool> query_names) {
+    return value_exceeds(value, LogMaskMaxParts)
+        ? log_get_masked_excerpt_of_large(value)
+        : log_mask_value_intern(value, 0, LogUrlKeyKind::None, False, query_mode, query_names);
+}
+
 # masks a value at the given depth; see log_mask_value(); a string or the strings of a list are masked as URLs too
 # if the value is that of a URL-bearing header (\a url is not LogUrlKeyKind::None), and a string as a request target
 # if it is that of a request target
@@ -9026,6 +9315,11 @@ auto sub log_mask_value_intern(auto value, int depth, LogUrlKeyKind url, bool ta
                     *hash<string, bool> names = log_query_log_mask_context_names(mask);
                     if (names) {
                         query_names = (query_names ?? {}) + names;
+                        # contexts in contexts copy the names each time: with too many, everything after the path of a
+                        # request target is masked
+                        if (query_names.size() > LogMaskMaxContextNames) {
+                            query_names = LogExcerptNames;
+                        }
                     }
                 } catch () {
                     # a masking that cannot be read masks every query value
@@ -9082,7 +9376,9 @@ auto sub log_mask_value_intern(auto value, int depth, LogUrlKeyKind url, bool ta
                     # (qore#9392)
                     value = log_mask_text_url_user_info(value);
                     if (target) {
-                        value = log_mask_url_query_values_intern(value, query_mode, query_names);
+                        value = query_names && query_names."\n"
+                            ? log_mask_excerpt_target(value)
+                            : log_mask_url_query_values_intern(value, query_mode, query_names);
                     }
                 }
                 return log_mask_data(value);

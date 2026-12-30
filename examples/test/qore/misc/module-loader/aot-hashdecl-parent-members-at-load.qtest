@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes started without an execution mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class AotHashdeclParentMembersAtLoadTest
+
+#! The hashdecls of a compiled module are checked against the members of their parents when the module is loaded
+/** The module \c HdChild declares \c ChildHd, which inherits \c ParentHd of the module \c HdParent.  A member of
+    \c ChildHd that \c ParentHd also has is refused as with the module's source, also when \c HdChild is compiled
+    with qcc and \c ParentHd gains the member after that: the load of the compiled module fails, and the error names
+    the member, both hashdecls and the reason.
+
+    The module \c HdGenChild declares the generic \c GenHd, which inherits \c ParentHd too, and a function whose
+    parameter type is a concrete form of \c GenHd: its member that \c ParentHd gains is refused in the same way.
+*/
+class AotHashdeclParentMembersAtLoadTest inherits QUnit::Test {
+    public {
+        #! the parent module
+        const ParentSource = "%modern
+module HdParent {
+    version = \"1.0\";
+    desc = \"hashdecl parent test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace HdParent {
+    public hashdecl ParentHd {
+        int a = 1;%s
+    }
+}
+";
+
+        #! the member that the parent gains
+        const ParentMember = "\n        int b = 3;";
+
+        #! the child module
+        const ChildSource = "%modern
+%requires HdParent
+
+module HdChild {
+    version = \"1.0\";
+    desc = \"hashdecl child test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace HdChild {
+    public hashdecl ChildHd inherits HdParent::ParentHd {
+        int b = 2;
+    }
+
+    public hash<ChildHd> sub make() {
+        return <ChildHd>{};
+    }
+}
+";
+
+        #! the child module with a generic hashdecl, of which a function's parameter type is a concrete form
+        const GenChildSource = "%modern
+%requires HdParent
+
+module HdGenChild {
+    version = \"1.0\";
+    desc = \"generic hashdecl child test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace HdGenChild {
+    public hashdecl GenHd<T> inherits HdParent::ParentHd {
+        T b;
+    }
+
+    public int sub take(hash<GenHd<int>> h) {
+        return h.a + h.b;
+    }
+
+    public int sub run() {
+        hash<GenHd<int>> h();
+        h.b = 2;
+        return take(h);
+    }
+}
+";
+
+        #! the importing Program of the module with the generic hashdecl
+        const GenImporter = "%modern\n%requires HdGenChild\nprintf(\"%d\\n\", HdGenChild::run());\n";
+
+        #! the error for the generic hashdecl
+        const GenReason = "hashdecl member 'b' in 'GenHd' shadows member in parent hashdecl 'ParentHd'";
+
+        #! the importing Program
+        const Importer = "%modern\n%requires HdChild\nhash<auto> h = HdChild::make();\nprintf(\"%d %d\\n\", h.a, h.b);\n";
+
+        #! the error that names the member, both hashdecls and the reason
+        const Reason = "hashdecl member 'b' in 'ChildHd' shadows member in parent hashdecl 'ParentHd'";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("AotHashdeclParentMembersAtLoad", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("module source", \testSource());
+        addTestCase("compiled module", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! writes a file
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+    }
+
+    #! writes the modules and the importing Program to \a dir; the parent has the member \c b if \a member is set
+    private writeFiles(string dir, bool member) {
+        writeFile(dir + DirSep + "HdParent.qm", sprintf(ParentSource, member ? ParentMember : ""));
+        writeFile(dir + DirSep + "HdChild.qm", ChildSource);
+        writeFile(dir + DirSep + "importer.q", Importer);
+        writeFile(dir + DirSep + "HdGenChild.qm", GenChildSource);
+        writeFile(dir + DirSep + "gen-importer.q", GenImporter);
+    }
+
+    #! runs the importing Program with the modules in \a dir
+    private hash<ExecModeHarness::ModeRunResult> runImporter(string dir, string importer = "importer.q") {
+        return ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b %s",
+            libqore_dir, libqore_dir, dir, qore_bin, dir + DirSep + importer));
+    }
+
+    #! checks that the importing Programs ran with the hashdecls' members
+    private checkLoaded(string dir, string label) {
+        hash<ExecModeHarness::ModeRunResult> res = runImporter(dir);
+        assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", label, res.out));
+        assertEq("1 2\n", res.stdout, sprintf("%s: stdout", label));
+        assertEq("", res.stderr, sprintf("%s: stderr", label));
+        res = runImporter(dir, "gen-importer.q");
+        assertEq(0, res.rc, sprintf("%s, generic: exit status (output: %y)", label, res.out));
+        assertEq("3\n", res.stdout, sprintf("%s, generic: stdout", label));
+        assertEq("", res.stderr, sprintf("%s, generic: stderr", label));
+    }
+
+    #! checks that the importing Programs failed with the reason
+    private checkRefused(string dir, string label) {
+        hash<ExecModeHarness::ModeRunResult> res = runImporter(dir);
+        assertTrue(res.rc > 0 && res.rc < 128, sprintf("%s: exit status (output: %y; rc: %d)", label, res.out, res.rc));
+        assertEq("", res.stdout, sprintf("%s: stdout", label));
+        assertRegex(Reason, res.stderr, sprintf("%s: the error names the reason", label));
+        res = runImporter(dir, "gen-importer.q");
+        assertTrue(res.rc > 0 && res.rc < 128, sprintf("%s, generic: exit status (output: %y; rc: %d)", label,
+            res.out, res.rc));
+        assertEq("", res.stdout, sprintf("%s, generic: stdout", label));
+        assertRegex(GenReason, res.stderr, sprintf("%s, generic: the error names the reason", label));
+    }
+
+    #! compiles the module \a name in \a dir with qcc and removes its source
+    private compileModule(string dir, string name) {
+        string src = dir + DirSep + name + ".qm";
+        string qmod = dir + DirSep + name + ".qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "%s --module --strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, dir,
+            TestInterpreter::require_qcc_compiler(), qmod, src));
+        assertTrue(is_file(qmod), sprintf("qcc compiled %s: %s", name, out));
+        # the importing Program must load the compiled module: there is no source to fall back to
+        unlink(src);
+    }
+
+    testSource() {
+        TmpDir tmp("qore-aot-hashdecl-parent-src-");
+        writeFiles(tmp.path, False);
+        checkLoaded(tmp.path, "source");
+        writeFiles(tmp.path, True);
+        checkRefused(tmp.path, "source, the parent has the member");
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-aot-hashdecl-parent-aot-");
+        writeFiles(tmp.path, False);
+        compileModule(tmp.path, "HdChild");
+        compileModule(tmp.path, "HdGenChild");
+        checkLoaded(tmp.path, "compiled");
+        # the parent module, read from its source, gains the member after the child was compiled
+        writeFile(tmp.path + DirSep + "HdParent.qm", sprintf(ParentSource, ParentMember));
+        checkRefused(tmp.path, "compiled, the parent has the member");
+    }
+}

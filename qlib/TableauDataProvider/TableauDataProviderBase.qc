@@ -283,7 +283,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
                 checkResponse(response);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow;
@@ -300,8 +300,10 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         (see @ref waitForRateLimit()).  Nothing is retried while
         @ref DataProvider::DataProviderRetryUtil::retriesSuppressed() "retries are suppressed".
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || (ex.err != "TABLEAU-SESSION-TIMEOUT"
+                    && !RestClientIo::RestClientIo::canRepeatRequest(method, ex))) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
@@ -351,7 +353,9 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         {"error": {"summary": "...", "detail": "...", "code": "..."}}
         @endcode
 
-        @throw TABLEAU-API-ERROR if the response contains an error
+        A client that returns error responses can also have a response without this text, for example from a proxy.
+
+        @throw TABLEAU-API-ERROR if the response contains an error or has an error status
     */
     private checkResponse(hash<auto> response) {
         if (response.body.error) {
@@ -361,6 +365,10 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
                 err_msg = sprintf("%s (code: %s)", err_msg, error.code);
             }
             throw "TABLEAU-API-ERROR", err_msg, response.body;
+        }
+        if (response.status_code >= 400) {
+            throw "TABLEAU-API-ERROR", sprintf("the response has the HTTP status %d", response.status_code),
+                {"status_code": response.status_code, "body": response.body};
         }
     }
 

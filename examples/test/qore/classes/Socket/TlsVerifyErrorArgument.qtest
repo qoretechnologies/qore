@@ -1,0 +1,300 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS handshakes over TCP and QUIC with OpenSSL certificate verification callbacks
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../ServiceTlsTestPki.qm
+%requires ../../../TestCertificates.qm
+
+%exec-class TlsVerifyErrorArgumentTest
+
+#! OpenSSL's verification errors
+const X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT = 2;
+const X509_V_ERR_CERT_SIGNATURE_FAILURE = 7;
+const X509_V_ERR_APPLICATION_VERIFICATION = 50;
+
+#! The PKI with a client certificate, and with certificates whose signature is wrong
+class SignaturePki inherits ServiceTlsPki {
+    public {
+        #! a certificate signed by the CA that a client can use, and its key (PEM)
+        string client_cert;
+        string client_key;
+        #! an intermediate CA certificate (PEM file), whose issuer is the CA
+        string intermediate_file;
+        #! a certificate for 127.0.0.1 signed by the intermediate CA, for the key of the certificate for localhost
+        string intermediate_leaf;
+    }
+
+    constructor(string dir) : ServiceTlsPki(dir) {
+        writeFile("client.cnf", "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nO = " + org + "\nCN = client\n");
+        writeFile("client.ext", "[v3_leaf]\nbasicConstraints = critical,CA:FALSE\n"
+            "keyUsage = critical,digitalSignature\nextendedKeyUsage = clientAuth\n");
+        run(sprintf("openssl req -config %s -new -newkey rsa:2048 -nodes -keyout %s -out %s", q("client.cnf"),
+            q("client.key"), q("client.csr")));
+        run(sprintf("openssl x509 -req -in %s -CA %s -CAkey %s -set_serial 3 -out %s -days 2 -extfile %s "
+            "-extensions v3_leaf", q("client.csr"), q("ca.pem"), q("ca.key"), q("client.pem"), q("client.ext")));
+        client_cert = ReadOnlyFile::readTextFile(dir + "/client.pem");
+        client_key = ReadOnlyFile::readTextFile(dir + "/client.key");
+
+        writeFile("inter.cnf", "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nO = " + org + "\nCN = inter\n");
+        writeFile("inter.ext", "[v3_inter]\nbasicConstraints = critical,CA:TRUE\n"
+            "keyUsage = critical,keyCertSign,cRLSign\nsubjectKeyIdentifier = hash\n");
+        run(sprintf("openssl req -config %s -new -newkey rsa:2048 -nodes -keyout %s -out %s", q("inter.cnf"),
+            q("inter.key"), q("inter.csr")));
+        run(sprintf("openssl x509 -req -in %s -CA %s -CAkey %s -set_serial 4 -out %s -days 2 -extfile %s "
+            "-extensions v3_inter", q("inter.csr"), q("ca.pem"), q("ca.key"), q("inter.pem"), q("inter.ext")));
+        run(sprintf("openssl x509 -req -in %s -CA %s -CAkey %s -set_serial 5 -out %s -days 2 -extfile %s "
+            "-extensions v3_leaf", q("localhost.csr"), q("inter.pem"), q("inter.key"), q("inter-leaf.pem"),
+            q("localhost.ext")));
+        intermediate_file = dir + "/inter.pem";
+        intermediate_leaf = ReadOnlyFile::readTextFile(dir + "/inter-leaf.pem");
+    }
+
+    #! Returns the certificate with another signature: the signature is at the end of the DER encoding
+    static SSLCertificate breakSignature(string pem) {
+        binary der = new SSLCertificate(pem).getDER();
+        int last = der[der.size() - 1];
+        return new SSLCertificate(der.substr(0, der.size() - 1) + parse_hex_string(sprintf("%02x", last ^ 1)));
+    }
+}
+
+#! Every exception of a handshake whose certificate was refused has the result of the verification (qore#10219)
+class TlsVerifyErrorArgumentTest inherits QUnit::Test {
+    private {
+        *SignaturePki pki;
+        TmpDir tmp();
+        #! True if connect() uses the asynchronous calls
+        bool poll = False;
+    }
+
+    constructor() : QUnit::Test("TlsVerifyErrorArgumentTest", "1.0") {
+        foreach bool async in (False, True) {
+            string how = async ? ", asynchronous" : "";
+            addTestCase("a client refuses the certificate of the server" + how, \clientTest(), (async,));
+            addTestCase("a client refuses a self-signed certificate" + how, \selfSignedTest(), (async,));
+            addTestCase("a client refuses the issuer of the certificate" + how, \issuerTest(), (async,));
+            addTestCase("a client refuses another certificate than the pinned one" + how, \pinnedTest(), (async,));
+            addTestCase("a server refuses the certificate of the client" + how, \serverTest(), (async,));
+            addTestCase("a certificate that is accepted in spite of its error" + how, \acceptedTest(), (async,));
+        }
+        foreach string version in (("1.1", "2.0", "3.0")) {
+            addTestCase("HTTP/" + version, \httpTest(), (version,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!ServiceTlsPki::unavailable()) {
+            pki = new SignaturePki(tmp.path);
+        }
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    clientTest(bool async) {
+        poll = async;
+        code verify = getClient();
+        hash<auto> r = connect(new SSLCertificate(pki.localhost_cert), pki.localhost_key, verify);
+        assertEq(NOTHING, r.client, "the certificate is valid");
+
+        r = connect(SignaturePki::breakSignature(pki.localhost_cert), pki.localhost_key, verify);
+        checkError(r.client, X509_V_ERR_CERT_SIGNATURE_FAILURE, "wrong signature");
+    }
+
+    selfSignedTest(bool async) {
+        poll = async;
+        hash<auto> r = connect(new SSLCertificate(TestCertificates::CertPem), TestCertificates::KeyPem, getClient());
+        checkError(r.client, TlsVerifySelfSigned, "self-signed certificate");
+    }
+
+    issuerTest(bool async) {
+        poll = async;
+        # the client has the intermediate CA, but not the one that signed it: that is an error at depth 1
+        hash<auto> r = connect(new SSLCertificate(pki.intermediate_leaf), pki.localhost_key, sub (Socket c) {
+            c.setSslCaLocations(pki.intermediate_file);
+            c.setSslVerifyMode(SSL_VERIFY_PEER);
+        });
+        checkError(r.client, X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT, "unknown issuer of the intermediate CA", 1);
+    }
+
+    pinnedTest(bool async) {
+        poll = async;
+        hash<auto> r = connect(new SSLCertificate(pki.other_cert), pki.other_key, sub (Socket c) {
+            c.setSslPinnedCertificate(pki.localhost_cert);
+        });
+        checkError(r.client, X509_V_ERR_APPLICATION_VERIFICATION, "another certificate than the pinned one");
+    }
+
+    serverTest(bool async) {
+        poll = async;
+        code setup = sub (Socket s) {
+            s.setSslCaLocations(pki.ca_file);
+            s.setSslVerifyMode(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+        };
+        SSLCertificate cert(pki.localhost_cert);
+        hash<auto> r = connect(cert, pki.localhost_key, getClient(new SSLCertificate(pki.client_cert)), setup);
+        assertEq(NOTHING, r.server, "the certificate is valid");
+
+        r = connect(cert, pki.localhost_key, getClient(SignaturePki::breakSignature(pki.client_cert)), setup);
+        checkError(r.server, X509_V_ERR_CERT_SIGNATURE_FAILURE, "wrong signature");
+
+        # without a certificate, nothing was verified
+        r = connect(cert, pki.localhost_key, getClient(), setup);
+        assertEq("SOCKET-SSL-ERROR", r.server.err);
+        assertFalse(hasResult(r.server), "no certificate");
+    }
+
+    httpTest(string version) {
+        SSLCertificate broken = SignaturePki::breakSignature(pki.localhost_cert);
+        checkError(httpGet(version, broken, {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file}),
+            X509_V_ERR_CERT_SIGNATURE_FAILURE, "HTTP/" + version);
+
+        SSLCertificate leaf(pki.intermediate_leaf);
+        checkError(httpGet(version, leaf, {"ssl_verify_cert": True, "ssl_ca_file": pki.intermediate_file}),
+            X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT, "unknown issuer, HTTP/" + version, 1);
+
+        checkError(httpGet(version, leaf, {"ssl_pinned_cert": pki.localhost_cert}),
+            X509_V_ERR_APPLICATION_VERIFICATION, "another certificate than the pinned one, HTTP/" + version);
+    }
+
+    #! Sends a request to a server with the given certificate and returns the exception, if any
+    private *hash<ExceptionInfo> httpGet(string version, SSLCertificate cert, hash<auto> client_opts) {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit delete server;
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": cert,
+            "key": new SSLPrivateKey(pki.localhost_key),
+        };
+        int tcp_port = server.addListener(opts).port;
+        int quic_port = server.addQuicListener(opts, 0).port;
+        server.waitForAsyncIo();
+        HTTPClient client({
+            "url": sprintf("https://127.0.0.1:%d", version == "3.0" ? quic_port : tcp_port),
+            "http_version": version,
+            "timeout": 20s,
+        } + client_opts);
+        try {
+            client.get("/");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    acceptedTest(bool async) {
+        poll = async;
+        # the client accepts the certificate; the server ends the connection as the client has none
+        hash<auto> r = connect(new SSLCertificate(TestCertificates::CertPem), TestCertificates::KeyPem,
+            sub (Socket c) {
+                c.setSslVerifyMode(SSL_VERIFY_PEER);
+                c.acceptAllCertificates(True);
+            }, sub (Socket s) {
+                s.setSslVerifyMode(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+            });
+        assertEq("SOCKET-SSL-ERROR", r.client.err, r.client.desc);
+        assertEq(NT_INT, r.client.arg.ssl_alert.typeCode(), r.client.desc);
+        assertFalse(hasResult(r.client), "the certificate of the server was accepted");
+    }
+
+    #! Returns the setup of a client with the given certificate
+    private code getClient(*SSLCertificate cert) {
+        return sub (Socket c) {
+            if (cert) {
+                c.setCertificate(cert);
+                c.setPrivateKey(pki.client_key);
+            }
+            c.setSslCaLocations(pki.ca_file);
+            c.setSslVerifyMode(SSL_VERIFY_PEER);
+        };
+    }
+
+    #! Returns True if an exception of the list has the result of a verification
+    private static bool hasResult(*hash<ExceptionInfo> ex) {
+        for (; ex; ex = ex.next) {
+            if (ex.arg.typeCode() == NT_HASH && exists ex.arg.ssl_verify_error) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Checks that each exception of the list has the error and the depth
+    private checkError(*hash<ExceptionInfo> ex, int error, string label, int depth = 0) {
+        assertEq("SOCKET-SSL-ERROR", ex.err, label);
+        for (; ex; ex = ex.next) {
+            hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ex.arg : {};
+            assertEq({"ssl_verify_error": error, "ssl_verify_depth": depth},
+                arg{"ssl_verify_error", "ssl_verify_depth"}, label + ": " + ex.desc);
+        }
+    }
+
+    #! Runs an asynchronous call to its end and returns its result
+    private static auto runPoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (!Socket::poll((info,), 20s)) {
+                throw "TEST-TIMEOUT", "the asynchronous call did not end";
+            }
+        }
+        return op.getOutput();
+    }
+
+    #! Connects a client to a server; returns the first exceptions of both sides, with the others in \c next
+    private hash<auto> connect(SSLCertificate cert, string key, code client_setup, *code server_setup) {
+        Socket server();
+        server.setCertificate(cert);
+        server.setPrivateKey(key);
+        if (server_setup) {
+            server_setup(server);
+        }
+        server.bind("127.0.0.1:0");
+        server.listen();
+        int port = server.getPort();
+        Counter done(1);
+        *hash<ExceptionInfo> server_error;
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = poll ? runPoll(server.startPollAccept()) : server.acceptSSL(20s);
+                on_exit s.close();
+                s.send("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                server_error = ex;
+            }
+        }();
+        *hash<ExceptionInfo> client_error;
+        {
+            on_exit done.waitForZero();
+            Socket c();
+            on_exit c.close();
+            client_setup(c);
+            try {
+                if (poll) {
+                    runPoll(c.startPollConnectSsl("127.0.0.1:" + port));
+                } else {
+                    c.connectSSL("127.0.0.1:" + port, 20s);
+                }
+                # with TLS 1.3, the server refuses the client after the client's handshake is complete
+                c.recv(2, 20s);
+            } catch (hash<ExceptionInfo> ex) {
+                client_error = ex;
+            }
+        }
+        return {"client": client_error, "server": server_error};
+    }
+}

@@ -214,6 +214,9 @@ class StreamListenerOrderTest inherits QUnit::Test {
                 (protocol, \refusedCallContextKeepsPendingTest()));
             addTestCase(protocol + ": release during a call drops kept CallContext", \run(),
                 (protocol, \releaseDuringCallDropsKeptContextTest()));
+            addTestCase(protocol + ": a listener that a sandbox registered", \run(), (protocol, \sandboxTest()));
+            addTestCase(protocol + ": a notification for a listener of a sandbox that is stopped", \run(),
+                (protocol, \stoppedSandboxTest()));
             addTestCase(protocol + ": a notification before the registration", \run(), (protocol, \beforeTest()));
             addTestCase(protocol + ": notifications during the registration", \run(), (protocol, \registrationTest()));
             addTestCase(protocol + ": a listener that registers another one", \run(), (protocol, \replaceTest()));
@@ -411,6 +414,71 @@ class StreamListenerOrderTest inherits QUnit::Test {
         assertEq(NOTHING, notify(conn, id).get(HangGuard));
         assertEq((1,), listener.found, "the next notification makes the call");
         assertEq(1, listener.calls, "once");
+    }
+
+    #! The listener of a sandbox does not run in the host's callback worker that brings the notification
+    sandboxTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        SandboxManager sandbox();
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "sandbox");
+        Counter destroyed(1);
+        {
+            ReadingListener listener();
+            listener.destroyed = destroyed;
+            Counter entered(1);
+            Counter gate(1);
+            Counter served(1);
+            Queue governed();
+            listener.hook = sub (int call) {
+                governed.push(SandboxManager::isSandboxed());
+                if (call == 1) {
+                    entered.dec();
+                    gate.waitForZero();
+                } else if (listener.found.size() == 3 && served.getCount()) {
+                    served.dec();
+                }
+            };
+            # the listener is not referenced by its own hook when the test has ended
+            on_exit remove listener.hook;
+            pgm.callFunction("call_it", sub () {
+                register(conn, id, listener);
+            });
+            {
+                on_exit gate.dec();
+                foreach int v in (1, 2, 3) {
+                    listener.data.push(v);
+                    # the first one would not return either if it made the call itself
+                    assertEq(NOTHING, notify(conn, id).get(HangGuard), "notification " + v);
+                    assertEq(0, entered.waitForZero(HangGuard), "the listener is called");
+                }
+                # a callback of the host runs while the listener blocks a callback worker of the sandbox
+                Counter host(1);
+                Qore::AsyncIoController::submitTask(sub () { host.dec(); });
+                assertEq(0, host.waitForZero(HangGuard), "the host's callbacks go on");
+            }
+            assertEq(0, served.waitForZero(HangGuard), "the calls for the other notifications");
+            assertEq((1, 2, 3), listener.found, "all data in order");
+            assertEq(1, listener.most, "one call at a time");
+            assertTrue(governed.get(HangGuard), "the sandbox governs the first call");
+            assertTrue(governed.get(HangGuard), "and the later ones");
+            # ends when the last call has given the stream back
+            Qore::AsyncIoController::flushCallbacks();
+
+            # a listener of the host that takes its place is called in the thread of the notification again
+            ReadingListener next_listener();
+            Queue tids();
+            next_listener.hook = sub (int call) {
+                tids.push(gettid());
+            };
+            register(conn, id, next_listener);
+            next_listener.data.push(4);
+            int tid = gettid();
+            call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+            assertEq(tid, tids.get(HangGuard), "the listener of the host");
+            assertEq((4,), next_listener.found);
+        }
+        assertEq(0, destroyed.waitForZero(HangGuard), "the listener of the sandbox is released");
     }
 
     #! issue #10114: a notification during a call ended by a sandbox wall-time limit runs at once with a fresh budget
@@ -942,6 +1010,9 @@ class StreamListenerOrderTest inherits QUnit::Test {
         ReadingListener listener();
         bool go = True;
         on_exit go = False;
+        # the listener makes a second request to "/held": run() releases one only, and the stop of the server waits for
+        # the handler of the other, for up to 60 s
+        on_exit holder.handler.release.push(True);
         list<HttpClientStreamHandle> opened();
         on_exit remove opened;
         int new_id2 = -1;
@@ -1787,6 +1858,36 @@ sub do_notify(object op, string sid) {
             assertEq((777,), probe.found, "interrupted handoff kept pending so subsequent register() fired probe");
             assertEq(1, probe.calls, "probe called once for preserved pending notification");
         });
+    }
+
+    #! A notification whose call the sandbox refuses is not the last one
+    stoppedSandboxTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        SandboxManager sandbox();
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "stopped");
+        ReadingListener listener();
+        Counter served(1);
+        listener.hook = sub (int call) {
+            if (listener.found.size() == 2 && served.getCount()) {
+                served.dec();
+            }
+        };
+        on_exit remove listener.hook;
+        pgm.callFunction("call_it", sub () {
+            register(conn, id, listener);
+        });
+        {
+            on_exit sandbox.clearInterrupt();
+            sandbox.requestInterrupt();
+            listener.data.push(1);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "the notification of the host raises no error");
+        }
+        listener.data.push(2);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard), "the next notification");
+        assertEq(0, served.waitForZero(HangGuard), "the listener is called again");
+        assertEq((1, 2), listener.found, "all data in order");
+        assertEq(1, listener.most, "one call at a time");
     }
 
     beforeTest(HttpClientConnection conn, int id, StreamHolder holder) {

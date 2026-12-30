@@ -76,6 +76,15 @@ public class SensitiveOptionEntries {
         #! The known rules
         const list<string> Rules = (RuleHttpHeaders, RuleClientOptions);
 
+        #! The most parts of a value that is looked at; a value with more is sensitive as a whole
+        /** As counted by @ref Qore::value_exceeds() "value_exceeds()": a list or hash counts in each place where it is
+            used.  A list of header values can have as many as the redaction of headers looks at (see
+            @ref SensitiveValueForms::MaximumHeaderRedactionWork)
+
+            @since DataProvider 3.74
+        */
+        const int MaximumParts = 65536;
+
         #! The declaration of an option with a hash of HTTP headers
         const hash<SensitiveEntriesInfo> HttpHeaderEntries = <SensitiveEntriesInfo>{
             "rule": RuleHttpHeaders,
@@ -124,6 +133,9 @@ public class SensitiveOptionEntries {
 
         #! The most different names of parameters in a URL that are looked at; a text with more is sensitive
         const int MaximumParameterNames = 1000;
+
+        #! The most types that are searched for sensitive fields in a call; for a type after them, the values decide
+        const int MaximumTypes = 20000;
     }
 
     #! Returns the sensitive options and the sensitive entries of options
@@ -165,7 +177,9 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
             }
             *hash<SensitiveValueInfo> info;
             try {
-                info = SensitiveOptionEntries::judgeOption(i.key, i.value, options{i.key}, \state);
+                info = value_exceeds(i.value, MaximumParts)
+                    ? <SensitiveValueInfo>{"whole": True}
+                    : SensitiveOptionEntries::judgeOption(i.key, i.value, options{i.key}, \state);
             } catch () {
                 # fail closed; the exception is not passed on, as it can hold a part of the value
                 info = <SensitiveValueInfo>{"whole": True};
@@ -238,7 +252,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         - the value of an authorization header: \c Basic, \c Bearer, \c Digest or \c Token in any letter case, a space
           and more text, or the name of a less common scheme followed by one word or a parameter
         - any binary value
-        - a list or hash with such a value, or with more than 16 levels
+        - a list or hash with such a value, with more than 16 levels, or with more than @ref MaximumParts parts
         - a text with parameters of more than 1000 different names, which are not all looked at
         - a string that cannot be searched, as it is not valid in its encoding
 
@@ -252,7 +266,8 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         text is found, and not a key in a binary form, for example
     */
     static bool holdsCredential(auto value, bool search_bytes = False) {
-        return SensitiveOptionEntries::valueHoldsCredential(value, 0, search_bytes);
+        return value_exceeds(value, MaximumParts)
+            || SensitiveOptionEntries::valueHoldsCredential(value, 0, search_bytes);
     }
 
     #! Returns @ref True if a value at a level of lists and hashes holds a credential; see holdsCredential()
@@ -376,7 +391,9 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         }
         *hash<auto> entries = info.sensitive_entries;
         if (!entries) {
-            return SensitiveOptionEntries::holdsCredential(value) ? <SensitiveValueInfo>{"whole": True} : NOTHING;
+            return SensitiveOptionEntries::holdsCredential(value)
+                ? <SensitiveValueInfo>{"whole": True}
+                : SensitiveOptionEntries::judgeByTypes(value, SensitiveOptionEntries::getDeclaredTypes(info), \state);
         }
         if (entries.rule != RuleHttpHeaders && entries.rule != RuleClientOptions) {
             return <SensitiveValueInfo>{"whole": True};
@@ -409,6 +426,562 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
             ? SensitiveOptionEntries::judgeHeaders(value, names, ctx, \state)
             : SensitiveOptionEntries::judgeClientOptions(value, names, ctx, \state);
         return (strict_whole && !state.display) ? <SensitiveValueInfo>{"whole": True} : rv;
+    }
+
+    #! Returns @ref True if a type of an option declares a sensitive field at any level, or is declared sensitive itself
+    /** For a caller that does not give any part of such a value, as in the text of an error
+
+        @param info the declaration of the option (a hash derived from @ref BaseOptionInfo)
+
+        @return @ref True also if the types cannot be searched
+
+        @since %DataProvider 3.68
+    */
+    static bool hasSensitiveType(hash<auto> info) {
+        try {
+            hash<auto> state = {};
+            foreach AbstractDataProviderType type in (SensitiveOptionEntries::getDeclaredTypes(info)) {
+                if (SensitiveOptionEntries::declaresSensitiveField(type, \state)) {
+                    return True;
+                }
+            }
+            return False;
+        } catch () {
+            # fail closed
+        }
+        return True;
+    }
+
+    #! Returns the types of an option
+    /** A declaration has one type or a list of them (@ref DataProviderOptionInfo, @ref ActionOptionInfo), one
+        description of a type or a list of them (@ref IndexedDataProviderOptionInfo, @ref IndexedActionOptionInfo), or
+        the names of types, which declare nothing (\c ConnectionOptionInfo in the ConnectionProvider module)
+
+        @param info the declaration of the option
+
+        @throw TYPE-ARG-ERROR a type cannot be restored from its description
+    */
+    private:internal static list<AbstractDataProviderType> getDeclaredTypes(hash<auto> info) {
+        list<AbstractDataProviderType> rv = ();
+        # a member that a hashdecl does not have cannot be read
+        if (info.hasKey("type")) {
+            foreach auto type in (info.type) {
+                if (type instanceof AbstractDataProviderType) {
+                    push rv, type;
+                }
+            }
+        }
+        if (info.hasKey("type_info")) {
+            foreach auto type_info in (info.type_info) {
+                push rv, AbstractDataProviderType::get(cast<hash<DataTypeInfo>>(type_info));
+            }
+        }
+        return rv;
+    }
+
+    #! Judges the value of an option without a declaration of its own by the fields of its types
+    /** The entries with the value of a field that is declared \c sensitive or with \c sensitive_entries, at any level,
+        by any of the types, are sensitive; a list with such a value is sensitive as a whole.
+
+        Each value in it is judged once, by the set of the types that can describe it, however many of them there are
+        and whatever the types have in common, so the work grows with the number of values times that of types
+    */
+    private:internal static *hash<SensitiveValueInfo> judgeByTypes(auto value, list<AbstractDataProviderType> types,
+            reference<hash<auto>> state) {
+        # the types of a list are the alternatives of the value, as those of a union
+        string id = SensitiveOptionEntries::getTypeSet((types,), \state);
+        # most types have no sensitive field: their values are not looked at, so that a text is not read as a value
+        if (!state.type_sets{id}.declares) {
+            return;
+        }
+        if (exists value && value.typeCode() != NT_NULL && state.type_sets{id}.tagged) {
+            return <SensitiveValueInfo>{"whole": True};
+        }
+        bool strict_whole;
+        if (value.typeCode() == NT_STRING) {
+            # a caller that stores the value has a text, and no entries that it could treat apart
+            strict_whole = !state.display;
+            *hash<auto> read = SensitiveOptionEntries::readText(value, id, \state);
+            if (!read) {
+                return;
+            }
+            if (read.unreadable) {
+                return <SensitiveValueInfo>{"whole": True};
+            }
+            value = read.value;
+            id = read.id;
+        }
+        if (value.typeCode() != NT_HASH) {
+            return SensitiveOptionEntries::hasSensitiveField(value, id, \state, 0)
+                ? <SensitiveValueInfo>{"whole": True}
+                : NOTHING;
+        }
+        list<string> names = ();
+        hash<string, list<string>> nested = {};
+        foreach hash<auto> i in (value.pairIterator()) {
+            *hash<SensitiveValueInfo> found = SensitiveOptionEntries::judgeMember(i.key, i.value, id, \state, 0);
+            if (found) {
+                push names, i.key;
+                if (found.names) {
+                    nested{i.key} = found.names;
+                }
+            }
+        }
+        if (!names) {
+            return;
+        }
+        if (strict_whole) {
+            return <SensitiveValueInfo>{"whole": True};
+        }
+        hash<SensitiveValueInfo> rv = <SensitiveValueInfo>{"names": names};
+        if (nested) {
+            rv.nested = nested;
+        }
+        return rv;
+    }
+
+    #! Returns the ID of a set of types that can describe a value
+    /** The types are in groups: those of a group are the alternatives of one declaration (the types of an option, or of
+        a union), so a text is right where one of them takes a text; what one group finds sensitive is sensitive,
+        whatever the other groups say.  Each group is in the set once, and groups that declare nothing are left out.
+
+        The set is in \c state.type_sets: \c groups, the groups with the alternatives of unions in place of the unions;
+        \c types, the types in them, each once; \c declares, @ref True if one of them declares a sensitive field at any
+        level; \c tagged, @ref True if one of them, or a union that has it, is declared sensitive itself; and what the
+        other methods found for the set before
+
+        @param groups the groups of types
+        @param state the state of the call
+
+        @return the ID, which is the same for the same groups
+    */
+    private:internal static string getTypeSet(list<auto> groups, reference<hash<auto>> state) {
+        hash<string, hash<auto>> found = {};
+        foreach list<AbstractDataProviderType> group in (groups) {
+            hash<auto> alternatives = SensitiveOptionEntries::getAlternatives(group, \state);
+            if (alternatives.declares) {
+                found{alternatives.id} = alternatives;
+            }
+        }
+        string id = "set " + sort(keys found).join("|");
+        if (!state.type_sets{id}) {
+            hash<string, AbstractDataProviderType> types = {};
+            foreach hash<auto> alternatives in (found.iterator()) {
+                map types{get_object_unique_hash($1)} = $1, alternatives.types;
+            }
+            state.type_sets{id} = {
+                "groups": (map $1.types, found.iterator()),
+                "types": types.values(),
+                "tagged": (foldl $1 || $2, (map $1.tagged, found.iterator())) ?? False,
+                "declares": found.val(),
+            };
+        }
+        return id;
+    }
+
+    #! Returns the alternatives of a group of types: the types, each once, with those of unions in place of the unions
+    /** @return a hash with \c id, the ID of the group; \c types, the alternatives; \c tagged, @ref True if one of them,
+        or a union that has it, is declared sensitive itself; and \c declares, @ref True if one of them declares a
+        sensitive field at any level
+    */
+    private:internal static hash<auto> getAlternatives(list<AbstractDataProviderType> types,
+            reference<hash<auto>> state) {
+        list<AbstractDataProviderType> found = ();
+        list<string> ids = ();
+        bool tagged = False;
+        # a union can have itself as an alternative of an alternative
+        hash<string, bool> seen = {};
+        while (types) {
+            list<AbstractDataProviderType> next = ();
+            foreach AbstractDataProviderType t in (types) {
+                string type_id = get_object_unique_hash(t);
+                if (seen{type_id}) {
+                    continue;
+                }
+                seen{type_id} = True;
+                if (t.getTag("sensitive")) {
+                    tagged = True;
+                }
+                if (!(t instanceof QoreUnionDataType)) {
+                    push found, t;
+                    push ids, type_id;
+                    continue;
+                }
+                if (!state.unions{type_id}) {
+                    if (state.types_searched >= MaximumTypes) {
+                        # a union can make new unions each time that it is read: the value is sensitive then
+                        tagged = True;
+                        continue;
+                    }
+                    ++state.types_searched;
+                    state.unions{type_id} = {"types": cast<QoreUnionDataType>(t).getUnionTypes()};
+                }
+                next += state.unions{type_id}.types;
+            }
+            types = next;
+        }
+        bool declares = tagged;
+        foreach AbstractDataProviderType t in (found) {
+            if (declares) {
+                break;
+            }
+            declares = SensitiveOptionEntries::declaresSensitiveField(t, \state);
+        }
+        return {
+            "id": sprintf("%d %s", tagged, sort(ids).join(" ")),
+            "types": found,
+            "tagged": tagged,
+            "declares": declares,
+        };
+    }
+
+    #! Returns the types of a set that can describe a hash: with those of the elements of lists, that also take one
+    /** Sets \c hash_tagged of the set to @ref True if a type of the elements, or a union that has it, is declared
+        sensitive itself, or if not all of the types could be read: any hash is sensitive then
+    */
+    private:internal static list<AbstractDataProviderType> getHashTypes(string id, reference<hash<auto>> state) {
+        *list<AbstractDataProviderType> known = state.type_sets{id}.hash_types;
+        if (exists known) {
+            return known;
+        }
+        list<AbstractDataProviderType> rv = ();
+        bool tagged = False;
+        hash<string, bool> seen = {};
+        list<AbstractDataProviderType> types = state.type_sets{id}.types;
+        # a type can make a new type for its elements each time
+        for (int depth = 0; types && depth <= MaximumDepth; ++depth) {
+            list<AbstractDataProviderType> next = ();
+            foreach AbstractDataProviderType t in (types) {
+                string type_id = get_object_unique_hash(t);
+                if (seen{type_id}) {
+                    continue;
+                }
+                seen{type_id} = True;
+                if (t.getBaseTypeCode() != NT_LIST) {
+                    push rv, t;
+                } else if (*AbstractDataProviderType element = t.getElementType()) {
+                    push next, element;
+                }
+            }
+            hash<auto> alternatives = SensitiveOptionEntries::getAlternatives(next, \state);
+            types = alternatives.types;
+            if (alternatives.tagged) {
+                tagged = True;
+            }
+        }
+        state.type_sets{id}.hash_tagged = tagged || types.val();
+        state.type_sets{id}.hash_types = rv;
+        return rv;
+    }
+
+    #! Returns the ID of the set of types that can describe an element of a list that a set of types describes
+    private:internal static string getElementTypeSet(string id, reference<hash<auto>> state) {
+        *string rv = state.type_sets{id}.element;
+        if (!exists rv) {
+            # a type for a single value also takes a list of them; each is a group of its own: a type that takes a text
+            # says nothing about the elements of a list that another type describes
+            rv = SensitiveOptionEntries::getTypeSet((map ($1.getBaseTypeCode() == NT_LIST
+                ? ($1.getElementType() ?? $1)
+                : $1,), state.type_sets{id}.types), \state);
+            state.type_sets{id}.element = rv;
+        }
+        return rv;
+    }
+
+    #! Returns the type of a member of a hash
+    static *AbstractDataProviderType getMemberType(AbstractDataProviderType type, string key) {
+        *AbstractDataField field = type.getField(key);
+        if (field) {
+            return field.getType();
+        }
+        return type instanceof HashDataType
+            ? cast<HashDataType>(type).getDefaultOtherFieldType()
+            : (type.getFieldType(key) ?? type.getElementType());
+    }
+
+    #! Returns the value of a text where the types take a list or a hash
+    /** @param value the text
+        @param id the ID of the set of the types of the value
+        @param state the state of the call
+
+        @return nothing if the text is right as it is; \c unreadable: @ref True if one of the groups of the set takes no
+        such text, and it cannot be read; otherwise \c value, the list or hash in the text, and \c id, the ID of the
+        set of the groups that take it
+    */
+    private:internal static *hash<auto> readText(string value, string id, reference<hash<auto>> state) {
+        list<auto> readers = ();
+        # read once for all groups
+        *hash<auto> text;
+        foreach list<AbstractDataProviderType> types in (state.type_sets{id}.groups) {
+            if (select types, $1.getBaseTypeCode() == NT_HASH || $1.getBaseTypeCode() == NT_LIST) {
+                if (!text) {
+                    text = {"value": SensitiveOptionEntries::parseText(value)};
+                }
+                # a list of words is a text if one of the types takes one
+                if (exists text.value && (text.value.typeCode() == NT_HASH
+                    || (select text.value, $1.typeCode() == NT_HASH || $1.typeCode() == NT_LIST)
+                    || !SensitiveOptionEntries::takesText(types))) {
+                    push readers, types;
+                    continue;
+                }
+            }
+            if (SensitiveOptionEntries::isUnreadable(value, types)) {
+                return {"unreadable": True};
+            }
+        }
+        if (readers) {
+            return {"value": text.value, "id": SensitiveOptionEntries::getTypeSet(readers, \state)};
+        }
+    }
+
+    #! Returns the list or hash in a text, if it has one: a number or a word is no value of a list or a hash
+    private:internal static auto parseText(string value) {
+        try {
+            auto rv = parse_to_qore_literal_value(value);
+            if (rv.typeCode() == NT_LIST || rv.typeCode() == NT_HASH) {
+                return rv;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # not the text of a value
+        }
+    }
+
+    #! Returns @ref True for a text that should have entries, but cannot be read
+    private:internal static bool isUnreadable(string value, list<AbstractDataProviderType> types) {
+        return (value.val() && !SensitiveOptionEntries::takesText(types)) || value =~ /^\s*[\{\(\[]/;
+    }
+
+    #! Returns @ref True if one of the types takes a value that is no list and no hash
+    private:internal static bool takesText(list<AbstractDataProviderType> types) {
+        foreach AbstractDataProviderType t in (types) {
+            switch (t.getBaseTypeCode()) {
+                case NT_HASH:
+                case NT_LIST:
+                case NT_NOTHING:
+                case NT_NULL:
+                    break;
+                default:
+                    return True;
+            }
+        }
+        return False;
+    }
+
+    #! Judges a member of a hash by the fields of the types that can describe the hash
+    /** @param name the name of the member
+        @param value the value of the member
+        @param id the ID of the set of the types of the hash
+        @param state the state of the call
+        @param depth the level of the hash
+
+        @return what is sensitive in the member: its names, if it has headers of which only these are sensitive
+    */
+    private:internal static *hash<SensitiveValueInfo> judgeMember(string name, auto value, string id,
+            reference<hash<auto>> state, int depth) {
+        if (!exists value || value.typeCode() == NT_NULL) {
+            return;
+        }
+        hash<auto> member = SensitiveOptionEntries::getMemberInfo(id, name, \state);
+        if (state.type_sets{id}.hash_tagged) {
+            return <SensitiveValueInfo>{"whole": True};
+        }
+        *hash<SensitiveValueInfo> rv;
+        # every type can be the right one
+        foreach hash<auto> declaration in (member.declarations) {
+            *hash<SensitiveValueInfo> found = SensitiveOptionEntries::judgeOption(name, value, declaration, \state);
+            if (!found) {
+                continue;
+            }
+            if (found.whole || found.nested || (rv && rv.names != found.names)) {
+                return <SensitiveValueInfo>{"whole": True};
+            }
+            rv = found;
+        }
+        return SensitiveOptionEntries::hasSensitiveField(value, member.types, \state, depth + 1)
+            ? <SensitiveValueInfo>{"whole": True}
+            : rv;
+    }
+
+    #! Returns what the types of a set declare for a member of a hash
+    /** Found once for each set and name: a list can have many hashes with the same types
+
+        @return a hash with \c declarations, the different declarations of the field, and \c types, the ID of the set of
+        the types of the member
+    */
+    private:internal static hash<auto> getMemberInfo(string id, string name, reference<hash<auto>> state) {
+        *hash<auto> known = state.type_sets{id}.members{name};
+        if (known) {
+            return known;
+        }
+        hash<string, hash<auto>> declarations = {};
+        list<auto> types = ();
+        foreach AbstractDataProviderType t in (SensitiveOptionEntries::getHashTypes(id, \state)) {
+            *AbstractDataField field = t.getField(name);
+            if (field) {
+                hash<auto> attr = field.getAttributes() ?? {};
+                if (attr.sensitive || attr.sensitive_entries) {
+                    hash<auto> declaration = attr{"sensitive", "sensitive_entries"};
+                    declarations{sprintf("%y", declaration)} = declaration;
+                }
+            }
+            *AbstractDataProviderType member_type = SensitiveOptionEntries::getMemberType(t, name)
+                ?? t.getElementType();
+            if (member_type) {
+                # each is a group of its own: what the type that has the field says about it is not weakened by a type
+                # that takes any field
+                push types, (member_type,);
+            }
+        }
+        hash<auto> rv = {
+            "declarations": declarations.values(),
+            "types": SensitiveOptionEntries::getTypeSet(types, \state),
+        };
+        state.type_sets{id}.members{name} = rv;
+        return rv;
+    }
+
+    #! Returns @ref True if a type declares a sensitive field at any level
+    private:internal static bool declaresSensitiveField(AbstractDataProviderType type, reference<hash<auto>> state) {
+        string id = get_object_unique_hash(type);
+        *bool rv = state.sensitive_types{id};
+        if (!exists rv) {
+            rv = SensitiveOptionEntries::findSensitiveField(type, \state);
+            state.sensitive_types{id} = rv;
+        }
+        return rv;
+    }
+
+    #! Looks for a sensitive field in a type at any level
+    /** The types in a type without one have none either: this is kept for them too, so no type is searched again
+
+        @return @ref True also if more than @ref MaximumTypes types are searched in the call: the value decides then
+    */
+    private:internal static bool findSensitiveField(AbstractDataProviderType type, reference<hash<auto>> state) {
+        list<AbstractDataProviderType> types = (type,);
+        # a type can have itself as the type of a field
+        hash<string, bool> seen;
+        while (types) {
+            list<AbstractDataProviderType> next = ();
+            foreach AbstractDataProviderType t in (types) {
+                string id = get_object_unique_hash(t);
+                if (seen{id}) {
+                    continue;
+                }
+                *bool known = state.sensitive_types{id};
+                if (exists known) {
+                    if (known) {
+                        return True;
+                    }
+                    continue;
+                }
+                if (state.types_searched >= MaximumTypes) {
+                    # a type can make new types for its fields each time that they are read; the limit is one for all
+                    # searches of the call, which can be as many as the value has members
+                    return True;
+                }
+                ++state.types_searched;
+                seen{id} = True;
+                if (t.getTag("sensitive")) {
+                    return True;
+                }
+                if (t instanceof QoreUnionDataType) {
+                    next += cast<QoreUnionDataType>(t).getUnionTypes();
+                    continue;
+                }
+                if (SensitiveOptionEntries::isPlainHashDecl(t, \state)) {
+                    # its members have only the types of the language, which declare nothing
+                    continue;
+                }
+                foreach AbstractDataField field in ((t.getFields() ?? {}).iterator()) {
+                    hash<auto> attr = field.getAttributes() ?? {};
+                    if (attr.sensitive || attr.sensitive_entries) {
+                        return True;
+                    }
+                    push next, field.getType();
+                }
+                if (*AbstractDataProviderType element = t.getElementType()) {
+                    push next, element;
+                }
+                if (t instanceof HashDataType) {
+                    *AbstractDataProviderType other = cast<HashDataType>(t).getDefaultOtherFieldType();
+                    if (other) {
+                        push next, other;
+                    }
+                }
+            }
+            types = next;
+        }
+        # everything that is in these types was looked at
+        map state.sensitive_types{$1} = False, keys seen;
+        return False;
+    }
+
+    #! Returns @ref True for the type of a hashdecl; a subclass can have other fields than the hashdecl
+    private:internal static bool isPlainHashDecl(AbstractDataProviderType type, reference<hash<auto>> state) {
+        if (!(type instanceof HashDeclDataType)) {
+            return False;
+        }
+        if (!state.hashdecl_class) {
+            # classes of different Program objects can have the same name: an object made here has the right one
+            state.hashdecl_class = Class::getClass(new HashDeclDataType(Type::getType(<SensitiveValueInfo>{})));
+        }
+        Class own = state.hashdecl_class;
+        return Class::getClass(type).isEqual(own);
+    }
+
+    #! Returns @ref True if a value has the value of a sensitive field of one of its types at any level
+    private:internal static bool hasSensitiveField(auto value, string id, reference<hash<auto>> state, int depth) {
+        if (!exists value || value.typeCode() == NT_NULL || !state.type_sets{id}.declares) {
+            return False;
+        }
+        if (state.type_sets{id}.tagged) {
+            return True;
+        }
+        if (value.typeCode() == NT_STRING) {
+            *hash<auto> read = SensitiveOptionEntries::readText(value, id, \state);
+            if (!read || read.unreadable) {
+                return read.val();
+            }
+            value = read.value;
+            id = read.id;
+        }
+        if (value.typeCode() != NT_LIST && value.typeCode() != NT_HASH) {
+            return SensitiveOptionEntries::hasSensitiveElement(id, \state);
+        }
+        if (depth >= MaximumDepth) {
+            return True;
+        }
+        if (value.typeCode() == NT_HASH) {
+            foreach hash<auto> i in (value.pairIterator()) {
+                if (SensitiveOptionEntries::judgeMember(i.key, i.value, id, \state, depth)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        string element = SensitiveOptionEntries::getElementTypeSet(id, \state);
+        foreach auto elem in (value) {
+            if (SensitiveOptionEntries::hasSensitiveField(elem, element, \state, depth + 1)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a list that a set of types describes has elements that are declared sensitive
+    /** A single value can be given for such a list
+    */
+    private:internal static bool hasSensitiveElement(string id, reference<hash<auto>> state) {
+        # the elements of a list can be lists; the set of a type that is not a list is the same again
+        hash<string, bool> seen = {};
+        while (!seen{id}) {
+            if (state.type_sets{id}.tagged || seen.size() >= MaximumDepth) {
+                return True;
+            }
+            seen{id} = True;
+            id = SensitiveOptionEntries::getElementTypeSet(id, \state);
+        }
+        return False;
     }
 
     #! Adds the names in the value of an option to a set of names; returns @ref False if it is not a list
@@ -501,7 +1074,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
 
         @return the values (see SensitiveValueForms::collectHeaderRedactionSources())
 
-        @throw SENSITIVE-ENTRIES-ERROR a sensitive value has too many levels
+        @throw SENSITIVE-ENTRIES-ERROR a sensitive value has too many levels or parts
     */
     static hash<auto> getSources(list<string> sensitive, *hash<auto> values,
             *hash<auto> url, *list<*hash<auto>> other_values) {
@@ -537,6 +1110,9 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         }
         if (depth >= MaximumDepth) {
             throw "SENSITIVE-ENTRIES-ERROR", "a sensitive value has too many levels";
+        }
+        if (!depth && value_exceeds(value, MaximumParts)) {
+            throw "SENSITIVE-ENTRIES-ERROR", "a sensitive value has too many parts";
         }
         if (value.typeCode() == NT_HASH) {
             foreach string key in (keys value) {

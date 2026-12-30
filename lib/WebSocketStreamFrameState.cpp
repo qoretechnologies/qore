@@ -37,6 +37,9 @@
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QorePollStepRelease.h"
+
+#include <cassert>
 
 WebSocketStreamFrameState::WebSocketStreamFrameState(Queue* msg_queue_, SendCallback send_cb_,
         bool is_server_)
@@ -60,7 +63,7 @@ WebSocketStreamFrameState::~WebSocketStreamFrameState() {
     // reassembler clean up their own state.
     if (msg_queue) {
         ExceptionSink xs;
-        msg_queue->deref(&xs);
+        qore_poll_step_release(msg_queue, &xs, QorePollStepReleaseErrors::Drop);
         xs.clear();
     }
 }
@@ -116,6 +119,19 @@ void WebSocketStreamFrameState::creditUnusedData() {
 }
 
 int WebSocketStreamFrameState::feedData(const void* data, size_t len) {
+#ifdef DEBUG
+    // the decoder and the reassembler have no lock: the callers exclude each other
+    struct FeedCheck {
+        std::atomic<bool>& feeding;
+        FeedCheck(std::atomic<bool>& f) : feeding(f) {
+            [[maybe_unused]] bool busy = feeding.exchange(true, std::memory_order_acq_rel);
+            assert(!busy);
+        }
+        ~FeedCheck() {
+            feeding.store(false, std::memory_order_release);
+        }
+    } feed_check(dbg_feeding);
+#endif
     if (error_state || peer_closed) {
         // Ignore further data once the stream is done — control-frame
         // responses have already been dispatched (or never will be).
@@ -359,11 +375,10 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
     } else if (frame.payload) {
         // Single-frame message: copy the payload so the reassembler's
         // ownership model (caller derefs in processFrames) stays clean.
-        BinaryNode* b = new BinaryNode();
+        payload = new BinaryNode();
         if (frame.payload->size()) {
-            b->append(frame.payload->getPtr(), frame.payload->size());
+            payload->append(frame.payload->getPtr(), frame.payload->size());
         }
-        payload = b;
     } else {
         // Empty single-frame message
         payload = new BinaryNode();
@@ -487,6 +502,18 @@ void WebSocketStreamFrameState::setError(const std::string& msg, uint16_t wire_c
             close_sent = true;
         }
     }
+    // the stream's data makes no message from here on: what waits in the decoder or the reassembler is dropped, so
+    // that the error message records it (pushMessage()) and no message in progress keeps a place in the connection's
+    // budget, and decoding no longer waits, so that an end of the stream that was noted while it waited is pushed
+    // after the error (resume())
+    decoder.clear();
+    {
+        ExceptionSink xs;
+        reassembler.clear(&xs);
+        xs.clear();
+    }
+    fragment_bytes = 0;
+    paused = false;
     // Notify the handler
     pushMessage(MessageKind::Error, nullptr, /* rsv */ 0, wire_code, msg.c_str());
     notifyPeerEnd();
@@ -553,6 +580,22 @@ int WebSocketStreamFrameState::resume() {
     return rv;
 }
 
+#ifdef DEBUG
+void WebSocketStreamFrameState::countEndNoted() {
+    if (is_server && !end_noted) {
+        end_noted = true;
+        qore_dbg_ws_frame_state_end_noted();
+    }
+}
+
+void WebSocketStreamFrameState::countEnded() {
+    if (is_server && !end_counted) {
+        end_counted = true;
+        qore_dbg_ws_frame_state_ended();
+    }
+}
+#endif
+
 bool WebSocketStreamFrameState::pushCloseSentinel(bool after_data) {
     if (ended) {
         return true;
@@ -562,6 +605,9 @@ bool WebSocketStreamFrameState::pushCloseSentinel(bool after_data) {
             // the frames that wait for the handler to take a message are decoded as it takes them (resume()), with
             // the bound on their number, and the end follows them
             end_pending = true;
+#ifdef DEBUG
+            countEndNoted();
+#endif
             return false;
         }
         // the stream was reset or its connection ended: the frames that wait are dropped, and their data counts as
@@ -577,6 +623,9 @@ bool WebSocketStreamFrameState::pushCloseSentinel(bool after_data) {
         pending_bytes = 0;
     }
     ended = true;
+#ifdef DEBUG
+    countEnded();
+#endif
     if (!msg_queue) {
         return true;
     }

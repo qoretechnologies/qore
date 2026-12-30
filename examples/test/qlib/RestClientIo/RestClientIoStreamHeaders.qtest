@@ -1,0 +1,358 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# A request whose response is read as a stream has what the class of the client adds to each of its requests: a
+# signature, a token, headers or parts of the path of its own (qore#10318)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires Util
+%requires FsUtil
+%requires RestClientIo
+%requires AwsRestClient
+%requires FileLocationHandler
+%requires StagedHttpServer
+
+%exec-class RestClientIoStreamHeadersTest
+
+#! Adds a header that depends on the request and its number, as a class adds a signature with the time
+class SigningClient inherits RestClientIo::RestClientIo {
+    private {
+        int count = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    hash<auto> prepareAsyncRequestAttempt(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, bool raw, reference<*auto> negotiate_context, *string shdr,
+            *code signer, *hash<RestClient::RestRequestContext> request_context) {
+        hash<auto> rv = RestClientIo::prepareAsyncRequestAttempt(method, \path, body, \hdr, raw,
+            \negotiate_context, shdr, signer, request_context);
+        hdr."x-signed" = path + " " + ++count;
+        hdr."x-signed-headers" = (foldl $1 + ";" + $2, sort(map $1.lwr(), keys hdr));
+        return rv + {"request_headers": hdr};
+    }
+}
+
+public class RestClientIoStreamHeadersTest inherits QUnit::Test {
+    private {
+        StagedServer server;
+
+        const Body = binary("the body");
+
+        #! the methods with which a subclass takes part in the preparation of a request
+        const Steps = (
+            "ensureToken", "getDefaultHeaders", "prepareAsyncRequestAttempt", "prepareRawRequest", "prepareRequest",
+            "prepareRequestIntern", "prepareRequestPath", "refreshTokenForRequest", "restDoRawRequest",
+            "restDoRawRequestTarget", "restDoRequest", "restDoRequestIntern", "restDoRequestTarget",
+        );
+
+        const AwsOpts = {
+            "aws_keyid": "AKIDEXAMPLE",
+            "aws_secret": "not-a-real-secret",
+            "aws_region": "eu-central-1",
+            "aws_service": "execute-api",
+        };
+
+        #! the clients with such methods
+        /** - \c module: the module of the client
+            - \c opts: the options of the client
+            - \c header: a header that the class adds to the request
+            - \c path: a pattern of the path that the class makes
+        */
+        const Clients = {
+            "AwsRestClientIo": {
+                "module": "AwsRestClient",
+                "opts": AwsOpts,
+                "header": "authorization",
+            },
+            "AzureOpenAiRestClientIo": {
+                "module": "AzureOpenAiRestClient",
+                "opts": {"api_key": "test-key"},
+                "header": "api-key",
+            },
+            "BedrockEndpointRestClientIo": {
+                "module": "BedrockDataProvider",
+                "opts": AwsOpts,
+                "header": "authorization",
+            },
+            "BflRestClientIo": {
+                "module": "BflRestClient",
+                "opts": {"apikey": "test-key"},
+                "header": "x-key",
+            },
+            "ChargebeeRestClientIo": {
+                "module": "ChargebeeRestClient",
+                "opts": {"api_key": "test-key"},
+                "header": "authorization",
+            },
+            "CustomerIoRestClientIo": {
+                "module": "CustomerIoRestClient",
+                "opts": {"token": "test-token"},
+                "header": "authorization",
+            },
+            "DataStreamClientIo": {
+                "module": "DataStreamClientIo",
+                "opts": {"token": "test-token"},
+                "header": "authorization",
+            },
+            "EmpathicBuildingRestClientIo": {
+                "module": "EmpathicBuildingDataProvider",
+                "opts": {"token": "test-token"},
+                "header": "authorization",
+            },
+            "GoHighLevelRestClientIo": {
+                "module": "GoHighLevelRestClient",
+                "opts": {"token": "test-token", "location_id": "loc1"},
+                "header": "authorization",
+                "path": "locationId=loc1",
+            },
+            "InstantlyRestClientIo": {
+                "module": "InstantlyRestClient",
+                "opts": {"apikey": "test-key"},
+                "header": "authorization",
+            },
+            "LemlistRestClientIo": {
+                "module": "LemlistRestClient",
+                "opts": {"apikey": "test-key"},
+                "header": "authorization",
+            },
+            "ShipStationRestClientIo": {
+                "module": "ShipStationRestClient",
+                "opts": {"api_key": "test-key", "api_secret": "test-secret"},
+                "header": "authorization",
+            },
+            "StabilityAiRestClientIo": {
+                "module": "StabilityAiRestClient",
+                "opts": {"apikey": "test-key"},
+                "header": "authorization",
+            },
+            "StripeRestClientIo": {
+                "module": "StripeRestClient",
+                "opts": {"token": "test-token"},
+                "header": "stripe-version",
+            },
+            "TableauRestClientIo": {
+                "module": "TableauRestClient",
+                "opts": {"token_name": "test", "token_secret": "test-secret", "content_url": ""},
+            },
+            "UnleashedRestClientIo": {
+                "module": "UnleashedRestClient",
+                "opts": {"api_id": "test-id", "apikey": "test-key"},
+                "header": "api-auth-signature",
+            },
+            "ZohoBooksRestClientIo": {
+                "module": "ZohoBooksRestClient",
+                "opts": {"token": "test-token", "organization_id": "org1"},
+                "header": "authorization",
+                "path": "organization_id=org1",
+            },
+            "ZohoInventoryRestClientIo": {
+                "module": "ZohoInventoryRestClient",
+                "opts": {"token": "test-token", "organization_id": "org1"},
+                "header": "authorization",
+                "path": "organization_id=org1",
+            },
+            "ZohoInvoiceRestClientIo": {
+                "module": "ZohoInvoiceRestClient",
+                "opts": {"token": "test-token", "organization_id": "org1"},
+                "header": "x-com-zoho-invoice-organizationid",
+            },
+        };
+
+        #! the clients that are not in the table, with the reason
+        const NotTested = {
+            "GoogleDocumentAiRestClientIo": "the token of each request comes from a Google token server",
+        };
+    }
+
+    constructor() : Test("RestClientIo stream request headers", "1.0") {
+        addTestCase("the signature of an AWS client", \awsTest());
+        addTestCase("a request that is sent again", \againTest());
+        addTestCase("the table has all clients", \tableTest());
+        addTestCase("the headers of both ways", \clientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new StagedServer();
+        server.other_answer = <StagedAnswer>{
+            "headers": {"Content-Type": "application/octet-stream"},
+            "parts": (Body,),
+        };
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    private binary all(InputStream s) {
+        binary rv = binary();
+        while (*binary b = s.read(4096)) {
+            rv += b;
+        }
+        return rv;
+    }
+
+    #! Returns the only request that the server got
+    private hash<auto> theRequest(string label) {
+        list<hash<auto>> l = server.takeRequests();
+        assertEq(1, l.size(), label);
+        return l[0] ?? {};
+    }
+
+    #! Returns the AWS Signature Version 4 of a request without a body, as the service computes it
+    private string getSignature(hash<auto> req, string secret, bool s3) {
+        string auth = req.authorization;
+        *list<string> parts = (auth =~ x/Credential=[^\/]+\/(\S+), SignedHeaders=(\S+), Signature=/);
+        assertEq(2, parts.size(), auth);
+        string scope = parts[0];
+        string signed = parts[1];
+        *list<string> target = (req.path =~ x/^([^?]*)\??(.*)$/);
+        string body_hash = SHA256("");
+        # a path is encoded once more by all services but S3
+        string canonical = req.method + "\n"
+            + (s3 ? target[0] : replace(target[0], "%", "%25")) + "\n"
+            + (target[1] ?? "") + "\n"
+            + (foldl $1 + $2, (map sprintf("%s:%s\n", $1, req{$1}), signed.split(";"))) + "\n"
+            + signed + "\n"
+            + body_hash;
+        string text = "AWS4-HMAC-SHA256\n" + req."x-amz-date" + "\n" + scope + "\n" + SHA256(canonical);
+        data key = "AWS4" + secret;
+        map key = hmac("sha256", $1, key), scope.split("/");
+        return hmac("sha256", text, key).toHex();
+    }
+
+    awsTest() {
+        foreach bool s3 in (False, True) {
+            AwsRestClientIo client(AwsOpts + {
+                "url": server.url,
+                "aws_s3": s3,
+                "aws_token": "test-session",
+            });
+            on_exit client.close();
+            string path = "/dir/a%20file?x=1&y=2";
+            code check = sub (string label) {
+                hash<auto> req = theRequest(label);
+                assertEq(path, req.path, label);
+                assertEq("test-session", req."x-amz-security-token", label);
+                *list<string> sig = (req.authorization =~ x/Signature=([0-9a-f]+)$/);
+                assertEq(getSignature(req, AwsOpts.aws_secret, s3), sig[0], label);
+                if (s3) {
+                    assertEq(SHA256(""), req."x-amz-content-sha256", label);
+                }
+            };
+            # the server checks both requests as the service does
+            client.restDoRawRequest("GET", path);
+            check(sprintf("whole, S3: %y", s3));
+            assertEq(Body, all(client.restDoRawRequestInputStream("GET", path).stream));
+            check(sprintf("stream, S3: %y", s3));
+
+            AbstractFileLocationHandler handler = FileLocationHandler::getRestHandlerForClient(client);
+            assertEq(Body, handler.getBinaryFile("rest", path, {}));
+            check(sprintf("location, whole, S3: %y", s3));
+            assertEq(Body, all(handler.getBinaryStream("rest", path, {})));
+            check(sprintf("location, stream, S3: %y", s3));
+        }
+    }
+
+    #! A request that is sent again after a challenge, also after a redirect, is prepared by the class once more
+    againTest() {
+        code answer = hash<StagedAnswer> sub (hash<auto> hdr) {
+            return hdr.authorization =~ /^Digest /
+                ? <StagedAnswer>{"parts": (Body,)}
+                : <StagedAnswer>{"status": 401, "headers": {"WWW-Authenticate": "Digest realm=\"r\", nonce=\"n\", "
+                    "qop=\"auth\", algorithm=MD5"}};
+        };
+        server.answers = {
+            "/protected": answer,
+            "/moved": <StagedAnswer>{"status": 303, "headers": {"Location": server.url + "/protected"}},
+        };
+        on_exit server.answers = {};
+        foreach string path in ("/protected", "/moved") {
+            # a client that knows a challenge answers it with its next request at once
+            SigningClient client({
+                "url": regex_subst(server.url, "^http://", "http://user:pass@"),
+                "headers": {"content-type": "text/plain"},
+            });
+            on_exit client.close();
+            bool moved = path == "/moved";
+            assertEq(Body, all(moved
+                ? client.restDoRawRequestInputStream("POST", path, "data").stream
+                : client.restDoRawRequestInputStream("GET", path).stream), path);
+            # a POST request that was answered with a redirect is not sent again, only the request that was refused
+            list<hash<auto>> requests = server.takeRequests();
+            assertEq(moved
+                ? ("POST /moved /moved 1", "GET /protected /moved 1", "GET /protected /protected 2")
+                : ("GET /protected /protected 1", "GET /protected /protected 2"),
+                (map $1.method + " " + $1.path + " " + $1."x-signed", requests), path);
+            # the headers were final when the class signed them
+            hash<auto> last = requests[requests.size() - 1];
+            assertEq((), (select last."x-signed-headers".split(";"), !exists last{$1}), path);
+            assertEq(!moved, exists last."content-type", path);
+        }
+    }
+
+    #! A new client that changes the preparation of its requests has to be added to the table
+    tableTest() {
+        string qlib = normalize_dir(get_script_dir() + "../../../../qlib");
+        hash<string, bool> found;
+        foreach string file in (glob(qlib + "/*.qm") + glob(qlib + "/*/*.qm") + glob(qlib + "/*/*.qc")) {
+            string src = ReadOnlyFile::readTextFile(file);
+            if (src !~ /^public class \w+ClientIo inherits/m) {
+                continue;
+            }
+            *string cls;
+            foreach string line in (src.split("\n")) {
+                if (*list<string> name = (line =~ x/^public class (\w+) inherits/)) {
+                    cls = name[0];
+                } else if (cls =~ /ClientIo$/
+                        && (*list<string> method = (line =~ x/^    (?:(?!return |throw |#|\*)[^ (][^(]*) (\w+)\(.*[{,]$/))) {
+                    if (inlist(method[0], Steps)) {
+                        found{cls} = True;
+                    }
+                }
+            }
+        }
+        assertEq(sort(keys Clients + keys NotTested), sort(keys found));
+    }
+
+    #! Returns what two requests of the same kind have in common
+    private hash<auto> comparable(hash<auto> req) {
+        # not the time of the request, and what depends on it; "headers" has the same headers once more
+        req.authorization = regex_subst(req.authorization ?? "", "/[0-9]{8}/", "/date/");
+        req.authorization =~ s/Signature=[0-9a-f]+$/Signature=/;
+        return req - ("headers", "x-amz-date");
+    }
+
+    clientTest() {
+        foreach hash<auto> i in (Clients.pairIterator()) {
+            hash<auto> info = i.value;
+            load_module(info.module);
+            object client = create_object(i.key, info.opts + {"url": server.url});
+            on_exit client.close();
+            server.takeRequests();
+
+            AbstractFileLocationHandler handler = FileLocationHandler::getRestHandlerForClient(client);
+            assertEq(Body, handler.getBinaryFile("rest", "/dir/a", {}), i.key);
+            hash<auto> whole = theRequest(i.key + ", whole");
+            assertEq(Body, all(handler.getBinaryStream("rest", "/dir/a", {})), i.key);
+            hash<auto> stream = theRequest(i.key + ", stream");
+            assertEq(comparable(whole), comparable(stream), i.key);
+            if (info.header) {
+                assertTrue(stream{info.header}.val(), i.key);
+            }
+            if (info.path) {
+                assertRegex(info.path, stream.path, i.key);
+            }
+        }
+    }
+}

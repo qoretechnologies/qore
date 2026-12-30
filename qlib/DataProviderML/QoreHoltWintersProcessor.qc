@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreHoltWintersProcessor class definition
 
-/** QoreHoltWintersProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreHoltWintersProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -316,10 +316,10 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
         };
     }
 
-    #! Analyzes a complete window (used during flush)
+    #! Analyzes a supplied window
     /** Processes each buffered value through analyzeRecord() to maintain correct
         internal state (accumulation, fitting, and updating). Only the final result
-        is returned since intermediate events are not meaningful during flush.
+        is returned.
         The empty history parameter is safe because analyzeRecord() manages its own
         internal state (hw_history, hw_models) rather than using the history arg.
     */

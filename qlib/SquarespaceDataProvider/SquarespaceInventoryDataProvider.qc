@@ -56,13 +56,15 @@ public class SquarespaceInventoryDataProvider inherits SquarespaceDataProviderBa
                 "display_name": "Modified after",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Filter inventory modified after this datetime",
+                "desc": "Inventory modified after this datetime. Squarespace does not document this filter for the "
+                    "inventory and can ignore or refuse it",
             },
             "modified_before": <DataProviderOptionInfo>{
                 "display_name": "Modified before",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Filter inventory modified before this datetime",
+                "desc": "Inventory modified before this datetime. Squarespace does not document this filter for the "
+                    "inventory and can ignore or refuse it",
             },
             "limit": <DataProviderOptionInfo>{
                 "display_name": "Limit",
@@ -127,12 +129,7 @@ public class SquarespaceInventoryDataProvider inherits SquarespaceDataProviderBa
 
         # Build query params
         hash<auto> params;
-        if (search_options.modified_after) {
-            params.modifiedAfter = search_options.modified_after;
-        }
-        if (search_options.modified_before) {
-            params.modifiedBefore = search_options.modified_before;
-        }
+        params += getModifiedParams(search_options.modified_after, search_options.modified_before);
 
         list<hash<auto>> all_records = fetchAllPages("1.0/commerce/inventory", "inventory", params,
             AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);

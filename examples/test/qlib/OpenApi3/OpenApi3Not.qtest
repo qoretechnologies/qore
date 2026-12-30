@@ -1,0 +1,579 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires OpenApi3
+%requires json
+
+%include ../RestSchemaValidator/NotSchemaRows.qc
+
+%exec-class OpenApi3NotTest
+
+#! A schema with a "not" whose evaluation always ends with the same error
+class EndedSchema inherits SchemaObject {
+    private {
+        string err;
+    }
+
+    constructor(OpenApi3Schema doc, string err)
+            : SchemaObject("a", {"not": {"type": "string"}}, doc, NOTHING, NOTHING, NOTHING, NOTHING, {"not": True}) {
+        self.err = err;
+    }
+
+    private bool checkNot(bool request, string path, string method, string name, auto value) {
+        throw err, "ended";
+    }
+}
+
+#! A "not" refuses the values that its schema accepts, and no other ones
+class OpenApi3NotTest inherits QUnit::Test {
+    private {
+        #! Rows for keywords of OpenAPI schemas only
+        const Rows = (
+            ("combinations of properties, no type", {"type": "object", "not": {"anyOf": ({"required": ("a", "b")},
+                {"required": ("a", "c")})}}, ({"a": 1}, {"b": 1, "c": 1}), ({"a": 1, "b": 1}, {"a": 1, "c": 1})),
+            ("types", {"not": {"type": ("string", "null")}}, (5, ("a",)), ("a", NOTHING)),
+            ("nullable", {"not": {"type": "string", "nullable": True}}, (5, NOTHING), ("a",)),
+            ("const of a number", {"not": {"const": 5}}, ("5", True), (5, 5.0)),
+            ("const of a list", {"not": {"const": (1, "a")}}, ((1,), ("1", "a"), "a"), ((1, "a"),)),
+            ("positions", {"not": {"type": "array", "prefixItems": ({"type": "string"}, {"type": "boolean"})}},
+                ((1, True), ("a", "b")), (("a", True), ("a",))),
+            ("positions without a type", {"not": {"prefixItems": ({"type": "string"},)}}, ((1,),), (("a",), "b")),
+            ("allOf in", {"type": "object", "not": {"allOf": (
+                {"type": "object", "properties": {"a": {"type": "string"}}, "required": ("a",)},
+                {"type": "object", "properties": {"b": {"type": "string"}}, "required": ("b",)})}},
+                ({"a": "x"}, {"a": 1, "b": "x"}), ({"a": "x", "b": "x"},)),
+            ("allOf in, same property", {"type": "object", "not": {"allOf": (
+                {"type": "object", "properties": {"a": {"type": "string", "minLength": 2}}},
+                {"type": "object", "properties": {"a": {"type": "string", "maxLength": 2}}})}},
+                ({"a": "x"}, {"a": "xyz"}), ({"a": "xy"},)),
+            ("closed object", {"type": "object", "not": {"type": "object", "properties": {"a": {"type": "string"}},
+                "additionalProperties": False}}, ({"b": 1}, {"a": "x", "b": 1}), ({"a": "x"},)),
+        );
+
+        #! Refers back to itself for a part of the value
+        const Recursive = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "next": {"$ref": "#/components/schemas/node"}},
+        };
+    }
+
+    constructor() : Test("OpenApi3 not", "1.0", \ARGV) {
+        addTestCase("declared and mixed scalar types in a map with not", \mapNotTest());
+        addTestCase("published types with not", \typedNotTest());
+        addTestCase("values", \valueTest());
+        addTestCase("not in not", \nestedTest());
+        addTestCase("values as they are sent and received", \convertedTest());
+        addTestCase("dates without a format", \dateTest());
+        addTestCase("alternatives with not", \alternativeTest());
+        addTestCase("data of an older version", \olderDataTest());
+        addTestCase("document without named schemas", \inlineTest());
+        addTestCase("schema that refers back to itself", \recursiveTest());
+        addTestCase("lists and mappings", \sameValueTest());
+        addTestCase("null property", \nullPropertyTest());
+        addTestCase("properties without a value", \sentTest());
+        addTestCase("keywords beside a reference", \referenceTest());
+        addTestCase("other uses of a schema", \usesTest());
+        addTestCase("OpenAPI 3.0", \oldVersionTest());
+        addTestCase("read-only property", \directionTest());
+        addTestCase("large value", \largeTest());
+        addTestCase("ended checks", \endedTest());
+        set_return_value(main());
+    }
+
+    private static OpenApi3Schema load(hash<auto> schemas, string version = "3.1.0") {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": version,
+            "info": {"title": "test", "version": "1"},
+            "paths": {},
+            "components": {"schemas": schemas},
+        }), True);
+    }
+
+    private static string check(SchemaObject schema, bool request, auto value) {
+        try {
+            schema.check(request, request, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return NotSchemaRows::getResult(ex);
+        }
+        return NotSchemaRows::Valid;
+    }
+
+    private checkRows(list<auto> rows) {
+        OpenApi3Schema doc = load(NotSchemaRows::Schemas + (map {"r" + $#: $1[1]}, rows));
+        hash<string, SchemaObject> schemas = map {make_json($1[1]): doc.components.schemas{"r" + $#}}, rows;
+        # a wrong row does not hide those after it
+        list<string> wrong = ();
+        NotSchemaRows::run(rows, sub (string label, hash<auto> desc, auto value, string expected) {
+            foreach bool request in (True, False) {
+                string result = check(schemas{make_json(desc)}, request, value);
+                if (result != expected) {
+                    push wrong, sprintf("%s in a %s: %s", label, request ? "request" : "response", result);
+                }
+            }
+        });
+        assertEq((), wrong);
+    }
+
+    private mapNotTest() {
+        hash<auto> scalar = {"type": "integer", "not": {"enum": (2, "x", False)}};
+        hash<auto> mixed = {"type": ("integer", "string"), "not": {"enum": ("x",)}};
+        hash<auto> array = {"type": "array", "items": mixed, "not": {"minItems": 3}};
+        OpenApi3Schema doc = load({"Map": {"type": "object", "properties": {"n": scalar},
+            "additionalProperties": array}});
+        SchemaObject schema = doc.components.schemas.Map;
+        auto t = schema.getDataType(True);
+        assertEq("int", t.getFields().n.getType().getBaseTypeName());
+        auto variants = t.getDefaultOtherFieldType().getElementType().getUnionTypes();
+        assertEq(("int", "string"), map $1.getBaseTypeName(), variants);
+        foreach bool request in (True, False) {
+            assertEq(NotSchemaRows::Valid, check(schema, request, {"n": 1, "a": (1, "ok")}));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, {"n": 2}));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, {"a": (1, "x")}));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, {"a": (1, "ok", 2)}));
+        }
+    }
+
+    private typedNotTest() {
+        # The published field accepts the list. The schema check enforces the exclusion on the wire.
+        OpenApi3Schema record = load({"request": {
+            "type": "object", "required": ("ids",), "properties": {
+                "ids": {"type": "array", "items": {"type": "integer"}, "not": {"minItems": 2}},
+            },
+        }});
+        SchemaObject request_schema = record.components.schemas.request;
+        auto ids = request_schema.getDataType(True).getFields(){"ids"}.getType();
+        assertEq((1,), ids.acceptsValue((1,)));
+        assertEq(NotSchemaRows::Valid, check(request_schema, True, {"ids": (1,)}));
+        assertEq(NotSchemaRows::Invalid, check(request_schema, True, {"ids": (1, 2)}));
+
+
+        # The constraint changes the accepted values, while both published types keep the declared shape.
+        hash<auto> text = {"type": "string"};
+        hash<auto> array = {"type": "array", "items": text};
+        list<auto> rows = (
+            (array, {"minItems": 2}, ("a",), ("a", "b")),
+            (text, {"enum": ("x",)}, "a", "x"),
+            ({"type": "integer"}, {"enum": (2,)}, 1, 2),
+            ({"type": "number"}, {"enum": (2.5,)}, 1.5, 2.5),
+            ({"type": "boolean"}, {"enum": (False,)}, True, False),
+            ({"type": ("integer", "string")}, {"enum": ("x",)}, 1, "x"),
+            (array, NOTHING, ("a",), ("x",)),
+        );
+        foreach auto row in (rows) {
+            hash<auto> constrained = row[1] ? row[0] + {"not": row[1]}
+                : {"type": "array", "items": text + {"not": {"enum": ("x",)}}};
+            OpenApi3Schema doc = load({"base": row[0], "limited": constrained});
+            SchemaObject base = doc.components.schemas.base;
+            SchemaObject limited = doc.components.schemas.limited;
+            foreach bool request in (True, False) {
+                assertEq(NotSchemaRows::Valid, check(limited, request, row[2]), make_json(constrained));
+                assertEq(NotSchemaRows::Invalid, check(limited, request, row[3]), make_json(constrained));
+            }
+            assertEq(base.getDataType(True).getName(), limited.getDataType(True).getName(), make_json(constrained));
+            assertEq(base.getAlternativeDataType().getName(), limited.getAlternativeDataType().getName(),
+                make_json(constrained));
+        }
+    }
+
+    private valueTest() {
+        checkRows(NotSchemaRows::Rows);
+        checkRows(Rows);
+    }
+
+    private nestedTest() {
+        checkRows(NotSchemaRows::NestedRows);
+    }
+
+    #! A value is judged as it is received, or as it is sent
+    /** Of two members of an "allOf" that declare the same property, only the first one describes it
+    */
+    private convertedTest() {
+        hash<auto> result = NotSchemaRows::runSent(
+            hash<auto> sub (hash<auto> schemas) { return load(schemas).components.schemas; },
+            string sub (object schema, bool send, reference<auto> value) {
+                try {
+                    schema.check(send, send, "/", "POST", "value", \value);
+                } catch (hash<ExceptionInfo> ex) {
+                    return NotSchemaRows::getResult(ex);
+                }
+                return NotSchemaRows::Valid;
+            }, keys (NotSchemaRows::Places - "property of two members"));
+        # an object for an array is an element of it, but the members of a composition do not check it
+        list<string> unchecked = ();
+        foreach string place in (("in allOf", "second in allOf", "first in allOf", "member of allOf", "alternative")) {
+            foreach hash<auto> not_schema in ({"type": "array"}, {"items": {"type": "object", "required": ("a",)},
+                    "type": "array"}) {
+                push unchecked, sprintf("single object, %s, not %y, sent: ok", place, not_schema);
+            }
+        }
+        assertEq(unchecked, result.wrong);
+        # the check refuses some values in other places without a "not", too
+        hash<string, int> sent = (map {$1: 11}, keys (NotSchemaRows::Places - "property of two members")) + {
+            "beside allOf": 11, "in allOf": 11, "second in allOf": 11, "first in allOf": 6, "same schema in allOf": 11,
+            "member of allOf": 6, "beside oneOf": 8, "in oneOf": 8, "alternative": 6, "in anyOf": 8,
+        };
+        assertEq(sent, result.sent, "values that are sent as the row says");
+    }
+
+    #! A document knows if it has a "not", also in a schema without a name
+    private inlineTest() {
+        foreach bool has_not in (True, False) {
+            hash<auto> schema = {"type": "string"} + (has_not ? {"not": {"enum": ("a",)}} : {});
+            OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+                "openapi": "3.1.0",
+                "info": {"title": "test", "version": "1"},
+                "paths": {"/a": {"post": {
+                    "requestBody": {"content": {"application/json": {"schema": schema}}},
+                    "responses": {"200": {"description": "ok"}},
+                }}},
+            }), True);
+            assertEq(has_not, doc.hasNot());
+        }
+        # a schema in another file
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.1.0",
+            "info": {"title": "test", "version": "1"},
+            "paths": {},
+            "components": {"parameters": {"p": {
+                "name": "p", "in": "query", "schema": {"type": "string", "not": {"$ref": "other.json#/text"}},
+            }}},
+        }), True, {
+            "try_import": string sub (string name) {
+                return make_json({"text": {"type": "string", "minLength": 2}});
+            },
+        });
+        SchemaObject schema = doc.components.parameters.p.schema;
+        assertEq(NotSchemaRows::Valid, check(schema, True, "a"));
+        assertEq(NotSchemaRows::Invalid, check(schema, True, "ab"));
+        assertEq(True, load({"a": {"not": {}}}).hasNot());
+        assertEq(False, load({"a": {}}).hasNot());
+    }
+
+    #! A document that an older version of the module serialized can be used
+    private olderDataTest() {
+        OpenApi3Schema api = NotSchemaRows::restoreOlder(load(NotSchemaRows::OlderSchemas),
+            ("not_source", "not_schemas", "json_schema", "uses_not", "has_not"));
+        foreach bool send in (True, False) {
+            foreach list<auto> row in (NotSchemaRows::OlderRows) {
+                assertEq(row[2], check(api.components.schemas{row[0]}, send, row[1]),
+                    sprintf("%y, send: %y", row, send));
+            }
+        }
+        # a schema that is made for the restored document has the source of its "not"
+        SchemaObject later = SchemaObject::newSchemaObject("later", {"type": "string", "not": {"enum": ("a",)}}, api);
+        assertEq(NotSchemaRows::Invalid, check(later, False, "a"));
+        assertEq(NotSchemaRows::Valid, check(later, False, "b"));
+    }
+
+    #! A date value in a property without a format, sent and received
+    private dateTest() {
+        list<auto> rows = NotSchemaRows::DateRows;
+        hash<string, SchemaObject> schemas = load((map {"r" + $#: $1[1]}, rows)).components.schemas;
+        foreach list<auto> row in (rows) {
+            assertEq(row[3][0], check(schemas{"r" + $#}, True, row[2]), row[0] + ", sent");
+            assertEq(row[3][1], check(schemas{"r" + $#}, False, row[2]), row[0] + ", received");
+        }
+    }
+
+    private alternativeTest() {
+        hash<string, SchemaObject> schemas = load(NotSchemaRows::UndecidedAlternatives
+            + {"a": NotSchemaRows::ExcludedAlternative}).components.schemas;
+        foreach bool request in (True, False) {
+            # both alternatives match
+            assertEq(NotSchemaRows::Invalid, check(schemas.a, request, ("a",)));
+            # the first alternative refuses the value
+            assertEq(NotSchemaRows::Valid, check(schemas.a, request, (1,)));
+            # one alternative accepts the text, which is enough if the other one is not decided
+            assertEq(NotSchemaRows::Valid, check(schemas.one, request, "a"));
+            assertEq(NotSchemaRows::Valid, check(schemas.any, request, "a"));
+            # no other alternative accepts the number
+            assertEq(NotSchemaRows::Undecided, check(schemas.one, request, 1));
+            assertEq(NotSchemaRows::Undecided, check(schemas.any, request, 1));
+        }
+    }
+
+    #! Loads schemas and checks values of the schema "a", with a time limit
+    private checkRecursive(string label, hash<auto> schemas, list<auto> valid, list<auto> invalid,
+            list<auto> undecided = ()) {
+        date start = now_us();
+        SchemaObject schema = load(schemas).components.schemas.a;
+        NotSchemaRows::run(((label, {}, valid, invalid, undecided),),
+            sub (string row, hash<auto> desc, auto value, string expected) {
+                foreach bool request in (True, False) {
+                    assertEq(expected, check(schema, request, value), row);
+                }
+            });
+        assertLt(1m, now_us() - start, label + ": time");
+    }
+
+    private recursiveTest() {
+        hash<auto> ref = map {$1: {"$ref": "#/components/schemas/" + $1}}, ("a", "b", "c", "node");
+        # a check that comes back to the schema for a part of the value ends
+        checkRecursive("property", {"node": Recursive, "a": {"type": "object", "not": ref.node}},
+            ({"name": 1}, {"name": "a", "next": {"name": 1}}), ({"name": "a"}, {"name": "a", "next": {"name": "b"}}));
+        checkRecursive("element", {"node": {"type": "array", "items": ref.node},
+            "a": {"type": "array", "not": ref.node}},
+            ((1,), ((1,),)), ((), ((),)));
+        checkRecursive("element of a property", {"node": {"type": "object", "properties": {"name": {"type": "string"},
+            "nodes": {"type": "array", "items": ref.node}}}, "a": {"type": "object", "not": ref.node}},
+            ({"name": 1}, {"nodes": ({"name": 1},)}), ({"name": "a"}, {"nodes": ({"name": "a"},)}));
+        checkRecursive("two schemas", {"a": {"type": "object", "not": ref.b},
+            "b": {"type": "object", "properties": {"name": {"type": "string"}, "next": ref.c}},
+            "c": {"type": "object", "properties": {"size": {"type": "number"}, "next": ref.b}}},
+            ({"name": 1}, {"next": {"size": "x"}}, {"next": {"next": {"name": 1}}}),
+            ({"name": "a"}, {"next": {"size": 1, "next": {"name": "a"}}}));
+        # another keyword behind the reference back
+        checkRecursive("two schemas, contains", {"a": {"type": "object", "not": ref.b},
+            "b": {"type": "object", "properties": {"next": ref.c}},
+            "c": {"type": "object", "properties": {"next": ref.b,
+                "even": {"type": "array", "contains": {"type": "integer"}}}}},
+            ({"next": {"even": ("a",)}}, {"next": {"next": {"next": {"even": ("a",)}}}}), ({"next": {}},
+                {"next": {"even": (2,)}}));
+        # a schema that comes back to itself for the same value has no result
+        checkRecursive("same value", {"a": {"not": ref.a}}, (), (), ("a", 1, {"a": 1}));
+        checkRecursive("same value, two schemas", {"a": {"not": ref.b},
+            "b": {"properties": {"x": ref.c}, "allOf": (ref.c,)}, "c": {"allOf": (ref.b,)}}, (), (), ({"x": 1}, "a"));
+    }
+
+    #! A schema that refers back to itself converts the same value once
+    private sameValueTest() {
+        hash<auto> pet = {"$ref": "#/components/schemas/Pet"};
+        hash<auto> dog = {"allOf": (pet, {"type": "object", "properties": {"age": {"type": "integer"}}})};
+        hash<string, SchemaObject> schemas = load({
+            "same": {"type": "array", "items": {"$ref": "#/components/schemas/same"}},
+            "Pet": {"type": "object", "required": ("kind",), "properties": {"kind": {"type": "string"},
+                "born": {"type": "string", "format": "date"}, "friend": pet},
+                "discriminator": {"propertyName": "kind", "mapping": {"dog": "Dog", "cat": "Cat"}}},
+            "Dog": dog + {"not": {"required": ("age", "born")}},
+            "Cat": dog,
+            "owner": {"type": "object", "properties": {"pet": pet},
+                "not": {"properties": {"pet": {"properties": {"kind": {"const": "cat"}}}}, "required": ("pet",)}},
+        }).components.schemas;
+        foreach bool serialize in (True, False) {
+            assertEq(("a",), schemas.same.getNotValue(serialize, "a", {"value": "a", "request": serialize}));
+        }
+        list<auto> rows = (
+            ("Dog", {"kind": "dog", "age": 1}, NotSchemaRows::Valid),
+            ("Dog", {"kind": "dog", "age": 1, "born": "2026-01-02"}, NotSchemaRows::Invalid),
+            ("Pet", {"kind": "dog", "age": 1}, NotSchemaRows::Valid),
+            ("Pet", {"kind": "dog", "age": 1, "born": "2026-01-02"}, NotSchemaRows::Invalid),
+            ("Pet", {"kind": "cat", "age": 1, "born": "2026-01-02"}, NotSchemaRows::Valid),
+            ("Pet", {"kind": "cat", "friend": {"kind": "dog", "age": 1, "born": "2026-01-02"}}, NotSchemaRows::Invalid),
+            ("owner", {"pet": {"kind": "dog", "born": "2026-01-02"}}, NotSchemaRows::Valid),
+            ("owner", {"pet": {"kind": "cat", "born": "2026-01-02"}}, NotSchemaRows::Invalid),
+        );
+        foreach list<auto> row in (rows) {
+            foreach bool request in (True, False) {
+                assertEq(row[2], check(schemas{row[0]}, request, row[1]), sprintf("%y, request: %y", row, request));
+            }
+        }
+    }
+
+    #! An optional property without a value is null
+    private nullPropertyTest() {
+        SchemaObject schema = load({"a": {"type": "object", "not": {"type": "object",
+            "properties": {"a": {"type": "string"}}}}}).components.schemas.a;
+        foreach bool request in (True, False) {
+            assertEq(NotSchemaRows::Valid, check(schema, request, {"a": 1}));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, {}));
+            assertEq(NotSchemaRows::Valid, check(schema, request, {"a": NOTHING}));
+        }
+    }
+
+    #! A property without a value is judged as it is sent: some are left out, the others are null
+    private sentTest() {
+        hash<auto> no_a = {"not": {"required": ("a",)}};
+        hash<auto> closed = {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "integer"}}};
+        hash<auto> nullable = {"type": "object", "properties": {"a": {"type": ("string", "null")},
+            "b": {"type": "integer"}}};
+        hash<auto> open = {"type": "object", "properties": {"b": {"type": "integer"}}, "additionalProperties": True};
+        hash<auto> value = {"a": NOTHING, "b": 1};
+        # the schema, the value, the result if it is sent, and what is sent
+        list<auto> rows = (
+            ("optional", closed + no_a, value, True, {"b": 1}),
+            ("nothing else", closed + no_a, {"a": NOTHING}, False, {"a": NOTHING}),
+            ("nullable", nullable + no_a, value, False, value),
+            ("not declared", open + no_a, value, False, value),
+            ("additional", {"type": "object", "additionalProperties": {"type": "integer"}} + no_a, value, True,
+                {"b": 1}),
+            ("member of allOf", closed + {"allOf": (no_a,)}, value, True, {"b": 1}),
+            ("alternative", closed + {"anyOf": ({"type": "object"} + no_a,)}, value, True, {"b": 1}),
+            # the alternative now supplies the converted object
+            ("declared by an alternative", open + {"anyOf": (closed + no_a,)}, value, True, {"b": 1}),
+            ("property", {"type": "object", "properties": {"o": closed},
+                "not": {"properties": {"o": {"required": ("a",)}}}},
+                {"o": value}, True, {"o": {"b": 1}}),
+            ("element", {"type": "array", "items": closed, "not": {"items": {"required": ("a",)}}}, (value,), True,
+                ({"b": 1},)),
+            ("number of properties", closed + {"not": {"maxProperties": 1}}, value, False, {"b": 1}),
+        );
+        hash<string, SchemaObject> schemas = load((map {"r" + $#: $1[1]}, rows)).components.schemas;
+        hash<string, SchemaObject> plain = load((map {"r" + $#: $1[1] - ("not", "allOf", "anyOf")}, rows))
+            .components.schemas;
+        foreach list<auto> row in (rows) {
+            string name = "r" + $#;
+            assertEq(row[3] ? NotSchemaRows::Valid : NotSchemaRows::Invalid, check(schemas{name}, True, row[2]),
+                row[0] + ", sent");
+            # what is sent
+            auto sent = row[2];
+            (row[3] ? schemas : plain){name}.check(True, True, "/", "POST", "value", \sent);
+            assertEq(make_json(row[4]), make_json(sent), row[0]);
+            # the same text, received
+            assertEq(row[3] ? NotSchemaRows::Valid : NotSchemaRows::Invalid,
+                check(schemas{name}, False, parse_json(make_json(row[4]))), row[0] + ", received");
+        }
+        # a property without a value is received as null
+        assertEq(NotSchemaRows::Invalid, check(schemas.r0, False, parse_json("{\"a\": null, \"b\": 1}")));
+    }
+
+    #! The keywords beside a reference are used as of OpenAPI 3.1
+    private referenceTest() {
+        SchemaObject schema = load({
+            "text": {"type": "string"},
+            "a": {"not": {"$ref": "#/components/schemas/text", "maxLength": 2}},
+        }).components.schemas.a;
+        foreach bool request in (True, False) {
+            assertEq(NotSchemaRows::Valid, check(schema, request, "abc"));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, "a"));
+        }
+    }
+
+    #! What is different in OpenAPI 3.0
+    private oldVersionTest() {
+        OpenApi3Schema doc = load({
+            "text": {"type": "string"},
+            "a": {"not": {"type": "string", "nullable": True}},
+            "b": {"not": {"$ref": "#/components/schemas/text", "maxLength": 2}},
+            "c": {"not": {"minimum": 5, "exclusiveMinimum": True}},
+            "d": {"type": "number", "not": {"type": "integer"}},
+            "e": {"type": "number", "not": {"not": {"type": "integer"}}},
+            "f": {"oneOf": NotSchemaRows::ExcludedProperty},
+            "g": NotSchemaRows::OneOfTwo,
+        }, "3.0.3");
+        hash<string, SchemaObject> schemas = doc.components.schemas;
+        foreach bool request in (True, False) {
+            assertEq(NotSchemaRows::Invalid, check(schemas.a, request, NOTHING));
+            assertEq(NotSchemaRows::Valid, check(schemas.a, request, 5));
+            # the keyword beside the reference is not used
+            assertEq(NotSchemaRows::Invalid, check(schemas.b, request, "abc"));
+            assertEq(NotSchemaRows::Valid, check(schemas.c, request, 5));
+            assertEq(NotSchemaRows::Invalid, check(schemas.c, request, 6));
+            assertEq(NotSchemaRows::Valid, check(schemas.g, request, {"size": 1}));
+            assertEq(NotSchemaRows::Valid, check(schemas.g, request, {"width": 1}));
+            assertEq(NotSchemaRows::Valid, check(schemas.g, request, {"size": 1, "width": 1}));
+            assertEq(NotSchemaRows::Invalid, check(schemas.g, request, {"name": "x"}));
+            assertEq(NotSchemaRows::Invalid, check(schemas.g, request, "a"));
+            assertEq(NotSchemaRows::Valid, check(schemas.f, request, {"note": "x"}));
+            assertEq(NotSchemaRows::Valid, check(schemas.f, request, {"mode": "a"}));
+            assertEq(NotSchemaRows::Invalid, check(schemas.f, request, {"note": 5}));
+            assertEq(NotSchemaRows::Invalid, check(schemas.d, request, 5));
+            assertEq(NotSchemaRows::Valid, check(schemas.d, request, 2.5));
+            assertEq(NotSchemaRows::Invalid, check(schemas.e, request, 5.0));
+            assertEq(NotSchemaRows::Invalid, check(schemas.e, request, 2.5));
+        }
+        # 5.0 is no integer in OpenAPI 3.0, and is judged as it is given
+        assertEq(NotSchemaRows::Valid, check(schemas.d, False, 5.0));
+        assertEq(NotSchemaRows::Valid, check(schemas.d, True, 5.0));
+        # OpenAPI 3.0 has no boolean schemas
+        assertThrows("INVALID-FIELD-TYPE", \OpenApi3NotTest::load(), ({"a": {"not": True}}, "3.0.3"));
+    }
+
+    #! A "not" with a reference decides in each use of its schema, also if the use adds to it
+    private usesTest() {
+        hash<auto> has_size = {"type": "object", "required": ("size",)};
+        hash<auto> ref = {"$ref": "#/components/schemas/limited"};
+        hash<auto> schemas = {
+            "before": {"type": "object", "properties": {
+                "plain": ref,
+                "xml": ref + {"xml": {"name": "x"}},
+                "sensitive": ref + {"x-qore-sensitive": True},
+                "both": ref + {"xml": {"name": "x"}, "x-qore-sensitive": True},
+            }},
+            "limited": {"type": "object", "properties": {
+                "size": {"type": "integer"},
+                "note": {"type": "string"},
+                "next": ref + {"xml": {"name": "next"}},
+                "last": ref + {"x-qore-sensitive": True},
+            }, "not": {"$ref": "#/components/schemas/sized"}},
+            "sized": has_size,
+            "merged": {"allOf": (
+                {"type": "object", "properties": {"a": ref}},
+                {"type": "object", "properties": {"a": {"type": "object", "properties": {"b": {"type": "string"}}}}},
+            )},
+            "declared": {"allOf": (
+                {"type": "object", "properties": {"a": ref}},
+                {"type": "object", "properties": {"a": {"type": "object", "x-qore-sensitive": True}}},
+            )},
+        };
+        hash<string, SchemaObject> objects = load(schemas + {"after": schemas.before}).components.schemas;
+        foreach bool request in (True, False) {
+            foreach string name in ("before", "after") {
+                foreach string use in (keys schemas.before.properties) {
+                    string label = sprintf("%s %s %y", name, use, request);
+                    assertEq(NotSchemaRows::Valid, check(objects{name}, request, {use: {"note": "x"}}), label);
+                    assertEq(NotSchemaRows::Invalid, check(objects{name}, request, {use: {"size": 1}}), label);
+                }
+            }
+            foreach string name in ("next", "last") {
+                assertEq(NotSchemaRows::Valid, check(objects.limited, request, {name: {"note": "x"}}), name);
+                assertEq(NotSchemaRows::Invalid, check(objects.limited, request, {name: {"size": 1}}), name);
+            }
+            foreach string name in ("merged", "declared") {
+                assertEq(NotSchemaRows::Valid, check(objects{name}, request, {"a": {"note": "x"}}), name);
+                assertEq(NotSchemaRows::Invalid, check(objects{name}, request, {"a": {"size": 1}}), name);
+                # without the members of the "allOf", which refuse the value as well
+                SchemaObject part = cast<SchemaObject>(objects{name}.properties.a);
+                assertEq(NotSchemaRows::Valid, check(part, request, {"note": "x"}), name);
+                assertEq(NotSchemaRows::Invalid, check(part, request, {"size": 1}), name);
+            }
+        }
+    }
+
+    #! It is not known if a request without a property that is required, but only in responses, matches
+    private directionTest() {
+        SchemaObject schema = load({"a": {"type": "object", "not": {"type": "object", "required": ("id",),
+            "properties": {"id": {"type": "integer", "readOnly": True}}}}}).components.schemas.a;
+        assertEq(NotSchemaRows::Invalid, check(schema, False, {"id": 1}));
+        assertEq(NotSchemaRows::Valid, check(schema, False, {"b": 1}));
+        assertEq(NotSchemaRows::Undecided, check(schema, True, {"b": 1}));
+    }
+
+    #! The number of steps is not more than the parts of the schema for each part of the value
+    /** The limit of the checks grows with the number of the parts of the value only
+    */
+    private largeTest() {
+        hash<auto> nested = {"type": "object", "properties": {"a": {"type": "integer"}}};
+        for (int i = 0; i < 5; ++i) {
+            nested = {"oneOf": ({"not": nested}, {"not": {"type": "object"}}, {"type": "string"})};
+        }
+        SchemaObject schema = load({"a": {"type": "array", "not": {"type": "array", "items": nested}}})
+            .components.schemas.a;
+        string expected = check(schema, True, ({"a": 1},));
+        foreach int size in (10, 1000, 5000) {
+            date start = now_us();
+            list<auto!> value = ();
+            for (int i = 0; i < size; ++i) {
+                push value, {"a": i};
+            }
+            assertEq(expected, check(schema, True, value), sprintf("%d elements", size));
+            assertLt(1m, now_us() - start, "time");
+        }
+    }
+
+    #! A check that is ended says nothing about the value
+    private endedTest() {
+        OpenApi3Schema doc = load({"b": {"not": {"type": "integer"}}});
+        foreach string err in ("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
+                "SANDBOX-MEMORY-LIMIT", "SCHEMA-CHECK-LIMIT-ERROR") {
+            SchemaObject schema = new EndedSchema(doc, err);
+            foreach bool request in (True, False) {
+                assertEq(err, check(schema, request, "a"));
+                assertEq(NotSchemaRows::Valid, check(doc.components.schemas.b, request, "a"));
+            }
+        }
+    }
+}

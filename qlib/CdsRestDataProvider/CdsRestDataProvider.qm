@@ -30,14 +30,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires Logger >= 1.7
 %requires(reexport) CdsRestClient
 
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10.0";
+    version = "2.13.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -187,6 +187,8 @@ module CdsRestDataProvider {
                 "action_code": DPAT_EVENT,
                 "action_val": i.key,
                 "groups": ("Events",),
+                "options": DataProviderActionCatalog::getEventActionOptions(
+                    Class::forName("CdsRestDataProvider::CdsEntityWatchDataProvider")),
             };
         }
         push events, <DataProviderActionInfo>{
@@ -200,6 +202,8 @@ module CdsRestDataProvider {
             "action_code": DPAT_EVENT,
             "action_val": CdsCustomEntityWatchDataProvider::EventName,
             "groups": ("Events",),
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Class::forName("CdsRestDataProvider::CdsCustomEntityWatchDataProvider")),
         };
         dynamics_actions += events;
         DataProviderActionCatalog::registerActions(dynamics_actions);
@@ -398,6 +402,29 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_13_0 CdsRestDataProvider v2.13.0
+    - Dataverse queries group rows with \c $apply after filtering and apply \c orderby_desc to each sort field
+
+    @subsection cdsrestdataprovider_v2_12_0 CdsRestDataProvider v2.12.0
+    - a saved position belongs to the condition of the event, and for \c new-custom-entity to the entity, so that an
+      event with another one starts anew instead of skipping the records that are older than the position.  A position
+      that was saved by an earlier version stays valid
+
+    @subsection cdsrestdataprovider_v2_11 CdsRestDataProvider v2.11
+    - calling \c setLogger() on a data provider now forwards the logger atomically to its REST client(s)
+      via @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()"
+      (including event providers), skipping clients the caller may not modify instead of raising
+      \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - the event actions of the Dynamics application declare the options of their events, and the values that are set on
+      an action reach its event (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).
+      The entity is required for \c new-custom-entity: the event could not read anything without it before either, but
+      the action did not say so
+    - a saved position belongs to the condition of the event, and for \c new-custom-entity to the entity, so that an
+      event with another one starts anew instead of skipping the records that are older than the position.  The position
+      of an event with the default condition and a fixed entity stays valid.  Code that creates these providers itself
+      with \c condition or \c entityName and saves positions starts anew once
 
     @subsection cdsrestdataprovider_v2_10 CdsRestDataProvider v2.10
     - an update or a delete reads all pages of the search, and checks \c max_records and the key of each record,

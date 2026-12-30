@@ -2637,7 +2637,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
           "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "so_line_item_id と数量を含む品目リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "so_line_item_id と quantity を含む品目リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
           "source": "Quantity",
@@ -2757,7 +2757,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
           "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "so_line_item_id と数量を含む品目リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "so_line_item_id と quantity を含む品目リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
           "source": "Line item ID",
@@ -2933,7 +2933,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
           "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "item_id、単価、数量などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "item_id、rate、quantity などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
           "source": "Account ID",
@@ -3165,7 +3165,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
           "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "item_id、単価、数量などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "item_id、rate、quantity などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
           "source": "Account ID",
@@ -3465,7 +3465,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
           "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "item_id、単価、数量などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "item_id、rate、quantity などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -3701,7 +3701,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
           "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "item_id、単価、数量などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "item_id、rate、quantity などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -4013,7 +4013,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
           "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "item_id、単価、数量などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "item_id、rate、quantity などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -4281,7 +4281,7 @@
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
           "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
-          "message": "item_id、単価、数量などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
+          "message": "item_id、rate、quantity などを含む明細リスト。APIの他のフィールドもここに指定できます。それらは確認されずに送信されます。"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -4827,13 +4827,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new contacts (seconds)",
-          "message": "新しい連絡先を確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.display_name": {
           "source": "New invoice",
@@ -4855,13 +4875,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new invoices (seconds)",
-          "message": "新しい請求書を確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.display_name": {
           "source": "New item adjustment",
@@ -4883,13 +4923,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new item adjustments (seconds)",
-          "message": "新しい品目調整を確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.display_name": {
           "source": "New item group",
@@ -4911,13 +4971,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new item groups (seconds)",
-          "message": "新しい品目グループを確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.display_name": {
           "source": "New item",
@@ -4939,13 +5019,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new items (seconds)",
-          "message": "新しい品目を確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.display_name": {
           "source": "New package",
@@ -4967,13 +5067,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new packages (seconds)",
-          "message": "新しいパッケージを確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.display_name": {
           "source": "New purchase order",
@@ -4995,13 +5115,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new purchase orders (seconds)",
-          "message": "新しい発注書を確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.display_name": {
           "source": "New sales order",
@@ -5023,13 +5163,33 @@
           "source": "Zoho Inventory organization",
           "message": "Zoho Inventory組織"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "監視する組織の ID。省略すると、REST クライアントに組織が設定されている場合はその組織を使用します。"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new sales orders (seconds)",
-          "message": "新しい受注書を確認する頻度（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
         }
       }
     }

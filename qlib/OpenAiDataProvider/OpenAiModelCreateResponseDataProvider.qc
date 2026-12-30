@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore OpenAiDataProvider module definition
 
-/** OpenAiModelCreateResponseDataProvider.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
+/* OpenAiModelCreateResponseDataProvider.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -1432,6 +1432,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "display_name": "Authorization token",
                             "type": AbstractDataProviderTypeMap."*string",
                             "desc": "The authorization token to use when connecting to the MCP server",
+                            "sensitive": True,
                         },
                         "connector_id": {
                             "display_name": "Connector ID",
@@ -1482,6 +1483,7 @@ public class OpenAiModelToolDataType inherits HashDataType {
                             "type": AbstractDataProviderTypeMap."*hash",
                             "desc": "Optional HTTP headers to send to the MCP server. Use for authentication or "
                                 "other purposes",
+                            "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
                         },
                         "require_approval": {
                             "display_name": "Require approval?",

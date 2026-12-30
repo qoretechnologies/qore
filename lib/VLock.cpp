@@ -312,7 +312,18 @@ int VLock::waitIntern(QoreCondition& cond, AbstractSmartLock* asl, ExceptionSink
     return raiseCancel(xsink) ? -1 : 0;
 }
 
+int VLock::raiseVanished(const AbstractSmartLock* asl, const VLock* holder, ExceptionSink* xsink) const {
+    xsink->raiseException("LOCK-ERROR", "TID %d cannot acquire the %s object: it was held by TID %d when this process "
+        "was created with fork(); this thread does not exist in this process and can never release it", tid,
+        asl->getName(), holder->tid);
+    return -1;
+}
+
 int VLock::waitOn(AbstractSmartLock* asl, VLock* vl, ExceptionSink* xsink, int timeout_ms) {
+    // with a timeout as well: waiting for it would only delay the error
+    if (vl->isVanished()) [[unlikely]] {
+        return raiseVanished(asl, vl, xsink);
+    }
     assert(!waiting_on.load());
     waiting_on.store(asl);
 #ifdef DEBUG
@@ -350,6 +361,10 @@ int VLock::waitOn(AbstractSmartLock* asl, VLock* vl, ExceptionSink* xsink, int t
 }
 
 int VLock::waitOn(AbstractSmartLock* asl, QoreCondition *cond, VLock* vl, ExceptionSink* xsink, int timeout_ms) {
+    // with a timeout as well: waiting for it would only delay the error
+    if (vl->isVanished()) [[unlikely]] {
+        return raiseVanished(asl, vl, xsink);
+    }
     assert(!waiting_on.load());
     waiting_on.store(asl);
 #ifdef DEBUG
@@ -387,6 +402,11 @@ int VLock::waitOn(AbstractSmartLock* asl, QoreCondition *cond, VLock* vl, Except
 }
 
 int VLock::waitOn(AbstractSmartLock* asl, vlock_map_t& vmap, ExceptionSink* xsink, int timeout_ms) {
+    for (const auto& i : vmap) {
+        if (i.second->isVanished()) [[unlikely]] {
+            return raiseVanished(asl, i.second, xsink);
+        }
+    }
     assert(!waiting_on.load());
     waiting_on.store(asl);
 #ifdef DEBUG
@@ -439,6 +459,10 @@ void VLock::push(AbstractSmartLock* g) {
 }
 
 int VLock::pop(AbstractSmartLock* g) {
+    // the thread can have been changing the list when the process was created
+    if (isVanished()) [[unlikely]] {
+        return 0;
+    }
     assert(begin() != end());
 
     if (g == back()) {

@@ -35,6 +35,18 @@
           "source": "FTP connection",
           "message": "Spojenie FTP"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.desc": {
+          "source": "The maximum size in bytes of a file or a directory listing that is received into memory; if the server sends more, the transfer fails; `0` or no value means no limit",
+          "message": "Maximálna veľkosť súboru alebo výpisu adresára v bajtoch, ktorý sa prijíma do pamäte; ak server odošle viac údajov, prenos zlyhá; `0` alebo žiadna hodnota znamená bez obmedzenia"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
+          "source": "Maximum response body size",
+          "message": "Maximálna veľkosť tela odpovede"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
+          "source": "Sets the maximum size of a file or a listing received into memory",
+          "message": "Nastavuje maximálnu veľkosť súboru alebo výpisu prijímaného do pamäte"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; only used if no username or password is set in the URL and if the `username` option is also used",
           "message": "Heslo pre overenie; používa sa len v prípade, že nie je heslo alebo užívateľské meno nastavené v URL a ak je použitá aj možnosť `username`"

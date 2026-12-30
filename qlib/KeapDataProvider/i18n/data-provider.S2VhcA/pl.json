@@ -552,8 +552,8 @@
           "message": "Adres e-mail kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "The contact's email address",
-          "message": "Adres e-mail kontaktu"
+          "source": "The contact's first email address. The other addresses of the contact stay as they are",
+          "message": "Pierwszy adres e-mail kontaktu. Pozostałe adresy kontaktu nie zmieniają się"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
           "source": "First name",
@@ -580,8 +580,8 @@
           "message": "Numer telefonu kontaktu"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.desc": {
-          "source": "The contact's phone number",
-          "message": "Numer telefonu kontaktu"
+          "source": "The contact's first phone number. The other numbers of the contact stay as they are",
+          "message": "Pierwszy numer telefonu kontaktu. Pozostałe numery kontaktu nie zmieniają się"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
           "source": "Middle name",
@@ -1031,6 +1031,10 @@
           "source": "Associated contact",
           "message": "Powiązany kontakt"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Y29udGFjdF9pZA.desc": {
+          "source": "The ID of the contact of the opportunity. Keap requires it",
+          "message": "Identyfikator kontaktu szansy sprzedaży. Keap go wymaga"
+        },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.display_name": {
           "source": "Stage ID",
           "message": "Identyfikator etapu"
@@ -1038,6 +1042,10 @@
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.short_desc": {
           "source": "Pipeline stage",
           "message": "Etap lejka"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.desc": {
+          "source": "The ID of the pipeline stage of the opportunity. Keap requires it",
+          "message": "Identyfikator etapu lejka szansy sprzedaży. Keap go wymaga"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
           "source": "Estimated close time",
@@ -1290,6 +1298,38 @@
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.short_desc": {
           "source": "Date/time of the order",
           "message": "Data/godzina zamówienia"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.desc": {
+          "source": "The date and time of the order. If it is empty, the time of the step is used",
+          "message": "Data i godzina zamówienia. Jeśli pole jest puste, używany jest czas kroku"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.display_name": {
+          "source": "Order type",
+          "message": "Typ zamówienia"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.short_desc": {
+          "source": "The order type",
+          "message": "Typ zamówienia"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.desc": {
+          "source": "The type of the order. If it is empty, `OFFLINE` is used",
+          "message": "Typ zamówienia. Jeśli pole jest puste, używana jest wartość `OFFLINE`"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.display_name": {
+          "source": "Offline",
+          "message": "Offline"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.desc": {
+          "source": "Offline order",
+          "message": "Zamówienie offline"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.display_name": {
+          "source": "Online",
+          "message": "Online"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.desc": {
+          "source": "Online order",
+          "message": "Zamówienie online"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.display_name": {
           "source": "Promo codes",
@@ -1615,6 +1655,18 @@
           "source": "The type of note",
           "message": "Typ notatki"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID użytkownika"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user who creates the note",
+          "message": "Użytkownik, który tworzy notatkę"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user who creates the note. If it is empty, the user of the connection is used",
+          "message": "ID użytkownika, który tworzy notatkę. Jeśli pole jest puste, używany jest użytkownik połączenia"
+        },
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.display_name": {
           "source": "Update a note",
           "message": "Zaktualizuj notatkę"
@@ -1658,6 +1710,18 @@
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.Ym9keQ.short_desc": {
           "source": "Note body",
           "message": "Treść notatki"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID użytkownika"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user of the note",
+          "message": "Użytkownik notatki"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user of the note. If it is empty, the user who created the note stays",
+          "message": "ID użytkownika notatki. Jeśli pole jest puste, pozostaje użytkownik, który utworzył notatkę"
         },
         "app.S2VhcA.action.ZGVsZXRlLW5vdGU.display_name": {
           "source": "Delete a note",
@@ -2035,6 +2099,18 @@
           "source": "Associated contact",
           "message": "Powiązany kontakt"
         },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.display_name": {
+          "source": "File association",
+          "message": "Powiązanie pliku"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.short_desc": {
+          "source": "What the file belongs to",
+          "message": "Do czego należy plik"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.desc": {
+          "source": "The kind of record that the file belongs to. If it is empty and there is a contact, `CONTACT` is used; without a contact, Keap requires a value here",
+          "message": "Rodzaj rekordu, do którego należy plik. Jeśli pole jest puste, a podano kontakt, używana jest wartość `CONTACT`; bez kontaktu Keap wymaga tutaj wartości"
+        },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
           "source": "Is public",
           "message": "Jest publiczny"
@@ -2116,20 +2192,36 @@
           "message": "Uprawnienie"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "Filtruj według uprawnień"
+          "source": "Not used any more",
+          "message": "Nie jest już używane"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "Możliwe jest tylko `BOTH`, ponieważ Keap nie podaje już, do kogo należy plik; dla plików publicznych lub prywatnych użyj **Jest publiczny**"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "Pliki należące do użytkownika"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Niemożliwe: Keap nie podaje, do kogo należy plik"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "Pliki należące do firmy"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Niemożliwe: Keap nie podaje, do kogo należy plik"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "Zarówno pliki użytkownika, jak i firmy"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "Jest publiczny"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "Filtruj według dostępu publicznego"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "Filtruj pliki według dostępu publicznego (`True` dla plików publicznych, `False` dla prywatnych)"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2267,6 +2359,30 @@
           "source": "Triggers when a new contact is created in Keap",
           "message": "Uruchamiane po utworzeniu nowego kontaktu w Keap"
         },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
+        },
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "Zaktualizowano kontakt"
@@ -2278,6 +2394,30 @@
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Keap",
           "message": "Uruchamiane po zaktualizowaniu kontaktu w Keap"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         },
         "app.S2VhcA.action.dGFnLWFwcGxpZWQ.display_name": {
           "source": "Tag applied",
@@ -2291,6 +2431,42 @@
           "source": "Triggers when a tag is applied to a contact in Keap",
           "message": "Uruchamia się po przypisaniu tagu do kontaktu w Keap"
         },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.display_name": {
+          "source": "Tag ID",
+          "message": "Identyfikator tagu"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.short_desc": {
+          "source": "Optional tag ID to filter contacts by",
+          "message": "Opcjonalny identyfikator tagu do filtrowania kontaktów"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.desc": {
+          "source": "If provided, only watch for contacts with this specific tag applied",
+          "message": "Jeśli podano, śledzone są tylko kontakty z tym tagiem"
+        },
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.display_name": {
           "source": "Opportunity added",
           "message": "Dodano szansę sprzedaży"
@@ -2302,6 +2478,30 @@
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.desc": {
           "source": "Triggers when a new opportunity is created in Keap",
           "message": "Uruchamia się po utworzeniu nowej szansy sprzedaży w Keap"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
         },
         "app.S2VhcA.action.b3JkZXItYWRkZWQ.display_name": {
           "source": "Order added",
@@ -2315,6 +2515,30 @@
           "source": "Triggers when a new order is created in Keap",
           "message": "Uruchamia się po utworzeniu nowego zamówienia w Keap"
         },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
+        },
         "app.S2VhcA.action.dGFzay1jcmVhdGVk.display_name": {
           "source": "Task created",
           "message": "Utworzono zadanie"
@@ -2327,6 +2551,30 @@
           "source": "Triggers when a new task is created in Keap",
           "message": "Uruchamia się po utworzeniu nowego zadania w Keap"
         },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
+        },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.display_name": {
           "source": "Note added",
           "message": "Dodano notatkę"
@@ -2338,6 +2586,42 @@
         "app.S2VhcA.action.bm90ZS1hZGRlZA.desc": {
           "source": "Triggers when a new note is added in Keap",
           "message": "Uruchamia się po dodaniu nowej notatki w Keap"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.display_name": {
+          "source": "Contact ID",
+          "message": "ID kontaktu"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "Kontakt, którego nowe notatki są śledzone; jeśli pole jest puste, wszystkie kontakty"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "Zgłaszane są tylko nowe notatki tego kontaktu. Jeśli pole jest puste, zgłaszane są nowe notatki wszystkich kontaktów"
         }
       }
     }

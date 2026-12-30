@@ -38,6 +38,8 @@ class ModuleExitReleaseTest inherits QUnit::Test {
             ClassRelease: "the Program of a module releases its classes",
             ModulesDeleted: "the user modules have been deleted",
         };
+        #! the start of the refusal of an entry into a deleted Program
+        const DeletedText = "the Program accessed has already been deleted";
     }
 
     constructor() : QUnit::Test("ModuleExitReleaseTest", "1.0", \ARGV) {
@@ -49,10 +51,26 @@ class ModuleExitReleaseTest inherits QUnit::Test {
             ("function", ClassRelease));
         addTestCase("a function of a module called by another Program, after the modules are deleted", \testSilent(),
             ("function", ModulesDeleted));
+        addTestCase("a method called by name on an object of a module's class, while its Program is deleted",
+            \testSilent(), ("method", ClassRelease));
+        addTestCase("a method called by name on an object of a module's class, after the modules are deleted",
+            \testSilent(), ("method", ModulesDeleted));
+        addTestCase("a static variable of a module's class, while its Program is deleted", \testSilent(),
+            ("static", ClassRelease));
+        addTestCase("a static variable of a module's class, after the modules are deleted", \testSilent(),
+            ("static", ModulesDeleted));
+        addTestCase("a member initialized with module code, while its Program is deleted", \testSilent(),
+            ("init", ClassRelease));
+        addTestCase("a member initialized with module code, after the modules are deleted", \testSilent(),
+            ("init", ModulesDeleted));
+        addTestCase("a method called by name on an object of another deleted Program's class, while a module's "
+            "Program is deleted", \testReported(), ("other-method", ClassRelease, "cannot call method 'Other::use()'"));
+        addTestCase("a method called by name on an object of another deleted Program's class, after the modules are "
+            "deleted", \testReported(), ("other-method", ModulesDeleted, "cannot call method 'Other::use()'"));
         addTestCase("an object of a class of another deleted Program, while a module's Program is deleted",
-            \testReported(), ClassRelease);
+            \testReported(), ("other", ClassRelease, DeletedText));
         addTestCase("an object of a class of another deleted Program, after the modules are deleted", \testReported(),
-            ModulesDeleted);
+            ("other", ModulesDeleted, DeletedText));
         set_return_value(main());
     }
 
@@ -85,9 +103,9 @@ class ModuleExitReleaseTest inherits QUnit::Test {
     }
 
     #! the refusal of the code of a deleted Program that is not a module's is reported
-    testReported(int point) {
-        map assertEq(True, $1.value.out =~ /PROGRAM-ERROR: the Program accessed has already been deleted/,
+    testReported(string kind, int point, string text) {
+        map assertEq(True, $1.value.out.find("PROGRAM-ERROR: " + text) >= 0,
             sprintf("%s: the error is reported (output: %y)", $1.key, $1.value.out)),
-            runClients("other", point).pairIterator();
+            runClients(kind, point).pairIterator();
     }
 }

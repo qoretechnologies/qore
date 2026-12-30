@@ -894,7 +894,8 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         }
 
         # undeclared credential headers, given as default headers and in the request, are sent only to the original
-        # origin; Proxy-Authorization and other headers are sent everywhere
+        # origin; Proxy-Authorization reaches only a proxy, so neither server gets it here; other headers are sent
+        # everywhere
         peer_a.setRedirect("/cn307", 307, url_b + "/cn307-b");
         peer_b.setRedirect("/cn307-b", 307, url_a + "/cn307-final");
         peer_a.setRedirect("/cn303", 303, url_b + "/cn303-b");
@@ -930,11 +931,12 @@ public class HttpClientRedirectTest inherits QUnit::Test {
                 foreach string h in (creds) {
                     assertTrue(req.headers{h}.val(), msg + ": A " + h);
                 }
+                assertNothing(req.headers."proxy-authorization", msg + ": A proxy-authorization");
             }
             foreach string h in (creds) {
                 assertNothing(b[0].headers{h}, msg + ": B " + h);
             }
-            assertEq("Basic cHJveHk6cHc=", b[0].headers."proxy-authorization", msg);
+            assertNothing(b[0].headers."proxy-authorization", msg + ": B proxy-authorization");
             assertEq("keep", b[0].custom, msg);
         }
         foreach string path in (("/cn303", "/cn302")) {

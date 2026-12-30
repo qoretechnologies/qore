@@ -1575,6 +1575,9 @@ public class GitLabManifest {
                 "groups": (GroupMergeRequests,),
                 "field_order": ("id", "merge_request_iid", "sha"),
                 "fields": {
+                    "approval_password": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "id": ProjectOverlay,
                     "merge_request_iid": MergeRequestIidOverlay,
                     "sha": <RestSchemaFieldOverlayInfo>{

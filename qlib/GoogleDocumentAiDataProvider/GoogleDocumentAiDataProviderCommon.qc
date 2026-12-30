@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GoogleDocumentAiDataProviderCommon class definition
 
-/** GoogleDocumentAiDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GoogleDocumentAiDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -166,6 +166,20 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
         hash<auto> copts = Logger::LoggerWrapper::restrictLogger(rest.getConstructorOptions() + opts)
             + {"url_path_mask_source": rest};
         return new GoogleDocumentAiRestClientIo(copts, rest.getConnectionManager());
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise.  \c source_rest is only retained to keep the supplied client's shared connection manager open and
+        is not used for requests by this provider, so its own logger is not changed here.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Posts a Document AI request through the authenticated client

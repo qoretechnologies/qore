@@ -887,15 +887,15 @@
           "source": "Create a new custom contact field in Systeme.io",
           "message": "Vytvoriť nové vlastné pole kontaktu v Systeme.io"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "Názov"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "Field display name",
           "message": "Zobrazovaný názov poľa"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The display name of the custom contact field to create",
           "message": "Zobrazovaný názov vlastného poľa kontaktu, ktoré sa má vytvoriť"
         },
@@ -908,8 +908,8 @@
           "message": "Slug identifikátor poľa"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.c2x1Zw.desc": {
-          "source": "The unique slug identifier for the custom contact field",
-          "message": "Jedinečný slug identifikátor pre vlastné pole kontaktu"
+          "source": "The unique slug identifier for the custom contact field: letters, digits, and `_`",
+          "message": "Jedinečný slug identifikátor pre vlastné pole kontaktu: písmená, číslice a `_`"
         },
         "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.display_name": {
           "source": "Update contact field",
@@ -935,17 +935,17 @@
           "source": "The unique slug identifier of the custom contact field to update",
           "message": "Jedinečný identifikátor (slug) vlastného poľa kontaktu na aktualizáciu"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "Názov"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "New field display name",
           "message": "Nový zobrazovaný názov poľa"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The new display name for the custom contact field",
-          "message": "Nový zobrazovaný názov pre vlastné pole kontaktu"
+          "message": "Nový zobrazovaný názov vlastného poľa kontaktu"
         },
         "app.U3lzdGVtZUlv.action.ZGVsZXRlLWNvbnRhY3QtZmllbGQ.display_name": {
           "source": "Delete contact field",
@@ -1447,6 +1447,30 @@
           "source": "Fires when a new contact is created in Systeme.io",
           "message": "Spustí sa pri vytvorení nového kontaktu v Systeme.io"
         },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "Hlásiť iba udalosti od tohto dátumu"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
           "message": "Nová značka"
@@ -1456,8 +1480,20 @@
           "message": "Spustiť pri vytvorení novej značky"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Spustí sa pri vytvorení novej značky v Systeme.io"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Spustí sa pri vytvorení novej značky v Systeme.io. Značky, ktoré existujú pri prvom dopyte, sa nehlásia; možno sledovať najviac 10 000 značiek."
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
         }
       }
     }

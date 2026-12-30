@@ -1451,6 +1451,30 @@
           "source": "Fires when a sheet is updated in the Smartsheet account",
           "message": "Spustí sa pri aktualizácii hárka v účte Smartsheet"
         },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Ako často sa dopytovať na udalosti (v sekundách)"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Interval dopytovania v sekundách (minimálne 60 s). Limit Smartsheetu je 300 požiadaviek za minútu"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID hárka"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hárok, ktorého udalosti sa sledujú"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "ID hárka, ktorého udalosti sa sledujú; ak nie je nastavené, hlásia sa udalosti všetkých hárkov"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.display_name": {
           "source": "Row created",
           "message": "Riadok vytvorený"
@@ -1462,6 +1486,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.desc": {
           "source": "Fires when a new row is created in a Smartsheet sheet",
           "message": "Spustí sa pri vytvorení nového riadka v hárku Smartsheet"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Ako často sa dopytovať na udalosti (v sekundách)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Interval dopytovania v sekundách (minimálne 60 s). Limit Smartsheetu je 300 požiadaviek za minútu"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID hárka"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hárok, ktorého udalosti sa sledujú"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "ID hárka, ktorého udalosti sa sledujú; ak nie je nastavené, hlásia sa udalosti všetkých hárkov"
         },
         "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.display_name": {
           "source": "Row updated",
@@ -1475,6 +1523,30 @@
           "source": "Fires when a row is updated in a Smartsheet sheet",
           "message": "Spustí sa pri aktualizácii riadka v hárku Smartsheet"
         },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Ako často sa dopytovať na udalosti (v sekundách)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Interval dopytovania v sekundách (minimálne 60 s). Limit Smartsheetu je 300 požiadaviek za minútu"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID hárka"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hárok, ktorého udalosti sa sledujú"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "ID hárka, ktorého udalosti sa sledujú; ak nie je nastavené, hlásia sa udalosti všetkých hárkov"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.display_name": {
           "source": "Row deleted",
           "message": "Riadok odstránený"
@@ -1486,6 +1558,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.desc": {
           "source": "Fires when a row is deleted from a Smartsheet sheet",
           "message": "Spustí sa pri odstránení riadka z hárka Smartsheet"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Ako často sa dopytovať na udalosti (v sekundách)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Interval dopytovania v sekundách (minimálne 60 s). Limit Smartsheetu je 300 požiadaviek za minútu"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID hárka"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hárok, ktorého udalosti sa sledujú"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "ID hárka, ktorého udalosti sa sledujú; ak nie je nastavené, hlásia sa udalosti všetkých hárkov"
         }
       }
     }

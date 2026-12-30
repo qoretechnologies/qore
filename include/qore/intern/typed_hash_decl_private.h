@@ -36,6 +36,7 @@
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreDeferredRelease.h"
 #include "qore/intern/QoreDebugLiveCount.h"
+#include "qore/intern/QoreRetryableOnce.h"
 
 #include <algorithm>
 #include <atomic>
@@ -205,8 +206,12 @@ public:
         delete typeInfo;
         delete orNothingTypeInfo;
         delete parse_parent;
-        if (retired_paths.empty()) {
+        if (!dynamic_paths) {
             delete location_path.load(std::memory_order_relaxed);
+        }
+        while (dynamic_paths) {
+            std::unique_ptr<DynamicPath> p(dynamic_paths);
+            dynamic_paths = p->next;
         }
         // the declarations named by this hashdecl's member types are no longer kept for it (issue #5790)
         qore_type_owner_destroyed(&type_owner);
@@ -418,6 +423,11 @@ public:
     DLLLOCAL void derefLast();
 
     DLLLOCAL int parseInit();
+
+    //! returns true if parseInit() found an error, also when it was called before (it then returns 0)
+    DLLLOCAL bool parseInitFailed() const {
+        return parse_init_failed;
+    }
 
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
@@ -1337,9 +1347,21 @@ protected:
     std::string path;
     mutable std::atomic<const std::string*> location_path{nullptr};
     //! Guards dynamic path refresh for cached parameterized hashdecl instances (leaf lock; DAG-ordered outer -> inner)
-    mutable std::mutex path_lock;
+    mutable QoreForkSafeMutex path_lock;
+    //! The strings of one path of a parameterized instance
+    struct DynamicPath {
+        //! the path of the declaration
+        std::string decl;
+        //! the path of its type
+        std::string type;
+        //! the path of its "or nothing" type
+        std::string or_nothing_type;
+        DynamicPath* next;
+    };
     //! Owns every dynamically published path string for a parameterized instance so prior const char* views stay valid
-    mutable std::vector<std::unique_ptr<std::string>> retired_paths;
+    /** A list, to which a path is added with one store: a child process of fork() gets it complete, whatever another
+        thread of the parent was doing */
+    mutable DynamicPath* dynamic_paths = nullptr;
     mutable std::atomic<uint64_t> path_generation{0};
     mutable std::atomic<const std::string*> type_info_path{nullptr};
     mutable std::atomic<const std::string*> or_nothing_type_info_path{nullptr};
@@ -1529,7 +1551,7 @@ protected:
     //! references, computed once for its copies (getBuiltinModuleNames())
     mutable std::vector<QoreTypeOwner*> builtin_module_names;
     //! Guards the computation of builtin_module_names
-    mutable std::once_flag builtin_module_names_once;
+    mutable QoreRetryableOnce builtin_module_names_once;
 
 public:
     //! the declaration's QoreTypeOwner (issue #5790); the last member, so the layout of the others is not changed
@@ -1573,6 +1595,19 @@ protected:
     bool reexport = false;
 
     bool parse_init_done = false;
+    //! if parseInit() found an error (see parseInitFailed())
+    bool parse_init_failed = false;
+#ifdef DEBUG
+    //! set for a hashdecl read from an AOT binary: its loader initializes it (see QoreAOTLoadSignatureResolveHelper)
+    bool aot_load_init = false;
+
+public:
+    DLLLOCAL void setAOTLoadInit() {
+        aot_load_init = true;
+    }
+
+protected:
+#endif
 
     DLLLOCAL void assignModule() {
         const char* mod_name = get_module_context_name();
@@ -1640,6 +1675,12 @@ protected:
     DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, Init init) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
+    //! implements initMembersInPlace()
+    /** \a InStore: a store of the thread holds the lock of the changes through weak references or has a probe for the
+        conversion of its value, which matters for the initializers that are code (qore#9670)
+    */
+    template <bool InStore>
+    DLLLOCAL int initMembersInPlaceIntern(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
     //! initializes the hashdecl's own members (not those of its parents)
     template <bool Lexical>
     DLLLOCAL int initMembersImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,

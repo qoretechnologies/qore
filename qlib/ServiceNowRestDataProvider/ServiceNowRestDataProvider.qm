@@ -37,7 +37,7 @@
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.7";
+    version = "2.9";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,29 @@ module ServiceNowRestDataProvider {
     - @ref ServiceNowRestDataProvider::ServiceNowTablesDataProvider "ServiceNowTablesDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider "ServiceNowTableDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator "ServiceNowRestRecordIterator"
+
+    @subsection servicenowrestdataprovider_paging Reading table results
+
+    Table searches now follow pages in a stable order with \c sys_id as a tie breaker. Each page
+    is a separate request. This is not a snapshot. Concurrent inserts, deletes or changes to the sort
+    fields can cause missing or repeated records. The iterator rejects repeated readable IDs within
+    a page or across adjacent pages. If neither a count nor a next link is available and IDs are
+    unreadable, an unlimited search rejects identical consecutive pages of multiple rows or three
+    identical singleton pages. If the projection can produce such pages, supply a finite \c limit
+    or allow access to \c sys_id in this case.
+
+    The table search option \c groupby has been withdrawn because it did not group the returned
+    rows. Remove it from table searches and group the retrieved records in the caller.
+
+    @subsection servicenowrestdataprovider_v2_9 ServiceNowRestDataProvider v2.9
+    - table searches follow pages in stable order and detect repeated pages
+      (see @ref servicenowrestdataprovider_paging)
+
+    @subsection servicenowrestdataprovider_v2_8 ServiceNowRestDataProvider v2.8
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection servicenowrestdataprovider_v2_7 ServiceNowRestDataProvider v2.7
     - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider::constructor() and

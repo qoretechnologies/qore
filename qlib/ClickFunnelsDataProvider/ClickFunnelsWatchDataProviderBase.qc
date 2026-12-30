@@ -45,6 +45,16 @@ public class ClickFunnelsWatchDataProviderBase inherits ClickFunnelsDataProvider
                 "desc": "Only detect records created after this date/time",
             },
         };
+
+        #! The number of records that a poll reads at most
+        /** @since ClickFunnelsDataProvider 1.5
+        */
+        const MaxRecordsPerPoll = 1000;
+
+        #! The number of records that ClickFunnels returns at most in one answer
+        /** @since ClickFunnelsDataProvider 1.5
+        */
+        const MaxPageSize = 100;
     }
 
     #! Creates the object with a REST client
@@ -71,6 +81,36 @@ public class ClickFunnelsWatchDataProviderBase inherits ClickFunnelsDataProvider
         return WSO_UNKNOWN;
     }
 
+    #! Returns the newest records of a list
+    /** ClickFunnels lists the oldest records first, and a poll reads only a part of a long list.  If all records read
+        are new, there can be older new ones, which are not reported; the log then has a warning.
+
+        @param path the path of the list
+        @param updated True to return the records that were changed last, False for the ones that were created last
+
+        @return up to @ref MaxRecordsPerPoll records, the newest one first, and each one once
+    */
+    private list<hash<auto>> fetchNewest(string path, bool updated = False) {
+        list<auto> records = fetchAllPages(path, {
+            "sort_property": updated ? "updated_at" : "id",
+            "sort_order": "desc",
+            "per_page": MaxPageSize,
+        }, MaxRecordsPerPoll);
+        if (records.size() >= MaxRecordsPerPoll) {
+            *date oldest = getWatchRecordTimestamp(records.last());
+            if (exists oldest && oldest > getLastCheck()) {
+                log(LoggerLevel::WARN, "%s: all %d records that this poll read are new; if there are also new ones "
+                    "before %s, they are not reported", getEventName(), records.size(),
+                    oldest.format("YYYY-MM-DD HH:mm:SS Z"));
+            }
+        }
+        # a page starts after the last record of the page before; if that record is changed in the meantime, it is the
+        # first one of the list, and the same records come again. The last state of a record is the one to keep: another
+        # record that was changed later can be in the same page, and the next poll starts after the time of that one
+        *hash<string, hash<auto>> by_id = map {getRecordId($1): $1}, records;
+        return by_id ? by_id.values() : ();
+    }
+
     #! Returns the record's identity using the provider's own accessor
     private *string getWatchRecordId(hash<auto> record) {
         return getRecordId(record);
@@ -79,6 +119,24 @@ public class ClickFunnelsWatchDataProviderBase inherits ClickFunnelsDataProvider
     #! Returns the record's position in the feed using the provider's own accessor
     private *date getWatchRecordTimestamp(hash<auto> record) {
         return getRecordTimestamp(record);
+    }
+
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the records of one workspace, form or course says nothing about those of another one.
+
+        @since ClickFunnelsDataProvider 1.4
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return getWatchFilterIdentity();
+    }
+
+    #! Returns the options that decide which records the feed returns
+    /** This implementation returns the workspace; a feed that is not read by its workspace overrides this method.
+
+        @since ClickFunnelsDataProvider 1.3
+    */
+    private hash<auto> getWatchFilterIdentity() {
+        return {"workspace_id": workspace_id};
     }
 
     #! Logs an error raised during a polling cycle

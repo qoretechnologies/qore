@@ -59,6 +59,18 @@
           "source": "Sets the data serialization option",
           "message": "데이터 직렬화 옵션을 설정합니다"
         },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {
+          "source": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the built-in 16 MiB frame limit and the extension's decompression limit",
+          "message": "HTTP/1.1, HTTP/2, HTTP/3에서 수신하는 WebSocket 메시지의 최대 크기(바이트 단위)이며, `permessage-deflate`를 사용하면 압축 해제된 데이터에도 적용됩니다. `0`(기본값)은 내장된 16 MiB 프레임 제한과 확장의 압축 해제 제한을 사용합니다"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.display_name": {
+          "source": "Maximum message size",
+          "message": "최대 메시지 크기"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.short_desc": {
+          "source": "Maximum incoming WebSocket message size in bytes",
+          "message": "수신 WebSocket 메시지의 최대 크기(바이트 단위)"
+        },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.desc": {
           "source": "Raise events for WebSocket pings?",
           "message": "WebSocket 핑에 대한 이벤트를 발생시키겠습니까?"

@@ -411,7 +411,7 @@ automatically:
   fills from the running libqore (`qore_init_value_layout()`); when that
   libqore does not know the layout (`known` is 0) the code calls the runtime
   helper of the test (`qore_rt_value_is_live()`,
-  `qore_rt_value_is_weak_shared()`). The symbol is referenced weakly: with a
+  `qore_rt_value_is_weak_shared()`, `qore_rt_value_needs_view_copy()`). The symbol is referenced weakly: with a
   libqore that does not have it, the code reads a private table of an unknown
   layout (all 0) in its place, so that the libqore refuses it with its own error
   instead of failing in `dlopen()`. The code reads the table through a private
@@ -1322,8 +1322,9 @@ resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v62
-(a third operand of `ListSetScannedType`, a second one of `MapHashKeyValue` and the check of
+range. Each format bump sets the minimum to the version that it writes: v63
+(the arguments of the helpers with which native code reads a member of a hash, qore#9670; v62 had
+a third operand of `ListSetScannedType`, a second one of `MapHashKeyValue` and the check of
 each element of a typed foreach loop; v61 had class hashes made from the declarations of
 constants, qore#10212; v60,
 the version of the AOT9 batch, had the source kind and the operand with which map and

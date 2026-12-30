@@ -27,7 +27,7 @@
 
 %requires yaml
 %requires Mime >= 1.7
-%requires HttpUtil
+%requires HttpUtil >= 1.7
 
 %try-module xml
 %define NoXml
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.12";
+    version = "1.14";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -270,7 +270,7 @@ Server: Qorus-HTTP-Server/0.3.7
 
     <b>Connect Unary Request/Response Headers</b>
     |!Header|!Value|!Description
-    |\c Content-Type|\c application/yaml|Unary content type: <tt>application/{codec}</tt>
+    |\c Content-Type|\c application/yaml|Unary content type: <tt>application/{codec}</tt>.  The YAML types \c text/x-yaml, \c text/yaml and \c application/x-yaml are read as \c application/yaml; %Qore's data stream and REST clients send \c text/x-yaml
     |\c Connect-Protocol-Version|\c 1|Connect protocol version (required in requests)
     |[\c Connect-Timeout-Ms]|e.g. \c 5000|Optional request timeout in milliseconds
 
@@ -329,6 +329,18 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+    @section datastreamutil_v1_14 DataStreamUtil v1.14
+    - an error that the server reports with a text that has not the form of an error code raises
+      \c DATASTREAM-CLIENT-RECEIVE-ERROR with that text in the description, or \c CONNECT-HTTP-ERROR for a refused
+      Connect request; @ref DataStreamUtil::connect_get_end_error() returns the code and the message of the end record
+      in this case; see @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
+
+    @section datastreamutil_v1_13 DataStreamUtil v1.13
+    - @ref DataStreamUtil::connect_raise_http_error() reports HTTP refusals, including the status of a Connect error.
+    - @ref DataStreamUtil::connect_get_end_error() takes \a raise_remote, \a note_error and \a include_status to
+      recover DataStream exceptions. @ref DataStreamUtil::connect_get_recv() passes on \a note_error.
+
     @section datastreamutil_v1_12 DataStreamUtil v1.12
     - DataStream and Connect header setters recognize supplied headers regardless of letter case
       (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
@@ -336,7 +348,7 @@ message: "Hello, Hello, World!!"
     @section datastreamutil_v1_11 DataStreamUtil v1.11
     - added @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" and the optional
       \a require_end_record parameter to @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" so Connect
-      responses with a success status that end without a \c CONNECT_FLAG_END_STREAM frame (except HTTP 204) report an
+      responses with HTTP status 200 that end without a \c CONNECT_FLAG_END_STREAM frame report an
       error
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
     - added the optional \a err_check parameter to
@@ -1074,7 +1086,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
                         if (remote_error_callback) {
                             remote_error_callback(arg);
                         }
-                        throw record.err, record.desc, arg;
+                        # any text that the server gives is not the code of an exception (qore#10238)
+                        hash<RemoteErrorInfo> error = http_get_remote_error(record.err, record.desc);
+                        throw error.code ?? "DATASTREAM-CLIENT-RECEIVE-ERROR", error.desc, arg;
                     }
                     if (send_aborted) {
                         if (status_code) {
@@ -1736,13 +1750,23 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
     #! Returns the error in the end-of-stream record of a Connect stream, or @ref nothing if it has none
     /** @param record the data of the record: a JSON object, or nothing at all
+        @param raise_remote raise a DataStream server exception carried in the response's binary metadata
+        @param note_error optional callback for the remote exception argument before raising it
+        @param include_status preserve the synchronous client's status argument for a handler refusal
 
         @return the code and the message of the error; \c "unknown" is given for a missing code.  A record that cannot be
         read can have an error, so it gives one as well, which starts with @ref ConnectEndRecordError
 
+        With \a raise_remote, the exception that a DataStream server gives in the record is raised only if its code has
+        the form of one (see @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"); otherwise the code and
+        the message of the error are returned
+
         @since DataStreamUtil 1.6
+        @since DataStreamUtil 1.13 the arguments \a raise_remote, \a note_error and \a include_status
     */
-    public *string sub connect_get_end_error(binary record) {
+    public *string sub connect_get_end_error(binary record, bool raise_remote = False, *code note_error,
+            bool include_status = False) {
+        *hash<auto> remote;
         try {
             string json_str = record.toString("utf-8");
             if (!json_str.val()) {
@@ -1757,11 +1781,104 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             if (!exists obj.error) {
                 return;
             }
-            string code = obj.error.code ?* "unknown";
-            return obj.error.message.val() ? sprintf("%s: %s", code, obj.error.message) : code;
+            auto detail = obj.metadata."qore-error-bin";
+            if (raise_remote && detail.typeCode() == NT_LIST && detail[0].typeCode() == NT_STRING) {
+                string yaml = parse_base64_string_to_string(detail[0], "utf-8");
+                remote = parse_yaml(yaml, yaml_peer_parse_options(yaml.size()));
+            }
+            if (!remote || remote.err.typeCode() != NT_STRING || !remote.err.val()
+                    || remote.desc.typeCode() != NT_STRING
+                    # any text that the server gives is not the code of an exception (qore#10238)
+                    || !http_get_remote_error(remote.err, remote.desc).code) {
+                string code = obj.error.code ?* "unknown";
+                return obj.error.message.val() ? sprintf("%s: %s", code, obj.error.message) : code;
+            }
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
             return sprintf("%s: %s: %s", ConnectEndRecordError, ex.err, ex.desc);
         }
+        if (include_status && remote.status_code.typeCode() == NT_INT) {
+            remote.arg = ds_http_error_arg(remote.arg, remote.status_code);
+        }
+        if (note_error) {
+            note_error(remote.arg);
+        }
+        throw remote.err, remote.desc, remote.arg;
+    }
+
+    #! Raise the error of a refused Connect request, keeping an unrecognized body out of the description
+    /** @param status the HTTP status
+        @param body the response bytes, empty if the configured message limit was exceeded
+        @param note_error the client's callback for the argument of a remote exception
+        @param complete whether the whole response was received
+        @param encoding content encoding of a compressed Connect message
+        @param max_decoded_size maximum size after decompression
+        @param include_status keep the status in the synchronous client's framed DataStream error argument
+
+        @throw CONNECT-ERROR the body is an error in the form of the Connect protocol
+        @throw CONNECT-HTTP-ERROR the body gives no error, or one whose code has not the form of an exception code (see
+        @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"); its text is then in the description
+        @throw <error code> the code of the DataStream error in the body
+
+        @since DataStreamUtil 1.13
+    */
+    public nothing sub connect_raise_http_error(int status, binary body, code note_error, bool complete = True,
+            *string encoding, int max_decoded_size = DataStreamDefaultMaxDecodedSize, bool include_status = False) {
+        # Earlier DataStream handlers sent a single Connect message under the refusal status. Read its
+        # error document without delivering data or allowing it to turn the refusal into a success.
+        bool framed = complete && connect_next_frame_size(body) == body.size()
+            && (body[0] == 0 || body[0] == CONNECT_FLAG_COMPRESSED);
+        auto text;
+        auto parsed;
+        try {
+            if (framed) {
+                binary data = body.substr(5);
+                if (body[0] == CONNECT_FLAG_COMPRESSED) {
+                    data = connect_decode_payload(ds_get_content_decode(encoding, max_decoded_size), data);
+                }
+                body = data;
+            }
+            text = body.toString("utf-8");
+            if (complete && text.val()) {
+                try {
+                    parsed = parse_json(text, json_peer_parse_options());
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    parsed = parse_yaml(text, yaml_peer_parse_options(text.size()));
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            # Malformed or incomplete diagnostic data cannot replace the HTTP status.
+        }
+        if (parsed.typeCode() == NT_HASH) {
+            if (parsed.code.typeCode() == NT_STRING && parsed.code.val()
+                    && (!exists parsed.message || parsed.message.typeCode() == NT_STRING)) {
+                throw "CONNECT-ERROR", parsed.message ?? parsed.code, parsed + {"status_code": status};
+            }
+            if (parsed.err.typeCode() == NT_STRING && parsed.err.val() && parsed.desc.typeCode() == NT_STRING) {
+                # any text that the server gives is not the code of an exception (qore#10238)
+                hash<RemoteErrorInfo> error = http_get_remote_error(parsed.err, parsed.desc);
+                string desc = parsed.file
+                    ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), error.desc)
+                    : sprintf("server-side error: %s", error.desc);
+                if (error.code) {
+                    auto arg = framed && include_status ? ds_http_error_arg(parsed.arg, status) : parsed.arg;
+                    note_error(arg);
+                    throw error.code, desc, arg;
+                }
+                throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request: %s", status,
+                    desc), {"status_code": status, "body": text};
+            }
+        }
+        throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request", status),
+            {"status_code": status, "body": text ?? body};
     }
 
     #! Returns a receive callback for Connect-framed chunked data
@@ -1777,6 +1894,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @param max_record_size the maximum size in bytes of each message, whether it is compressed or not; 0 or a
         negative value means no such limit
 
+        @param require_end_record require a final record and raise DataStream exceptions encoded in it
+        @param note_error optional callback for a remote exception argument
+
         The end of the data is reported once: at the last record of the stream (flag \c CONNECT_FLAG_END_STREAM) with any
         error that it gives, or, without such a record, at the end of the body, with the error
         @ref ConnectTruncatedError if the body ends within a message; after an exception, the error also says if data
@@ -1789,23 +1909,22 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload or a decompressed payload exceeds its maximum; the messages
         before it are given to \a recv_cb first, and messages that arrive together are not added up
         @throw DATASTREAM-RECORD-SIZE-ERROR if a message is larger than \a max_record_size
-        @throw CONNECT-HTTP-ERROR the server answered with an HTTP error status and a body in another content type; the
+        @throw CONNECT-HTTP-ERROR the server answered a Connect stream with a status other than 200; the
         argument is a hash with the \c status_code and the \c content_type
 
         @since DataStreamUtil 1.3
         @since DataStreamUtil 1.9 the arguments \a max_decoded_size and \a max_record_size
+        @since DataStreamUtil 1.13 the argument \a note_error
     */
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
             *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
             int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0,
-            bool require_end_record = False) {
+            bool require_end_record = False, *code note_error) {
         # binary buffer for accumulating frame data, and the position of the next frame in it
         binary buf = binary();
         int pos = 0;
         # header parsed flag
         bool hp;
-        # response status code (from first header delivery)
-        int resp_status = 200;
         # the end of the stream has been reported
         bool done;
         # decode content encoding
@@ -1821,13 +1940,13 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
                     # complete (qore#10016); a complete message is left only if an exception ended the reading;
-                    # a Connect response without an end-of-stream record (except HTTP 204) is also an error
-                    # (qore#10139); with an HTTP error status, the server's own error is reported instead
+                    # a Connect response without an end-of-stream record is also an error
+                    # (qore#10139). Only HTTP 200 reaches this point.
                     *string end_err;
                     if (buf) {
                         end_err = connect_next_frame_size(buf.substr(pos)) < 0
                             ? ConnectTruncatedError : ConnectUnreadError;
-                    } else if (require_end_record && resp_status < 300 && resp_status != 204) {
+                    } else if (require_end_record) {
                         end_err = ConnectMissingEndRecordError;
                     }
                     eod_cb(end_err);
@@ -1835,18 +1954,13 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                     return;
                 }
                 hp = True;
-                # Check for non-Connect error responses: if the server returns an error
-                # status with a non-Connect content type (e.g. text/plain from a generic
-                # HTTP error handler), throw immediately rather than trying to parse the
-                # body as Connect frames — plain text would be misinterpreted as frame
-                # headers, causing spurious CONNECT-MESSAGE-SIZE-ERROR
+                # Only a 200 response carries Connect frames, including a possible error end record.
                 hash<auto> fields = h.hdr.headers ?? h.hdr;
-                resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
-                *string ct = fields."content-type";
-                if (resp_status >= 400 && ct.val() && ct !~ /^application\/connect\+/i) {
-                    throw "CONNECT-HTTP-ERROR",
-                        sprintf("server returned HTTP %d with non-Connect content type %y",
-                            resp_status, ct), {"status_code": resp_status, "content_type": ct};
+                int resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
+                if (resp_status != 200) {
+                    done = True;
+                    throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request", resp_status),
+                        {"status_code": resp_status, "content_type": fields."content-type"};
                 }
                 # Parse content encoding for compressed frames
                 # list fields: the values of several field lines are joined
@@ -1905,7 +2019,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
                     # Check for EndStreamResponse
                     if (flags & CONNECT_FLAG_END_STREAM) {
-                        eod_cb(connect_get_end_error(payload));
+                        eod_cb(connect_get_end_error(payload, require_end_record, note_error, True));
                         # not after an exception: the end of the body then lets the callback finalize its work
                         done = True;
                         return;

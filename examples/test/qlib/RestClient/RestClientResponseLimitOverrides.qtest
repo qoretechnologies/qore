@@ -1,0 +1,1032 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP, TLS and HTTP/2 connections of clients to a server on the loopback address
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    qoretechnologies/qore#10003: a request with a response size limit is made as any other request of the client, with
+    the methods that a subclass overrides: a request of an AWS client was sent without a signature, and the clients that
+    override the methods that send a request did not see the limited ones
+
+    All servers are on the loopback address and all credentials are invented
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires HttpServer
+%requires RestHandler
+%requires AwsRestClient
+%requires LinkedInRestClient
+%requires OneDriveRestClient
+%requires ServiceNowRestClient
+%requires CdsRestClient
+%requires SalesforceRestClient
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires ../../TestCertificates.qm
+%requires ../../LiveProviderTest.qm
+
+%exec-class RestClientResponseLimitOverridesTest
+
+#! The limit of the requests
+const int Limit = 200;
+
+#! The size of a body that exceeds the limit
+const int BigSize = 5000;
+#! The size of the text in the response of the Connect protocol
+const int ConnectSize = 5000;
+
+#! Answers with a body given by the path and records the requests
+class RecordingHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! the requests received: "path", "authorization", ...
+        Queue requests();
+    }
+
+    private {
+        #! the number of tokens given
+        int tokens = 0;
+        Mutex m();
+    }
+
+    #! Returns a stream of the Connect protocol
+    private hash<HttpServer::HttpResponseInfo> makeConnectResponse(binary messages, hash<auto> end, *hash<auto> hdr) {
+        return makeResponse(200, messages + connect_frame_message(binary(make_json(end)), CONNECT_FLAG_END_STREAM),
+            {"Content-Type": "application/connect+json"} + hdr);
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.raw_path;
+        path =~ s/^\/*/\//;
+        requests.push({"path": path, "hdr": hdr});
+        hash<auto> json = {"Content-Type": "application/json"};
+        if (*string err = (path =~ x/^\/ds-error\/(.+)$/)[0]) {
+            # an error of the server in the DataStream form, which is not chunked
+            return makeResponse(409, make_json({"err": err, "desc": "invented error"}),
+                {"Content-Type": "application/json", DataStreamContentType: "application/json"});
+        }
+        # clients of services put a version of the API in front of the path
+        switch (regex_subst(path, "^/.*(/(graph|servicenow|cds))$", "$1")) {
+            case "/small":
+                return makeResponse(200, make_json({"ok": True}), json);
+            case "/services/data":
+                return makeResponse(200, make_json(({"version": "60.0", "url": "/services/data/v60.0"},)), json);
+            case "/services/data/v60.0/small":
+                return makeResponse(200, make_json({"ok": True}), json);
+            case "/big":
+                return makeResponse(200, make_json({"text": strmul("x", BigSize)}), json);
+            case "/token": {
+                AutoLock al(m);
+                # larger than the limit of the request that needs it
+                return makeResponse(200, make_json({
+                    "access_token": sprintf("invented-%d", ++tokens),
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "comment": strmul("t", BigSize),
+                }), json);
+            }
+            case "/connect":
+                # a stream of the Connect protocol with one message
+                return makeResponse(200, connect_frame_message(binary(make_json(strmul("c", ConnectSize))))
+                    + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM),
+                    {"Content-Type": "application/connect+json"});
+            case "/connect-gzip":
+                return makeConnectResponse(connect_frame_message(gzip(make_json("small")), CONNECT_FLAG_COMPRESSED),
+                    {}, {"Connect-Content-Encoding": "gzip"});
+            case "/connect-many":
+                return makeConnectResponse(binary(strmul(connect_frame_message(binary("1")).toString("utf-8"), 2000)),
+                    {}, {DataStreamResponseType: DataStreamResponseTypeList});
+            case "/connect-large":
+                return makeConnectResponse(connect_frame_message(binary(make_json(strmul("l", 100000)))), {});
+            case "/connect-trailers":
+                return makeConnectResponse(connect_frame_message(binary("\"a\"")),
+                    {"metadata": {"comment": (strmul("m", 80),)}});
+            case "/connect-error":
+                return makeConnectResponse(connect_frame_message(binary("\"a\"")),
+                    {"error": {"code": "internal", "message": strmul("e", 80)}});
+            case "/linkedin":
+                return makeResponse(403, make_json({"status": 403, "code": "ACCESS_DENIED",
+                    "message": "no permission"}), json);
+            case "/graph":
+                return makeResponse(404, make_json({"error": {"code": "itemNotFound", "message": "no item"}}), json);
+            case "/servicenow":
+                return makeResponse(400, make_json({"response": {"error": {"message": "bad query"}}}), json);
+            case "/cds":
+                return makeResponse(404, make_json({"error": {"code": "0x80060888", "message": "no entity"}}), json);
+        }
+        return makeResponse(404, make_json({"error": "not found"}), json);
+    }
+
+    #! Returns the requests received since the last call
+    list<auto> take() {
+        list<auto> rv = ();
+        while (!requests.empty()) {
+            push rv, requests.get();
+        }
+        return rv;
+    }
+}
+
+#! Records the calls of its overrides and the limit that they get
+class HookClient inherits RestClient::RestClient {
+    public {
+        list<string> calls = ();
+        #! called by signRequest()
+        *code hook;
+        #! called by doRequest()
+        *code request_hook;
+        #! called by preprocessRequestBody()
+        *code body_hook;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    hash<auto> doRequest(string m, string path, auto body, *reference<hash<auto>> info, softbool decode_errors = True,
+            *hash<auto> hdr) {
+        note("doRequest");
+        if (*code f = remove request_hook) {
+            f();
+        }
+        return RestClient::doRequest(m, path, body, \info, decode_errors, hdr);
+    }
+
+    signRequest(string method, string path, *data body, *reference<hash<auto>> hdr) {
+        note("signRequest");
+        if (*code f = remove hook) {
+            f(self);
+        }
+    }
+
+    auto preprocessRequestBody(auto request_body) {
+        note("preprocessRequestBody");
+        if (*code f = remove body_hook) {
+            f();
+        }
+        return request_body;
+    }
+
+    # an override without the argument for the limit, which it had until RestClient 2.50
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer) {
+        note("sendAndDecodeResponse");
+        return RestClient::sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr,
+            signer);
+    }
+
+    private note(string name) {
+        push calls, sprintf("%s: %s", name, getActiveResponseLimit().toString());
+    }
+
+    list<string> takeCalls() {
+        list<string> rv = calls;
+        calls = ();
+        return rv;
+    }
+}
+
+#! Renews its first token before a request
+class RenewingClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    bool requiresRefresh() {
+        # a renewal asks again before it requests the token
+        return getToken() == "invented-1";
+    }
+}
+
+#! Makes a request of its own before the request, as a login
+class LoginClient inherits HookClient {
+    constructor(hash<auto> opts) : HookClient(opts) {
+    }
+
+    hash<auto> doRequest(string m, string path, auto body, *reference<hash<auto>> info, softbool decode_errors = True,
+            *hash<auto> hdr) {
+        {
+            int max_redirects = enterTokenRequest();
+            on_exit exitTokenRequest(max_redirects);
+            note("token");
+            RestClient::doRequest("GET", "/big");
+        }
+        return HookClient::doRequest(m, path, body, \info, decode_errors, hdr);
+    }
+}
+
+#! Calls code during a token request that it makes before the request
+class TokenHookClient inherits HookClient {
+    public {
+        *code token_hook;
+    }
+
+    constructor(hash<auto> opts, *code token_hook) : HookClient(opts) {
+        self.token_hook = token_hook;
+    }
+
+    hash<auto> doRequest(string m, string path, auto body, *reference<hash<auto>> info, softbool decode_errors = True,
+            *hash<auto> hdr) {
+        {
+            int max_redirects = enterTokenRequest();
+            on_exit exitTokenRequest(max_redirects);
+            if (*code f = remove token_hook) {
+                f(self);
+            }
+        }
+        return HookClient::doRequest(m, path, body, \info, decode_errors, hdr);
+    }
+
+    #! Makes a token request that does not wait for one of another thread
+    tokenRequest() {
+        int max_redirects = enterNonBlockingTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
+    }
+}
+
+#! Records the per-call options that its override gets
+class HookClientIo inherits RestClientIo::RestClientIo {
+    public {
+        list<auto> calls = ();
+        #! called once before a request is prepared
+        *code hook;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        push calls, {"path": path};
+        return RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+
+    private hash<auto> prepareRequest(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        *code f = remove hook;
+        if (f) {
+            f(self);
+        }
+        hash<auto> rv = RestClientIo::prepareRequest(method, \path, body, \hdr, request_context);
+        push calls, rv.request_context.call_options;
+        return rv;
+    }
+}
+
+#! Gives the limit to the method of the base class
+class ArgumentClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    hash<auto> request(string path, *int max) {
+        return doRequestIntern("GET", path, NOTHING, NOTHING, True, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, max);
+    }
+}
+
+#! Sends the start of a response to one request, and waits for the end of the connection
+class ServerSocket {
+    public {
+        string url;
+    }
+
+    private {
+        Socket listener();
+        Queue ended();
+    }
+
+    constructor(data response) {
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        url = sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port);
+        Socket l = listener;
+        Queue q = ended;
+        background sub () {
+            try {
+                Socket s = l.accept(60s);
+                s.readHTTPHeader(60s);
+                s.send("HTTP/1.1 200 OK\r\n");
+                s.send(response);
+                s.recv(1, 60s);
+                q.push("more data");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+    }
+
+    #! waits until the client has closed the connection
+    end() {
+        string err = ended.get(90s);
+        if (err != "SOCKET-CLOSED") {
+            throw "TEST-ERROR", "the connection was not closed: " + err;
+        }
+    }
+}
+
+#! Answers a stream with \c count items of \c size characters
+class SizedStreamHandler inherits AbstractDataStreamRequestHandler {
+    private {
+        int count;
+        int size;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+        count = ah.count.toInt();
+        size = ah.size.toInt();
+    }
+
+    private nothing recvDataImpl(auto data) {
+    }
+
+    private auto sendDataImpl() {
+        if (count-- > 0) {
+            return strmul("i", size);
+        }
+    }
+}
+
+class StreamRestHandler inherits RestHandler::RestHandler {
+    constructor() : RestHandler(NOTHING) {
+    }
+
+    removeRootPath(reference<string> path) {
+        path = regex_subst(path, "^/?ds", "");
+    }
+
+    AbstractRestStreamRequestHandler streamGetItems(hash<auto> cx, *hash<auto> ah) {
+        return new SizedStreamHandler(cx, ah);
+    }
+
+    hash<HttpServer::HttpHandlerResponseInfo> getPlain(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"text": strmul("p", ah.size.toInt())});
+    }
+
+    hash<HttpServer::HttpHandlerResponseInfo> getError(hash<auto> cx, *hash<auto> ah) {
+        throw ah.err, "invented error";
+    }
+}
+
+public class RestClientResponseLimitOverridesTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer server;
+        RecordingHandler handler();
+        int port;
+        int tls_port;
+
+        const FakeAwsOptions = {
+            "aws_keyid": "AKIDEXAMPLE",
+            "aws_secret": "invented-secret",
+            "aws_region": "us-east-1",
+            "aws_service": "bedrock",
+        };
+    }
+
+    constructor() : QUnit::Test("RestClientResponseLimitOverridesTest", "1.0") {
+        addTestCase("AwsRestClient: a limited request is signed", \awsTest());
+        addTestCase("AwsRestClientIo: a limited request is signed", \awsIoTest());
+        addTestCase("the overrides of a client are called for a limited request", \overridesTest());
+        addTestCase("the limit applies only to the request itself", \nestedRequestsTest());
+        addTestCase("the limit does not apply to token requests", \tokenRequestsTest());
+        addTestCase("errors of a service in limited requests", \serviceErrorsTest());
+        addTestCase("SalesforceRestClient: headers of a limited request", \salesforceTest());
+        addTestCase("RestClientIo: the overrides of a client are called for a limited request", \ioOverridesTest());
+        foreach string http_version in (("1.1", "2.0")) {
+            addTestCase("DataStreamClient: responses with a limit, HTTP/" + http_version, \dataStreamTest(),
+                http_version);
+        }
+        addTestCase("DataStreamClient: other responses with a limit", \dataStreamPlainTest());
+        addTestCase("DataStreamClient: a response of the Connect protocol", \dataStreamConnectTest());
+        addTestCase("DataStreamClient: compressed responses with a limit", \dataStreamCompressedTest());
+        addTestCase("DataStreamClient: errors that are not the limit's", \dataStreamOtherErrorsTest());
+        addTestCase("DataStreamClientIo: responses with a limit", \dataStreamIoTest());
+        addTestCase("RestClientIo: a limited request within another request", \ioNestedTest());
+        addTestCase("a subclass that gives the limit as an argument", \argumentTest());
+        addTestCase("a client that is deleted while a limited request is prepared", \deletedClientTest());
+        addTestCase("a client that is deleted during its token request", \deletedInTokenRequestTest());
+        addTestCase("a thread that is cancelled during a token request", \cancelledInTokenRequestTest());
+        addTestCase("DataStreamClient: frames and records that are not part of the body", \dataStreamFramesTest());
+        addTestCase("DataStreamClient: a body that is too large is not waited for", \dataStreamWithheldTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer::HttpServer(<HttpServer::HttpServerOptionInfo>{});
+        server.setDefaultHandler("default", handler);
+        server.setHandler("ds", "/ds", NOTHING, new StreamRestHandler(), NOTHING, False);
+        port = server.addListener(<HttpServer::HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        tls_port = server.addListener(<HttpServer::HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    private string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    private hash<auto> getOptions(*hash<auto> opts) {
+        return {"url": getUrl(), "data": "json"} + (opts ?? {});
+    }
+
+    #! Returns options of a client of a service: every URL of the client is that of the server of this test
+    private hash<auto> getServiceOptions(*hash<auto> opts) {
+        return getOptions({
+            "token": "invented",
+            "oauth2_client_id": "invented-id",
+            "oauth2_client_secret": "invented-secret",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": getUrl() + "/token",
+            "oauth2_auth_url": getUrl() + "/auth",
+        } + (opts ?? {}));
+    }
+
+    #! Checks that a request is refused for its size and returns the exception
+    private hash<ExceptionInfo> checkLimit(string label, code request, int limit = Limit) {
+        *hash<ExceptionInfo> caught;
+        try {
+            request();
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertEq("REST-RESPONSE-BODY-TOO-LARGE", caught.err, label + ": " + (caught.desc ?? "no error"));
+        assertEq({"max_response_bytes": limit, "response_code": 200}, caught.arg, label + ": argument");
+        return caught;
+    }
+
+    awsTest() {
+        AwsRestClient client(getOptions(FakeAwsOptions), True);
+        handler.take();
+        hash<auto> info;
+        hash<auto> resp = client.doRequestWithResponseLimit("POST", "/small", {"a": 1}, Limit, \info);
+        assertEq({"ok": True}, resp.body, "the response");
+        assertEq(200, info."response-code", "the request information");
+        client.doRequest("POST", "/small", {"a": 1});
+        list<auto> reqs = handler.take();
+        assertEq(2, reqs.size(), "one request for each call");
+        foreach hash<auto> req in (reqs) {
+            string label = sprintf("request %d", $# + 1);
+            assertRegex("^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/\\d+/us-east-1/bedrock/aws4_request, "
+                "SignedHeaders=[^,]+, Signature=[0-9a-f]{64}$", req.hdr.authorization ?? "", label);
+            assertEq(NT_STRING, req.hdr."x-amz-date".typeCode(), label + ": the time signed");
+        }
+        # the same headers are signed as without a limit
+        assertEq((reqs[1].hdr.authorization =~ x/SignedHeaders=([^,]+)/)[0],
+            (reqs[0].hdr.authorization =~ x/SignedHeaders=([^,]+)/)[0], "the signed headers");
+        # and two requests signed for the same second have the same signature
+        for (int i = 0; i < 20; ++i) {
+            client.doRequestWithResponseLimit("POST", "/small", {"a": 1}, Limit);
+            client.doRequest("POST", "/small", {"a": 1});
+            reqs = handler.take();
+            if (reqs[0].hdr."x-amz-date" == reqs[1].hdr."x-amz-date") {
+                break;
+            }
+        }
+        assertEq(reqs[1].hdr."x-amz-date", reqs[0].hdr."x-amz-date", "signed for the same second");
+        assertEq(reqs[1].hdr.authorization, reqs[0].hdr.authorization, "the signature");
+        checkLimit("a larger response", sub () {
+            client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+        });
+        assertRegex("^AWS4-HMAC-SHA256 ", handler.take()[0].hdr.authorization ?? "", "the refused request is signed");
+        assertEq(BigSize, client.get("/big").body.text.size(), "a request without a limit afterwards");
+    }
+
+    awsIoTest() {
+        AwsRestClientIo client(getOptions(FakeAwsOptions));
+        handler.take();
+        hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit("POST", "/small", {"a": 1},
+            Limit);
+        assertEq({"ok": True}, resp.body, "the response");
+        list<auto> reqs = handler.take();
+        assertEq(1, reqs.size(), "one request");
+        assertRegex("^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/.*Signature=[0-9a-f]{64}$",
+            reqs[0].hdr.authorization ?? "", "the signature");
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+            client.restDoRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+        });
+        assertRegex("^AWS4-HMAC-SHA256 ", handler.take()[0].hdr.authorization ?? "", "the refused request is signed");
+        assertEq(BigSize, client.restGet("/big").body.text.size(), "a request without a limit afterwards");
+    }
+
+    overridesTest() {
+        HookClient client(getOptions());
+        hash<auto> resp = client.doRequestWithResponseLimit("POST", "/small", {"a": 1}, Limit);
+        assertEq({"ok": True}, resp.body, "the response");
+        assertEq((
+            "doRequest: 200",
+            "preprocessRequestBody: ",
+            "sendAndDecodeResponse: 200",
+            "signRequest: ",
+        ), client.takeCalls(), "a limited request");
+        client.doRequest("POST", "/small", {"a": 1});
+        assertEq(("doRequest: ", "preprocessRequestBody: ", "sendAndDecodeResponse: ", "signRequest: "),
+            client.takeCalls(), "a request without a limit makes the same calls");
+        checkLimit("a larger response", sub () {
+            client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+        });
+        # the limit ends with the request, also after an error
+        client.takeCalls();
+        assertEq(BigSize, client.get("/big").body.text.size(), "a request without a limit afterwards");
+        assertEq("doRequest: ", client.takeCalls()[0], "no limit afterwards");
+        foreach int limit in ((0, -1)) {
+            assertThrows("RESTCLIENT-ERROR", "greater than zero", sub () {
+                client.doRequestWithResponseLimit("GET", "/small", NOTHING, limit);
+            });
+        }
+        assertEq((), client.takeCalls(), "no request with an invalid limit");
+    }
+
+    nestedRequestsTest() {
+        # a request that an override makes with the client itself, or with another client, for the limited request
+        HookClient client(getOptions());
+        HookClient other(getOptions());
+        *int size;
+        client.hook = sub (HookClient c) {
+            size = c.get("/big").body.text.size();
+        };
+        assertEq({"ok": True}, client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit).body,
+            "the response");
+        assertEq(BigSize, size, "a request of the client for the limited one has no limit");
+
+        remove size;
+        client.hook = sub (HookClient c) {
+            size = other.get("/big").body.text.size();
+        };
+        checkLimit("a larger response after the other client's request", sub () {
+            client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+        });
+        assertEq(BigSize, size, "a request of another client has no limit");
+        # also where the client itself has the limit
+        remove size;
+        client.request_hook = sub () {
+            size = other.get("/big").body.text.size();
+        };
+        client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit);
+        assertEq(BigSize, size, "a request of another client in an override of doRequest()");
+
+        # a limited request within a limited request
+        client.hook = sub (HookClient c) {
+            checkLimit("the inner request", sub () {
+                c.doRequestWithResponseLimit("GET", "/big", NOTHING, 100);
+            }, 100);
+        };
+        assertEq(BigSize, client.doRequestWithResponseLimit("GET", "/big", NOTHING, BigSize * 2).body.text.size(),
+            "the outer request keeps its limit");
+
+        # another thread does not have the limit
+        client.hook = sub (HookClient c) {
+            Queue q();
+            background sub () {
+                try {
+                    q.push(other.get("/big").body.text.size());
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            assertEq(BigSize, q.get(30s), "a request in another thread");
+        };
+        client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit);
+    }
+
+    tokenRequestsTest() {
+        # the token is requested before the first request, and again when the request finds that it must be renewed
+        RenewingClient client(getOptions({
+            "oauth2_client_id": "invented-id",
+            "oauth2_client_secret": "invented-secret",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": getUrl() + "/token",
+        }));
+        handler.take();
+        assertEq({"ok": True}, client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit).body,
+            "the response");
+        list<auto> reqs = handler.take();
+        assertEq(("/token", "/token", "/small"), (map $1.path, reqs), "the requests made");
+        assertEq("Bearer invented-2", reqs[2].hdr.authorization, "the token used");
+
+        # a request that a subclass makes as a token request before it calls the method of the base class
+        LoginClient login(getOptions());
+        assertEq({"ok": True}, login.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit).body,
+            "a request after a login");
+        assertEq((
+            "token: ",
+            "preprocessRequestBody: ",
+            "sendAndDecodeResponse: ",
+            "signRequest: ",
+            "doRequest: 200",
+            "preprocessRequestBody: ",
+            "sendAndDecodeResponse: 200",
+            "signRequest: ",
+        ), login.takeCalls(), "the limit of each request");
+    }
+
+    serviceErrorsTest() {
+        # an error is raised as without a limit
+        foreach hash<auto> i in ((
+            {
+                "client": new LinkedInRestClient(getServiceOptions(), True),
+                "path": "/linkedin",
+                "desc": "no permission",
+            }, {
+                "client": new OneDriveRestClient(getServiceOptions(), True),
+                "path": "/graph",
+                "err": "itemNotFound",
+                "desc": "no item",
+            }, {
+                "client": new ServiceNowRestClient(getServiceOptions(), True),
+                "path": "/servicenow",
+                "err": "SERVICENOW-REST-RESPONSE-ERROR",
+                "desc": "bad query",
+            }, {
+                "client": new CdsRestClient(getServiceOptions(), True),
+                "path": "/cds",
+                "err": "0x80060888",
+                "desc": "no entity",
+            },
+        )) {
+            RestClient::RestClient client = i.client;
+            string label = client.className();
+            hash<auto> info;
+            hash<ExceptionInfo> plain = getError(sub () {
+                client.doRequest("GET", i.path, NOTHING, \info);
+            });
+            info = {};
+            hash<ExceptionInfo> limited = getError(sub () {
+                client.doRequestWithResponseLimit("GET", i.path, NOTHING, Limit, \info);
+            });
+            if (i.err) {
+                assertEq(i.err, limited.err, label + ": code");
+            }
+            assertTrue(limited.desc.find(i.desc) >= 0, label + ": description: " + limited.desc);
+            assertEq(plain.err, limited.err, label + ": the same code as without a limit");
+            assertEq(plain.desc, limited.desc, label + ": the same description as without a limit");
+        }
+    }
+
+    #! Returns the exception that code raises
+    private static hash<ExceptionInfo> getError(code f) {
+        try {
+            f();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception raised";
+    }
+
+    salesforceTest() {
+        # doRequest() of this client converts dates in the headers
+        SalesforceRestClient client(getServiceOptions({
+            "instance_url": getUrl(),
+            "id_service_url": getUrl() + "/id",
+            "api": "auto",
+        }), True);
+        handler.take();
+        client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit, NOTHING, NOTHING,
+            {"If-Modified-Since": 2026-12-28T10:00:00Z});
+        assertEq("Mon, 28 Dec 2026 10:00:00 GMT", handler.take().last().hdr."if-modified-since",
+            "a date in the headers");
+    }
+
+    ioOverridesTest() {
+        HookClientIo client(getOptions());
+        assertEq({"ok": True}, client.restDoRequestWithResponseLimit("GET", "/small", NOTHING, Limit).body,
+            "the response");
+        assertEq(({"path": "/small"}, {"max_response_body_size": Limit}), client.calls, "the calls");
+        client.calls = ();
+        # the other options of the call in progress stay
+        client.restDoRequestWithOptions("GET", "/small", NOTHING, NOTHING, {"error_passthru": True});
+        assertEq({"error_passthru": True}, client.calls[1], "a request with options");
+        client.calls = ();
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+            client.restDoRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+        });
+        client.calls = ();
+        assertEq(BigSize, client.restGet("/big").body.text.size(), "a request without a limit afterwards");
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", sub () {
+            client.restDoRequestWithResponseLimit("GET", "/small", NOTHING, 0);
+        });
+    }
+
+    ioNestedTest() {
+        HookClientIo client(getOptions());
+        foreach bool limited in ((True, False)) {
+            string label = limited ? "in a limited request" : "in a request with options";
+            code outer = auto sub () {
+                return limited
+                    ? client.restDoRequestWithResponseLimit("GET", "/big", NOTHING, BigSize * 2).body.text.size()
+                    : client.restDoRequestWithOptions("GET", "/big", NOTHING, NOTHING, {"timeout": 60000}).body.text
+                        .size();
+            };
+            client.calls = ();
+            client.hook = sub (HookClientIo c) {
+                assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+                    c.restDoRequestWithResponseLimit("GET", "/big", NOTHING, 100);
+                });
+            };
+            assertEq(BigSize, outer(), label + ": the outer request");
+            # the options of the outer request are not those of the inner one
+            hash<auto> options = limited ? {"max_response_body_size": BigSize * 2} : {"timeout": 60000};
+            assertEq(({"max_response_body_size": 100}, options), (select client.calls, !$1.path), label);
+
+            # a request without options has none, and one after it has those of its call
+            client.calls = ();
+            client.hook = sub (HookClientIo c) {
+                assertEq(BigSize, c.restGet("/big").body.text.size(), label + ": without options");
+                assertEq(BigSize, c.restDoRequestTarget("GET", <RestRequestTarget>{
+                    "path": "/big",
+                    "mode": RestPathMode::OriginAbsolute,
+                }).body.text.size(), label + ": a target without options");
+                assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+                    c.restDoRequestWithOptions("GET", "/big", NOTHING, NOTHING, {"max_response_body_size": 100});
+                });
+            };
+            assertEq(BigSize, outer(), label + ": the outer request");
+            assertEq((NOTHING, NOTHING, {"max_response_body_size": 100}, options),
+                (map $1, client.calls, !($1.typeCode() == NT_HASH && $1.path)), label);
+        }
+        assertEq(BigSize, client.restGet("/big").body.text.size(), "nothing is left");
+    }
+
+    argumentTest() {
+        ArgumentClient client(getOptions());
+        checkLimit("the argument", sub () {
+            client.request("/big", Limit);
+        });
+        assertEq(BigSize, client.request("/big").body.text.size(), "without the argument");
+        assertEq(BigSize, client.get("/big").body.text.size(), "nothing is left");
+    }
+
+    deletedClientTest() {
+        HookClient client(getOptions());
+        client.hook = sub (HookClient c) {
+            delete c;
+        };
+        assertThrows("OBJECT-ALREADY-DELETED", sub () {
+            client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit);
+        });
+        # the thread's next request, of another client, has no limit
+        assertEq(BigSize, (new HookClient(getOptions())).get("/big").body.text.size(), "the next request");
+    }
+
+    #! A thread that is cancelled during a token request leaves the client as it was
+    cancelledInTokenRequestTest() {
+        Queue tids();
+        Queue never();
+        TokenHookClient client(getOptions(), sub (TokenHookClient c) {
+            tids.push(gettid());
+            never.get(1m);
+        });
+        int max_redirects = client.getMaxRedirects();
+        assertGt(0, max_redirects);
+        *string err;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }();
+        cancel_thread(tids.get(1m));
+        assertEq(0, done.waitForZero(1m));
+        assertEq("THREAD-CANCELLED", err);
+        assertEq(max_redirects, client.getMaxRedirects(), "the redirect limit");
+        # raises an exception if the other thread kept the lock
+        client.tokenRequest();
+        assertEq(BigSize, client.get("/big").body.text.size(), "the next request");
+    }
+
+    #! A client that is deleted during its token request cannot take back the entry for this request itself
+    deletedInTokenRequestTest() {
+        foreach bool limited in ((False, True)) {
+            string label = limited ? "a limited request" : "a request without a limit";
+            code del = sub () {
+                TokenHookClient other(getOptions(), sub (TokenHookClient c) {
+                    # the client is deleted, and the lock that it holds during a token request with it
+                    assertThrows("LOCK-ERROR", sub () { delete c; });
+                });
+                assertThrows("OBJECT-ALREADY-DELETED", sub () {
+                    if (limited) {
+                        other.doRequestWithResponseLimit("GET", "/small", NOTHING, 100);
+                    } else {
+                        other.get("/small");
+                    }
+                });
+            };
+            # in an override of doRequest() of a client with a limit
+            HookClient client(getOptions());
+            client.request_hook = del;
+            checkLimit(label + " in doRequest()", sub () {
+                client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            assertEq(("doRequest: " + Limit, "preprocessRequestBody: ", "sendAndDecodeResponse: " + Limit,
+                "signRequest: "), client.takeCalls(), label + ": the limit");
+            # in a method that is called while the request is prepared
+            client.body_hook = del;
+            checkLimit(label + " in preprocessRequestBody()", sub () {
+                client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            # in a method that is called without the limit
+            client.hook = sub (HookClient c) {
+                del();
+                assertEq(BigSize, c.get("/big").body.text.size(), label + ": no limit there");
+            };
+            checkLimit(label + " in signRequest()", sub () {
+                client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            # in a token request of a client with a limit
+            TokenHookClient token_client(getOptions(), sub (TokenHookClient c) { del(); });
+            checkLimit(label + " in a token request", sub () {
+                token_client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            # nothing is left on the thread
+            assertEq(BigSize, client.get("/big").body.text.size(), label + ": the next request");
+        }
+    }
+
+    dataStreamFramesTest() {
+        DataStreamClient client = getStreamClient();
+        on_exit client.disconnect();
+        # a compressed message can be larger than its data
+        assertEq("small", client.doRequestWithResponseLimit("GET", "/connect-gzip", NOTHING, 8).body, "compressed");
+        # each message has a header
+        assertEq(2000, client.doRequestWithResponseLimit("GET", "/connect-many", NOTHING, 2000).body.size(),
+            "many messages");
+        checkLimit("many messages", sub () {
+            client.doRequestWithResponseLimit("GET", "/connect-many", NOTHING, 1999);
+        }, 1999);
+        # the maximum size of a message of the client is larger than the limit, but not by a frame
+        foreach int max in ((2000, 2001, 70000)) {
+            DataStreamClient c0 = getStreamClient();
+            on_exit c0.disconnect();
+            c0.setMaxMessageSize(max);
+            checkLimit("maximum message size " + max, sub () {
+                c0.doRequestWithResponseLimit("GET", "/connect-large", NOTHING, 2000);
+            }, 2000);
+        }
+        {
+            DataStreamClient c0 = getStreamClient();
+            on_exit c0.disconnect();
+            c0.setMaxMessageSize(1999);
+            assertThrows("CONNECT-MESSAGE-SIZE-ERROR", sub () {
+                c0.doRequestWithResponseLimit("GET", "/connect-large", NOTHING, 2000);
+            });
+        }
+        # the last record has trailers or an error
+        assertEq("a", client.doRequestWithResponseLimit("GET", "/connect-trailers", NOTHING, 8).body, "trailers");
+        hash<ExceptionInfo> plain = getError(sub () {
+            client.get("/connect-error");
+        });
+        hash<ExceptionInfo> limited = getError(sub () {
+            client.doRequestWithResponseLimit("GET", "/connect-error", NOTHING, 8);
+        });
+        assertEq("DATASTREAM-SEND-ERROR", plain.err, plain.desc);
+        assertEq((plain.err, plain.desc), (limited.err, limited.desc), "the error of the server");
+    }
+
+    dataStreamWithheldTest() {
+        # the header or the start of a response, of which the rest never comes
+        hash<string, data> responses = {
+            "size": "Content-Type: application/json\r\nContent-Length: 201\r\n\r\n",
+            "compressed size": "Content-Type: application/json\r\nContent-Encoding: gzip\r\n"
+                "Content-Length: 65740\r\n\r\n",
+        };
+        foreach hash<auto> i in (responses.pairIterator()) {
+            ServerSocket server(i.value);
+            DataStreamClient client({"url": server.url, "http_version": "1.1", "timeout": 60s});
+            checkLimit(i.key, sub () {
+                client.doRequestWithResponseLimit("GET", "/", NOTHING, 200);
+            }, 200);
+            server.end();
+        }
+    }
+
+    #! Returns a DataStream client
+    private DataStreamClient getStreamClient(string http_version = "1.1", *hash<auto> opts) {
+        string url = http_version == "1.1" ? getUrl() : sprintf("https://127.0.0.1:%d", tls_port);
+        return new DataStreamClient({"url": url, "http_version": http_version, "ssl_verify_cert": False}
+            + (opts ?? {}));
+    }
+
+    dataStreamTest(string http_version) {
+        DataStreamClient client = getStreamClient(http_version);
+        on_exit client.disconnect();
+        assertEq(("iiii", "iiii"),
+            client.doRequestWithResponseLimit("GET", "/ds?action=items;count=2;size=4", NOTHING, Limit).body,
+            "a response within the limit");
+        hash<auto> info;
+        # one item is larger, and the items are together
+        foreach string args in (("count=1;size=5000", "count=100;size=20")) {
+            checkLimit(args, sub () {
+                client.doRequestWithResponseLimit("GET", "/ds?action=items;" + args, NOTHING, Limit, \info);
+            });
+            assertEq(200, info."response-code", args + ": the status in the request information");
+            assertNothing(info."response-body", args + ": no part of the body in the request information");
+            # the client can be used again
+            assertEq(("iiii",), client.get("/ds?action=items;count=1;size=4").body, args + ": the next request");
+        }
+        assertEq(100, client.get("/ds?action=items;count=100;size=20").body.size(), "a request without a limit");
+        assertEq(100, client.doRequestWithResponseLimit("GET", "/ds?action=items;count=100;size=20", NOTHING,
+            100000).body.size(), "a higher limit");
+    }
+
+    dataStreamPlainTest() {
+        # a response that is not a stream has its size in the header
+        DataStreamClient client = getStreamClient();
+        on_exit client.disconnect();
+        assertEq({"text": "pppp"}, client.doRequestWithResponseLimit("GET", "/ds?action=plain;size=4", NOTHING,
+            Limit).body, "a response within the limit");
+        checkLimit("a larger response", sub () {
+            client.doRequestWithResponseLimit("GET", "/ds?action=plain;size=5000", NOTHING, Limit);
+        });
+        assertEq(5000, client.get("/ds?action=plain;size=5000").body.text.size(), "a request without a limit");
+    }
+
+    dataStreamCompressedTest() {
+        # the limit applies to the decompressed data, which are much larger than those received
+        foreach string http_version in (("1.1", "2.0")) {
+            DataStreamClient client = getStreamClient(http_version, {"content_encoding": "gzip"});
+            on_exit client.disconnect();
+            hash<auto> hdr = {"Accept-Encoding": "gzip"};
+            checkLimit("HTTP/" + http_version + ": a stream", sub () {
+                client.doRequestWithResponseLimit("GET", "/ds?action=items;count=1;size=50000", NOTHING, 1000,
+                    NOTHING, NOTHING, hdr);
+            }, 1000);
+            checkLimit("HTTP/" + http_version + ": another response", sub () {
+                client.doRequestWithResponseLimit("GET", "/ds?action=plain;size=50000", NOTHING, 1000, NOTHING,
+                    NOTHING, hdr);
+            }, 1000);
+            assertEq(50000, client.doRequestWithResponseLimit("GET", "/ds?action=plain;size=50000", NOTHING, 60000,
+                NOTHING, NOTHING, hdr).body.text.size(), "HTTP/" + http_version + ": within the limit");
+        }
+    }
+
+    dataStreamConnectTest() {
+        # the size of the message is known from its frame
+        DataStreamClient client = getStreamClient();
+        on_exit client.disconnect();
+        checkLimit("a message", sub () {
+            client.doRequestWithResponseLimit("GET", "/connect", NOTHING, Limit);
+        });
+        auto body = client.doRequestWithResponseLimit("GET", "/connect", NOTHING, 100000).body;
+        assertEq(strmul("c", ConnectSize), body, "within the limit");
+        assertEq(body, client.get("/connect").body, "without a limit");
+    }
+
+    dataStreamOtherErrorsTest() {
+        # an error of the server with the code of a size error stays the server's error
+        DataStreamClient client = getStreamClient();
+        on_exit client.disconnect();
+        foreach string err in (("DATASTREAM-RECORD-SIZE-ERROR", "DECOMPRESSION-LIMIT-EXCEEDED",
+                "CONNECT-MESSAGE-SIZE-ERROR", "INVENTED-ERROR")) {
+            hash<ExceptionInfo> plain = getError(sub () {
+                client.get("/ds?action=error;err=" + err);
+            });
+            hash<ExceptionInfo> limited = getError(sub () {
+                client.doRequestWithResponseLimit("GET", "/ds?action=error;err=" + err, NOTHING, 100000);
+            });
+            assertEq((plain.err, plain.desc), (limited.err, limited.desc), err);
+            limited = getError(sub () {
+                client.doRequestWithResponseLimit("GET", "/ds-error/" + err, NOTHING, 100000);
+            });
+            assertEq(err, limited.err, err + " in the DataStream form");
+            assertRegex("^invented error", limited.desc, err + " in the DataStream form");
+        }
+        # the client's own limit of a message is lower than that of the request
+        DataStreamClient low = getStreamClient("1.1", {"max_message_size": 100});
+        on_exit low.disconnect();
+        hash<ExceptionInfo> plain = getError(sub () {
+            low.get("/connect");
+        });
+        hash<ExceptionInfo> limited = getError(sub () {
+            low.doRequestWithResponseLimit("GET", "/connect", NOTHING, 100000);
+        });
+        assertEq("CONNECT-MESSAGE-SIZE-ERROR", plain.err, plain.desc);
+        assertEq((plain.err, plain.desc), (limited.err, limited.desc), "the client's own limit");
+    }
+
+    dataStreamIoTest() {
+        DataStreamClient::DataStreamClientIo client({"url": getUrl(), "http_version": "1.1"});
+        assertEq({"text": "pppp"}, client.restDoRequestWithResponseLimit("GET", "/ds?action=plain;size=4", NOTHING,
+            Limit).body, "a response within the limit");
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+            client.restDoRequestWithResponseLimit("GET", "/ds?action=plain;size=5000", NOTHING, Limit);
+        });
+    }
+}

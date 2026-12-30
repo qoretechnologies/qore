@@ -31,6 +31,8 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/AbstractSmartLock.h>
+#include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/VLock.h"
 #ifdef DEBUG
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreThreadList.h"
@@ -330,14 +332,45 @@ void AbstractSmartLock::mark_and_push(int mtid, VLock *nvl) {
 #endif
 }
 
+bool qore_smart_lock_ops::hasVanishedWaiters() const {
+    return qore_condition_ops::isStaleImpl(&l->asl_cond);
+}
+
+bool qore_smart_lock_ops::dropVanishedWaiters() {
+    if (!hasVanishedWaiters()) [[likely]] {
+        return false;
+    }
+    l->waiting = 0;
+    // the conditions can be deleted ones of the parent: they are not used
+    l->cmap.clear();
+    qore_condition_ops::renewImpl(&l->asl_cond);
+    return true;
+}
+
+int qore_smart_lock_ops::getWaiting() const {
+    AutoLocker al(&l->asl_lock);
+    return hasVanishedWaiters() ? 0 : l->waiting;
+}
+
+int qore_smart_lock_ops::getConditionWaiting(QoreCondition* cond) const {
+    AutoLocker al(&l->asl_lock);
+    if (hasVanishedWaiters()) {
+        return 0;
+    }
+    cond_map_t::const_iterator i = l->cmap.find(cond);
+    return i != l->cmap.end() ? i->second : 0;
+}
+
 void AbstractSmartLock::signalAllImpl() {
-    if (waiting)
+    if (waiting && !qore_smart_lock_ops(this).dropVanishedWaiters()) {
         asl_cond.broadcast();
+    }
 }
 
 void AbstractSmartLock::signalImpl() {
-    if (waiting)
+    if (waiting && !qore_smart_lock_ops(this).dropVanishedWaiters()) {
         asl_cond.signal();
+    }
 }
 
 void AbstractSmartLock::release_and_signal() {
@@ -370,10 +403,15 @@ void AbstractSmartLock::destructor(ExceptionSink* xsink) {
     AutoLocker al(&asl_lock);
     destructorImpl(xsink);
     if (tid >= 0) {
+        // in a child process created with fork(), a thread of the parent that held the lock then does not exist: no code
+        // that needs the lock is cut short by its end, and nothing could release the lock before
+        bool vanished = vl->isVanished();
         vl->pop(this);
 
         int mtid = q_gettid();
-        if (mtid == tid) {
+        if (vanished) {
+            // no error
+        } else if (mtid == tid) {
             xsink->raiseException("LOCK-ERROR", "TID %d deleted %s object while holding the lock", mtid, getName());
             remove_thread_resource(this);
         } else {
@@ -453,8 +491,9 @@ int AbstractSmartLock::extern_wait(QoreCondition *cond, ExceptionSink *xsink, in
 }
 
 int AbstractSmartLock::verify_wait_unlocked(int mtid, ExceptionSink *xsink) {
-    if (tid == mtid)
+    if (tid == mtid && !qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         return 0;
+    }
     if (tid < 0)
         xsink->raiseException("WAIT-ERROR", "wait() called with unlocked %s argument", getName());
     else

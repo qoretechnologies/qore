@@ -128,13 +128,15 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
         assertEq("integer", r."int integer");
         assertEq("RUNTIME-TYPE-ERROR", r."default-argument list");
         assertEq("RUNTIME-OVERLOAD-ERROR", r."closure string");
+        # the results of "element-of-list" follow with the change of the declared types
         assertEq("hash", r."receiver declared");
         assertEq("RUNTIME-OVERLOAD-ERROR", r."receiver integer");
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             assertEq("integer", r."overload-function integer");
             assertEq("RUNTIME-OVERLOAD-ERROR", r."overload-function string");
         }
-        # every case with the declared type and five values, and the cases of the other list
+        # every case with the declared type and five values, and the cases of the other list; eight cases of the first
+        # list and one of the other follow with the change of the declared types (see the comments in the fixture)
         assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 60 : 64) * 6 + 63, r.size());
     }
 

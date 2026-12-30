@@ -132,9 +132,8 @@ class TokenRefreshWindowTest inherits QUnit::Test {
                 fields = (select keys info.hdr, $1.lwr() == "authorization").size();
                 return "signed";
             };
-            rest.doSignedRequest("X-Test-Signature", signer, "GET", "api", NOTHING, NOTHING, True,
-                {"authorization": get_random_bytes(8).toHex()});
-            assertEq(1, fields);
+            rest.doSignedRequest("X-Test-Signature", signer, "GET", "api", NOTHING, NOTHING, True);
+            assertEq(1, fields, "the new token replaces the old one in the headers");
             rest.get("api");
             assertFalse(rest.requiresRefresh());
         });

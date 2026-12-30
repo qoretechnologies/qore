@@ -196,13 +196,15 @@ class McpCallCancelRegistry {
 
     #! The call of a request's handlers taken by beginDispatch() or add() has ended
     dispatched(string key) {
-        AutoLock al(m);
-        if (!scopes{key}) {
-            return;
-        }
-        if (!--scopes{key}.dispatching) {
-            cond.broadcast();
-        }
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (!scopes{key}) {
+                return;
+            }
+            if (!--scopes{key}.dispatching) {
+                cond.broadcast();
+            }
+        });
     }
 
     #! Returns the number of requests in progress and of handlers not yet called

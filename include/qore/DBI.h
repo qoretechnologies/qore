@@ -822,6 +822,40 @@ DLLEXPORT bool qore_dbi_connect_restricted(Datasource* ds);
 */
 DLLEXPORT int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink);
 
+//! defined if qore_dbi_msg_restricted() and qore_dbi_raise_connect_denied() are available
+/** @since %Qore 3.0
+*/
+#define QORE_HAS_DBI_CONNECT_DENIED_MSG 1
+
+//! returns true if database connection error messages for the current call must name no value of the connection
+/** Returns true when messages are restricted, the calling code is restricted from external information, or the
+    calling code is sandboxed or acts for sandboxed code (the same rule as filesystem policy messages, following
+    the code receiving the error rather than the creator of the Datasource object).
+    Trusted, unrestricted host code (including code of a trusted, non-restricted sandbox) receives full diagnostic
+    detail even when working with a datasource whose connection values were chosen by sandboxed code.
+
+    @note An exception that trusted code catches, retains, and later passes to sandboxed code keeps the full text
+    that was built when it was raised; trusted code must not forward such exceptions to untrusted callers verbatim.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_dbi_msg_restricted();
+
+//! raises a database connection denial exception with a restricted or full description depending on the caller
+/** When qore_dbi_msg_restricted() is true, raises \a err with \a restricted_desc (which names no value of the
+    connection: no host name, address, port, socket path, or configuration file path); otherwise raises
+    \a err with \a full_desc.  The chosen text is sanitized for \c QCS_DEFAULT.
+
+    @param xsink exception sink
+    @param err the exception error code (for example \c "NETWORK-ACCESS-DENIED" or \c "FILESYSTEM-ACCESS-DENIED")
+    @param restricted_desc neutral description for sandboxed or restricted callers (names no value of the connection)
+    @param full_desc full diagnostic description for trusted callers
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_dbi_raise_connect_denied(ExceptionSink* xsink, const char* err,
+        const char* restricted_desc, const char* full_desc);
+
 //! numeric/decimal/number values converted to optimal Qore type (either int or number)
 #define DBI_OPT_NUMBER_OPT "optimal-numbers"
 //! numeric/decimal/number values converted to Qore strings (original solution)

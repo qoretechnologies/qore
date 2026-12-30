@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) DataProvider >= 3.67
-%requires(reexport) RestSchemaDataProvider
+%requires(reexport) RestSchemaDataProvider >= 2.15
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.13";
+    version = "1.17";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,35 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_17 RestSchemaActions v1.17
+    - if a record cannot be created in a table, the description of the error says in more cases that it is not known if
+      the request had an effect, for example if the answer of the service is too large or cannot be read, and with the
+      status codes 408 and 499.  It no longer says so if the request was not sent, for example because no connection was
+      free in time or the host for the request could not be read
+
+    @section restschemaactionsv1_16 RestSchemaActions v1.16
+    - functions of fields in the conditions of table reads and writes are evaluated for each record locally
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+
+    @section restschemaactionsv1_15 RestSchemaActions v1.15
+    - @ref RestSchemaActions::RestSchemaTableDataProvider::getSearchOptions() "getSearchOptions()" and
+      @ref RestSchemaActions::RestSchemaTableDataProvider::getCreateOptions() "getCreateOptions()" of a record table are
+      public, as in every other data provider; a program that read the options of a table before a search or before it
+      created a record stopped with \c METHOD-IS-PRIVATE; the bridge of the %GraphQLDataProvider module, which went
+      on without the options, now lets the table apply the \c limit and the \c offset of a query itself, with the
+      same records
+    - a table with a listing that has no parameters can be searched; a search raised \c RUNTIME-TYPE-ERROR
+    - if a record is created in a table and the answer of the service is lost, the description of the error says that it
+      is not known if the request had an effect
+
+    @section restschemaactionsv1_14 RestSchemaActions v1.14
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - conditions of REST record tables refuse a list as an operand of \c "and", \c "or" or \c "not", also an empty
+      one, which an update or a delete could leave out before; an update or a delete with such an operator without
+      operands is refused as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @section restschemaactionsv1_13 RestSchemaActions v1.13
     - the options of actions and record tables keep the declaration of the sensitive entries of a field (see

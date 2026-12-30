@@ -1,0 +1,207 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# An HTTP/1.1 server on 127.0.0.1 that sends the body of a response in parts, and waits between the first part and the
+# rest until the test lets it go on
+
+%modern
+
+module StagedHttpServer {
+    version = "1.0";
+    desc = "test server that sends a response body in parts";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace StagedHttpServer {
+#! How a request is answered
+public hashdecl StagedAnswer {
+    int status = 200;
+    hash<auto> headers = {};
+    #! the parts of the body
+    list<binary> parts = ();
+    #! the rest is sent only after StagedServer::release()
+    bool hold = False;
+    #! the rest is not sent: the server waits until the client closes the connection, which StagedServer::dropped tells
+    bool wait_close = False;
+    #! this line is sent in place of the rest, and the connection is closed
+    *string bad_line;
+    #! the connection is closed after the first part, before the end of the body
+    bool cut = False;
+    #! the body is sent with chunked transfer encoding
+    bool chunked = False;
+}
+
+public class StagedServer {
+    public {
+        #! the URL of the server without a path
+        string url;
+        #! the received request headers, in the order of the requests
+        list<hash<auto>> requests = ();
+        #! the answers by path; the value is an answer or a closure that gets the request header and returns one
+        hash<auto> answers = {};
+        #! the answer to the requests for all other paths; without one it is a 404 response
+        *hash<StagedAnswer> other_answer;
+        #! is zero when the client has closed a connection whose response has the wait_close option
+        Counter dropped(1);
+    }
+
+    private {
+        Socket listener();
+        int port;
+        Mutex lck();
+        Condition cond();
+        #! the number of held responses that may go on
+        int released = 0;
+        bool stopping = False;
+        hash<string, Socket> conns;
+        Counter threads();
+        #! the longest wait of the server, which only a failed test reaches
+        const MaxWait = 20s;
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        url = sprintf("http://127.0.0.1:%d", port);
+        threads.inc();
+        background accept();
+    }
+
+    #! Lets one held response go on
+    release() {
+        lck.lock();
+        on_exit lck.unlock();
+        ++released;
+        cond.broadcast();
+    }
+
+    #! Ends the server and its threads
+    stop() {
+        {
+            lck.lock();
+            on_exit lck.unlock();
+            stopping = True;
+            cond.broadcast();
+            map $1.shutdown(), conns.iterator();
+        }
+        # wakes the thread that accepts connections
+        Socket s();
+        s.connectINET("127.0.0.1", string(port), MaxWait);
+        s.close();
+        threads.waitForZero();
+        listener.close();
+    }
+
+    #! Returns the received requests and forgets them
+    list<hash<auto>> takeRequests() {
+        lck.lock();
+        on_exit lck.unlock();
+        return remove requests ?? ();
+    }
+
+    private accept() {
+        on_exit threads.dec();
+        while (True) {
+            Socket s = listener.accept();
+            lck.lock();
+            on_exit lck.unlock();
+            if (stopping) {
+                return;
+            }
+            conns{s.uniqueHash()} = s;
+            threads.inc();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit threads.dec();
+        on_exit {
+            lck.lock();
+            on_exit lck.unlock();
+            remove conns{s.uniqueHash()};
+        }
+        try {
+            while (True) {
+                hash<auto> hdr = s.readHTTPHeader();
+                if (int size = hdr."content-length".toInt()) {
+                    hdr.body = s.recvBinary(size);
+                }
+                if (!answer(s, hdr)) {
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+        s.shutdown();
+        s.close();
+    }
+
+    private bool answer(Socket s, hash<auto> hdr) {
+        {
+            lck.lock();
+            on_exit lck.unlock();
+            requests += hdr;
+        }
+        auto a = answers{hdr.path};
+        if (a.typeCode() == NT_CLOSURE) {
+            a = a(hdr);
+        }
+        hash<StagedAnswer> r = a ?? other_answer ?? <StagedAnswer>{"status": 404};
+        hash<auto> h = r.headers + (r.chunked
+            ? {"Transfer-Encoding": "chunked"}
+            : {"Content-Length": (foldl $1 + $2, (map $1.size(), r.parts)) ?? 0});
+        string head = sprintf("HTTP/1.1 %d Test\r\n", r.status);
+        map head += sprintf("%s: %s\r\n", $1.key, $1.value), h.pairIterator();
+        s.send(head + "\r\n");
+        foreach binary part in (r.parts) {
+            if ($# == 1) {
+                if (r.bad_line) {
+                    s.send(r.bad_line + "\r\n");
+                    return False;
+                }
+                if (r.cut) {
+                    return False;
+                }
+                if (r.wait_close) {
+                    # raises an exception or returns True when the connection is closed: the client sends nothing more
+                    on_error dropped.dec();
+                    if (s.isDataAvailable(MaxWait)) {
+                        dropped.dec();
+                    }
+                    return False;
+                }
+                if (r.hold && !waitRelease()) {
+                    return False;
+                }
+            }
+            s.send(r.chunked ? binary(sprintf("%x\r\n", part.size())) + part + binary("\r\n") : part);
+        }
+        if (r.chunked) {
+            s.send("0\r\n\r\n");
+        }
+        return True;
+    }
+
+    #! Waits for release()
+    private bool waitRelease() {
+        lck.lock();
+        on_exit lck.unlock();
+        while (!released && !stopping) {
+            if (cond.wait(lck, MaxWait)) {
+                return False;
+            }
+        }
+        if (stopping) {
+            return False;
+        }
+        --released;
+        return True;
+    }
+}
+}

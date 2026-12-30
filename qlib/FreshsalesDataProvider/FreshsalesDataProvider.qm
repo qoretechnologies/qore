@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) FreshsalesRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module FreshsalesDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.5";
     desc = "User module providing a data provider API for Freshsales CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -675,6 +675,9 @@ module FreshsalesDataProvider {
             "desc": "Poll for new contacts created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshsalesEventsDataProvider::ChildMap{EVENT_NEW_CONTACT},
+                FreshsalesEventsDataProvider::ConnectionOptions),
         };
 
         # New Deal Event
@@ -688,6 +691,9 @@ module FreshsalesDataProvider {
             "desc": "Poll for new deals created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_DEAL,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshsalesEventsDataProvider::ChildMap{EVENT_NEW_DEAL},
+                FreshsalesEventsDataProvider::ConnectionOptions),
         };
 
         # New Account Event
@@ -701,6 +707,9 @@ module FreshsalesDataProvider {
             "desc": "Poll for new accounts created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ACCOUNT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshsalesEventsDataProvider::ChildMap{EVENT_NEW_ACCOUNT},
+                FreshsalesEventsDataProvider::ConnectionOptions),
         };
 
         # New Task Event
@@ -714,6 +723,9 @@ module FreshsalesDataProvider {
             "desc": "Poll for new tasks created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TASK,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshsalesEventsDataProvider::ChildMap{EVENT_NEW_TASK},
+                FreshsalesEventsDataProvider::ConnectionOptions),
         };
 
         # New Appointment Event
@@ -727,6 +739,9 @@ module FreshsalesDataProvider {
             "desc": "Poll for new appointments created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_APPOINTMENT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshsalesEventsDataProvider::ChildMap{EVENT_NEW_APPOINTMENT},
+                FreshsalesEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -745,6 +760,16 @@ module FreshsalesDataProvider {
     All the public symbols in the module are defined in the FreshsalesDataProvider namespace.
 
     @section freshsalesdataproviderrelnotes Release Notes
+
+    @subsection freshsalesdataproviderv1_4 FreshsalesDataProvider v1.4
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+    - the events have the option \c start_date, which they read before but did not declare
+
+    @subsection freshsalesdataproviderv1_3 FreshsalesDataProvider v1.3
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection freshsalesdataproviderv1_2 FreshsalesDataProvider v1.2
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

@@ -88,9 +88,29 @@ class DataProviderSandboxState {
 
         #! The names of the @ref TenantBuildModules "schema modules", for the walks past their frames
         const TenantBuildModuleList = keys TenantBuildModules;
+
+        #! The library modules whose code builds types in a build with runImmutableTypeBuild()
+        /** The modules of the REST schemas, and those with their data providers, which make the types of requests and
+            responses from those of the schema in a type build of the schema
+        */
+        const ImmutableBuildModules = {
+            "RestSchemaValidator": True,
+            "OpenApi3": True,
+            "Swagger": True,
+            "RestSchemaActions": True,
+            "OpenApi3DataProvider": True,
+            "RestSchemaDataProvider": True,
+            "SwaggerDataProvider": True,
+        };
+
+        #! The names of the @ref ImmutableBuildModules "modules", for the walks past their frames
+        const ImmutableBuildModuleList = keys ImmutableBuildModules;
     }
 
     private:internal {
+        #! The IDs of the scopes of runImmutableTypeBuild()
+        static Sequence immutable_build_ids(1);
+
         #! Serializes the changes
         static Mutex lck();
     }
@@ -551,7 +571,7 @@ class DataProviderSandboxState {
     */
     static bool takeForCallerTenant(object obj) {
         *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
-        if (!scope || !DataProviderSandboxState::isInTenantBuild(scope) || !callerHasTenant()) {
+        if (!scope || scope.immutable_id || !DataProviderSandboxState::isInTenantBuild(scope) || !callerHasTenant()) {
             return False;
         }
         # created by the library code of the scope in a method of an object that the tenant owns, which made it the
@@ -571,9 +591,52 @@ class DataProviderSandboxState {
         return True;
     }
 
+    #! Returns the ID of the build that creates a type or field that nobody changes once the build has ended
+    /** Called by the constructor and the copy() method of a type or field where a build scope is open
+
+        @return the ID of the scope of runImmutableTypeBuild() if the code of the schema modules that runs in it
+        creates the object, or @ref nothing for any other object
+    */
+    static *int getImmutableBuildId() {
+        *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
+        return scope.immutable_id && DataProviderSandboxState::isInTenantBuild(scope) ? scope.immutable_id : NOTHING;
+    }
+
+    #! Returns @ref True if the calling code is the build that creates the type or field with the given build ID
+    /** It is that build only in the thread and in the scope of runImmutableTypeBuild() that the object was created
+        in, and only for the code of the schema modules that the build runs (see isInTenantBuild()): code that the
+        build calls back, another thread, a build of another schema in the build, and any code once the build has
+        ended, also with an exception, cannot change the object
+
+        @param id the ID of the build (see getImmutableBuildId())
+    */
+    static bool isInImmutableBuild(int id) {
+        *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
+        return scope.immutable_id == id && DataProviderSandboxState::isInTenantBuild(scope);
+    }
+
+    #! Returns @ref True if the calling code is not in a build with runImmutableTypeBuild(), but needs one
+    /** As code with a tenant (see callerHasTenant()) that is not the code of the build that is open on the current
+        thread, if any, such as the code of a schema module that code of another module calls in the build
+    */
+    static bool needsImmutableBuild() {
+        *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
+        return callerHasTenant() && !(scope.immutable_id && DataProviderSandboxState::isInTenantBuild(scope));
+    }
+
+    #! Raises the error of a change of a type or field that only the build that created it changes
+    /** @param what what the caller tried to do, for the error
+
+        @throw SANDBOX-REGISTRATION-ERROR always
+    */
+    static refuseImmutableChange(string what) {
+        throw "SANDBOX-REGISTRATION-ERROR", sprintf("cannot %s, which only the schema build that created it "
+            "changes", what);
+    }
+
     #! Returns @ref True if the code that creates an object now is the code that the tenant build scope builds for
     /** - a factory scope (see openFactoryScope()): the code that called the factory, in the same frame
-        - a build scope (see runTenantTypeBuild()): the library code of one of the
+        - a build scope (see runTenantTypeBuild() and runImmutableTypeBuild()): the library code of one of the
           @ref TenantBuildModules "schema modules", called from the frame of runTenantTypeBuild() that runs the build
           through the code of the schema modules alone
           (@ref Qore::SandboxManager::isCalledPastModulesFrom() "SandboxManager::isCalledPastModulesFrom()"); the
@@ -613,7 +676,9 @@ class DataProviderSandboxState {
         # defence in depth: the walk below reaches the frame of the build only through the schema modules, so another
         # module's code fails there too: the frame of the build is that of runTenantTypeBuild() in this module, in
         # which no other module's code runs
-        if (!caller.library || !exists caller.module || !TenantBuildModules{caller.module}) {
+        if (!caller.library || !exists caller.module || !(scope.immutable_id
+                ? ImmutableBuildModules{caller.module}
+                : TenantBuildModules{caller.module})) {
             return False;
         }
         # only the schema modules lie between the code that creates the object and the frame of runTenantTypeBuild()
@@ -622,7 +687,9 @@ class DataProviderSandboxState {
         # passed are not checked for callbacks of restricted code: the closures that the schema modules create while
         # they serve the tenant (the build, the update of a shared cache) count as such, while a callback of another
         # Program's code runs in a frame of its own, which ends the walk
-        return SandboxManager::isCalledPastModulesFrom(TenantBuildModuleList, scope.build_frame);
+        return SandboxManager::isCalledPastModulesFrom(scope.immutable_id
+            ? ImmutableBuildModuleList
+            : TenantBuildModuleList, scope.build_frame);
     }
 
     #! Opens a factory scope of a static factory of AbstractDataProviderType for the code that calls it (qore#8966)
@@ -673,7 +740,8 @@ class DataProviderSandboxState {
 
     #! Returns @ref True if a tenant build scope is open on the current thread
     static bool inTenantBuildScope() {
-        return exists Priv::_tenant_build_scope;
+        *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
+        return scope && !scope.immutable_id;
     }
 
     #! Runs a type build of a schema module for the tenant of the calling code in a tenant build scope (qore#8966)
@@ -730,6 +798,45 @@ class DataProviderSandboxState {
         return build();
     }
 
+    #! Runs a type build of a shared schema for code with a tenant, whose types nobody changes afterwards
+    /** The types that library code creates for code with a tenant (see callerHasTenant()) outside of a tenant build
+        scope are shared objects from their creation, which such code cannot change, so the build could not complete
+        them.  The types and fields that the code of the @ref ImmutableBuildModules "schema modules" creates in
+        this build are not shared objects and belong to no tenant: only the build itself changes them (see
+        isInImmutableBuild()), and nobody does once it has ended, neither the tenant nor any other code.  The scope
+        is closed on every path out of the build, also an exception, and it is not inherited by a thread that the
+        build starts.  What other code creates in the build is classified as before.
+
+        For code without a tenant the build runs directly; so it does for a caller that is not the code of a schema
+        module, for which no scope is opened (fail closed)
+
+        @param build the build
+
+        @return the value that \a build returns
+    */
+    static auto runImmutableTypeBuild(code build) {
+        if (!SandboxManager::isSandboxed() || !callerHasTenant()) {
+            return build();
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        # the code of a schema module counts as restricted here where a closure runs that it created while it serves
+        # the tenant (the update of a shared cache; see isInTenantBuild()); the scope gives the tenant nothing
+        if (!caller || !caller.library || !exists caller.module || !ImmutableBuildModules{caller.module}) {
+            return build();
+        }
+        *hash<TenantBuildScope> saved = Priv::_tenant_build_scope;
+        Priv::_tenant_build_scope = <TenantBuildScope>{
+            "factory": False,
+            "program_id": caller.program_id,
+            "frame": caller.frame,
+            # see runTenantTypeBuild()
+            "build_frame": caller.frame + 1,
+            "immutable_id": immutable_build_ids.next(),
+        };
+        on_exit Priv::_tenant_build_scope = saved;
+        return build();
+    }
+
     #! Returns @ref True if a type build that the schema modules run now builds the types of the tenant of the calling code
     /** It does if the calling code has a tenant (see callerHasTenant()) and either:
         - the code of the schema modules that calls this is the code that a tenant build scope that is open on the
@@ -747,8 +854,14 @@ class DataProviderSandboxState {
     static bool buildsForCallerTenant() {
         *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
         if (scope) {
-            return callerHasTenant() && (DataProviderSandboxState::isInTenantBuild(scope)
-                || exists getTenantBuildCaller());
+            if (!callerHasTenant()) {
+                return False;
+            }
+            if (DataProviderSandboxState::isInTenantBuild(scope)) {
+                # the types of a build of runImmutableTypeBuild() belong to no tenant
+                return !scope.immutable_id;
+            }
+            return exists getTenantBuildCaller();
         }
         return exists getTenantBuildCaller();
     }
@@ -1312,6 +1425,9 @@ hashdecl TenantBuildScope {
         code of the schema modules alone, are handed over (see DataProviderSandboxState::isInTenantBuild())
     */
     *int build_frame;
+    #! For the scope of DataProviderSandboxState::runImmutableTypeBuild(): its ID, which is never used again
+    /** What is created in it belongs to no tenant */
+    *int immutable_id;
 }
 
 #! The tenant build scope of the current thread, if any (qore#8966); module-private, so that no other code can open,

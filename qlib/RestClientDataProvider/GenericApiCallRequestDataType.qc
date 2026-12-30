@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore RestClientDataProvider module definition
 
-/** GenericApiCallRequestDataType.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GenericApiCallRequestDataType.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -177,6 +177,7 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "short_desc": "Extra request headers",
                 "desc": "Hash of custom headers added to the request. These override any default headers set "
                     "by `body_type` (e.g. supplying `Content-Type` here wins over the body-type default).",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "expected_status": {
                 "display_name": "Expected status codes",

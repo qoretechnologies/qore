@@ -35,6 +35,9 @@ public class FixedLengthAbstractIterator inherits FixedLengthBase, Qore::Abstrac
         #! hash of type without rule, i.e.potentially conflicting records; key = record length, value = list of no-rule type names
         hash m_resolve_by_length;
         AbstractLineIterator lineIterator;
+
+        #! an \c "int" value with fewer characters fits into an integer
+        const int MinLongInt = 19;
     }
 
     #! Instantiates the FixedLengthAbstractIterator object
@@ -123,6 +126,9 @@ hash<auto> h = i.getValue();
         @return The current record as a hash with the following keys:
         - \c "type": a string giving the record type name
         - \c "record": a hash giving the parsed record data
+
+        @throw FIELD-VALUE-ERROR a field has a value that is not of its type (see transform()); the description names
+        the line and the field
     */
     hash<auto> getValue() {
         *string line = lineIterator.getValue();
@@ -139,13 +145,20 @@ hash<auto> h = i.getValue();
         }
         m_state = type;
         int pos = 0;
-        foreach string col in (keys m_specs{type}) {
-            hash field = m_specs{type}{col};
-            if (!field.timezone) {
-                field.timezone = m_opts.timezone;
+        try {
+            foreach string col in (keys m_specs{type}) {
+                hash field = m_specs{type}{col};
+                if (!field.timezone) {
+                    field.timezone = m_opts.timezone;
+                }
+                result.record{col} = transform(getField(line, pos, field.length, col), field + {'name': col});
+                pos += field.length;
             }
-            result.record{col} = transform(getField(line, pos, field.length, col), field + {'name': col});
-            pos += field.length;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FIELD-VALUE-ERROR") {
+                throw ex.err, sprintf("line %d: %s", lineIterator.index(), ex.desc), ex.arg;
+            }
+            rethrow;
         }
         return result;
     }
@@ -161,7 +174,8 @@ hash<auto> h = i.getValue();
         @return the value parsed; an \c "int", \c "float" or \c "number" field of only spaces is read as zero
 
         @throw FIELD-VALUE-ERROR an \c "int", \c "float" or \c "number" field has a value that is not a number of its
-        type in its number format (ex: \c "12abc", or a value with decimals in an \c "int" field), or a \c "string"
+        type in its number format (ex: \c "12abc", or a value with decimals in an \c "int" field), an \c "int" value
+        does not fit into an integer, a \c "date" field has a value that is not a date in its format, or a \c "string"
         value is too long for its field without the \c "truncate" option
         @throw FIELD-TYPE-ERROR the field type is not supported
         @throw TZINFO-ERROR the \c "timezone" key of a \c "date" field is an integer UTC offset of a day or more in
@@ -173,14 +187,14 @@ hash<auto> h = i.getValue();
                 if (value.typeCode() == NT_STRING) {
                     *string nf = type.format ?? m_opts.number_format;
                     checkNumericValue(type, value, nf);
-                    if (nf) {
-                        return parse_int(value, nf);
+                    if (!nf && is_int(value, True)) {
+                        int rv = int(value);
+                        # int() gives the largest or the smallest integer for a value out of range
+                        if (rv != MAXINT && rv != MININT) {
+                            return rv;
+                        }
                     }
-                    # a whole number in floating-point notation (ex: "1.2e3"), which int() would truncate at the
-                    # decimal point
-                    if (!is_int(value, True) && value !~ /^\s*$/) {
-                        return int(float(value));
-                    }
+                    return parseInt(type, value, nf);
                 }
                 return int(value);
             }
@@ -239,7 +253,7 @@ hash<auto> h = i.getValue();
                     try {
                         return tz ? tz.date(value, fmt) : date(value, fmt);
                     } catch (hash<ExceptionInfo> ex) {
-                        throw ex.err, ex.desc, ("value": value, "fmt": fmt);
+                        throwDateError(type, value, fmt, ex);
                     }
                 }
                 try {
@@ -270,6 +284,52 @@ hash<auto> h = i.getValue();
             throw "FIELD-VALUE-ERROR", sprintf("invalid %s value %y for field %y%s", type.type, value, type.name,
                 fmt ? sprintf(" with number format %y", fmt) : "");
         }
+    }
+
+    #! Returns the value of an \c "int" field with a number format, near the limits or not in digits (ex: \c "1.2e3")
+    /** @param type the field specification, with the name of the field in its \c "name" key
+        @param value the string value of the field, which is a whole number or has only spaces
+        @param fmt the number format of the field, if any
+
+        @return the exact value; a value of only spaces is zero
+
+        @throw FIELD-VALUE-ERROR the value does not fit into an integer
+
+        @since FixedLengthUtil 1.10
+    */
+    private static int parseInt(hash<auto> type, string value, *string fmt) {
+        if (fmt && value.length() < MinLongInt) {
+            return parse_int(value, fmt);
+        }
+        string text = fmt ? replace(value, fmt[0], "") : value;
+        if (text =~ /^\s*$/) {
+            return 0;
+        }
+        number n = number(text);
+        int rv = n.toInt();
+        if (n != rv) {
+            throw "FIELD-VALUE-ERROR", sprintf("%s value %y out of range for field %y", type.type, value, type.name);
+        }
+        return rv;
+    }
+
+    #! Throws the error of a \c "date" field whose value cannot be converted
+    /** @param type the field specification, with the name of the field in its \c "name" key
+        @param value the string value of the field
+        @param fmt the date format of the field, if any
+        @param ex the error of the conversion
+
+        @throw FIELD-VALUE-ERROR the value is not a date in the format of the field; any other error is thrown with its
+        own name
+
+        @since FixedLengthUtil 1.10
+    */
+    private static throwDateError(hash<auto> type, string value, *string fmt, hash<ExceptionInfo> ex) {
+        if (ex.err == "INVALID-DATE") {
+            throw "FIELD-VALUE-ERROR", sprintf("invalid date value %y for field %y: %s", value, type.name, ex.desc),
+                ("value": value, "fmt": fmt);
+        }
+        throw ex.err, ex.desc, ("value": value, "fmt": fmt);
     }
 
     #! Validate and prepare global fixed-length options

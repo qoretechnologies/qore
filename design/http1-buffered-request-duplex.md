@@ -148,12 +148,13 @@ errno (`SslCall::Write`).  OpenSSL raises no alert for a failed transport write,
 reported as a truncated response if a response had started, else as the send error).  The socket is closed by its
 owner afterwards, as a plain socket's is.
 
-That the read side stays usable after a failed transport write is OpenSSL's behaviour, not a documented guarantee;
-`examples/test/qore/classes/Socket/TlsWriteAfterPeerReset.qtest` fails if an OpenSSL release changes it.  OpenSSL
-forbids `SSL_shutdown()` after a fatal error (`SSL_ERROR_SYSCALL`), so a socket kept open after a failed write
-sends no `close_notify` when it is closed (`SSLSocketHelper::write_failed`, checked by `sendCloseNotify()`): the
-session did not end with the alert, so OpenSSL removes it from the session cache when the connection is freed, and
-it is not resumed.  A protocol failure (`SSL_ERROR_SSL`) still closes the socket at once: its errno means nothing.
+OpenSSL takes a failed transport write for a fatal error of the connection, and OpenSSL 4 refuses every later
+operation on it; the TLS transport BIO therefore reports such a write to OpenSSL as one to retry, so that the read
+side stays usable on every OpenSSL version ([TLS transport BIO](tls-transport-bio.md));
+`examples/test/qore/classes/Socket/TlsWriteAfterPeerReset.qtest` fails if that changes.  A socket kept open after a
+failed write sends no `close_notify` when it is closed (`SSLSocketHelper::write_failed`, checked by
+`sendCloseNotify()`): the alert cannot reach the peer, and a session that did not end with it is not resumed.  A
+protocol failure (`SSL_ERROR_SSL`) still closes the socket at once: its errno means nothing.
 
 ### A response that has started
 

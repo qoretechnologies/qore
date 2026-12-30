@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.5";
+    version = "1.7";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -261,6 +261,12 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_7 QoreLlmUtils Module Version 1.7
+    - @ref QoreLlmUtils::CitationValidator "CitationValidator" and
+      @ref QoreLlmUtils::GroundedAnswerVerifier "GroundedAnswerVerifier" report citations of sources that were not
+      supplied in \c invalid_citations, and refuse the answer for them if citations are required; the new option
+      \c check_bare_citations includes markers without a type
 
     @subsection qorellmutils_1_5 QoreLlmUtils Module Version 1.5
     - JSON texts of a language model are read with at most 224 nesting levels, as

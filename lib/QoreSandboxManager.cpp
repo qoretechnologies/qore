@@ -37,6 +37,8 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_dbi_private.h"
@@ -60,6 +62,8 @@
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreSandboxLimits.h"
+#include "qore/intern/QoreWatchdog.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/SingleValueIterator.h"
@@ -773,7 +777,7 @@ struct DLLLOCAL qore_fs_security_private {
     }
 
     //! Resolves a path to an absolute, symlink-free canonical path for security checks
-    /** realpath() requires every component of the path to exist, but a path naming a file that
+    /** q_canonical_path() requires every component of the path to exist, but a path naming a file that
         has not been created yet is a legitimate target for stat(), open(O_CREAT), mkdir(), etc.
         Such a path is resolved one component after the other from the root, as the OS does it:
         each name is looked up in the open directory before it, so that a further level costs
@@ -804,13 +808,12 @@ struct DLLLOCAL qore_fs_security_private {
             return "";
         }
 
-        // make the path absolute the same way realpath() would
+        // make the path absolute the same way q_canonical_path() would
         std::string probe;
         if (*path == '/') {
             probe = path;
         } else {
-            std::unique_ptr<char, decltype(&free)> cwd(realpath(".", nullptr), &free);
-            if (!cwd) {
+            if (q_canonical_path(".", probe)) {
                 int err = errno;
                 if (failure) {
                     failure->os_err = err;
@@ -819,16 +822,15 @@ struct DLLLOCAL qore_fs_security_private {
                     "'%s': the current directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
                 return "";
             }
-            probe = cwd.get();
             if (probe != "/") {
                 probe += '/';
             }
             probe += path;
         }
 
-        std::unique_ptr<char, decltype(&free)> real(realpath(probe.c_str(), nullptr), &free);
-        if (real) {
-            return real.get();
+        std::string real;
+        if (!q_canonical_path(probe.c_str(), real)) {
+            return real;
         }
         int err = errno;
         if (err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG) {
@@ -919,8 +921,7 @@ struct DLLLOCAL qore_fs_security_private {
                     // /proc/self/fd/N, also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed
                     // file ("/path (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and
                     // it is not resolved as a link, which would name another file (qore#7498)
-                    real.reset(realpath((base == "/" ? base + comp : base + "/" + comp).c_str(), nullptr));
-                    if (!real) {
+                    if (q_canonical_path((base == "/" ? base + comp : base + "/" + comp).c_str(), real)) {
                         err = errno;
                         if (err != ENOENT && err != ENOTDIR) {
                             return canonError(path, err, xsink, failure);
@@ -933,7 +934,7 @@ struct DLLLOCAL qore_fs_security_private {
                             "applied to it", qore_msg_path(path).c_str());
                         return "";
                     }
-                    target = real.get();
+                    target = real;
                 }
                 // a relative link target is resolved against the directory holding the link
                 if (target[0] == '/') {
@@ -968,9 +969,7 @@ struct DLLLOCAL qore_fs_security_private {
             }
 #else
             std::string next = base == "/" ? base + comp : base + "/" + comp;
-            real.reset(realpath(next.c_str(), nullptr));
-            if (real) {
-                base = real.get();
+            if (!q_canonical_path(next.c_str(), base)) {
                 continue;
             }
             err = errno;
@@ -986,11 +985,7 @@ struct DLLLOCAL qore_fs_security_private {
         // a file system can ignore the case of names (ex: macOS): what exists gets the names that the OS gives it, as
         // the rules have them
         unsigned retries = 0;
-        while (true) {
-            real.reset(realpath(base.c_str(), nullptr));
-            if (real) {
-                break;
-            }
+        while (q_canonical_path(base.c_str(), real)) {
             err = errno;
             if (err != ENOENT || base == "/") {
                 return canonError(path, err, xsink, failure);
@@ -1011,7 +1006,7 @@ struct DLLLOCAL qore_fs_security_private {
             missing.insert(missing.begin(), base.substr(sep + 1));
             base.resize(sep ? sep : 1);
         }
-        base = real.get();
+        base = real;
 #endif
 
         return joinPath(base, missing);
@@ -2902,7 +2897,7 @@ void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm) {
     untrusted_creators[sm] = id;
 }
 
-void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLimitCaps& caps) {
+void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, QoreSandboxLimitCaps& caps) {
     assert(sm);
     // returns true if the limit (0 or less = none) is looser than the cap (0 = none)
     auto looser = [](int64 limit, int64 cap) -> bool {
@@ -2917,12 +2912,206 @@ void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLi
     if (looser(sm->getCPUTimeLimit(), caps.cpu_time_ms)) {
         sm->setCPUTimeLimit(caps.cpu_time_ms);
     }
+    if (caps.cpu_period_limit_ms > 0) {
+        QoreSandboxCallLimits limits;
+        sm->getCPUPeriodLimit(limits.cpu_period_limit_ms, limits.cpu_period_ms);
+        limits.tightenCpuPeriod(caps.cpu_period_limit_ms, caps.cpu_period_ms);
+        sm->setCPUPeriodLimit(limits.cpu_period_limit_ms, limits.cpu_period_ms);
+    }
     if (looser(sm->getMaxStackSize(), caps.stack_bytes)) {
         sm->setMaxStackSize(caps.stack_bytes);
     }
     if (looser(sm->getMemoryLimit(), caps.memory_bytes)) {
         sm->setMemoryLimit(caps.memory_bytes);
     }
+    // no other thread uses the manager yet
+    QoreSandboxMemoryAccount* account = sm->getMemoryAccount();
+    uint64_t limits = account->async_limits.load(std::memory_order_relaxed);
+    uint32_t max_tasks = QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TASK);
+    uint32_t max_timers = QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TIMER);
+    if (looser(max_tasks, caps.async_tasks)) {
+        max_tasks = static_cast<uint32_t>(caps.async_tasks);
+    }
+    if (looser(max_timers, caps.async_timers)) {
+        max_timers = static_cast<uint32_t>(caps.async_timers);
+    }
+    account->async_limits.store(QoreSandboxMemoryAccount::asyncQueueLimits(max_tasks, max_timers),
+        std::memory_order_relaxed);
+    assert(account->creators.empty());
+    account->creators.swap(caps.creators.accounts);
+}
+
+QoreSandboxMemoryAccount::~QoreSandboxMemoryAccount() {
+    for (QoreSandboxMemoryAccount* account : creators) {
+        account->deref();
+    }
+}
+
+namespace {
+//! the count of async_counts, which is 0 if another fork generation counted
+uint32_t async_queue_count(uint64_t value, unsigned generation) {
+    return static_cast<uint32_t>(value >> 32) == generation ? static_cast<uint32_t>(value) : 0;
+}
+
+uint64_t async_queue_value(uint32_t count, unsigned generation) {
+    return (static_cast<uint64_t>(generation) << 32) | count;
+}
+}
+
+bool QoreSandboxMemoryAccount::takeAsyncQueueSlot(QoreAsyncQueueKind kind, unsigned generation) {
+    uint64_t value = async_counts[kind].load(std::memory_order_relaxed);
+    while (true) {
+        const uint32_t count = async_queue_count(value, generation);
+        const uint32_t max = asyncQueueLimit(async_limits.load(std::memory_order_relaxed), kind);
+        if ((max && count >= max) || count == UINT32_MAX) {
+            return false;
+        }
+        if (async_counts[kind].compare_exchange_weak(value, async_queue_value(count + 1, generation),
+                std::memory_order_relaxed)) {
+            return true;
+        }
+    }
+}
+
+void QoreSandboxMemoryAccount::giveAsyncQueueSlot(QoreAsyncQueueKind kind, unsigned generation) {
+    if (generation != qore_fork_get_generation()) {
+        return;
+    }
+    // the count is of this generation, as it includes the slot
+    [[maybe_unused]] uint64_t old = async_counts[kind].fetch_sub(1, std::memory_order_relaxed);
+    assert(async_queue_count(old, generation) > 0);
+}
+
+uint32_t QoreSandboxMemoryAccount::getAsyncQueueCount(QoreAsyncQueueKind kind) const {
+    return async_queue_count(async_counts[kind].load(std::memory_order_relaxed), qore_fork_get_generation());
+}
+
+void QoreSandboxAccountList::add(QoreSandboxMemoryAccount* account) {
+    if (std::find(accounts.begin(), accounts.end(), account) == accounts.end()) {
+        accounts.push_back(account);
+        account->ref();
+    }
+}
+
+void QoreSandboxAccountList::add(const QoreSandboxManager* sm) {
+    auto add_manager = [this](const QoreSandboxManager* m) {
+        QoreSandboxMemoryAccount* account = m->getMemoryAccount();
+        add(account);
+        for (QoreSandboxMemoryAccount* creator : account->creators) {
+            add(creator);
+        }
+    };
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            add_manager(member);
+        }
+    } else if (sm) {
+        add_manager(sm);
+    }
+}
+
+bool QoreSandboxAccountList::operator==(const QoreSandboxAccountList& other) const {
+    return accounts.size() == other.accounts.size()
+        && std::is_permutation(accounts.begin(), accounts.end(), other.accounts.begin());
+}
+
+QoreAsyncQueueSlot::QoreAsyncQueueSlot(QoreSandboxAccountList&& accounts, QoreAsyncQueueKind kind)
+        : list(std::move(accounts)), kind(kind), generation(qore_fork_get_generation()) {
+}
+
+QoreAsyncQueueSlot::~QoreAsyncQueueSlot() {
+    for (size_t i = 0; i < counted; ++i) {
+        list.accounts[i]->giveAsyncQueueSlot(kind, generation);
+    }
+}
+
+QoreAsyncQueueSlotPtr QoreAsyncQueueSlot::take(const QoreSandboxManager* sm, QoreAsyncQueueKind kind,
+        const char* method, QoreAsyncQueueSlotPtr* reuse, ExceptionSink* xsink) {
+    if (!sm) {
+        return nullptr;
+    }
+    QoreSandboxAccountList accounts;
+    accounts.add(sm);
+    // a slot of the parent process counts nothing in a child
+    if (reuse && *reuse && (*reuse)->kind == kind && (*reuse)->generation == qore_fork_get_generation()
+            && (*reuse)->list == accounts) {
+        return std::move(*reuse);
+    }
+    // gives back what it has counted if an account refuses it
+    QoreAsyncQueueSlotPtr rv(new QoreAsyncQueueSlot(std::move(accounts), kind));
+    for (QoreSandboxMemoryAccount* account : rv->list.accounts) {
+        if (!account->takeAsyncQueueSlot(kind, rv->generation)) {
+            const uint32_t max = QoreSandboxMemoryAccount::asyncQueueLimit(
+                account->async_limits.load(std::memory_order_relaxed), kind);
+            xsink->raiseException("SANDBOX-QUEUE-LIMIT", "AsyncIoController::%s(): the sandbox has reached its limit "
+                "of %u waiting %s; see SandboxManager::setAsyncQueueLimits()", method, max,
+                kind == QAQK_TASK ? "tasks" : "timers");
+            return nullptr;
+        }
+        ++rv->counted;
+    }
+    return rv;
+}
+
+QoreAsyncQueueInfo qore_sandbox_get_async_queue_info(const QoreSandboxManager* sm) {
+    QoreAsyncQueueInfo rv;
+    auto add = [&rv](const QoreSandboxManager* m) {
+        const QoreSandboxMemoryAccount* account = m->getMemoryAccount();
+        const uint64_t limits = account->async_limits.load(std::memory_order_relaxed);
+        // 0 = none
+        auto strictest = [](int64_t& value, uint32_t limit) {
+            if (limit && (!value || limit < value)) {
+                value = limit;
+            }
+        };
+        strictest(rv.max_tasks, QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TASK));
+        strictest(rv.max_timers, QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TIMER));
+        rv.tasks = std::max<int64_t>(rv.tasks, account->getAsyncQueueCount(QAQK_TASK));
+        rv.timers = std::max<int64_t>(rv.timers, account->getAsyncQueueCount(QAQK_TIMER));
+    };
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            add(member);
+        }
+    } else {
+        add(sm);
+    }
+    return rv;
+}
+
+int qore_sandbox_set_async_queue_limits(QoreSandboxManager* sm, int64_t max_tasks, int64_t max_timers,
+        ExceptionSink* xsink) {
+    assert(sm);
+    if (max_tasks < 0 || max_timers < 0 || max_tasks > INT32_MAX || max_timers > INT32_MAX) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "the async queue limits must be between 0 (no limit) and %d; "
+            "got: tasks " QLLD ", timers " QLLD, INT32_MAX, static_cast<long long>(max_tasks),
+            static_cast<long long>(max_timers));
+        return -1;
+    }
+    if (QoreSandboxComposition::members(sm)) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "a composite sandbox has no async queue limits of its own; the "
+            "limits of each of its sandboxes apply");
+        return -1;
+    }
+    // restricted code (also through the code of a module that acts for it) can only make a limit stricter
+    const bool untrusted = qore_caller_is_untrusted();
+    auto looser = [](int64_t value, uint32_t current) {
+        return current && (!value || value > current);
+    };
+    std::atomic<uint64_t>& limits = sm->getMemoryAccount()->async_limits;
+    const uint64_t value = QoreSandboxMemoryAccount::asyncQueueLimits(static_cast<uint32_t>(max_tasks),
+        static_cast<uint32_t>(max_timers));
+    // both are compared and set as one value: another thread that sets them does not come between
+    uint64_t current = limits.load(std::memory_order_relaxed);
+    do {
+        if (untrusted && (looser(max_tasks, QoreSandboxMemoryAccount::asyncQueueLimit(current, QAQK_TASK))
+                || looser(max_timers, QoreSandboxMemoryAccount::asyncQueueLimit(current, QAQK_TIMER)))) {
+            xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setAsyncQueueLimits(): restricted code can "
+                "only lower the async queue limits of a sandbox, and not remove them");
+            return -1;
+        }
+    } while (!limits.compare_exchange_weak(current, value, std::memory_order_relaxed));
+    return 0;
 }
 
 int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const char* what, ExceptionSink* xsink) {
@@ -2935,6 +3124,24 @@ int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const
     } else {
         xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot set a limit of " QLLD " %s, which "
             "is looser than the limit of " QLLD " %s of the sandboxes that govern it", what, value, unit, cap, unit);
+    }
+    return -1;
+}
+
+int qore_sandbox_check_cpu_period_cap(int64 limit_ms, int64 period_ms, const QoreSandboxLimitCaps& caps,
+        const char* what, ExceptionSink* xsink) {
+    if (caps.cpu_period_limit_ms <= 0 || (limit_ms > 0 && limit_ms <= caps.cpu_period_limit_ms
+            && period_ms >= caps.cpu_period_ms)) {
+        return 0;
+    }
+    if (limit_ms <= 0) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot remove a limit that the sandboxes "
+            "that govern it have: their limit is " QLLD " ms in " QLLD " ms", what, caps.cpu_period_limit_ms,
+            caps.cpu_period_ms);
+    } else {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot set a limit of " QLLD " ms in " QLLD
+            " ms, which is looser than the limit of " QLLD " ms in " QLLD " ms of the sandboxes that govern it", what,
+            limit_ms, period_ms, caps.cpu_period_limit_ms, caps.cpu_period_ms);
     }
     return -1;
 }
@@ -2990,6 +3197,7 @@ QoreSandboxManager::~QoreSandboxManager() {
         std::lock_guard<std::mutex> lck(serials.lck);
         serials.map.erase(this);
     }
+    QoreSandboxInterruptCleanup::reset(*this);
     // an interrupt requested of a manager that is destroyed is no longer pending anywhere
     if (interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
@@ -3417,6 +3625,37 @@ int64 QoreSandboxManager::getCPUTimeLimit() const {
     return sandbox_intersection_limit<int64>(*this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
 }
 
+// the limit and the length of the periods are kept in one value, so that a call never starts with the limit of one
+// setting and the periods of another
+void QoreSandboxManager::setCPUPeriodLimit(int64 limit_ms, int64 period_ms) {
+    if (limit_ms <= 0 || period_ms <= 0) {
+        mem_account->cpu_period.store(0, std::memory_order_relaxed);
+        return;
+    }
+    constexpr int64 max = UINT32_MAX;
+    mem_account->cpu_period.store((static_cast<uint64_t>(std::min(limit_ms, max)) << 32)
+        | static_cast<uint64_t>(std::min(period_ms, max)), std::memory_order_relaxed);
+}
+
+bool QoreSandboxManager::getCPUPeriodLimit(int64& limit_ms, int64& period_ms) const {
+    uint64_t own = mem_account->cpu_period.load(std::memory_order_relaxed);
+    limit_ms = static_cast<int64>(own >> 32);
+    period_ms = static_cast<int64>(own & UINT32_MAX);
+    if (const auto* members = QoreSandboxComposition::members(*this)) {
+        for (const auto* member : *members) {
+            int64 limit, period;
+            // the smaller share: limit / period < limit_ms / period_ms; the products of 32-bit values fit
+            if (member->getCPUPeriodLimit(limit, period) && (!limit_ms
+                    || static_cast<uint64_t>(limit) * static_cast<uint64_t>(period_ms)
+                        < static_cast<uint64_t>(limit_ms) * static_cast<uint64_t>(period))) {
+                limit_ms = limit;
+                period_ms = period;
+            }
+        }
+    }
+    return limit_ms > 0;
+}
+
 void QoreSandboxManager::setMemoryLimit(int64 bytes) {
     mem_account->limit.store(bytes > 0 ? bytes : 0, std::memory_order_relaxed);
 }
@@ -3428,6 +3667,10 @@ int64 QoreSandboxManager::getMemoryLimit() const {
 
 int64 QoreSandboxManager::getMemoryUsage() const {
     return mem_account->used.load(std::memory_order_relaxed);
+}
+
+int64 QoreSandboxManager::getMemoryRefusals() const {
+    return mem_account->refusals.load(std::memory_order_relaxed);
 }
 
 void QoreSandboxManager::setMaxStackSize(int64 bytes) {
@@ -3448,8 +3691,9 @@ bool QoreSandboxManager::filesystemRestricts() const {
 
 bool QoreSandboxManager::limitsRestrict() const {
     // the getters report the tightest positive limit of the members of a composition
+    int64 cpu_period_limit, cpu_period;
     return getMaxThreads() > 0 || getWallTimeLimit() > 0 || getCPUTimeLimit() > 0 || getMaxStackSize() > 0
-        || getMemoryLimit() > 0;
+        || getMemoryLimit() > 0 || getCPUPeriodLimit(cpu_period_limit, cpu_period);
 }
 
 bool QoreSandboxManager::restricts() const {
@@ -3778,7 +4022,8 @@ void ThreadPool::notifyWaiters(QoreSandboxManager* sm, const AbstractPrivateData
             auto i = sm ? slot_waiters.lower_bound(sm) : slot_waiters.begin();
             const auto e = sm ? slot_waiters.upper_bound(sm) : slot_waiters.end();
             for (; i != e; ++i) {
-                if (static_cast<const AbstractPrivateData*>(i->second) != except
+                // a pool of the parent process has no threads in a child created with fork(), and its lock can be held
+                if (static_cast<const AbstractPrivateData*>(i->second) != except && !i->second->inForkedChild()
                     && (!last || before(last, i->second)) && (!next || before(i->second, next))) {
                     next = i->second;
                 }
@@ -3980,6 +4225,221 @@ void qore_dbg_sandbox_seen_clear(bool exempt) {
 thread_local constinit void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm) = nullptr;
 #endif
 
+//! Wakes the waits of all threads at the end of the time of a sandbox's exit blocks after an interrupt
+/** Static, for all sandboxes: their times and the held callbacks are guarded by the watchdog's lock, a leaf that a
+    child process created with fork() can take
+*/
+class QoreInterruptCleanupTimer : public QoreTimedEvent {
+public:
+    //! the time of a sandbox whose exit blocks go on after an interrupt
+    struct Time {
+        //! the end (monotonic)
+        int64 end;
+        //! true until the end: the sandbox is referenced
+        bool referenced;
+    };
+    std::map<QoreSandboxManager*, Time> times;
+    //! the operations that exit blocks of trusted code began, by the context of their cancel callback
+    std::map<void*, size_t> held;
+    //! the number of entries in both, so that no lock is needed while there are none
+    std::atomic<size_t> count{0};
+
+    // static: never freed
+    DLLLOCAL bool tryRefEvent() override {
+        return true;
+    }
+
+    DLLLOCAL void derefEvent() override {
+    }
+
+    DLLLOCAL bool derefEventNotLast() override {
+        return true;
+    }
+
+    DLLLOCAL int64 onEvent(int64 now) override {
+        assert(due.empty());
+        due.reserve(times.size());
+        for (auto& i : times) {
+            if (i.second.referenced && i.second.end <= now) {
+                i.second.referenced = false;
+                due.push_back(i.first);
+            }
+        }
+        return next(now);
+    }
+
+    DLLLOCAL void fireEvent() override {
+        thread_list.wakeAllWaiters();
+        for (QoreSandboxManager* sm : due) {
+            // clearInterrupt() can have ended the request since onEvent(): the operations go on then.  If a new request
+            // came as well, they are cancelled although its time has just begun: rare, and only an earlier cancel
+            if (sm->isInterruptRequested()) {
+                try {
+                    runCallbacks(*sm, true);
+                } catch (std::bad_alloc&) {
+                    // not called: such an operation runs to its own end
+                }
+            }
+            sm->deref(nullptr);
+        }
+        due.clear();
+    }
+
+    //! Calls the cancel callbacks of the operations that run in the sandbox
+    /** @param held true for those of the operations that exit blocks of trusted code began, at the end of their time;
+        false for all others, and for those whose exit blocks have no time left
+    */
+    DLLLOCAL static void runCallbacks(QoreSandboxManager& sm, bool held);
+
+    //! Returns true if the callback of the context is held (see QoreSandboxInterruptCleanup::holdCallback())
+    DLLLOCAL bool isHeld(void* context) {
+        if (!count.load(std::memory_order_acquire)) {
+            return false;
+        }
+        AutoLocker al(qore_watchdog.lck);
+        return held.count(context);
+    }
+
+    //! Returns the end of the time of the sandbox, which starts now if it has none, or 0 if it cannot be started
+    DLLLOCAL int64 start(QoreSandboxManager& sm) {
+        AutoLocker al(qore_watchdog.lck);
+        auto i = times.find(&sm);
+        if (i != times.end()) {
+            return i->second.end;
+        }
+        const int64 now = q_get_monotonic_us();
+        const int64 end = now + QORE_SANDBOX_CLEANUP_TIME_US;
+        try {
+            i = times.emplace(&sm, Time{end, true}).first;
+        } catch (std::bad_alloc&) {
+            return 0;
+        }
+        // without the event that ends a wait, an exit block gets no time
+        if (qore_watchdog.ensureStartedLocked() || qore_watchdog.scheduleLocked(this, next(now))) {
+            times.erase(i);
+            return 0;
+        }
+        // the caller has a reference
+        sm.ref();
+        update();
+        return end;
+    }
+
+    //! Counts the entries; the lock must be held
+    DLLLOCAL void update() {
+        count.store(times.size() + held.size(), std::memory_order_release);
+    }
+
+private:
+    //! the sandboxes whose time ended in onEvent(), for fireEvent(); only used by the watchdog thread
+    std::vector<QoreSandboxManager*> due;
+
+    //! Returns the earliest end after \a now, or 0 if there is none; the lock must be held
+    DLLLOCAL int64 next(int64 now) const {
+        int64 rv = 0;
+        for (const auto& i : times) {
+            if (i.second.end > now && (!rv || i.second.end < rv)) {
+                rv = i.second.end;
+            }
+        }
+        return rv;
+    }
+};
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreInterruptCleanupTimer> interrupt_cleanup;
+
+// documented in the header
+bool QoreSandboxInterruptCleanup::timeLeft(QoreSandboxManager& sm) {
+    if (const auto* managers = QoreSandboxComposition::members(sm)) {
+        for (auto* manager : *managers) {
+            if (!timeLeft(*manager)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return !sm.isInterruptRequested() || q_get_monotonic_us() < interrupt_cleanup.value.start(sm);
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::holdCallback(void* context) {
+    if (!qore_thread_in_exit_block_cleanup()) {
+        return;
+    }
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    AutoLocker al(qore_watchdog.lck);
+    // the same context can be registered more than once; all are removed together
+    ++t.held[context];
+    t.update();
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::startHeld(QoreSandboxManager& sm, void* context) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    if (t.isHeld(context)) {
+        t.start(sm);
+    }
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::releaseCallback(void* context) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    if (!t.count.load(std::memory_order_acquire)) {
+        return;
+    }
+    AutoLocker al(qore_watchdog.lck);
+    t.held.erase(context);
+    t.update();
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::reset(QoreSandboxManager& sm) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    if (!t.count.load(std::memory_order_acquire)) {
+        return;
+    }
+    bool referenced = false;
+    {
+        AutoLocker al(qore_watchdog.lck);
+        auto i = t.times.find(&sm);
+        if (i != t.times.end()) {
+            referenced = i->second.referenced;
+            t.times.erase(i);
+            t.update();
+        }
+    }
+    // the caller has a reference, so this is not the last one
+    if (referenced) {
+        sm.deref(nullptr);
+    }
+}
+
+void QoreInterruptCleanupTimer::runCallbacks(QoreSandboxManager& sm, bool held) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    // copied under the lock and called without it (a callback may call unregisterCancelCallback(), which needs it)
+    std::vector<QoreSandboxManager::cancel_callback_t> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(sm.cancel_mutex);
+        callbacks.reserve(sm.cancel_callbacks.size());
+        for (const auto& cb : sm.cancel_callbacks) {
+            // start() on purpose, not only a lookup: the time of a held operation starts with the request, as the
+            // operation may make no check that would start it; it returns the end of a time that already runs
+            const bool cleanup = t.isHeld(cb.first) && (held || q_get_monotonic_us() < t.start(sm));
+            if (cleanup == held) {
+                callbacks.push_back(cb.second);
+            }
+        }
+    }
+    for (auto& cb : callbacks) {
+        try {
+            cb();
+        } catch (...) {
+            // ignore exceptions from callbacks
+        }
+    }
+}
+
 void QoreSandboxManager::requestInterrupt() {
     // seq_cst pairs with seq_cst on the waiter side (register waiting_on, then check interrupt) to
     // defeat the lost-wakeup race in QoreCondition::waitWithInterrupt; the count of requested interrupts, which
@@ -3992,6 +4452,10 @@ void QoreSandboxManager::requestInterrupt() {
         qore_sandbox_interrupt_request_hook(this);
     }
 #endif
+    // a check that ran beside the last clearInterrupt() can have started a time for the request before this one
+    if (!(interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED)) {
+        QoreSandboxInterruptCleanup::reset(*this);
+    }
     if (interrupt_flags.fetch_or(QSB_INTR_REQUESTED, std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         // the bit was already set and counted
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
@@ -4003,31 +4467,15 @@ void QoreSandboxManager::requestInterrupt() {
     // their own program's interrupt state, find it not set, and resume waiting.
     thread_list.wakeAllWaiters();
 
-    // Copy callbacks under lock, then invoke outside lock to avoid deadlock
-    // (callbacks may call unregisterCancelCallback() which needs the lock)
-    std::vector<cancel_callback_t> callbacks_copy;
-    {
-        std::lock_guard<std::mutex> lock(cancel_mutex);
-        callbacks_copy.reserve(cancel_callbacks.size());
-        for (const auto& cb : cancel_callbacks) {
-            callbacks_copy.push_back(cb.second);
-        }
-    }
-
-    // Call all registered cancel callbacks without holding the lock
-    for (auto& cb : callbacks_copy) {
-        try {
-            cb();
-        } catch (...) {
-            // Ignore exceptions from callbacks
-        }
-    }
+    // the callbacks of the operations that exit blocks of trusted code began are called at the end of their time
+    QoreInterruptCleanupTimer::runCallbacks(*this, false);
 }
 
 void QoreSandboxManager::clearInterrupt() {
     if (interrupt_flags.fetch_and(~QSB_INTR_REQUESTED, std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
     }
+    QoreSandboxInterruptCleanup::reset(*this);
 }
 
 bool QoreSandboxManager::isInterruptRequested() const {
@@ -4041,42 +4489,140 @@ bool QoreSandboxManager::isInterruptRequested() const {
     return interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED;
 }
 
+//! The registrations of cancel callbacks at the sandboxes that enclose the governing one
+/** By the context of the callback, which is unique; the governing sandbox is no part of the key, as a composition of
+    several sandboxes can be another object when the callback is removed.  Process-wide, as the sandbox's public class
+    has no room for them
+*/
+struct QoreEnclosingCancelCallbacks {
+    std::mutex lck;
+    std::map<void*, QoreEnclosingSandboxes> map;
+    //! the number of entries, so that no lock is needed while there are none
+    std::atomic<size_t> count{0};
+};
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreEnclosingCancelCallbacks> enclosing_cancel_callbacks;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> enclosing_cancel_callbacks_fork_handler(
+    enclosing_cancel_callbacks.value.lck, QFLR_SANDBOX_ENCLOSING_CANCEL, "sandbox_enclosing_cancel_callbacks");
+
 void QoreSandboxManager::registerCancelCallback(void* context, cancel_callback_t callback) {
-    if (const auto* managers = QoreSandboxComposition::members(this)) {
+    // a callback of an operation that an exit block begins is held, before it can be called; the hold is released if
+    // the registration fails
+    struct Hold {
+        void* context;
+        bool registered = false;
+
+        Hold(void* context) : context(context) {
+            QoreSandboxInterruptCleanup::holdCallback(context);
+        }
+        ~Hold() {
+            if (!registered) {
+                QoreSandboxInterruptCleanup::releaseCallback(context);
+            }
+        }
+    } hold(context);
+    // an interrupt of a sandbox that encloses the governing one ends the operation as well
+    QoreEnclosingSandboxes enclosing;
+    qore_get_enclosing_sandboxes(enclosing, this, nullptr, false);
+    if (enclosing.empty()) {
+        QoreSandboxComposition::addCancelCallback(*this, context, std::move(callback));
+        hold.registered = true;
+        return;
+    }
+    auto invoked = std::make_shared<std::atomic<bool>>(false);
+    cancel_callback_t once = [invoked, callback = std::move(callback)]() {
+        return !invoked->exchange(true) && callback();
+    };
+    QoreEnclosingCancelCallbacks& ecc = enclosing_cancel_callbacks.value;
+    try {
+        {
+            std::lock_guard<std::mutex> lock(ecc.lck);
+            // the same context can be registered more than once; all are removed together
+            auto i = ecc.map.try_emplace(context).first;
+            ecc.count.store(ecc.map.size(), std::memory_order_release);
+            for (QoreSandboxManager* sm : enclosing.get()) {
+                i->second.add(sm, nullptr, nullptr);
+            }
+        }
+        QoreSandboxComposition::addCancelCallback(*this, context, once);
+        for (QoreSandboxManager* sm : enclosing.get()) {
+            QoreSandboxComposition::addCancelCallback(*sm, context, once);
+        }
+    } catch (...) {
+        unregisterCancelCallback(context);
+        throw;
+    }
+    hold.registered = true;
+}
+
+void QoreSandboxComposition::addCancelCallback(QoreSandboxManager& sm, void* context,
+        QoreSandboxManager::cancel_callback_t callback) {
+    if (const auto* managers = members(sm)) {
         auto invoked = std::make_shared<std::atomic<bool>>(false);
-        cancel_callback_t once = [invoked, callback = std::move(callback)]() {
+        QoreSandboxManager::cancel_callback_t once = [invoked, callback = std::move(callback)]() {
             return !invoked->exchange(true) && callback();
         };
         size_t registered = 0;
         try {
             for (auto* manager : *managers) {
-                manager->registerCancelCallback(context, once);
+                addCancelCallback(*manager, context, once);
                 ++registered;
             }
         } catch (...) {
             while (registered) {
-                (*managers)[--registered]->unregisterCancelCallback(context);
+                removeCancelCallback(*(*managers)[--registered], context);
             }
             throw;
         }
         return;
     }
-    std::lock_guard<std::mutex> lock(cancel_mutex);
-    cancel_callbacks.emplace_back(context, std::move(callback));
+    std::lock_guard<std::mutex> lock(sm.cancel_mutex);
+    sm.cancel_callbacks.emplace_back(context, std::move(callback));
+    // a request that came before has not seen the callback (see requestInterrupt(), which takes the lock after it)
+    if (sm.interrupt_flags.load(std::memory_order_seq_cst) & QoreSandboxManager::QSB_INTR_REQUESTED) {
+        QoreSandboxInterruptCleanup::startHeld(sm, context);
+    }
 }
 
-void QoreSandboxManager::unregisterCancelCallback(void* context) {
-    if (const auto* managers = QoreSandboxComposition::members(this)) {
+void QoreSandboxComposition::removeCancelCallback(QoreSandboxManager& sm, void* context) {
+    if (const auto* managers = members(sm)) {
         for (auto* manager : *managers) {
-            manager->unregisterCancelCallback(context);
+            removeCancelCallback(*manager, context);
         }
         return;
     }
-    std::lock_guard<std::mutex> lock(cancel_mutex);
-    cancel_callbacks.erase(
-        std::remove_if(cancel_callbacks.begin(), cancel_callbacks.end(),
+    std::lock_guard<std::mutex> lock(sm.cancel_mutex);
+    sm.cancel_callbacks.erase(
+        std::remove_if(sm.cancel_callbacks.begin(), sm.cancel_callbacks.end(),
             [context](const auto& pair) { return pair.first == context; }),
-        cancel_callbacks.end());
+        sm.cancel_callbacks.end());
+}
+
+void QoreSandboxManager::unregisterCancelCallback(void* context) {
+    QoreSandboxComposition::removeCancelCallback(*this, context);
+    QoreSandboxInterruptCleanup::releaseCallback(context);
+    QoreEnclosingCancelCallbacks& ecc = enclosing_cancel_callbacks.value;
+    // the thread that registered the callback removes it, or one that it handed the operation over to
+    if (!ecc.count.load(std::memory_order_acquire)) {
+        return;
+    }
+    QoreEnclosingSandboxes enclosing;
+    {
+        std::lock_guard<std::mutex> lock(ecc.lck);
+        auto i = ecc.map.find(context);
+        if (i == ecc.map.end()) {
+            return;
+        }
+        enclosing = std::move(i->second);
+        ecc.map.erase(i);
+        ecc.count.store(ecc.map.size(), std::memory_order_release);
+    }
+    // outside of the lock, as the last reference to a sandbox can be released here
+    for (QoreSandboxManager* sm : enclosing.get()) {
+        QoreSandboxComposition::removeCancelCallback(*sm, context);
+    }
 }
 
 bool QoreSandboxManager::checkIOInterrupt(ExceptionSink* xsink, const char* operation) const {
@@ -4097,6 +4643,11 @@ QoreHashNode* QoreSandboxManager::getConfiguration(ExceptionSink* xsink) const {
     config->setKeyValue("max_threads", max_threads.load(), xsink);
     config->setKeyValue("wall_time_limit", wall_time_limit.load(), xsink);
     config->setKeyValue("cpu_time_limit", cpu_time_limit.load(), xsink);
+    {
+        uint64_t cpu_period = mem_account->cpu_period.load(std::memory_order_relaxed);
+        config->setKeyValue("cpu_period_limit", static_cast<int64>(cpu_period >> 32), xsink);
+        config->setKeyValue("cpu_period", static_cast<int64>(cpu_period & UINT32_MAX), xsink);
+    }
     config->setKeyValue("max_stack_size", max_stack_size.load(), xsink);
     config->setKeyValue("memory_limit", static_cast<int64>(mem_account->limit.load()), xsink);
     config->setKeyValue("interrupt_requested", static_cast<bool>(interrupt_flags.load() & QSB_INTR_REQUESTED),
@@ -4163,14 +4714,12 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
         }
     }
 
-    std::unique_ptr<char, decltype(&free)> canonical_root(realpath(module_root.c_str(), nullptr), &free);
-    std::unique_ptr<char, decltype(&free)> canonical_path(realpath(path, nullptr), &free);
-    if (!canonical_root || !canonical_path) {
+    std::string root;
+    std::string target;
+    if (q_canonical_path(module_root.c_str(), root) || q_canonical_path(path, target)) {
         return false;
     }
 
-    std::string root(canonical_root.get());
-    std::string target(canonical_path.get());
     if (target.compare(0, root.size(), root)) {
         return false;
     }
@@ -4246,6 +4795,13 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     result->cpu_time_limit = cpu_time_limit.load();
     result->max_stack_size = max_stack_size.load();
     result->mem_account->limit.store(mem_account->limit.load());
+    result->mem_account->cpu_period.store(mem_account->cpu_period.load());
+    {
+        // of a composition, the strictest limits of its members
+        const QoreAsyncQueueInfo info = qore_sandbox_get_async_queue_info(this);
+        result->mem_account->async_limits.store(QoreSandboxMemoryAccount::asyncQueueLimits(
+            static_cast<uint32_t>(info.max_tasks), static_cast<uint32_t>(info.max_timers)));
+    }
     // the effective policy: a copy of a composition allows them only if every member does
     result->setUncontrolledApiPolicy(getUncontrolledApiPolicy());
     // the stored setting, never the effective policy: a manager that allows uncontrolled APIs and denies raw
@@ -4418,6 +4974,12 @@ void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, Q
     }
 }
 
+bool qore_program_private::lostSandbox() {
+    // the marks are written with the slots under this lock: a thread that found a slot empty finds its mark
+    AutoLocker al(sm_lock);
+    return own_manager_lost || creator_manager_lost;
+}
+
 int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace,
         ExceptionSink* refill_xsink) {
     // the manager that denies every policy access exists before the Program can be governed by a policy, so that the
@@ -4452,6 +5014,7 @@ int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool addi
             setSandboxedFlag();
         }
         own_manager_additive.store(sm && additive, std::memory_order_release);
+        own_manager_lost = !sm && (cur || own_manager_lost);
         old = sandbox_manager.exchange(sm, std::memory_order_acq_rel);
         // after the manager is published: a thread that finds the new generation finds the manager (see
         // ProgramThreadCountContextHelper::sandboxChainClear())
@@ -4948,12 +5511,10 @@ int qore_program_private::pendCreatorSandbox(QoreParseCreatorSandbox& pcs, Excep
     return 0;
 }
 
-void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator) {
+void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool keep_context) {
     QoreSandboxManager* sm;
     QoreSandboxManager* creator_sm;
     QoreSandboxManager* creator_policy;
-    QoreSandboxManager* old_retired_sm = nullptr;
-    QoreSandboxManager* old_retired_policy = nullptr;
     QoreSandboxManager* old_context[3] = {};
     // a sandboxed Program whose managers are gone is restricted (qore#7303)
     QoreRestrictionChangeHelper rch;
@@ -4983,6 +5544,13 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
                 }
             }
         }
+        if (sandbox_manager.load(std::memory_order_relaxed)) {
+            own_manager_lost = true;
+        }
+        if (creator_sandbox_manager.load(std::memory_order_relaxed)
+            || creator_policy_manager.load(std::memory_order_relaxed)) {
+            creator_manager_lost = true;
+        }
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_policy = creator_policy_manager.exchange(nullptr, std::memory_order_acq_rel);
@@ -4990,44 +5558,22 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
         // (qore#9396).  Keep every governing manager (including the distinction between all and policy) for stack
         // walks, so deletion leaves the exact restriction and policy state the Program had while alive, without
         // allocating.
-        if (keep_creator && (sm || creator_sm || creator_policy)) {
+        if (keep_context && (sm || creator_sm || creator_policy)) {
             assert(!context_own && !context_creator && !context_policy);
-            context_own = sm;
-            sm = nullptr;
-            context_creator = creator_sm;
-            context_policy = creator_policy;
-            // Module teardown below keeps its own references.
-            if (context_creator) {
-                context_creator->ref();
-            }
-            if (context_policy) {
-                context_policy->ref();
-            }
+            context_own = std::exchange(sm, nullptr);
+            context_creator = std::exchange(creator_sm, nullptr);
+            context_policy = std::exchange(creator_policy, nullptr);
             has_context_sandbox.store(true, std::memory_order_release);
-        } else if (!keep_creator) {
+        } else if (!keep_context) {
             has_context_sandbox.store(false, std::memory_order_release);
             old_context[0] = std::exchange(context_own, nullptr);
             old_context[1] = std::exchange(context_creator, nullptr);
             old_context[2] = std::exchange(context_policy, nullptr);
         }
         any_sandbox_manager.store(false, std::memory_order_release);
-        // the managers that an earlier teardown kept are released in any case; they are replaced if this one keeps
-        // the creator's (qore#7028)
-        old_retired_sm = retired_creator_sandbox;
-        old_retired_policy = retired_creator_policy;
-        if (keep_creator) {
-            retired_creator_sandbox = creator_sm;
-            retired_creator_policy = creator_policy;
-            creator_sm = nullptr;
-            creator_policy = nullptr;
-        } else {
-            retired_creator_sandbox = nullptr;
-            retired_creator_policy = nullptr;
-        }
     }
     // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_retired_sm, old_retired_policy,
-            old_context[0], old_context[1], old_context[2]}) {
+    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_context[0], old_context[1], old_context[2]}) {
         if (m) {
             m->deref(xsink);
         }
@@ -5035,25 +5581,7 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
     dropPendingCreatorSandbox();
 }
 
-void qore_program_private::releaseRetiredCreatorSandbox(ExceptionSink* xsink) {
-    QoreSandboxManager* sm;
-    QoreSandboxManager* policy;
-    {
-        AutoLocker al(sm_lock);
-        sm = retired_creator_sandbox;
-        policy = retired_creator_policy;
-        retired_creator_sandbox = nullptr;
-        retired_creator_policy = nullptr;
-    }
-    // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, policy}) {
-        if (m) {
-            m->deref(xsink);
-        }
-    }
-}
-
-void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+void qore_program_private::getCreatorSandboxRefsOrPending(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
     // in the thread that parses or commits pending code, the sandbox as it will be once the code is committed: module
     // code that the parse or the commit runs sees the sandbox of the code that added the pending code (qore#8243)
     if (pending_creator_set.load(std::memory_order_acquire) && parsingLocked()) {
@@ -5068,17 +5596,6 @@ void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creato
         return;
     }
     getCreatorSandboxRefs(creator, policy);
-    if (creator || policy) {
-        return;
-    }
-    // in the teardown, the managers that it kept: the live ones are released then (qore#7028)
-    AutoLocker al(sm_lock);
-    if (retired_creator_sandbox && retired_creator_sandbox->optRef()) {
-        creator = retired_creator_sandbox;
-    }
-    if (retired_creator_policy && retired_creator_policy->optRef()) {
-        policy = retired_creator_policy;
-    }
 }
 
 bool qore_program_private::pendingCreatorSandboxIsRestricted() const {
@@ -5618,6 +6135,28 @@ int64 qore_sandbox_uncontrolled_api_state(QoreSandboxManagerHelper::Purpose purp
         return -1;
     }
     return state;
+}
+
+std::vector<uint64_t> qore_sandbox_member_ids() {
+    std::vector<uint64_t> rv;
+    QoreSandboxManagerHelper sm(QoreSandboxManagerHelper::All);
+    if (!sm) {
+        return rv;
+    }
+    // a combination is new for each lookup: its members are the sandboxes (they are never combinations themselves)
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm.get())) {
+        rv.reserve(members->size());
+        for (const QoreSandboxManager* i : *members) {
+            assert(!QoreSandboxComposition::members(i));
+            rv.push_back(QoreSandboxComposition::getManagerId(i));
+        }
+        std::sort(rv.begin(), rv.end());
+        rv.erase(std::unique(rv.begin(), rv.end()), rv.end());
+    } else {
+        rv.push_back(QoreSandboxComposition::getManagerId(sm.get()));
+    }
+    assert(rv.front());
+    return rv;
 }
 
 bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose) {
@@ -6957,7 +7496,7 @@ public:
                 if (collect) {
                     qore_container_mark_registered(l);
                 }
-                ConstListIterator i(l);
+                ConstListIterator i(static_cast<const QoreListNode*>(readable(l)));
                 while (i.next()) {
                     if (!check(i.getValue(), depth + 1)) {
                         return false;
@@ -6980,7 +7519,7 @@ public:
                 if (collect) {
                     qore_container_mark_registered(h);
                 }
-                ConstHashIterator i(h);
+                ConstHashIterator i(static_cast<const QoreHashNode*>(readable(h)));
                 while (i.next()) {
                     if (!check(i.get(), depth + 1)) {
                         return false;
@@ -7092,6 +7631,19 @@ private:
         }
         weak_targets.push_back(n);
         return true;
+    }
+
+    //! returns the list or hash \a n, or a copy of it, held until the check is destroyed, if weak references designate
+    //! it: another thread can remove the values in it that the check visits (qore#9670); may throw std::bad_alloc
+    const AbstractQoreNode* readable(const AbstractQoreNode* n) {
+        if (!qore_weak_designated_container(n)) [[likely]] {
+            return n;
+        }
+        // the entry first, so that a failed allocation leaves no reference behind
+        held.values.push_back(QoreValue());
+        QoreValue copy = qore_weak_designated_snapshot(n, false, nullptr);
+        held.values.back() = copy;
+        return copy.getInternalNode();
     }
 
     //! checks the values held from index \a start to \a end
@@ -9035,6 +9587,9 @@ private:
     //! std::bad_alloc
     bool readHolders(const qore_object_private* o, std::unordered_set<const void*>& held,
             std::unordered_set<const void*>& dropped, std::unordered_set<const void*>* designated = nullptr) {
+        // the values are borrowed, also from lists and hashes that weak references designate: other threads change none
+        // of those meanwhile (qore#9670); the walk runs no code, and takes no lock
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo_dropped;
         auto add = [this, &todo, &todo_dropped, designated] (const QoreHashNode* h) {
@@ -9065,6 +9620,8 @@ private:
     //! through weak references, in themselves or in the lists and hashes that they hold through strong references, to
     //! \a targets; false if they are nested too deeply or too many (refused, fail-closed); may throw std::bad_alloc
     bool readOriginalWeakTargets(std::unordered_set<const void*>& targets) {
+        // as in readHolders()
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
         auto add = [&todo, &targets] (const QoreValue v) {
             if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
@@ -9150,6 +9707,19 @@ private:
         keep.push_back(QoreValue());
         keep.back() = v.refSelf();
         return false;
+    }
+
+    //! returns the list or hash \a n, or a copy of it, kept with the values visited, if weak references designate it:
+    //! another thread can remove the values in it that the walk visits later (qore#9670); may throw std::bad_alloc
+    const AbstractQoreNode* readable(const AbstractQoreNode* n) {
+        if (!qore_weak_designated_container(n)) [[likely]] {
+            return n;
+        }
+        // the entry first, so that a failed allocation leaves no reference behind
+        keep.push_back(QoreValue());
+        QoreValue copy = qore_weak_designated_snapshot(n, false, nullptr);
+        keep.back() = copy;
+        return copy.getInternalNode();
     }
 
     //! moves a value that a closure captured to the visited nodes, unless an attempt that stopped for a lock kept it
@@ -9436,7 +10006,8 @@ private:
                     // marked as the objects are: code that a sandbox governs cannot change it through a weak reference
                     // (qore#6948)
                     qore_container_mark_registered(v.getInternalNode());
-                    ConstListIterator i(v.get<const QoreListNode>());
+                    // read after it was marked: a change through a weak reference that starts later applies the rule
+                    ConstListIterator i(static_cast<const QoreListNode*>(readable(v.getInternalNode())));
                     while (i.next()) {
                         work.push_back(i.getValue());
                         if (qore_registered_mark_trace) [[unlikely]] {
@@ -9453,7 +10024,7 @@ private:
                     // as for a list
                     qore_weak_target_mark_registered_if_pinned(v);
                     qore_container_mark_registered(v.getInternalNode());
-                    ConstHashIterator i(v.get<const QoreHashNode>());
+                    ConstHashIterator i(static_cast<const QoreHashNode*>(readable(v.getInternalNode())));
                     while (i.next()) {
                         work.push_back(i.get());
                         if (qore_registered_mark_trace) [[unlikely]] {
@@ -10339,6 +10910,9 @@ bool qore_registered_object_is_detached(const QoreObject* obj, std::string* desc
     refused: an object that is not registered (also through a weak reference), a closure or call reference, a
     reference, a weak reference to a list or hash, and a value that is nested too deeply or holds too many values to
     be checked (fails closed).
+
+    The values are read in place: no weak reference designates a list or a hash that they hold, as the callers copy
+    those first (qore_weak_target_detach(), QoreBuiltinArgs), so no other thread changes them meanwhile (qore#9670).
 */
 class QoreRegisteredValueCheck {
 public:
@@ -10645,7 +11219,7 @@ private:
     QoreValueLimit exceeded_kind = QoreValueLimit::Depth;
 
     //! Returns the list or hash to read for \a n: \a n itself, or a copy of one that a weak reference designates (see
-    //! the constructor), or nullptr if it cannot be copied now, which stops the collection as a limit does
+    //! the constructor), or nullptr if it cannot be copied, which stops the collection as a limit does
     const AbstractQoreNode* getReadable(const AbstractQoreNode* n) {
         if (!held || !qore_weak_designated_container(n)) [[likely]] {
             return n;
@@ -10818,6 +11392,9 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
         // the values that the current values of the members before this one hold
         size_t old_count_before = old_count;
         {
+            // the values are borrowed, also from lists and hashes that weak references designate: other threads change
+            // none of those meanwhile (qore#9670); a copy could not be released here, as the caller can hold a lock
+            QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
             QoreRegisteredHeldCollector c(old_nodes, xsink, &old_count);
             c.collect(old_values[i], 0);
             if (c.stoppedByLimit()) {
@@ -10837,6 +11414,7 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
                     // check whether the member's current value alone exceeds MaxValues, with the same cancellation
                     // and sandbox-limit checks as the other walks
                     std::unordered_set<const void*> alone;
+                    QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
                     QoreRegisteredHeldCollector c(alone, xsink);
                     c.collect(old_values[i], 0);
                     if (c.stoppedByLimit()) {
@@ -10868,6 +11446,7 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
         bool new_exceeded;
         QoreValueLimit new_limit;
         {
+            QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
             QoreRegisteredHeldCollector c(new_nodes, xsink, &new_count);
             c.collect(nv, 0);
             if (c.stoppedByLimit()) {
@@ -11602,7 +12181,8 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
             // a lock that another thread holds: the publication waits for none (qore#6945), or for none of private
             // data (qore#9880)
             xsink->raiseException("SANDBOX-REGISTRATION-BUSY", "cannot %s: busy: %s; the publication waits for no "
-                "lock of internal data, nothing was marked as shared, and it can be made again once the lock is released", what,
+                "lock of internal data, nothing was marked as shared, and it can be made again once the lock is "
+                "released", what,
                 desc.c_str());
             return;
         case 8:
@@ -12463,23 +13043,43 @@ thread_local bool qore_dbg_registration_walk_busy = false;
 //! the code that the next lvalue write of a registered object of the thread runs while it waits, see
 //! qore_dbg_set_registered_write_wait_hook()
 thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_wait_hook = nullptr;
+//! see qore_dbg_set_registered_write_commit_hook()
+thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_commit_hook = nullptr;
+
+//! sets a hook, which owns \a hook
+void qore_dbg_set_write_hook(ResolvedCallReferenceNode*& var, ResolvedCallReferenceNode* hook) {
+    if (var) {
+        ExceptionSink xsink;
+        var->deref(&xsink);
+        xsink.clear();
+    }
+    var = hook;
+}
+
+//! runs a hook once
+void qore_dbg_run_write_hook(ResolvedCallReferenceNode*& var, ExceptionSink* xsink) {
+    if (var) {
+        ReferenceHolder<ResolvedCallReferenceNode> hook(var, xsink);
+        var = nullptr;
+        hook->execValue(nullptr, xsink).discard(xsink);
+    }
+}
 }
 
 void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook) {
-    if (qore_dbg_registered_write_wait_hook) {
-        ExceptionSink xsink;
-        qore_dbg_registered_write_wait_hook->deref(&xsink);
-        xsink.clear();
-    }
-    qore_dbg_registered_write_wait_hook = hook;
+    qore_dbg_set_write_hook(qore_dbg_registered_write_wait_hook, hook);
 }
 
 void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink) {
-    if (qore_dbg_registered_write_wait_hook) {
-        ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registered_write_wait_hook, xsink);
-        qore_dbg_registered_write_wait_hook = nullptr;
-        hook->execValue(nullptr, xsink).discard(xsink);
-    }
+    qore_dbg_run_write_hook(qore_dbg_registered_write_wait_hook, xsink);
+}
+
+void qore_dbg_set_registered_write_commit_hook(ResolvedCallReferenceNode* hook) {
+    qore_dbg_set_write_hook(qore_dbg_registered_write_commit_hook, hook);
+}
+
+void qore_dbg_run_registered_write_commit_hook(ExceptionSink* xsink) {
+    qore_dbg_run_write_hook(qore_dbg_registered_write_commit_hook, xsink);
 }
 
 void qore_dbg_set_registration_walk_busy_once() {
@@ -12609,7 +13209,8 @@ QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, Qor
     QoreSandboxManager* creator_policy = nullptr;
     if (pgm) {
         // both managers, read together under the Program's lock (qore#7028)
-        qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getKeptCreatorSandboxRefs(creator, creator_policy);
+        qore_program_private::get(*const_cast<QoreProgram*>(pgm))
+            ->getCreatorSandboxRefsOrPending(creator, creator_policy);
     }
     if (policy) {
         *policy = creator_policy;
@@ -12617,6 +13218,10 @@ QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, Qor
         creator_policy->deref();
     }
     return creator;
+}
+
+bool qore_program_lost_sandbox(const QoreProgram* pgm) {
+    return !pgm || qore_program_private::get(*const_cast<QoreProgram*>(pgm))->lostSandbox();
 }
 
 QoreSandboxManagerHelper::~QoreSandboxManagerHelper() {

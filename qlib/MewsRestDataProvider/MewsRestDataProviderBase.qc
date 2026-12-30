@@ -1,10 +1,10 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MewsRestDataProvider class definition
 
-/** MewsRestDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* MewsRestDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
-    copy of this software and associated doContent-Typecumentation files (the "Software"),
+    copy of this software and associated documentation files (the "Software"),
     to deal in the Software without restriction, including without limitation
     the rights to use, copy, modify, merge, publish, distribute, sublicense,
     and/or sell copies of the Software, and to permit persons to whom the
@@ -85,11 +85,17 @@ public class MewsRestDataProviderBase inherits DataProvider::AbstractDataProvide
         }
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider, its REST client, and its Swagger data provider
+    /** Each target gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
-        Logger::LoggerWrapper::setLoggerOf(sdp, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, sdp,));
     }
 
     static AbstractRestClient getRestConnection(*hash<auto> options) {

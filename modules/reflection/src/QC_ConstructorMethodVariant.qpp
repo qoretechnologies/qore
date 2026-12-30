@@ -50,7 +50,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethodVariant_call_VV
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, cls, v->pgm, xsink)) {
+    if (reflection_check_class_export(caller, cls, v->pgm, xsink, true)) {
         return QoreValue();
     }
 
@@ -84,7 +84,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethodVariant_callArg
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, cls, v->pgm, xsink)) {
+    if (reflection_check_class_export(caller, cls, v->pgm, xsink, true)) {
         return QoreValue();
     }
 

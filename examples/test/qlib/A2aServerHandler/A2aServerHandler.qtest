@@ -119,6 +119,7 @@ class A2aServerHandlerTest inherits QUnit::Test {
         addTestCase("json-rpc tasks/get test", \jsonRpcTasksGetTest());
         addTestCase("json-rpc tasks/cancel test", \jsonRpcTasksCancelTest());
         addTestCase("json-rpc push notification config test", \jsonRpcPushNotificationConfigTest());
+        addTestCase("the task of a push notification configuration", \pushNotificationTaskIdTest());
         addTestCase("push notification delivery test", \pushNotificationDeliveryTest());
         addTestCase("push notification webhook body v0.3", \pushNotificationWebhookV03Test());
         addTestCase("push notification webhook body v1.0", \pushNotificationWebhookV10Test());
@@ -1099,6 +1100,43 @@ class A2aServerHandlerTest inherits QUnit::Test {
         client.close();
     }
 
+    #! Version 0.3 of the protocol names the task "taskId" in the call that sets a configuration
+    pushNotificationTaskIdTest() {
+        HTTPClient http({"url": base_url});
+        A2aClient::A2aClient client(base_url);
+        on_exit client.close();
+        # each form of the task's ID, and the ID that is used if a request has both
+        foreach list<string> names in ((("taskId",), ("id",), ("taskId", "id"))) {
+            hash<A2aTaskInfo> task = handler.createTask();
+            hash<auto> params = {names[0]: task.id, "pushNotificationConfig": {"url": "http://example.com/hook"}};
+            if (names[1]) {
+                params{names[1]} = "another-task";
+            }
+            hash<auto> body = setConfig(http, params);
+            assertEq(NOTHING, body.error, names[0]);
+            assertEq(task.id, body.result.id, names[0]);
+            assertTrue(body.result.pushNotificationConfigId.val(), names[0]);
+            assertEq(("http://example.com/hook",),
+                (map $1.url, client.listPushNotificationConfigs(task.id).pushNotificationConfigs), names[0]);
+        }
+
+        # the two refusals name what is wrong
+        assertRegex("Missing 'taskId'", setConfig(http, {"pushNotificationConfig": {"url": "http://x"}})
+            .error.message);
+        assertRegex("not-there", setConfig(http, {"taskId": "not-there",
+            "pushNotificationConfig": {"url": "http://x"}}).error.message);
+    }
+
+    #! Sends a call that sets a push notification configuration and returns the answer
+    private hash<auto> setConfig(HTTPClient http, hash<auto> params) {
+        return parse_json(http.send(make_json({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tasks/pushNotificationConfig/set",
+            "params": params,
+        }), "POST", "", {"Content-Type": MimeTypeJson}).body);
+    }
+
     jsonRpcErrorCodesTest() {
         A2aClient::A2aClient client(base_url);
 
@@ -1228,26 +1266,12 @@ class A2aServerHandlerTest inherits QUnit::Test {
     }
 
     httpMethodHandlingTest() {
-        HTTPClient client({"url": base_url});
+        HTTPClient client({"url": base_url, "error_passthru": True});
         hash<auto> info;
-
-        # PUT should return 405
-        try {
-            client.send("", "PUT", "/.well-known/agent-card.json", NOTHING, NOTHING, \info);
-            hash<auto> ri = info."response-headers";
-            assertEq(405, ri.status_code, "PUT should return 405");
-        } catch (hash<ExceptionInfo> ex) {
-            # HTTP client may throw for non-2xx responses
-            assertTrue(ex.desc =~ /405/, "PUT exception should indicate 405");
-        }
-
-        # DELETE should return 405
-        try {
-            client.send("", "DELETE", "/", NOTHING, NOTHING, \info);
-            hash<auto> ri = info."response-headers";
-            assertEq(405, ri.status_code, "DELETE should return 405");
-        } catch (hash<ExceptionInfo> ex) {
-            assertTrue(ex.desc =~ /405/, "DELETE exception should indicate 405");
+        foreach list row in (("PUT", "/.well-known/agent-card.json"), ("DELETE", "/")) {
+            client.send("", row[0], row[1], NOTHING, False, \info);
+            assertEq(405, info."response-headers".status_code, row[0]);
+            assertEq("GET, POST", info."response-headers".allow, row[0]);
         }
 
         # GET agent card should work

@@ -1,0 +1,432 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires Logger
+%requires HttpServer
+
+%exec-class SharedObjectWriteDomainsTest
+
+class SharedBox inherits Serializable {
+    public {
+        int val = 1;
+        string name = "initial";
+        *string extra;
+    }
+
+    int getVal() {
+        return val;
+    }
+
+    updateInHostScope(int new_val) {
+        SandboxManager::updateSharedObject(self, sub () {
+            val = new_val;
+        });
+    }
+
+    updateWithCallbackInHostScope(code cb) {
+        SandboxManager::updateSharedObject(self, sub () {
+            cb(self);
+        });
+    }
+}
+
+class SharedObjectWriteDomainsTest inherits QUnit::Test {
+    const RestrictingDomains = (
+        ("PO_NO_PROCESS_CONTROL", PO_NO_PROCESS_CONTROL),
+        ("PO_NO_FILESYSTEM", PO_NO_FILESYSTEM),
+        ("PO_NO_NETWORK", PO_NO_NETWORK),
+        ("PO_NO_EXTERNAL_PROCESS", PO_NO_EXTERNAL_PROCESS),
+        ("PO_NO_DATABASE", PO_NO_DATABASE),
+        ("PO_NO_THREAD_CONTROL", PO_NO_THREAD_CONTROL),
+        ("PO_NO_TERMINAL_IO", PO_NO_TERMINAL_IO),
+        ("PO_NO_EXTERNAL_INFO", PO_NO_EXTERNAL_INFO),
+        ("PO_NO_MODULES", PO_NO_MODULES),
+        ("PO_NO_GUI", PO_NO_GUI),
+    );
+
+    constructor() : QUnit::Test("SharedObjectWriteDomainsTest", "1.0", \ARGV) {
+        addTestCase("unsandboxed Programs with any functional-domain restriction cannot mutate shared objects",
+            \domainRestrictedProgramsCannotMutateSharedTest());
+        addTestCase("unsandboxed PO-restricted Program cannot open update scope, share, copy, or serialize shared object",
+            \domainRestrictedOpsRefusedTest());
+        addTestCase("PO-restricted callback called inside host update scope cannot mutate shared object",
+            \domainRestrictedCallbackInHostUpdateScopeTest());
+        addTestCase("host update scope still works when called by PO-restricted Program",
+            \hostUpdateScopeAllowedForDomainRestrictedCallerTest());
+        addTestCase("unrestricted and positive-option-only Programs can still mutate shared objects",
+            \unrestrictedAndPositiveOptionsAllowedTest());
+        addTestCase("trusted governed sandbox without functional-domain restrictions can still mutate shared objects",
+            \trustedGovernedSandboxStillAllowedTest());
+        addTestCase("PO-restricted Program can still mutate non-shared host objects",
+            \nonSharedHostObjectStillMutableTest());
+        addTestCase("PO-restricted Program can still mutate its own object after a library shares it (B2)",
+            \ownObjectSharedByLibraryStillMutableTest());
+        addTestCase("host-created shared instance of a PO-restricted Program's own class stays protected (B2)",
+            \hostCreatedInstanceOfCallerClassProtectedTest());
+        addTestCase("error message accurately names functional-domain restriction for unsandboxed caller (S1)",
+            \errorMessageAccurateForDomainRestrictedCallerTest());
+        addTestCase("PO-restricted Program still uses a shared Queue, Channel and TreeMap",
+            \sharedContainersStillUsableTest());
+        set_return_value(main());
+    }
+
+    private Program makeRestrictedProgram(string label, int po) {
+        Program p(PO_NEW_STYLE | po);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+string sub tryOp(code fn) {
+    try {
+        fn();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+hash<string, string> sub mutateAll(SharedBox b) {
+    return {
+        'write': tryOp(sub () { b.val = 99; }),
+        'compound': tryOp(sub () { b.val += 1; }),
+        'rem': tryOp(sub () { remove b.extra; }),
+        'delete_member': tryOp(sub () { delete b.extra; }),
+        'delete_obj': tryOp(sub () { delete b; }),
+    };
+}
+", label);
+        return p;
+    }
+
+    domainRestrictedProgramsCannotMutateSharedTest() {
+        foreach list<auto> entry in (RestrictingDomains) {
+            string label = entry[0];
+            int po = entry[1];
+            SharedBox b();
+            b.extra = "keep";
+            SandboxManager::shareObject(b);
+
+            Program p = makeRestrictedProgram("dom-" + label, po);
+            hash<string, string> res = p.callFunction("mutateAll", b);
+            assertEq("SHARED-OBJECT-ERROR", res.write, label + ": member write refused");
+            assertEq("SHARED-OBJECT-ERROR", res.compound, label + ": compound member write refused");
+            assertEq("SHARED-OBJECT-ERROR", res.rem, label + ": member remove refused");
+            assertEq("SHARED-OBJECT-ERROR", res.delete_member, label + ": member delete refused");
+            assertEq("SHARED-OBJECT-ERROR", res.delete_obj, label + ": object delete refused");
+            assertEq(1, b.val, label + ": val unchanged");
+            assertEq("keep", b.extra, label + ": extra unchanged");
+        }
+    }
+
+    domainRestrictedOpsRefusedTest() {
+        SharedBox b();
+        SandboxManager::shareObject(b);
+
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+string sub tryOp(code fn) {
+    try {
+        fn();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+class LocalObj { public { int x = 1; } }
+hash<string, string> sub runOps(SharedBox b) {
+    LocalObj lo();
+    return {
+        'share': tryOp(sub () { SandboxManager::shareObject(lo); }),
+        'update_scope': tryOp(sub () { SandboxManager::updateSharedObject(b, sub () { b.val = 2; }); }),
+        'copy': tryOp(sub () { auto c = b.copy(); }),
+        'serialize': tryOp(sub () { b.serialize(); }),
+    };
+}
+", "ops-po-no-fs");
+
+        hash<string, string> res = p.callFunction("runOps", b);
+        assertEq("SHARED-OBJECT-ERROR", res.share, "PO_NO_FILESYSTEM cannot shareObject()");
+        assertEq("SHARED-OBJECT-ERROR", res.update_scope, "PO_NO_FILESYSTEM cannot open updateSharedObject()");
+        assertEq("SHARED-OBJECT-ERROR", res.copy, "PO_NO_FILESYSTEM cannot copy shared object without copy()");
+        assertEq("OK", res.serialize, "PO_NO_FILESYSTEM can still serialize shared object (read-only; serialize isolation is sandbox-only)");
+        assertEq(1, b.val, "val unchanged");
+    }
+
+    domainRestrictedCallbackInHostUpdateScopeTest() {
+        SharedBox b();
+        SandboxManager::shareObject(b);
+
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+code sub makeMutator() {
+    return sub (SharedBox b) {
+        b.val = 777;
+    };
+}
+", "cb-po-no-net");
+
+        code cb = p.callFunction("makeMutator");
+        assertThrows("SHARED-OBJECT-ERROR", sub () {
+            b.updateWithCallbackInHostScope(cb);
+        }, NOTHING, "PO_NO_NETWORK callback called inside host update scope cannot mutate shared object");
+        assertEq(1, b.val, "val unchanged after refused callback");
+    }
+
+    hostUpdateScopeAllowedForDomainRestrictedCallerTest() {
+        SharedBox b();
+        SandboxManager::shareObject(b);
+
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+int sub callHostUpdate(SharedBox b) {
+    b.updateInHostScope(42);
+    return b.getVal();
+}
+", "host-scope-caller");
+
+        assertEq(42, p.callFunction("callHostUpdate", b),
+            "host method's own updateSharedObject() still works when called by PO_NO_PROCESS_CONTROL Program");
+        assertEq(42, b.val, "val updated by host update scope");
+    }
+
+    unrestrictedAndPositiveOptionsAllowedTest() {
+        # Positive-only parse options (e.g. PO_MODERN / PO_STRICT_ARGS) are NOT functional-domain restrictions
+        SharedBox b();
+        SandboxManager::shareObject(b);
+
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+int sub mutate(SharedBox b) {
+    b.val = 55;
+    return b.val;
+}
+", "positive-only");
+
+        assertEq(55, p.callFunction("mutate", b), "positive-only PO Program can still mutate shared object");
+    }
+
+    trustedGovernedSandboxStillAllowedTest() {
+        SharedBox b();
+        SandboxManager::shareObject(b);
+
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+int sub mutate(SharedBox b) {
+    b.val = 88;
+    return b.val;
+}
+", "trusted-governed");
+
+        assertEq(88, p.callFunction("mutate", b),
+            "trusted governed sandbox without functional-domain restrictions can still mutate shared object");
+    }
+
+    nonSharedHostObjectStillMutableTest() {
+        # Non-shared host objects remain mutable by unsandboxed PO-restricted code
+        SharedBox b();
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+int sub mutate(SharedBox b) {
+    b.val = 123;
+    return b.val;
+}
+", "non-shared");
+
+        assertEq(123, p.callFunction("mutate", b), "non-shared host object remains mutable by PO-restricted code");
+    }
+
+    ownObjectSharedByLibraryStillMutableTest() {
+        # Reproduces B2 (app.q): an unsandboxed PO_NO_DATABASE Program creates its own LoggerAppender,
+        # gives its Logger to HttpServer (which registers and shares the logger graph), and then mutates
+        # its own appender directly and via Logger::info(). Both must succeed.
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+        p.loadModule("Logger");
+        p.loadModule("HttpServer");
+        p.parse("
+%modern
+class Cap inherits LoggerAppender {
+    public { int n = 0; }
+    constructor() : LoggerAppender('cap') { open(); }
+    auto serializeImpl(LoggerEvent event) { return event; }
+    processEventImpl(int type, auto params) { if (type == EVENT_LOG) { ++n; } }
+}
+hash<auto> sub runOwnShared() {
+    Cap c();
+    Logger l('t', LoggerLevel::getLevelInfo());
+    l.addAppender(c);
+    l.info('one');
+    int before = c.n;
+    HttpServer s(<HttpServerOptionInfo>{'logger': l});
+    on_exit s.stop();
+    int n0 = c.n;
+    ++c.n;
+    int after_write = c.n;
+    l.info('two');
+    int after_log = c.n;
+    return {
+        'before': before,
+        'after_write': after_write - n0,
+        'after_log': after_log - after_write,
+    };
+}
+", "b2-own-shared");
+
+        hash<auto> res = p.callFunction("runOwnShared");
+        assertEq(1, res.before, "logged before HttpServer");
+        assertEq(1, res.after_write, "direct write to own appender after HttpServer succeeded");
+        assertEq(1, res.after_log, "Logger::info() into own appender after HttpServer succeeded");
+    }
+
+    hostCreatedInstanceOfCallerClassProtectedTest() {
+        # An object of the restricted Program's OWN class that the HOST creates and shares must stay
+        # protected by WG_SHARED (domain_restricted_creator is False because the host created it).
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+        p.parse("
+%modern
+public class CallerOwnedClass {
+    public { int n = 10; }
+}
+string sub tryMutate(CallerOwnedClass o) {
+    try {
+        o.n = 99;
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+CallerOwnedClass sub makeOwn() {
+    return new CallerOwnedClass();
+}
+", "b2-host-instance-of-caller-class");
+
+        # 1. Host creates an instance of the restricted Program's class and shares it -> MUST BE REFUSED
+        Class cls = Class::forName(p, "CallerOwnedClass");
+        object host_inst = cls.newObject();
+        SandboxManager::shareObject(host_inst);
+        assertEq("SHARED-OBJECT-ERROR", p.callFunction("tryMutate", host_inst),
+            "host-created shared instance of restricted Program's own class stays protected");
+        assertEq(10, host_inst.n, "host-created instance unchanged");
+
+        # 2. Restricted Program creates an instance of its own class and host/library shares it -> ALLOWED
+        object own_inst = p.callFunction("makeOwn");
+        SandboxManager::shareObject(own_inst);
+        assertEq("OK", p.callFunction("tryMutate", own_inst),
+            "restricted Program's own created instance stays mutable by it after being shared");
+        assertEq(99, own_inst.n, "own instance updated");
+
+        # 3. A different restricted Program cannot mutate own_inst -> REFUSED
+        Program p2(PO_NEW_STYLE | PO_NO_NETWORK);
+        p2.parse("
+%modern
+string sub tryMutateOther(object o) {
+    try {
+        o.n = 123;
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "b2-other-restricted-pgm");
+        assertEq("SHARED-OBJECT-ERROR", p2.callFunction("tryMutateOther", own_inst),
+            "another restricted Program cannot mutate first Program's shared object");
+        assertEq(99, own_inst.n, "own instance unchanged by other Program");
+    }
+
+    sharedContainersStillUsableTest() {
+        # the methods of Queue, Channel and TreeMap ask only whether a sandbox restricts their caller
+        foreach list<auto> entry in (RestrictingDomains) {
+            string label = entry[0];
+            SharedBox b();
+            Queue q();
+            Channel c(2);
+            TreeMap t();
+            q.push("host");
+            t.put("/host", "host");
+            map SandboxManager::shareObject($1), (b, q, c, t);
+            map assertTrue(SandboxManager::isSharedObject($1), label + ": shared"), (b, q, c, t);
+
+            Program p(PO_NEW_STYLE | entry[1]);
+            p.importClass("SharedBox");
+            p.parse("
+%modern
+string sub tryOp(code fn) {
+    try {
+        fn();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+hash<string, string> sub useAll(SharedBox b, object q, object c, object t) {
+    return {
+        'member': tryOp(sub () { b.val = 99; }),
+        'queue get': tryOp(sub () { q.get(-1); }),
+        'queue push': tryOp(sub () { q.push('a'); }),
+        'queue clear': tryOp(sub () { q.clear(); }),
+        'queue push again': tryOp(sub () { q.push('tenant'); }),
+        'channel send': tryOp(sub () { c.send('a'); }),
+        'channel recv': tryOp(sub () { c.recv(); }),
+        'channel send again': tryOp(sub () { c.send('tenant'); }),
+        'tree put': tryOp(sub () { t.put('/tenant', 'tenant'); }),
+        'tree take': tryOp(sub () { t.take('/host'); }),
+    };
+}
+", "containers-" + label);
+
+            hash<string, string> res = p.callFunction("useAll", b, q, c, t);
+            # the Program is one that the rule for shared objects refuses
+            assertEq("SHARED-OBJECT-ERROR", remove res.member, label + ": member write refused");
+            assertEq(9, res.size());
+            map assertEq("OK", $1.value, label + ": " + $1.key), res.pairIterator();
+            # the calls had their effect
+            assertEq(1, q.size(), label);
+            assertEq("tenant", q.get(-1), label);
+            assertEq(1, c.size(), label);
+            assertEq("tenant", c.recv(), label);
+            assertEq("tenant", t.get("/tenant"), label);
+            assertEq(NOTHING, t.get("/host"), label);
+        }
+    }
+
+    errorMessageAccurateForDomainRestrictedCallerTest() {
+        SharedBox b();
+        SandboxManager::shareObject(b);
+
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+        p.importClass("SharedBox");
+        p.parse("
+%modern
+string sub getErrDesc(SharedBox b) {
+    try {
+        b.val = 5;
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+", "s1-err-msg");
+
+        string desc = p.callFunction("getErrDesc", b);
+        assertRegex("^SHARED-OBJECT-ERROR: code that is restricted in a functional domain cannot ", desc,
+            "unsandboxed PO-restricted caller gets accurate error text (not 'sandboxed')");
+    }
+}

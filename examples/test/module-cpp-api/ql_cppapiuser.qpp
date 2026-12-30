@@ -211,6 +211,9 @@ static std::shared_ptr<QoreSandboxCapture> sb_capture_get(int64 handle, Exceptio
     return i->second;
 }
 
+// the number of calls of the cancel callback of the sb_cancellable_operation() call that ended last
+static std::atomic<int> sb_cancellable_operation_calls{0};
+
 // fills a hash with the restriction predicates of the resolved manager
 static void sb_fill_restricts(QoreHashNode& rv, const QoreSandboxManagerHelper& sm, ExceptionSink* xsink) {
     rv.setKeyValue("sandboxed", static_cast<bool>(sm), xsink);
@@ -254,13 +257,16 @@ void record_fork_child() {
 }
 
 // waits for a child process; returns its exit status, -1 if it did not exit normally, or -2 if waitpid() failed
-// (errno is then set)
-int wait_child(pid_t pid) {
+// (errno is then set); sets the signal that ended the child, or 0
+int wait_child(pid_t pid, int* sig = nullptr) {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) {
             return -2;
         }
+    }
+    if (sig) {
+        *sig = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
@@ -1797,6 +1803,27 @@ int cpp_api_socket_descriptor(object sock) [dom=NETWORK] {
     return s->getPollableDescriptor();
 }
 
+//! sends an HTTP/2 PING on a Socket object and flushes its session (QoreSocketObject::submitHttp2Ping())
+/** Qore code cannot call this method.  It returns when the output of the session is sent, the operation is canceled, or
+    an error occurs
+
+    @param sock a Socket object with an HTTP/2 session
+
+    @return 0 on success and for a canceled operation, or -1 if an exception is raised
+
+    @throw OBJECT-INCOMPATIBLE \a sock is not a Socket object
+*/
+int cpp_api_socket_submit_http2_ping(object sock) [dom=NETWORK] {
+    // raises an exception if it returns nullptr
+    ReferenceHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(sock->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!s) {
+        assert(*xsink);
+        return QoreValue();
+    }
+    return s->submitHttp2Ping(xsink);
+}
+
 //! returns the descriptor flags of a descriptor (fcntl(F_GETFD)), or -1 if it is not open
 /** Lets tests check whether a descriptor is close-on-exec (\c FD_CLOEXEC, which is 1)
 
@@ -2408,6 +2435,56 @@ int cpp_api_fork_and_call(code c) [dom=PROCESS] {
     return rc;
 }
 
+//! returns the signals that the calling thread has blocked, and sets its signal mask, as native code can do
+/** @param signals the signals to block from now on, all others are unblocked; if not present, the mask stays
+
+    @return the signals that the thread had blocked, in ascending order
+
+    @throw SIGNAL-MASK-ERROR a signal number is not valid
+*/
+list<int> cpp_api_signal_mask(*softlist<softint> signals) [dom=THREAD_CONTROL] {
+    sigset_t set, old;
+    sigemptyset(&set);
+    if (signals) {
+        ConstListIterator i(signals);
+        while (i.next()) {
+            int sig = static_cast<int>(i.getValue().getAsBigInt());
+            // sigaddset() is no check of the number: on macOS it accepts any
+            if (sig <= 0 || sig >= NSIG || sigaddset(&set, sig)) {
+                return xsink->raiseException("SIGNAL-MASK-ERROR", "%d is not a valid signal", sig);
+            }
+        }
+    }
+    int rc = pthread_sigmask(SIG_SETMASK, signals ? &set : nullptr, &old);
+    if (rc) {
+        return xsink->raiseErrnoException("SIGNAL-MASK-ERROR", rc, "pthread_sigmask() failed");
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+    for (int sig = 1; sig < NSIG; ++sig) {
+        if (sigismember(&old, sig) == 1) {
+            rv->push(sig, xsink);
+        }
+    }
+    return rv.release();
+}
+
+//! lets this module manage a signal, or gives it back to Qore
+/** @param sig the signal
+    @param manage if @ref True, the module takes the signal over; otherwise it releases it
+
+    @throw SIGNAL-MASK-ERROR the signal cannot be taken over
+*/
+nothing cpp_api_manage_signal(int sig, bool manage) [dom=PROCESS] {
+    if (manage) {
+        SimpleRefHolder<QoreStringNode> err(qore_reassign_signal(static_cast<int>(sig), "cppapiuser"));
+        if (err) {
+            xsink->raiseException("SIGNAL-MASK-ERROR", err.release());
+        }
+    } else {
+        qore_release_signal(static_cast<int>(sig), "cppapiuser");
+    }
+}
+
 //! waits for a child process created with the Qore fork() function
 /** @param pid the PID of the child process
 
@@ -2421,6 +2498,23 @@ int cpp_api_wait_child(int pid) [dom=PROCESS] {
         return xsink->raiseErrnoException("FORK-ERROR", errno, "waitpid() failed");
     }
     return rc;
+}
+
+//! waits for a child process created with the Qore fork() function and says how it ended
+/** @param pid the PID of the child process
+
+    @return \c "exit <status>" for a child that exited, or \c "signal <number>" for one that a signal ended
+
+    @throw FORK-ERROR waitpid() failed
+*/
+string cpp_api_wait_child_end(int pid) [dom=PROCESS] {
+    int sig = 0;
+    int rc = wait_child(static_cast<pid_t>(pid), &sig);
+    if (rc == -2) {
+        xsink->raiseErrnoException("FORK-ERROR", errno, "waitpid() failed");
+        return QoreValue();
+    }
+    return new QoreStringNodeMaker("%s %d", sig ? "signal" : "exit", sig ? sig : rc);
 }
 
 //! keeps an exception in a sink managed outside of Qore, then adopts it in the calling thread
@@ -3054,6 +3148,61 @@ hash<auto> sb_governing_restricts(bool policy = False) {
     QoreSandboxManagerHelper sm(policy ? QoreSandboxManagerHelper::Policy : QoreSandboxManagerHelper::All);
     sb_fill_restricts(**rv, sm, xsink);
     return rv.release();
+}
+
+//! Runs an operation that only a cancel callback of the sandbox ends, as a query of a database driver
+/** The callback is registered with the governing manager (QoreSandboxManager::registerCancelCallback()); the operation
+    makes no cancellation check while it waits, so a request ends it only through the callback
+
+    @param started called when the callback is registered, before the operation waits
+    @param timeout_ms the time after which the operation ends by itself
+
+    @return @ref True "True" if the callback ended the operation
+*/
+bool sb_cancellable_operation(code started, int timeout_ms) {
+    struct Operation {
+        std::mutex lck;
+        std::condition_variable cond;
+        int calls = 0;
+        bool ended = false;
+    };
+    std::shared_ptr<Operation> op = std::make_shared<Operation>();
+    QoreSandboxManagerHelper sm(QoreSandboxManagerHelper::All);
+    if (!sm) {
+        return xsink->raiseException("SB-CANCEL-ERROR", "no sandbox governs the caller");
+    }
+    // a second registration with another context, which must stay when the first one is removed, and the reverse
+    int other = 0;
+    sm->registerCancelCallback(&other, []() -> bool { return false; });
+    sm->registerCancelCallback(op.get(), [op]() -> bool {
+        std::lock_guard<std::mutex> lock(op->lck);
+        ++op->calls;
+        // a callback that was not removed is counted as well
+        if (op->ended) {
+            ++sb_cancellable_operation_calls;
+        }
+        op->cond.notify_all();
+        return true;
+    });
+    sm->unregisterCancelCallback(&other);
+    ValueHolder res(started->execValue(nullptr, xsink), xsink);
+    bool ended = false;
+    if (!*xsink) {
+        std::unique_lock<std::mutex> lock(op->lck);
+        ended = op->cond.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&op]() { return op->calls > 0; });
+    }
+    sm->unregisterCancelCallback(op.get());
+    std::lock_guard<std::mutex> lock(op->lck);
+    op->ended = true;
+    sb_cancellable_operation_calls = op->calls;
+    return ended;
+}
+
+//! Returns the number of calls of the cancel callback of the sb_cancellable_operation() call that ended last
+/** Calls that are made after the operation has ended are counted, too
+*/
+int sb_get_cancellable_operation_calls() {
+    return sb_cancellable_operation_calls.load();
 }
 
 //! Resolves the governing manager, calls a callback, and reports the predicates before and after it

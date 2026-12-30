@@ -30,7 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires RestClientIo >= 1.42
+%requires(reexport) DataProvider >= 3.75
 %requires(reexport) PerplexityRestClient
 
 %requires json
@@ -40,7 +41,7 @@ module PerplexityDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.2";
+    version = "1.4";
     desc = "user module providing a data provider API for Perplexity AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -226,6 +227,19 @@ printf("Citations: %y\n", result.citations);
     @endcode
 
     @section perplexitydataprovider_relnotes Release Notes
+
+    @subsection perplexitydataproviderv1_4 PerplexityDataProvider v1.4
+    - fixed the thread that delivers the events of a streamed response (\c PerplexityChatStreamDataProvider):
+      it gives up the data provider before it reports its end, so that a provider that is released after its events
+      have been stopped does not end in that thread; an observer can stop the events in that thread; the observers get
+      the event of an error also if the thread is cancelled; stopping or releasing a copy of the data provider does not
+      stop the events of the original
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
+
+    @subsection perplexitydataproviderv1_3 PerplexityDataProvider v1.3
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection perplexitydataproviderv1_2 PerplexityDataProvider v1.2
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

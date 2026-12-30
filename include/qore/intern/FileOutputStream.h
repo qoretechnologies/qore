@@ -40,6 +40,7 @@
 #include <unistd.h>
 #include "qore/OutputStream.h"
 #include "qore/intern/FileStreamIo.h"
+#include "qore/intern/QoreInUseMark.h"
 #include "qore/intern/QoreIoClassesOps.h"
 
 /**
@@ -84,7 +85,15 @@ public:
    }
 
    DLLLOCAL void close(ExceptionSink* xsink) override {
-      assert(!isClosed());
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return;
+      }
+      if (isClosed()) {
+         raiseClosed(xsink);
+         return;
+      }
       int rc = f.close();
       if (rc) {
          xsink->raiseException("FILE-CLOSE-ERROR", "Error %d closing file", rc);
@@ -92,7 +101,15 @@ public:
    }
 
    DLLLOCAL void write(const void *ptr, int64 count, ExceptionSink *xsink) override {
-      assert(!isClosed());
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return;
+      }
+      if (isClosed()) {
+         raiseClosed(xsink);
+         return;
+      }
       assert(count >= 0);
       // a write that has raised an exception (an I/O error, or the thread cancelled while it waited for room)
       // reports it alone; the number of bytes written is 64-bit, as a write can be of 2 GiB or more
@@ -119,6 +136,11 @@ public:
        between the check and the write makes the write wait for the reader, also on the async I/O thread.
    */
    DLLLOCAL int64 writeNonBlock(const void* ptr, int64 count, ExceptionSink* xsink) override {
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return -1;
+      }
       if (standard_fd >= 0 && qore_program_output(standard_fd, ptr, static_cast<size_t>(count), xsink)) {
          return *xsink ? -1 : count;
       }
@@ -145,6 +167,11 @@ public:
    DLLLOCAL int64 writeWithTimeout(const void* ptr, int64 count, int64 timeout_ms, ExceptionSink* xsink) override {
       if (timeout_ms < 0) {
          return OutputStream::writeWithTimeout(ptr, count, timeout_ms, xsink);
+      }
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return -1;
       }
       if (standard_fd >= 0 && qore_program_output(standard_fd, ptr, static_cast<size_t>(count), xsink)) {
          return *xsink ? -1 : count;
@@ -175,14 +202,14 @@ public:
          return -1;
       }
       if (pfd.revents & (POLLERR | POLLHUP)) {
-         raiseClosed(xsink);
+         raiseReaderClosed(xsink);
          return -1;
       }
       int err;
       ssize_t rc = qore_file_stream_write_now(fd, ptr, static_cast<size_t>(count), err);
       if (rc < 0) {
          if (err == EPIPE) {
-            raiseClosed(xsink);
+            raiseReaderClosed(xsink);
          } else {
             xsink->raiseException("FILE-WRITE-ERROR", "write failed: %s", strerror(err));
          }
@@ -191,13 +218,20 @@ public:
       return rc;
    }
 
+protected:
+   //! held by each call that uses the descriptor, so that it is not closed, and given to another file, during a write
+   /** Not by a call of a standard stream, which has a mark of its own: the descriptor of such a stream is never closed,
+       and the stream is one for the whole process, where writes from different threads are ordinary use
+   */
+   QoreInUseMark mark;
+
 private:
    // Only the standard stream constructor sets this, even if an ordinary file is opened on descriptor 1 or 2.
    const int standard_fd = -1;
    QoreFile f;
 
    //! raises OUTPUT-STREAM-ERROR for a reading end that has closed
-   DLLLOCAL void raiseClosed(ExceptionSink* xsink) const {
+   DLLLOCAL void raiseReaderClosed(ExceptionSink* xsink) const {
       xsink->raiseException("OUTPUT-STREAM-ERROR", "the stream's reading end has closed: %s", strerror(EPIPE));
    }
 };

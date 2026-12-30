@@ -46,6 +46,7 @@ class DecodeOnlyEncodingsTest inherits QUnit::Test {
             addTestCase(sprintf("%s characters", c[0]), \characters(), c);
             addTestCase(sprintf("%s invalid text", c[0]), \invalidText(), c);
         }
+        addTestCase("ASCII separators in GBK", \asciiSeparators());
         addTestCase("parse_json() of Big5 and GBK", \parseJson());
         addTestCase("the characters of the definitions", \definitions());
         set_return_value(main());
@@ -64,6 +65,21 @@ class DecodeOnlyEncodingsTest inherits QUnit::Test {
             }
             testSkip(sprintf("the iconv library of the platform cannot decode %s: %s", enc, ex.desc));
         }
+    }
+
+    asciiSeparators() {
+        checkDecoder("GBK", "亅", <817c>);
+        string line = binary_to_string(<817c2c817c>, "GBK");
+        assertEq(("亅", "亅"), (map convert_encoding($1, "UTF-8"), line.split(",")));
+        string ascii = binary_to_string(<00090a0d2c5c7e7f>, "UTF-8");
+        string encoded = convert_encoding(ascii, "GBK");
+        assertEq(line.encoding(), encoded.encoding());
+        assertEq(binary(ascii), binary(encoded));
+        assertEq(ascii, convert_encoding(encoded, "UTF-8"));
+        # A non-ASCII byte after a null is still part of the text.
+        assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), ("abc\x00é", "US-ASCII"));
+        assertEq(<4100>, binary(convert_encoding("A", "UTF-16LE")));
+        assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), (",", "x-qore-unknown-encoding"));
     }
 
     #! the characters of the text are found in the encoding

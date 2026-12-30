@@ -1,11 +1,11 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DiscordGatewayDataProvider module definition
 
-/** DiscordGatewayDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* DiscordGatewayDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
-    to deal in the Software without wsriction, including without limitation
+    to deal in the Software without restriction, including without limitation
     the rights to use, copy, modify, merge, publish, distribute, sublicense,
     and/or sell copies of the Software, and to permit persons to whom the
     Software is furnished to do so, subject to the following conditions:
@@ -33,7 +33,7 @@ public const EVENT_MESSAGE_CREATE = "MESSAGE_CREATE";
 
     @since DiscordDataProvider 2.1
 */
-public class DiscordGatewayEventForwarder inherits DataProvider::Observer {
+public class DiscordGatewayEventForwarder inherits DataProvider::ForwardingObserver {
     private {
         #! the data provider (weak reference)
         *DiscordGatewayDataProvider provider;
@@ -42,6 +42,19 @@ public class DiscordGatewayEventForwarder inherits DataProvider::Observer {
     #! Creates the object
     constructor(DiscordGatewayDataProvider provider) {
         self.provider := provider;
+    }
+
+    #! Returns @ref True if the data provider exists and has an observer
+    bool isListening() {
+        *DiscordGatewayDataProvider p = provider;
+        try {
+            return p ? p.hasListeners() : False;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+            return False;
+        }
     }
 
     #! Forwards an event of the client to the data provider, if it still exists
@@ -120,28 +133,66 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
         *DiscordGatewayEventForwarder forwarder;
     }
 
+    private:internal {
+        #! Stops the events of the client; set if the code that created this object owns the client
+        /** Used by the destructor, and by @ref stopEvents() also for sandboxed code that this object is lent to
+            (qore#10065)
+        */
+        *code<nothing()> stop_call;
+
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy
+            that failed does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         ws = getWebSocketConnection(copts, logger);
         observeClient();
+        takeStopCall();
     }
 
     #! Creates the object from a DiscordWebSocketClient
     constructor(DiscordWebSocketClient::DiscordWebSocketClient ws) {
+        holder_id = get_object_unique_hash(self);
         self.ws = ws;
         observeClient();
+        takeStopCall();
     }
 
     #! Creates the object from a DiscordWebSocketConnection
     constructor(DiscordWebSocketClient::DiscordWebSocketConnection conn) {
+        holder_id = get_object_unique_hash(self);
         self.conn = conn;
         self.ws = conn.get();
         observeClient();
+        takeStopCall();
+    }
+
+    #! An object of this class cannot be copied
+    /** A copy would share the client and the registration for its events with the original, and get no events.  The
+        destructor of a subclass can also run for the refused copy, whose members are those of the original
+
+        @throw COPY-ERROR the object cannot be copied; the original stays as it is
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied: it is registered for the events of its client",
+            self.className());
     }
 
     #! Deletes the object
+    /** The connection of the client is closed if the code that created this object owns the client, unless the client
+        has another observer that needs its events or was made with a \c raw_callback option: the connection stays open
+        for them then.  It makes no difference which code or thread drops the last reference to this object.
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (ws && forwarder) {
             ws.deregisterObserver(forwarder);
         }
@@ -154,8 +205,13 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
             # that still log through it (which would throw OBJECT-ALREADY-DELETED on a background
             # thread).  The ws -> self observer reference is released when the ws object's own
             # destructor tears down its observer map, so there is no reference cycle or leak.
-            ws.disconnect();
-            remove ws;
+            on_exit remove ws;
+            # The thread that drops the last reference says nothing about whose object this is: it can be one of
+            # sandboxed code that the object was lent to, or a thread that has just delivered an event for the owner
+            # of the client.  Without the call, this object was made by code that the client was lent to.
+            if (stop_call && !ws.isNeeded()) {
+                stop_call();
+            }
         }
     }
 
@@ -165,7 +221,22 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
         ws.registerObserver(forwarder);
     }
 
+    #! Takes the call that stops the events of the client, if the code that creates this object owns the client
+    private:internal takeStopCall() {
+        try {
+            stop_call = ws.getStopCall();
+        } catch (hash<ExceptionInfo> ex) {
+            # sandboxed code that the client was lent to creates this object
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+        }
+    }
+
     #! Disconnects from the gateway and stops all background threads
+    /** @throw PERMISSION-DENIED sandboxed code that does not own the client calls this method; such code stops the
+        events with @ref stopEvents()
+    */
     disconnect() {
         ws.disconnect();
     }
@@ -202,17 +273,52 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
     }
 
     #! Called when all observers have been added to the object
-    /** This method is meant to trigger event generation
+    /** This method is meant to trigger event generation.
+
+        Sandboxed code that this object was lent to cannot start the events again while the connection is open.  If it
+        stopped the events before and other code started them, it registers its observer again to keep the connection
+        open for itself; see @ref stopEvents().  Only one of its threads should start or stop the events at a time.
     */
     observersReady() {
+        if (!isLentToCaller()) {
+            ws.observersReady();
+            return;
+        }
+        # the caller needs the events again, unless the start fails; the owner starts them for no certain observer
+        list<string> changed = setOwnObserversStopped(False);
+        on_error setOwnObserversStopped(True, changed);
         ws.observersReady();
     }
 
     #! Called to stop generating events
-    /** Disconnects from the server
+    /** Disconnects from the server.
+
+        If sandboxed code that this object was lent to calls this method, only the observers that this code created are
+        removed while an observer of other code is registered with this object, or while the client has another observer
+        that needs its events or was made with a \c raw_callback option: the connection stays open for them then.
+        Otherwise the connection is closed, as for the owner of the object.  If sandboxed code created this object,
+        nothing changes while the caller has an observer registered: the connection stays open, and the observer still
+        gets the events; it can be removed with
+        @ref DataProvider::Observable::deregisterObserver() "deregisterObserver()".
     */
     stopEvents() {
-        ws.stopEvents();
+        if (!isLentToCaller()) {
+            ws.stopEvents();
+            return;
+        }
+        if (!leaveOtherObservers(ws.isNeeded(forwarder))) {
+            # the caller's observers are told of the end and stay registered, but do not keep the connection open for
+            # the next code that starts the events; noted before the end, as an observer can start them again when it
+            # is told
+            list<string> changed = setOwnObserversStopped(True);
+            on_error setOwnObserversStopped(False, changed);
+            stop_call();
+        }
+    }
+
+    #! Returns @ref True if the calling code was lent this object, and the object can end the client's events for it
+    private:internal bool isLentToCaller() {
+        return stop_call && !SandboxManager::isObjectOwnedByCaller(self);
     }
 
     #! Returns the data provider name

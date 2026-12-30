@@ -49,12 +49,8 @@ public class KeapWatchContactsAddedDataProvider inherits KeapWatchDataProviderBa
 
     #! Fetches new contacts since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = formatDateTime(since);
-        hash<auto> params = {
-            "since": since_str,
-            "order_by": "date_created",
-        };
-        return fetchAllPages("contacts", "contacts", params, 1000);
+        # Keap has no filter for the date of the creation
+        return fetchCreated(KeapContactsDataProvider::ListInfo, "contacts", "create_time", since);
     }
 
     #! Returns the event name
@@ -77,6 +73,11 @@ public class KeapWatchContactsAddedDataProvider inherits KeapWatchDataProviderBa
 }
 
 #! Watch for updated contacts in Keap
+/** A changed contact is reported at the next look.  If Keap lists a change only after a later one was reported, the
+    contact is not reported before it changes again.  The other triggers leave the records of the last minute to the
+    next look for this reason; here, a contact that changes again within each minute would not be reported until this
+    ends.
+*/
 public class KeapWatchContactsUpdatedDataProvider inherits KeapWatchDataProviderBase {
     public {
         #! Provider info
@@ -101,20 +102,12 @@ public class KeapWatchContactsUpdatedDataProvider inherits KeapWatchDataProvider
 
     #! Fetches updated contacts since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = formatDateTime(since);
-        hash<auto> params = {
-            "since": since_str,
-            "order_by": "last_updated",
-        };
-        return fetchAllPages("contacts", "contacts", params, 1000);
+        return fetchNewest(KeapContactsDataProvider::ListInfo, "contacts", "update_time", since, "start_update_time");
     }
 
-    #! Returns the record timestamp (use last_updated for updated contacts)
+    #! Returns the date of the last change, or the one of the creation if there is none
     private *date getRecordTimestamp(hash<auto> record) {
-        *string ts = record.last_updated ?? record.date_created;
-        if (ts) {
-            return date(ts);
-        }
+        return record.last_updated ? date(record.last_updated) : KeapWatchDataProviderBase::getRecordTimestamp(record);
     }
 
     #! Returns the event name
@@ -151,9 +144,13 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
                     "short_desc": "Optional tag ID to filter contacts by",
                     "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                     "desc": "If provided, only watch for contacts with this specific tag applied",
+                    "ref_data": "tags",
                 },
             },
         };
+
+        #! The largest number of IDs in a filter
+        const MaxIds = 100;
     }
 
     private {
@@ -173,16 +170,60 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
     #! Returns the provider description
     *string getDesc() { return "Watch for tags applied to contacts in Keap"; }
 
-    #! Fetches contacts with tag applied since the given date
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the contacts of one tag says nothing about those of another one.
+
+        @since %KeapDataProvider 1.6
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return tag_id.val() ? {"tag_id": tag_id} : {};
+    }
+
+    #! Fetches the tags that were applied to contacts since the given date, with the contacts
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = formatDateTime(since);
-        hash<auto> params = {
-            "since": since_str,
-        };
-        if (tag_id) {
-            params.tag_id = tag_id;
+        date look = now_us();
+        # Keap's documentation says both that the tags have to be given and that one filter is enough
+        list<string> tag_ids = tag_id
+            ? (tag_id,)
+            : (map string($1.id), fetchAllPages("tags", "tags", NOTHING, isExampleRequest() ? MaxIds : NOTHING));
+        list<hash<auto>> applied = ();
+        while (tag_ids) {
+            applied += map ("id": $1.contact_id, "tag_id": $1.tag_id, "applied_time": $1.applied_at),
+                fetchAllPages("tags/-/contacts", "contacts", {
+                    "filter": sprintf("tag_ids==%s;since_applied_time==%s", (extract tag_ids, 0, MaxIds).join(","),
+                        formatDateTime(since)),
+                    "order_by": "applied_time desc",
+                }, isExampleRequest() ? 1 : NOTHING);
         }
-        return fetchAllPages("contacts", "contacts", params, 1000);
+        # a tag that was applied while the other tags were read can be missing; the contacts of the ones that were
+        # reported last are not needed
+        list<string> reported = getLastIds();
+        applied = select applied, isOlderThanLook($1, look) && !inlist(getRecordId($1), reported);
+        hash<auto> contacts = getContacts(keys (map {$1.id: True}, applied) ?? ());
+        # a contact can be missing, for example because it was deleted
+        return map (contacts{$1.id} ?? {}) + $1, applied;
+    }
+
+    #! Returns the contacts with the given IDs, by their ID
+    private hash<auto> getContacts(list<string> ids) {
+        hash<auto> rv = {};
+        while (ids) {
+            map rv{$1.id} = KeapRecords::read("contacts", $1), fetchAllPages("contacts", "contacts", {
+                "filter": "ids==" + (extract ids, 0, MaxIds).join(","),
+                "fields": KeapContactsDataProvider::ContactFields.join(","),
+            });
+        }
+        return rv;
+    }
+
+    #! Returns the time when the tag was applied
+    private *date getRecordTimestamp(hash<auto> record) {
+        return record.applied_time ? date(record.applied_time) : NOTHING;
+    }
+
+    #! A contact can get more than one tag, and the same one again
+    private string getRecordId(hash<auto> record) {
+        return sprintf("%s-%s-%s", record.id, record.tag_id, record.applied_time);
     }
 
     #! Returns the event name
@@ -191,8 +232,8 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
     #! Returns static provider info
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
-    #! Returns the data type for contact event records
-    private AbstractDataProviderType getRecordDataType() { return new KeapContactDataType(); }
+    #! Returns the data type for the applied tags
+    private AbstractDataProviderType getRecordDataType() { return new KeapTagAppliedDataType(); }
 
     #! Returns fake example data for tag-applied contacts
     private hash<auto> getFakeExampleData() {
@@ -200,7 +241,9 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
             "given_name": "John",
             "family_name": "Smith",
             "email": "john.smith@example.com",
-            "tag_ids": (1, 2, 3),
+            "tag_ids": ("1", "2", "3"),
+            "tag_id": "3",
+            "applied_time": "2026-01-30T10:30:00Z",
         };
     }
 }
@@ -230,12 +273,8 @@ public class KeapWatchOpportunitiesDataProvider inherits KeapWatchDataProviderBa
 
     #! Fetches new opportunities since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = formatDateTime(since);
-        hash<auto> params = {
-            "since": since_str,
-            "order_by": "date_created",
-        };
-        return fetchAllPages("opportunities", "opportunities", params, 1000);
+        # Keap has no filter for the date of the creation
+        return fetchCreated(KeapOpportunitiesDataProvider::ListInfo, "opportunities", "created_time", since);
     }
 
     #! Returns the event name
@@ -281,11 +320,16 @@ public class KeapWatchOrdersDataProvider inherits KeapWatchDataProviderBase {
 
     #! Fetches new orders since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = formatDateTime(since);
-        hash<auto> params = {
-            "since": since_str,
-        };
-        return fetchAllPages("orders", "orders", params, 1000);
+        date look = now_us();
+        # version 1.5 stored the start of its last look and left the orders of the minute before to the next one
+        list<hash<auto>> orders = fetchAllPages("orders", "orders", {
+            "filter": "created_since_time==" + formatDateTime(since - ScanOverlap),
+            "order_by": "id asc",
+        }, isExampleRequest() ? DefaultPageSize : NOTHING, hash<auto> sub (hash<auto> record) {
+            return KeapRecords::read("orders", record);
+        });
+        # an order that Keap lists later than a newer one must not be behind the position
+        return select orders, isOlderThanLook($1, look);
     }
 
     #! Returns the event name
@@ -332,11 +376,9 @@ public class KeapWatchTasksDataProvider inherits KeapWatchDataProviderBase {
 
     #! Fetches new tasks since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = formatDateTime(since);
-        hash<auto> params = {
-            "since": since_str,
-        };
-        return fetchAllPages("tasks", "tasks", params, 1000);
+        # Keap does not say if its filter for the date means the creation or the last change; version 1.5 stored the
+        # start of its last look and left the tasks of the minute before to the next one
+        return fetchCreated(KeapTasksDataProvider::ListInfo, "tasks", "create_time", since - ScanOverlap);
     }
 
     #! Returns the event name
@@ -363,15 +405,17 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": EVENT_NOTE_ADDED,
-            "desc": "Watch for new notes added to a contact in Keap",
+            "desc": "Watch for new notes added to contacts in Keap",
             "type": "KeapWatchNotesDataProvider",
             "supports_observable": True,
             "constructor_options": WatchConstructorOptions + {
                 "contact_id": <DataProviderOptionInfo>{
                     "display_name": "Contact ID",
-                    "short_desc": "Contact ID to watch notes for",
+                    "short_desc": "Contact to watch for new notes; if empty, all contacts",
                     "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                    "desc": "Contact ID to watch notes for; required for the notes endpoint",
+                    "desc": "Only the new notes of this contact are reported. If this field is empty, the new notes "
+                        "of all contacts are reported",
+                    "ref_data": "contacts",
                 },
             },
         };
@@ -392,19 +436,22 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
     string getName() { return EVENT_NOTE_ADDED; }
 
     #! Returns the provider description
-    *string getDesc() { return "Watch for new notes added to a contact in Keap"; }
+    *string getDesc() { return "Watch for new notes added to contacts in Keap"; }
+
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the notes of one contact says nothing about those of another one.
+
+        @since %KeapDataProvider 1.6
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return contact_id.val() ? {"contact_id": contact_id} : {};
+    }
 
     #! Fetches new notes since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        if (!contact_id) {
-            # Notes endpoint requires a contact_id
-            return ();
-        }
-        string since_str = formatDateTime(since);
-        hash<auto> params = {
-            "since": since_str,
-        };
-        return fetchAllPages("contacts/" + contact_id + "/notes", "notes", params, 1000);
+        # Keap does not say if its filter for the date means the creation or the last change
+        return fetchCreated(KeapNotesDataProvider::ListInfo, contact_id ? "contacts/" + contact_id + "/notes" : "notes",
+            "create_time", since);
     }
 
     #! Returns the event name

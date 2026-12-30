@@ -535,6 +535,45 @@ public class RestHandlerTest inherits QUnit::Test {
         assertEq(406, unknown);
         assertEq(unknown, rawGetStatusWithAccept(port, "/test?action=action", parse_hex_string("ff3b713d31")),
             "the request with the Latin-1 Accept value is answered as one with an unknown type");
+
+        # direct handleRequest() with an invalid-UTF-8 Accept value: every invalid value is skipped without error
+        string invalid_utf8 = force_encoding(parse_hex_string("ff3b713d31").toString("ISO-8859-1"), "UTF-8");
+        assertFalse(invalid_utf8.isEncodingValid());
+        DummyListenerInterface listener();
+        Socket s();
+        {
+            hash<auto!> hdr = {"method": "GET", "accept": invalid_utf8};
+            hash<auto!> cx = {"url": {"path": "/test?action=action"}, "hdr": hdr};
+            hash<HttpResponseInfo> rv = mHandler.handleRequest(listener, s, cx, hdr);
+            assertEq(200, rv."code", "only invalid-UTF-8 Accept value returns 200");
+            assertTrue(rv.hdr."Content-Type".val(), "only invalid-UTF-8 Accept value serializes response");
+        }
+        {
+            hash<auto!> hdr = {"method": "GET", "accept": (invalid_utf8, MimeTypeJson)};
+            hash<auto!> cx = {"url": {"path": "/test?action=action"}, "hdr": hdr};
+            hash<HttpResponseInfo> rv = mHandler.handleRequest(listener, s, cx, hdr);
+            assertEq(200, rv."code", "invalid-UTF-8 plus valid Accept value returns 200");
+            assertEq(MimeTypeJson, rv.hdr."Content-Type", "valid Accept value is honored");
+            assertEq(False, parse_json(rv.body));
+        }
+        # schema validator (Swagger) checks !exists content_types: empty Accept after skipping invalid values must
+        # still serialize as 200, not 406
+        {
+            hash<auto!> hdr = {"method": "POST", "path": "b2543", "accept": invalid_utf8,
+                "content-type": MimeTypeJson, "_qore_orig_content_type": MimeTypeJson};
+            hash<auto!> cx = {"raw_path": "/b2543", "url": {"path": "b2543"}, "hdr": hdr};
+            hash<HttpResponseInfo> rv = swaggerHandler.handleRequest(listener, s, cx, hdr, '{"a":"ok"}');
+            assertEq(200, rv."code", "Swagger handler with only invalid-UTF-8 Accept returns 200");
+            assertTrue(rv.hdr."Content-Type".val());
+        }
+        {
+            hash<auto!> hdr = {"method": "POST", "path": "b2543", "accept": (invalid_utf8, MimeTypeJson),
+                "content-type": MimeTypeJson, "_qore_orig_content_type": MimeTypeJson};
+            hash<auto!> cx = {"raw_path": "/b2543", "url": {"path": "b2543"}, "hdr": hdr};
+            hash<HttpResponseInfo> rv = swaggerHandler.handleRequest(listener, s, cx, hdr, '{"a":"ok"}');
+            assertEq(200, rv."code", "Swagger handler with invalid-UTF-8 plus JSON Accept returns 200");
+            assertEq(MimeTypeJson, rv.hdr."Content-Type");
+        }
     }
 
     badRequestTest() {

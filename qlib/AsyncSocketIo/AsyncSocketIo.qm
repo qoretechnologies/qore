@@ -32,11 +32,15 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.7";
+    version = "3.13";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
     license = "MIT";
+    # the threads that deliver events to applications end before the module is deleted
+    del = sub () {
+        Priv::DeliveryPools::stop();
+    };
     # the module's own code sets the process-wide callback worker limit (AsyncSocketIoController::setMaxCallbackWorkers()
     # declares PROCESS, so a restricted caller cannot) and schedules timers and tasks; for a sandboxed caller, the
     # scheduling builtins refuse the caller's own code and timers (MODULE_OWNED)
@@ -85,6 +89,35 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_13 AsyncSocketIo 3.13
+    - fixed a bug where a child process created with \c fork() while a thread of its parent began or ended a delivery
+      could wait forever when it used @ref AsyncSocketIo::ApplicationDelivery "ApplicationDelivery" or a client
+
+    @subsection asyncsocketio_3_12 AsyncSocketIo 3.12
+    - the end of the process defers a pending cancellation of the main thread itself, so the delivery threads no longer
+      do it (<a href="https://github.com/qoretechnologies/qore/issues/10197">issue 10197</a>)
+
+    @subsection asyncsocketio_3_11 AsyncSocketIo 3.11
+    - added @ref AsyncSocketIo::AsyncSocketIoController::flushHostCallbacks()
+      "AsyncSocketIoController::flushHostCallbacks()": waits for the callbacks of the host and for those of given
+      owners, but not for other callbacks of sandboxed code
+    - added @ref AsyncSocketIo::ApplicationDelivery::submitDetached() "ApplicationDelivery::submitDetached()", which
+      runs a task without the limits of the call that submits it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - fixed a bug where the end of the process didn't wait for the threads that deliver events to the application if a
+      cancellation of the main thread was pending
+      (<a href="https://github.com/qoretechnologies/qore/issues/10197">issue 10197</a>)
+
+    @subsection asyncsocketio_3_10 AsyncSocketIo 3.10
+    - added @ref AsyncSocketIo::ApplicationDelivery "ApplicationDelivery", which delivers the events of an event source
+      on threads of its application, apart from the threads that the whole process uses
+    - added the \a started argument to
+      @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()", with
+      which another thread can end the wait
+    - added @ref AsyncSocketIo::AbstractStreamContext::isIdle() "AbstractStreamContext::isIdle()", which tells an idle
+      WebSocket stream from one whose data waits unread
+      (<a href="https://github.com/qoretechnologies/qore/issues/10351">issue 10351</a>)
 
     @subsection asyncsocketio_3_7 AsyncSocketIo 3.7
     - added @ref AsyncSocketIo::AbstractStreamContext::hasUnreadFrames() "AbstractStreamContext::hasUnreadFrames()":

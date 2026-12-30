@@ -77,7 +77,28 @@ class AvroCppApiTest inherits QUnit::Test {
         addTestCase("named types", \namedTypeTest());
         addTestCase("Qore object bridge", \objectBridgeTest());
         addTestCase("negative", \negativeTest());
+        addTestCase("a stream with a wrong number of bytes", \wrongCountTest());
         set_return_value(main());
+    }
+
+    #! a reader refuses a number of bytes that its stream cannot have read, at each place of the file
+    wrongCountTest() {
+        BinaryOutputStream os();
+        AvroFileWriter w(os, new AvroSchema(RecordSchema));
+        w.write(Event);
+        w.close();
+        binary file = os.getData();
+        assertEq((Event,), map $1, new AvroFileReader(new BinaryInputStream(file)));
+        foreach int size in (0, 2, 10, file.size() - 20) {
+            foreach bool negative in (False, True) {
+                foreach int count in (1, 4, 1 << 40) {
+                    assertThrows("INPUT-STREAM-ERROR", sub () {
+                        list<auto> l = map $1, new AvroFileReader(avro_cpp_wrong_count_stream(file.substr(0, size),
+                            negative, count));
+                    }, NOTHING, sprintf("%d bytes, negative: %y, %d", size, negative, count));
+                }
+            }
+        }
     }
 
     versionTest() {

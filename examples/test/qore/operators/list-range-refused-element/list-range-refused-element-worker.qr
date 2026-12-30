@@ -1,0 +1,98 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# makes ranges of lists whose elements are references, values with complex types and typed values, forwards and
+# backwards, many times, and prints the ranges and the number of ranges that raised an exception; then makes ranges
+# whose new list refuses an element, and prints the number of ranges refused and the number of objects left, which
+# list-range-refused-element.qtest checks (qore#9987)
+
+our auto gv = 3;
+
+# the number of Base objects that exist
+our int live = 0;
+
+class Base {
+    constructor() {
+        ++live;
+    }
+
+    destructor() {
+        --live;
+    }
+}
+
+# a list<Base> made in Der can hold a Der object: outside Der, the object is not a Base, and the new list of a range
+# refuses it
+class Der inherits private:internal Base {
+    static list<Base> make() {
+        list<Base> l = (new Base(), new Base(), new Der());
+        return l;
+    }
+}
+
+# named functions, not closures: a closure runs in the interpreter until its 100th call in every mode (qore#10292)
+auto sub range_fwd(auto l) {
+    return l[0..2];
+}
+
+auto sub range_back_all(auto l) {
+    return l[2..0];
+}
+
+# counts the ranges that the new list refused with the error of the element type
+int sub refused_ranges(code range) {
+    auto l = Der::make();
+    int n = 0;
+    for (int i = 0; i < 100; ++i) {
+        try {
+            auto z = range(l);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "RUNTIME-TYPE-ERROR") {
+                ++n;
+            }
+        }
+    }
+    return n;
+}
+
+auto sub range_of(auto l) {
+    auto z = l[0..1];
+    return z;
+}
+
+auto sub range_back(auto l) {
+    auto z = l[1..0];
+    return z;
+}
+
+int refused;
+list<auto> results;
+hash<string, int> h = {"a": 1, "b": 2};
+list<int> li = (1, 2, 3);
+list<auto> la = (h, 2);
+for (int i = 0; i < 100; ++i) {
+    try {
+        results = (
+            range_of((\gv, 5)),
+            range_back((\gv, 5)),
+            range_of(la),
+            range_back(la),
+            range_of(li),
+            range_back(li),
+        );
+    } catch (hash<ExceptionInfo> ex) {
+        ++refused;
+    }
+}
+printf("refused: %d\n", refused);
+foreach auto r in (results) {
+    # a reference element is printed without its address, which changes
+    string s = sprintf("%y", r);
+    s =~ s/ \(0x[0-9a-f]+\)//g;
+    printf("%s %s\n", r.fullType(), s);
+}
+
+# the ranges forwards and backwards end at the object of the private base class; the new lists are released
+int fwd = refused_ranges(\range_fwd());
+int back = refused_ranges(\range_back_all());
+printf("private base: refused %d %d, objects left %d\n", fwd, back, live);

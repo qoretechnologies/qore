@@ -253,6 +253,16 @@ private:
     }
 };
 
+bool q_digest_needs_key(const EVP_MD* md) {
+    if (!q_digest_has_length(md)) {
+        return false;
+    }
+    // one byte of data: OpenSSL ignores an update without data, also of a digest that needs a key
+    QoreOpenSSLErrorScope err_scope;
+    unsigned char value[EVP_MAX_MD_SIZE];
+    return EVP_Digest("", 1, value, nullptr, md, nullptr) != 1;
+}
+
 static const EVP_MD* q_lookup_digest(const char* digest) {
     // refs #4910: use cache to avoid memory leaks from EVP_MD_fetch()
     AutoLocker al(digest_cache_lock);
@@ -265,6 +275,11 @@ static const EVP_MD* q_lookup_digest(const char* digest) {
     QoreOpenSSLErrorScope err_scope;
     EVP_MD* md = EVP_MD_fetch(nullptr, digest, nullptr);
     if (md) {
+        // not in DigestMap either
+        if (q_digest_needs_key(md)) {
+            EVP_MD_free(md);
+            return nullptr;
+        }
         digest_cache[digest] = md;
     }
     return md;
@@ -351,10 +366,15 @@ static int check_mac(const ReferenceNode* mac, int64 mac_size, ExceptionSink* xs
     return 0;
 }
 
+// the number of random bytes requested in one call of the library; a cancelled thread ends between two of them
+static constexpr int QORE_RANDOM_PART_SIZE = 16 * 1024 * 1024;
+
 static QoreValue apply_transformation(SimpleRefHolder<Transform>& t, SimpleRefHolder<BinaryNode>& rv, const char* datastr,
         size_t data_len, ExceptionSink* xsink) {
     // preallocate space for the decrypted data
-    rv->preallocate(data_len + (EVP_MAX_BLOCK_LENGTH * 2));
+    if (rv->preallocate(data_len + (EVP_MAX_BLOCK_LENGTH * 2), xsink)) {
+        return QoreValue();
+    }
     size_t rv_maxsize = rv->size();
     size_t rvsize = 0;
     size_t offset = 0;
@@ -375,7 +395,9 @@ static QoreValue apply_transformation(SimpleRefHolder<Transform>& t, SimpleRefHo
             // reallocate target buffer if necessary
             if (new_max > rv_maxsize) {
                 rv_maxsize = new_max;
-                rv->preallocate(rv_maxsize);
+                if (rv->preallocate(rv_maxsize, xsink)) {
+                    return QoreValue();
+                }
             }
         }
 
@@ -400,7 +422,9 @@ static QoreValue apply_transformation(SimpleRefHolder<Transform>& t, SimpleRefHo
             // reallocate target buffer if necessary
             if (new_max > rv_maxsize) {
                 rv_maxsize = new_max;
-                rv->preallocate(rv_maxsize);
+                if (rv->preallocate(rv_maxsize, xsink)) {
+                    return QoreValue();
+                }
             }
         }
 
@@ -761,8 +785,10 @@ const CRYPTO_DIGEST_RIPEMD160 = "ripemd160";
     - The hash has the digests that the OpenSSL library provides at run time; without its
       @ref openssl_legacy_provider "legacy provider", for example, \c "md4" is missing
     - \c "shake128" and \c "shake256" have no fixed length and are not supported
+    - a digest that needs a key, such as \c "ml-dsa-mu" of OpenSSL 4, is not supported
     - @ref Qore::digest() "digest()" accepts all digests in this hash; @ref Qore::hmac() "hmac()" accepts all but the
-      Keccak digests for KMAC, \c "keccak-kmac128" and \c "keccak-kmac256"
+      Keccak digests for KMAC, \c "keccak-kmac128" and \c "keccak-kmac256", and those for cSHAKE of OpenSSL 4,
+      \c "cshake128" and \c "cshake256"
 */
 const DigestMap = qore(init_digest_map_hash());
 
@@ -780,7 +806,7 @@ const CipherMap = qore(init_cipher_map_hash());
 ///@}
 
 /** @defgroup cryptographic_functions Cryptographic Functions
-    %Qore's cryptography support is provided by the OpenSSL library. Each of the encryption and decryption functions in this section accept an optional initialization vector, which is data used as initial input for the first block in chained encryption algorithms. Subsequent blocks take input from the last block encrypted/decrypted. If an initialization vector is not supplied, a default value of 8 zero bytes will be used (see @ref Qore::DefaultIV).
+    %Qore's cryptography support is provided by the OpenSSL library. Each of the encryption and decryption functions in this section accept an optional initialization vector, which is data used as initial input for the first block in chained encryption algorithms. Subsequent blocks take input from the last block encrypted/decrypted. If an initialization vector is not supplied, a default value of 8 zero bytes will be used (see @ref Qore::DefaultIV), which is too short for some algorithms (see @ref initialization_vectors).
 
     See also:
         - @ref digest_functions
@@ -805,6 +831,28 @@ binary sub get_key(int size) {
     return f.readBinary(size);
 }
     @endcode
+
+    @section initialization_vectors Initialization Vectors
+
+    The \c iv_len key of @ref Qore::get_cipher_info() "get_cipher_info()" is the number of bytes that an algorithm
+    without authentication requires.  A shorter initialization vector raises an exception, also the default value of
+    8 bytes (@ref Qore::DefaultIV) if no vector is given; the excess bytes of a longer one are ignored:
+
+    |!Algorithms|!Example|!Bytes|!Default value
+    |AES, ARIA, Camellia, SEED and SM4 in the CBC, CFB, OFB and CTR modes that each has, also AES and Camellia with ciphertext stealing|\c "aes-256-cbc"|16|refused
+    |XTS|\c "aes-256-xts"|16|refused
+    |ChaCha20 without authentication|\c "chacha20"|16|refused
+    |Blowfish, CAST5, DES, Triple DES, DESX, IDEA, RC2 and RC5 in CBC, CFB and OFB mode|\c "bf-cbc"|8|accepted
+    |AES key wrapping (<a href="https://www.rfc-editor.org/rfc/rfc3394">RFC 3394</a>)|\c "aes-256-wrap"|8|accepted
+    |AES key wrapping with padding (<a href="https://www.rfc-editor.org/rfc/rfc5649">RFC 5649</a>)|\c "aes-256-wrap-pad"|4|accepted
+    |ECB, RC4 and Triple DES key wrapping|\c "aes-256-ecb"|none|ignored
+
+    Algorithms with authentication take a nonce (see @ref authenticated_encryption).
+
+    The default value is always the same.  Give a new random vector for each encryption with a chained or a stream mode,
+    and a different one for each unit of data (ex: the number of the sector) with XTS.  Key wrapping
+    uses the vector to check the key: give the initial value of the RFC (ex: 8 bytes \c 0xa6 for RFC 3394) if other
+    software unwraps the key.
 
     @section authenticated_encryption Authenticated Encryption
 
@@ -3232,7 +3280,8 @@ binary bin = hmac("ripemd160", "Hello There This is a Test - 1234567890", "a key
     @return the binary value of the HMAC
 
     @throw DIGEST-ERROR unknown digest, a digest that cannot be used for an HMAC (\c "shake128", \c "shake256",
-    \c "keccak-kmac128" and \c "keccak-kmac256"), or the digest name contains a NUL character
+    \c "keccak-kmac128", \c "keccak-kmac256", \c "cshake128" and \c "cshake256"), or the digest name contains a NUL
+    character
     @throw HMAC-CALCULATION-ERROR error calculating digest (should not normally happen)
 
     @see @ref Qore::DigestMap "DigestMap"
@@ -3307,7 +3356,8 @@ Qore::TransformOutputStream ts(of, get_encryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
 
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param key the encryption key
-    @param iv the initialization vector
+    @param iv the initialization vector; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when all data has been encrypted; required together with \a mac_size for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param mac_size the size of the MAC in bytes; the sizes depend on the algorithm (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
@@ -3373,7 +3423,8 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
 
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param key the encryption key
-    @param iv the initialization vector
+    @param iv the initialization vector; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
@@ -3438,7 +3489,8 @@ binary bin = encrypt(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param data the data to encrypt
     @param key the encryption key
-    @param iv the initialization vector or cryptographic nonce
+    @param iv the initialization vector or cryptographic nonce; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when all data has been encrypted; required together with \a mac_size for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param mac_size the size of the MAC in bytes; the sizes depend on the algorithm (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
@@ -3512,7 +3564,8 @@ binary bin = decrypt_to_binary(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param data the data to decrypt
     @param key the encryption key
-    @param iv the initialization vector or cryptographic nonce
+    @param iv the initialization vector or cryptographic nonce; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
@@ -3583,7 +3636,8 @@ string str = decrypt_to_string(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param data the data to decrypt
     @param key the encryption key
-    @param iv the initialization vector or cryptographic nonce
+    @param iv the initialization vector or cryptographic nonce; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
     @param encoding the character encoding tag for the string return value; if not present, the @ref default_encoding "default character encoding" is assumed
@@ -3664,9 +3718,9 @@ hash<auto> h = get_crypto_info();
     are algorithm names, values are hashes with the following keys:
     - \c key_len: the minimum required length of the cryptographic key; if 0 it means that the cipher takes a variable
       key length
-    - \c iv_len: the minimum required length of the initialization vector; -1 means that the algorithm has no
-      initialization vector or a nonce of its own length (see @ref authenticated_encryption for the algorithms with
-      authentication)
+    - \c iv_len: the minimum required length of the initialization vector (see @ref initialization_vectors); -1 means
+      that the algorithm has no initialization vector, or that it has authentication and a nonce of its own length
+      (see @ref authenticated_encryption)
     - \c type: the mode of the algorithm, such as \c "GCM" for
       <a href="https://en.wikipedia.org/wiki/Galois/Counter_Mode">Galois Counter Mode</a>, \c "CBC" for
       <a href="http://en.wikipedia.org/wiki/Cipher_block_chaining#Cipher-block_chaining_.28CBC.29">Cipher Block Chaining</a>
@@ -3878,7 +3932,9 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
 
     // allocate output buffer
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
-    rv->preallocate(key_length);
+    if (rv->preallocate(key_length, xsink)) {
+        return QoreValue();
+    }
 
     QoreOpenSSLErrorClearer err_clearer;
     EVP_KDF* kdf = EVP_KDF_fetch(nullptr, "PBKDF2", nullptr);
@@ -4014,22 +4070,35 @@ binary b = get_random_bytes(16);
 
     @throw GET-RANDOM-BYTES-ERROR thrown if there is an error generating or acquiring random data (ex: not enough
     entropy; random function not supported by the current random method)
+    @throw MEMORY-ALLOCATION-ERROR the memory for the result could not be allocated
 
     @since %Qore 0.8.13
 */
 binary get_random_bytes(int size) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     if (size > 0) {
-        rv->preallocate(size);
-        QoreOpenSSLErrorClearer err_clearer;
-        int rc = RAND_bytes((unsigned char*)rv->getPtr(), size);
-        if (rc <= 0) {
-            unsigned long err = ERR_get_error();
-            char buf[256];
-            ERR_error_string_n(err, buf, sizeof(buf));
-            xsink->raiseException("GET-RANDOM-BYTES-ERROR", "the RAND_bytes() returned error code %d with a request "
-                "of length %d: %s", rc, (int)size, buf);
+        if (rv->preallocate(size, xsink)) {
             return QoreValue();
+        }
+        unsigned char* ptr = static_cast<unsigned char*>(const_cast<void*>(rv->getPtr()));
+        QoreOpenSSLErrorClearer err_clearer;
+        // RAND_bytes() takes an int, so a larger size is requested in parts
+        int64 done = 0;
+        while (done < size) {
+            if (done && qore_check_cancel(xsink, "generating random data")) {
+                return QoreValue();
+            }
+            int part = static_cast<int>(QORE_MIN(size - done, static_cast<int64>(QORE_RANDOM_PART_SIZE)));
+            int rc = RAND_bytes(ptr + done, part);
+            if (rc <= 0) {
+                unsigned long err = ERR_get_error();
+                char buf[256];
+                ERR_error_string_n(err, buf, sizeof(buf));
+                xsink->raiseException("GET-RANDOM-BYTES-ERROR", "the RAND_bytes() returned error code %d with a "
+                    "request of length %d: %s", rc, part, buf);
+                return QoreValue();
+            }
+            done += part;
         }
     }
     return rv.release();

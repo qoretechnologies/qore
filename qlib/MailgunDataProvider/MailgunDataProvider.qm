@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.71
 %requires(reexport) MailgunRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +40,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.10";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -485,7 +485,7 @@ module MailgunDataProvider {
         # Permanent Failure Event Trigger
         push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
-            "path": "/events/permanent-fail",
+            "path": "/events/permanent_fail",
             "action": EVENT_PERMANENT_FAIL,
             "groups": "Triggers",
             "display_name": "Permanent failure",
@@ -512,7 +512,7 @@ module MailgunDataProvider {
         # Temporary Failure Event Trigger
         push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
-            "path": "/events/temporary-fail",
+            "path": "/events/temporary_fail",
             "action": EVENT_TEMPORARY_FAIL,
             "groups": "Triggers",
             "display_name": "Temporary failure",
@@ -633,6 +633,41 @@ printf("Sent: %s\n", result.id);
     @endcode
 
     @section mailgundataproviderrelnotes Release Notes
+
+    @subsection mailgundataproviderv1_10 MailgunDataProvider v1.10
+    - a trigger takes the signed token of a delivery once: the same delivery is ignored if it comes again, and another
+      event with the token is refused; an event whose signed time is more than 9 hours away is refused as well
+    - the log has a warning for each event that is refused, as it is probably lost; it names the webhook signing key of
+      the connection as the likely cause if the signature is wrong
+    - with an infrastructure that has a queue for deliveries, an event is stored before it is processed (see
+      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()")
+
+    @subsection mailgundataproviderv1_9 MailgunDataProvider v1.9
+    - the debugging messages of searches, of the actions for one member of a mailing list and of the validation of an
+      email address give the names of the values, and not the values; the paths in them do not have the member's address
+      (the messages of the REST client have the whole path of a request, as before)
+    - the triggers watch the domain of their form also if the connection has a domain
+
+    @subsection mailgundataproviderv1_8 MailgunDataProvider v1.8
+    - the triggers for permanent and temporary delivery failures can be used, and report the events that Mailgun sends
+      as \c failed with a \c severity; events with this name were ignored
+    - the signatures of events are verified with the webhook signing key of the connection, if it has one (the
+      \c webhook_signing_key option), and with the API key otherwise; if an event is refused with the API key, the log
+      says that the webhook signing key is missing in the connection
+    - a trigger that is running uses the REST client and the webhook signing key of its connection as soon as the
+      connection is changed; it went on with those of before until it was started again, which is still necessary after
+      a change of the domain, the region, or the account
+    - whitespace around the webhook signing key is ignored
+    - a webhook signing key that code sets for a provider is used by the triggers that are created from it; with an
+      empty key, events are refused, and were not verified before; code that a sandbox governs can set the key only for
+      a provider that its sandbox created
+    - a trigger that stops removes only its own address from the webhook of the domain; the addresses of other triggers
+      and systems for the same event were removed too; Mailgun takes up to three addresses for an event of a domain, so
+      an address that is left there, such as after a crash, has to be removed in Mailgun under "Webhooks", and the error
+      of a trigger that cannot register its address says so
+    - the debugging messages of requests give the names or the number of the values in the body, and not the values
+    - the \c setLogger() method of a trigger that is running gives the logger also to the REST client that registered the
+      webhook, if the connection was changed since then
 
     @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
     - a provider created from the \c mailgunrestclient or \c mailgunrestclient_options option takes the API key and the

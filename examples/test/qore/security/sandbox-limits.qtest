@@ -423,6 +423,8 @@ code sub get_closure() {
             \testMemoryHostLoopAppend());
         addTestCase("code that frees memory recovers from the memory limit", \testMemoryRecover());
         addTestCase("the memory limit with threads and nested sandboxes", \testMemoryNested());
+        addTestCase("refusals of the memory limit are counted, whoever handles them", \testMemoryRefusals());
+        addTestCase("the smallest memory limit that applies to a call", \testThreadMemoryLimit());
         addTestCase("the memory account outlives its manager", \testMemoryOutlivesManager());
         addTestCase("CPU time limit API", \testCpuApi());
         addTestCase("the CPU time limit stops busy code", \testCpuLoop());
@@ -487,9 +489,9 @@ code sub get_closure() {
         sm.setWallTimeLimit(1500);
         assertEq(1500, sm.getWallTimeLimit());
         assertEq(1500, sm.getConfiguration().wall_time_limit, "configuration key");
-        assertEq(("filesystem", "network", "max_threads", "wall_time_limit", "cpu_time_limit", "max_stack_size",
-            "memory_limit", "interrupt_requested", "uncontrolled_api_policy", "raw_datasource_policy", "raw_sql_policy",
-            "enforcement_level"),
+        assertEq(("filesystem", "network", "max_threads", "wall_time_limit", "cpu_time_limit", "cpu_period_limit",
+            "cpu_period", "max_stack_size", "memory_limit", "interrupt_requested", "uncontrolled_api_policy",
+            "raw_datasource_policy", "raw_sql_policy", "enforcement_level"),
             keys sm.getConfiguration(),
             "configuration keys");
         sm.setWallTimeLimit(max_wall_time_ms: 2500);
@@ -618,6 +620,128 @@ code sub get_closure() {
         Program p = sandboxed(sm);
         assertEq("recovered 100", p.callFunction("recover"));
         assertEq(0, sm.getMemoryUsage());
+    }
+
+    testThreadMemoryLimit() {
+        code limit = int sub () { return SandboxManager::getThreadMemoryLimit(); };
+        assertEq(0, limit(), "no sandbox");
+        assertEq(0, sandboxed(new SandboxManager()).callFunction("call", limit), "no limit");
+
+        SandboxManager sm = memoryLimited();
+        Program p = sandboxed(sm);
+        assertEq(MemoryLimit, p.callFunction("call", limit));
+        assertEq(0, limit(), "after the call");
+        # trusted code that sandboxed code calls, also with its own policy
+        assertEq(MemoryLimit, p.callFunction("call", int sub () {
+            return SandboxManager::callWithSystemPolicy(limit);
+        }));
+
+        # the smallest one of nested sandboxes, whichever it is, and an inner one without a limit
+        foreach int bytes in ((MemoryLimit * 2, MemoryLimit / 2, 0)) {
+            Program inner = sandboxed(memoryLimited(bytes));
+            assertEq(bytes ? min(bytes, MemoryLimit) : MemoryLimit, p.callFunction("call", int sub () {
+                return inner.callFunction("call", limit);
+            }), sprintf("inner limit %d", bytes));
+        }
+
+        # a thread that sandboxed code starts
+        assertEq(MemoryLimit, p.callFunction("call", int sub () {
+            Queue q();
+            background sub () { q.push(SandboxManager::getThreadMemoryLimit()); }();
+            return q.get();
+        }));
+
+        # a limit that is changed applies to the next call
+        sm.setMemoryLimit(MemoryLimit * 3);
+        assertEq(MemoryLimit * 3, p.callFunction("call", limit));
+        sm.setMemoryLimit(0);
+        assertEq(0, p.callFunction("call", limit));
+
+        # restricted code can ask for its own limit
+        Program restricted(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        restricted.setSandboxManager(memoryLimited());
+        restricted.parse("int sub get() { return SandboxManager::getThreadMemoryLimit(); }", "restricted");
+        assertEq(MemoryLimit, restricted.callFunction("get"));
+    }
+
+    testMemoryRefusals() {
+%ifndef HAVE_SANDBOX_MEMORY_REFUSALS
+        fail("the parse define is not set");
+%endif
+        SandboxManager sm = memoryLimited();
+        Program p = sandboxed(sm);
+        assertEq(0, sm.getMemoryRefusals());
+        assertEq("done", p.callFunction("quick"));
+        assertEq(0, sm.getMemoryRefusals(), "a call within the limit");
+
+        # one for a request that is refused in advance, whether the code handles the exception or not
+        code swallow = *string sub () {
+            try {
+                strmul("x", MemoryLimit * 2);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("call", swallow));
+        assertEq(1, sm.getMemoryRefusals(), "handled by the code");
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), "huge_string");
+        assertEq(2, sm.getMemoryRefusals(), "not handled");
+
+        # memory in use beyond the limit is noticed at a cancellation point
+        expectMemoryLimit(p, "grow_list");
+        int count = sm.getMemoryRefusals();
+        assertGe(3, count, "growing data");
+
+        # an exception that the code throws itself is no refusal, nor is one of another limit
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("call", sub () {
+            throw "SANDBOX-MEMORY-LIMIT", "x", {"memory_limit": MemoryLimit};
+        }));
+        assertEq(count, sm.getMemoryRefusals(), "thrown by the code");
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("call", sub () {
+            try {
+                throw "OTHER", "x";
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow "SANDBOX-MEMORY-LIMIT", "x", {"memory_limit": MemoryLimit};
+            }
+        }));
+        assertEq(count, sm.getMemoryRefusals(), "another one, thrown again as this one");
+        # a refusal that the code turns into an exception of its own is one
+        assertThrows("OTHER", \p.callFunction(), ("call", sub () {
+            try {
+                strmul("x", MemoryLimit * 2);
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow "OTHER", "x", {};
+            }
+        }));
+        assertEq(++count, sm.getMemoryRefusals(), "thrown again as another one");
+
+        # the sandbox whose limit it is counts it
+        SandboxManager inner_sm = memoryLimited(64 * 1024 * 1024);
+        Program inner = sandboxed(inner_sm);
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("call", *string sub () {
+            return inner.callFunction("call", swallow);
+        }));
+        assertEq(count + 1, sm.getMemoryRefusals(), "the limit of the outer sandbox");
+        assertEq(0, inner_sm.getMemoryRefusals(), "not that of the inner one");
+        inner_sm.setMemoryLimit(MemoryLimit / 2);
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("call", *string sub () {
+            return inner.callFunction("call", swallow);
+        }));
+        assertEq(1, inner_sm.getMemoryRefusals(), "the limit of the inner sandbox");
+        assertEq(count + 1, sm.getMemoryRefusals(), "not that of the outer one");
+
+        # a thread of the call
+        Queue result();
+        p.callFunction("grow_in_background", result);
+        assertEq("SANDBOX-MEMORY-LIMIT", result.get());
+        assertGe(count + 2, sm.getMemoryRefusals(), "in a thread that the call started");
+
+        # a copy starts anew, and a sandbox without a limit has none
+        assertEq(0, sm.copy().getMemoryRefusals());
+        count = sm.getMemoryRefusals();
+        sm.setMemoryLimit(0);
+        assertEq(NOTHING, p.callFunction("call", swallow));
+        assertEq(count, sm.getMemoryRefusals());
     }
 
     testMemoryNested() {

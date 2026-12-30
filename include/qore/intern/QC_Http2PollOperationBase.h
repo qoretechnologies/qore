@@ -383,6 +383,8 @@ public:
     };
 
     //! Releases the references of a registration; must be called without the locks of the operation
+    /** @param xsink receives the exceptions of destructors; if nullptr, they are reported as unhandled
+    */
     DLLLOCAL static void releaseRegistration(StreamQueueInfo& info, ExceptionSink* xsink);
 
     //! Owns the references of a new registration until it is queued, also if a C++ exception is thrown (qore#9678)
@@ -432,7 +434,7 @@ public:
         @param request_body True if the queue receives a request body; see StreamQueueInfo::request_body
     */
     DLLLOCAL void registerStreamQueue(int32_t stream_id, Queue* queue, QoreObject* queue_obj,
-        QoreEventNotifier* notifier, QoreObject* notifier_obj, bool request_body);
+        QoreEventNotifier* notifier, QoreObject* notifier_obj, bool request_body, ReleasedRegistrations& released);
 
     //! Registers a Queue backed by a C++ WebSocketStreamFrameState for a CONNECT stream
     /** Identical to @ref registerStreamQueue() except that incoming stream
@@ -445,7 +447,7 @@ public:
         @param queue the Queue to receive typed message hashes (ref transferred)
         @param queue_obj the QoreObject wrapping queue (ref transferred) */
     DLLLOCAL void registerStreamFrameState(int32_t stream_id, Queue* queue,
-        QoreObject* queue_obj);
+        QoreObject* queue_obj, ReleasedRegistrations& released);
 
     DLLLOCAL void setStreamWebSocketMessageLimit(int32_t stream_id, size_t size);
 
@@ -537,7 +539,8 @@ public:
         @param info the registration
         @param reason the reason for the error of a request body that is not complete
 
-        The data of a WebSocket stream is delivered on the I/O thread only
+        The data of a WebSocket stream is decoded first; on another thread than the I/O thread, the control frames in it
+        are not answered.  The caller holds op_lock, or nothing else has the operation
     */
     DLLLOCAL void endStream(int32_t stream_id, StreamQueueInfo& info, const char* reason);
 
@@ -613,6 +616,9 @@ private:
 
     //! set by startDrain(); read on every read cycle, so only the drain itself pays for the session check
     std::atomic<bool> drain_requested{false};
+    //! shared cancellation flag for a lightweight session flush operation submitted when returning REQUEST_READY
+    //! (qore#9967); under op_lock
+    std::shared_ptr<std::atomic<bool>> flush_cancelled;
     //! true once abort() has taken the inner operation to abort it without op_lock (qore#8496); under op_lock
     bool current_op_taken = false;
     //! the aborts of the inner operation: another abort returns once the one that took it has aborted it (qore#8496)
@@ -753,11 +759,14 @@ private:
 
     //! Drives the read state (INIT, READING, WAIT_READ)
     /** @param released receives the references of the registrations that end, which the caller releases after op_lock
+        @param pending_flush_events set to the poll events (SOCK_POLLIN / SOCK_POLLOUT) needed by remaining outbound
+        HTTP/2 session data when a request completes (REQUEST_READY), or 0 otherwise (qore#9967)
         @param xsink exception sink
 
         @return poll info hash if more polling needed, nullptr if done
     */
-    DLLLOCAL QoreHashNode* continueReadPoll(ReleasedRegistrations& released, ExceptionSink* xsink);
+    DLLLOCAL QoreHashNode* continueReadPoll(ReleasedRegistrations& released, int& pending_flush_events,
+        ExceptionSink* xsink);
 
     //! Drives the send state (SENDING)
     /** @param released receives the references of ended registrations, which the caller releases after op_lock

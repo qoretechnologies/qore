@@ -632,18 +632,26 @@ Hex-encoded:
 
 A key and its value are separated by `=`. List and hash literals are read by
 `Util::parse_to_qore_value()`, which reads text without quotes up to the next `,` or `=` as one
-value, so the parser (`DpqlParser::checkStructuredLiteral()`) refuses first, in literals of any
+value, so the parser (class `DpqlLiteralChecker`) refuses first, in literals of any
 depth, what it would read as something other than the text looks (qore#9596):
 
 - a `:` between a key and its value, `{id: 1, name: "Ada"}` (read as a list of texts), and a key
   without quotes with a `:` in it, `{a:b=1}`: `DPQL-E014`, which says to use `=` (a key with a `:`
   is written in quotes: `{"a:b"=1}`)
 - an entry between braces without `=`, `{a, b=1}`: `DPQL-E013`
+- a bracket that is not closed, `(a, {b=1)` (read as one text): `DPQL-E013`, at the last bracket that is open.  The
+  brackets after `%STR=` count too, and so does `[`, which encloses a list in a literal as `(` does: `(a, [b)` is
+  refused, and `(a, [b, c])` has a list in it.  The entries of such a literal can't be told apart, so nothing else is
+  checked
 - two values without a `,` between them, `(1 2, 3)` or `(a "b")`: `DPQL-E001`; a value or a key
   with a space is written in quotes, but for a date with a time after a space (`2026-01-02 10:30`)
 
 A `:` in a value without quotes and without a space after it (`10:30`, `http://host:8080`) is text.
 The text after `%STR=` or `%EVAL=` is taken as it is.
+
+A quoted value stands alone between the delimiters.  Text joined to it is an error (`DPQL-E013`), also where the text
+reaches over a delimiter, after `%STR=` (`(%STR="x",)`; `(%STR="x")` is the text `x`).  The parser reads a literal with
+a word in place of each quoted value; `DpqlParser::restoreQuotedString()` refuses a text that has such a word and more.
 
 ### Unquoted Identifiers
 
@@ -666,18 +674,22 @@ Expressions can be grouped with parentheses:
 ### Levels
 
 An expression has at most 128 levels (`DpqlMaxExpressionLevels`), counted in the expression that a text makes; a text
-can also have at most 128 function calls and pairs of parentheses inside each other, and 128 negations, prefix operators
-and wildcards. The two are counted separately, so that every expression with 128 levels can be written as text and read
-again, also when its operators need parentheses. `DpqlParser` counts while it reads, so that a text with more is refused
-(`DPQL-E015`) before the stack is used for it. Expressions given as hashes are checked by `DpqlParser::checkLevels()`,
-which doesn't call itself, where they come in: `serializeDpqlExpression()`, `serializeExpressionToJson()`,
-`deserializeExpressionFromJson()`, `verifyExpression()`, `prepareExpression()`, `splitPushdownableExpression()`,
-`expressionPushdownable()`, `translateFieldReferences()`, `ExpressionTypes::getType()`, the filters of
-`ColumnarExpressionFilter`, and the `populate` expression of a column in a `Schema` file. A method that calls itself for
-each level does so in a private method, so that the levels are counted once. Expressions in list arguments count too, one
-level below the owner of the list, and each list inside another list has a level. The parser counts the levels of an
-expression and the brackets of a literal separately and the check adds them, so a text near both limits can be read and
-then be refused.
+can also have at most 128 function calls and pairs of parentheses inside each other, and 128 negations, prefix
+operators and wildcards. The two are counted separately, so that every expression with 128 levels can be written as
+text and read again, also when its operators need parentheses. `DpqlParser` counts while it reads, so that a text with
+more is refused (`DPQL-E015`) before the stack is used for it. Expressions given as hashes are checked by
+`DpqlParser::checkLevels()`, which doesn't call itself, where they come in: `serializeDpqlExpression()`,
+`serializeExpressionToJson()`, `deserializeExpressionFromJson()`, `verifyExpression()`, `prepareExpression()`,
+`splitPushdownableExpression()`, `expressionPushdownable()`, `translateFieldReferences()`,
+`ExpressionTypes::getType()`, the filters of `ColumnarExpressionFilter`, and the `populate` expression of a column in a
+`Schema` file. A method that calls itself for each level does so in a private method, so that the levels are counted
+once. Expressions in list arguments count too, one level below the owner of the list, and each list inside another list
+has a level. Lists that hold only values may go on to 224 levels (`DpqlMaxValueLevels`, counted together with the
+expressions around them): most methods don't look into them, and those that do, such as the one that writes a literal
+as text, need less of the stack for a level than an expression does. An expression inside such lists is refused beyond
+128 levels as anywhere else. In a text, a literal can have at most 100 levels of brackets, so a list with more levels
+can be written as text, but not be read again from it. The parser counts the levels of an expression and the brackets
+of a literal separately and the check adds them, so a text near both limits can be read and then be refused.
 
 `evalGenericExpression()` runs for each record and doesn't count again: it expects an expression that has been prepared or
 verified. `SqlUtil`'s own methods (`getExpressionArg()`, `getExpressionIntern()`) don't count either when code gives a

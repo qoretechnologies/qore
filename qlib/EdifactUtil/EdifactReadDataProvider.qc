@@ -26,8 +26,14 @@
 #! The EdifactUtil namespace contains all the definitions in the EdifactUtil module
 public namespace EdifactUtil {
     #! EDIFACT read data provider
-    /** Each search reads the file or data from the beginning. An input stream supports one search.
-        A second search of a stream raises EDIFACT-READ-ERROR.
+    /** Each search reads the file or data from the beginning. An input stream, and a path that is not a regular file,
+        such as a named pipe, support one search; a second search raises EDIFACT-READ-ERROR.
+
+        The constructor opens a file, so that it raises the errors of the location, but reads no data; errors in the
+        data are raised by the search.
+
+        The text is kept in memory until the iterator of the search ends; an object given with
+        @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()" can limit it.
     */
     public class EdifactReadDataProvider inherits DataProvider::AbstractDataProvider {
         public {
@@ -89,8 +95,16 @@ public namespace EdifactUtil {
         }
 
         private {
-            *code new_iterator;
-            *EdifactAbstractIterator stream_iterator;
+            # opens the location
+            *code open_input;
+
+            # the stream, or the stream opened on a path that can be read only once, until it is searched
+            *Qore::InputStream stream;
+
+            *string data;
+
+            # the options of the iterators
+            *hash<auto> iterator_opts;
         }
 
         #! Creates the data provider
@@ -102,34 +116,46 @@ public namespace EdifactUtil {
         constructor(*hash<auto> opts) {
             if (opts.path) {
                 setPath(opts.path, opts);
-            } else if (opts.data) {
-                new_iterator = EdifactAbstractIterator sub () {
-                    return new EdifactDataIterator(opts.data, opts);
-                };
-                new_iterator();
+                return;
+            }
+            iterator_opts = opts;
+            if (opts.data) {
+                data = opts.data;
             } else if (opts.stream) {
-                stream_iterator = new EdifactIterator(opts.stream, opts);
+                stream = opts.stream;
             } else {
                 throw "EDIFACT-READ-ERROR", "one of 'path', 'data', or 'stream' must be provided";
             }
         }
 
         private setPath(string path, *hash<auto> opts) {
+            @assert(path.val(), "file path cannot be empty");
+            iterator_opts = opts;
             UrlParseMode creator_url_mode = get_url_parse_mode();
-            new_iterator = EdifactAbstractIterator sub () {
-                return call_with_url_parse_mode_floor(creator_url_mode, EdifactAbstractIterator sub () {
-                    return new EdifactFileIterator(path, opts);
+            code open = Qore::InputStream sub () {
+                return call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
+                    return EdifactFileIterator::openInput(path);
                 });
             };
-            # Preserve file access and parsing errors at construction.
-            new_iterator();
+            # errors of the location are raised at construction
+            Qore::InputStream is = open();
+            bool read_once = call_with_url_parse_mode_floor(creator_url_mode, bool sub () {
+                return EdifactFileIterator::isReadOnce(path);
+            });
+            if (read_once) {
+                # opening a pipe again would wait for another writer and lose what was written to this stream
+                stream = is;
+            } else {
+                open_input = open;
+            }
         }
 
-        private synchronized EdifactAbstractIterator takeStreamIterator() {
-            if (!stream_iterator) {
-                throw "EDIFACT-READ-ERROR", "an EDIFACT input stream can be searched only once";
+        private synchronized Qore::InputStream takeStream() {
+            if (!stream) {
+                throw "EDIFACT-READ-ERROR", "an EDIFACT input stream, or a path that is not a regular file, can "
+                    "be searched only once";
             }
-            return remove stream_iterator;
+            return remove stream;
         }
 
         #! Returns the data provider name
@@ -144,7 +170,24 @@ public namespace EdifactUtil {
 
         #! Returns an iterator for the data
         AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-            return new EdifactReadDataProviderRecordIterator(new_iterator ? new_iterator() : takeStreamIterator());
+            # with a limit, counts the text until the iterator with the segments ends
+            *object kept = keep_limited ? countKeptData("edifact-read") : NOTHING;
+            return new EdifactReadDataProviderRecordIterator(getIterator(kept), kept);
+        }
+
+        # asks the limit, if there is one, for the text before it is kept
+        private:internal EdifactAbstractIterator getIterator(*object kept) {
+            if (exists data) {
+                if (kept) {
+                    kept.add(data.size());
+                }
+                return new EdifactDataIterator(data, iterator_opts);
+            }
+            Qore::InputStream is = open_input ? open_input() : takeStream();
+            if (kept) {
+                is = new BinaryInputStream(kept.readAll(is));
+            }
+            return new EdifactIterator(is, iterator_opts);
         }
     }
 
@@ -154,8 +197,14 @@ public namespace EdifactUtil {
             EdifactAbstractIterator m_iterator;
         }
 
-        constructor(EdifactAbstractIterator iterator) {
+        private:internal {
+            # counts the text for a limit as long as the segments are kept; a copy has the same object
+            transient *object kept;
+        }
+
+        constructor(EdifactAbstractIterator iterator, *object kept) {
             m_iterator = iterator;
+            self.kept = kept;
         }
 
         bool valid() {

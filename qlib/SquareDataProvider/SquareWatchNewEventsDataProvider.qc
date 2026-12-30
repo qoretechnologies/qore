@@ -53,16 +53,24 @@ public class SquareWatchNewEventsDataProvider inherits SquareWatchDataProviderBa
     private {
         #! Event types to filter for
         list<string> event_types;
+
+        #! The event types chosen for the provider, if any
+        *softlist<string> chosen_event_types;
     }
 
     #! Creates the object with a REST client
     constructor(SquareRestClient::SquareRestClientIo rest, *hash<auto> options)
             : SquareWatchDataProviderBase(rest, options) {
-        if (options.event_types) {
-            event_types = options.event_types;
-        } else {
-            event_types = AllSquareEventTypes;
-        }
+        chosen_event_types = DataProviderDataContextHelper::getOptions(WatchNewEventsConstructorOptions,
+            options).event_types;
+        event_types = chosen_event_types ? chosen_event_types : AllSquareEventTypes;
+    }
+
+    #! Returns the event types that are chosen, if any
+    /** With other event types, the provider enters the feed anew
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return chosen_event_types ? {"event_types": sort(chosen_event_types)} : {};
     }
 
     #! Returns the provider name
@@ -100,7 +108,7 @@ public class SquareWatchNewEventsDataProvider inherits SquareWatchDataProviderBa
             if (cursor) {
                 req_body.cursor = cursor;
             }
-            hash<auto> response = doPost("events", req_body);
+            hash<auto> response = doPost("events", req_body, True);
             if (response.events) {
                 results += response.events;
             }

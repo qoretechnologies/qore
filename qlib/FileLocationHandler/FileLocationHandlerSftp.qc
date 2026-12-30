@@ -66,6 +66,7 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
             - \c encoding: the output string encoding for text files
             - \c encoding_errors: (read) what text that is not valid in its encoding gives; see
               @ref filelocationhandler_encoding_errors
+            - \c max_response_body_size: (read) the maximum size in bytes of a file that is received into memory
             - \c ssh2_private_key: the path to the private key file
             - \c ssh2_public_key: the path to the public key file
         */
@@ -89,6 +90,11 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
         */
         const SftpClientLocationReadOpts = SftpClientLocationOpts + {
             "encoding_errors": EncodingErrorsOption,
+            "max_response_body_size": <FileHandlerOptionInfo>{
+                "type": "int",
+                "desc": "the maximum size in bytes of a file that is received into memory, 0 (the default) for no "
+                    "limit; a larger file fails the read; a file that is read as a stream is not limited",
+            },
         };
     }
 
@@ -283,6 +289,9 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
 
     #! Returns an SFTP client for the given location
     /*
+        @throw UNIMPLEMENTED the \c max_response_body_size option is given, and the \c ssh2 module available does not
+        support it
+
         @note This method can throw any exception related to making an SFTP connection
     */
     private object getSftpClient(string scheme, string location, *hash<auto> opts, reference<string> file,
@@ -306,6 +315,17 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
         object sftp = create_object("SFTPClient", location);
         if (opts.ssh2_private_key) {
             sftp.setKeys(opts.ssh2_private_key, opts.ssh2_public_key);
+        }
+        if (exists opts.max_response_body_size) {
+            # the module available at runtime can be older than the limit, which must not be ignored (qore#10295)
+            if (!sftp.hasCallableMethod("setMaxResponseBodySize")) {
+                throw "UNIMPLEMENTED", sprintf("the \"max_response_body_size\" option of an SFTP location requires "
+                    "SFTPClient::setMaxResponseBodySize() of the ssh2 module 2.2 or later; the module loaded has "
+                    "version %y",
+                    get_module_hash().ssh2.version);
+            }
+            sftp.setMaxResponseBodySize(location_int_option(location, "max_response_body_size",
+                opts.max_response_body_size));
         }
         if (change_dir) {
             string dir = dirname(url_info.path);

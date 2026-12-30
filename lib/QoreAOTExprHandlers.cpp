@@ -1835,7 +1835,9 @@ static QoreValue read_expr_const_binary(AOTExprReadCtx& ctx) {
     size_t bin_len = hex_len / 2;
     SimpleRefHolder<BinaryNode> bin(new BinaryNode);
     if (bin_len > 0) {
-        bin->preallocate(bin_len);
+        if (bin->preallocate(bin_len)) {
+            qore_throw_bad_alloc();
+        }
         unsigned char* dst = static_cast<unsigned char*>(
             const_cast<void*>(bin->getPtr()));
         for (size_t i = 0; i < bin_len; ++i) {
@@ -2135,6 +2137,8 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
         std::vector<uint8_t>(), ctx.local_owner_pgm);
     closure_variant->setAOTBlockLocation(closure_loc);
+    // the text of the signature is made when the closure is read
+    closure_sig->getSignatureText();
 
     // Build enclosing locals map for IR deserialization
     std::unordered_map<std::string, LocalVar*> enclosing_locals;

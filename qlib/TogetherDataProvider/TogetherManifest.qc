@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore TogetherManifest class definition
 
-/** TogetherManifest.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TogetherManifest.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -380,6 +380,9 @@ public class TogetherManifest {
                         "display_name": "Environment variables",
                         "short_desc": "Environment Variables",
                         "fields": {
+                            "value": <RestSchemaFieldOverlayInfo>{
+                                "sensitive": True,
+                            },
                             "value_from_secret": <RestSchemaFieldOverlayInfo>{
                                 "ref_data": "project-secrets",
                                 "supports_custom_values": True,
@@ -568,6 +571,9 @@ public class TogetherManifest {
                         "display_name": "Environment variables",
                         "short_desc": "Environment Variables",
                         "fields": {
+                            "value": <RestSchemaFieldOverlayInfo>{
+                                "sensitive": True,
+                            },
                             "value_from_secret": <RestSchemaFieldOverlayInfo>{
                                 "ref_data": "project-secrets",
                                 "supports_custom_values": True,

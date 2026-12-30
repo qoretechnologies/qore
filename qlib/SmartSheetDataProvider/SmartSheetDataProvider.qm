@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) SmartSheetRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module SmartSheetDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.5";
     desc = "User module providing a data provider API for Smartsheet spreadsheet and work "
         "management";
     author = "Qore Technologies <info@qoretechnologies.com>";
@@ -587,6 +587,9 @@ module SmartSheetDataProvider {
             "desc": "Fires when a sheet is updated in the Smartsheet account",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SHEET_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SmartSheetEventsDataProvider::ChildMap{EVENT_SHEET_UPDATED},
+                SmartSheetEventsDataProvider::ConnectionOptions),
         };
 
         # Row Created
@@ -600,6 +603,9 @@ module SmartSheetDataProvider {
             "desc": "Fires when a new row is created in a Smartsheet sheet",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ROW_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SmartSheetEventsDataProvider::ChildMap{EVENT_ROW_CREATED},
+                SmartSheetEventsDataProvider::ConnectionOptions),
         };
 
         # Row Updated
@@ -613,6 +619,9 @@ module SmartSheetDataProvider {
             "desc": "Fires when a row is updated in a Smartsheet sheet",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ROW_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SmartSheetEventsDataProvider::ChildMap{EVENT_ROW_UPDATED},
+                SmartSheetEventsDataProvider::ConnectionOptions),
         };
 
         # Row Deleted
@@ -626,6 +635,9 @@ module SmartSheetDataProvider {
             "desc": "Fires when a row is deleted from a Smartsheet sheet",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ROW_DELETED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SmartSheetEventsDataProvider::ChildMap{EVENT_ROW_DELETED},
+                SmartSheetEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -643,6 +655,18 @@ module SmartSheetDataProvider {
     To use this module, use \c "%requires SmartSheetDataProvider" in your code.
 
     @section smartsheetdataproviderrelnotes Release Notes
+
+    @subsection smartsheetdataproviderv1_5 SmartSheetDataProvider v1.5
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
+
+    @subsection smartsheetdataproviderv1_4 SmartSheetDataProvider v1.4
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      watched all sheets
+
+    @subsection smartsheetdataproviderv1_3 SmartSheetDataProvider v1.3
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection smartsheetdataproviderv1_2 SmartSheetDataProvider v1.2
     - for sheets with a column titled \c id, \c rowNumber, \c parentId, \c createdAt, or \c modifiedAt, update and

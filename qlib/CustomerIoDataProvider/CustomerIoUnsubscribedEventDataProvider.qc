@@ -59,7 +59,7 @@ public class CustomerIoUnsubscribedEventDataProvider inherits CustomerIoBaseEven
 
     #! Returns the Customer.io webhook metric name
     string getMetricName() {
-        return "unsubscribed";
+        return "customer_unsubscribed";
     }
 
     #! Returns the event data type

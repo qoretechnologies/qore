@@ -62,6 +62,7 @@ class QoreIoUring;
 
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/intern/SendRateWindow.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 // Forward declarations
 class SocketRecvSomePollState;
@@ -109,6 +110,8 @@ struct Http2StreamInfo {
     // RFC 8441: Extended CONNECT protocol (for WebSocket over HTTP/2)
     std::string connect_protocol;  //!< Value of :protocol pseudo-header (e.g., "websocket")
     bool is_connect = false;       //!< True if this is a CONNECT request
+    //! server: the monotonic time (microseconds) of the last data received on a CONNECT stream (qore#10351)
+    int64_t last_data_us = 0;
 
     // Headers (values stored as vectors to support duplicate header names per RFC 7540 Section 8.1.2.5)
     std::map<std::string, std::vector<std::string>> headers;
@@ -526,15 +529,25 @@ public:
     //! Submits a GOAWAY with NO_ERROR and the last stream processed, unless one was submitted already (qore#5899)
     /** Used when the server closes the connection because it stops (RFC 9113 section 6.8): the client learns which
         of its requests were processed and that it must not send more.  Does nothing before the connection preface
-        was submitted.  Performs no socket I/O: the frame is written by the next flush of the session's pending data.
+        was submitted, nor in a child process that inherited the session from the process that called fork(), which can
+        still use it.  Performs no socket I/O: the frame is written by the next flush of the session's pending data.
 
         @return 0 for success, -1 if the frame could not be submitted (an exception is raised)
     */
     DLLLOCAL int submitShutdownGoaway(ExceptionSink* xsink);
 
+    //! Returns true if the session was made by a parent process, before fork()
+    /** The parent goes on using its connection: a child process that ends the session sends nothing on it, also not
+        the frames that wait to be sent (qore#10143)
+    */
+    DLLLOCAL bool isInherited() const {
+        return fork_generation != qore_fork_get_generation();
+    }
+
     //! Submits a GOAWAY with submitShutdownGoaway() and writes it without blocking (qore#5899)
     /** If the socket cannot take the frame, or if the peer has closed the connection, it is not sent and no error is
-        raised (the connection is closed anyway).  Called on the I/O thread of the socket only.
+        raised (the connection is closed anyway).  Writes nothing in a child process that inherited the session from
+        the process that called fork().  Called on the I/O thread of the socket only.
 
         @return 0 for success, -1 if the frame could not be submitted (an exception is raised)
     */
@@ -563,6 +576,9 @@ public:
         std::lock_guard<std::recursive_mutex> lg(m);
         return goaway_error_sent;
     }
+
+    //! Returns a human-readable description (e.g. "PROTOCOL_ERROR (1)") of the connection-error GOAWAY sent, or ""
+    DLLLOCAL std::string getGoawayErrorSentDescription() const;
 
     //! Returns true if startDrain() was called; lock-free, so that the paths that end a stream pay for the
     //! completion check only while draining
@@ -611,7 +627,8 @@ public:
     */
     DLLLOCAL void setStreamCreditOnConsume(int32_t stream_id);
 
-    //! Defers the stream credit of a server stream's data until the consume hook of its WebSocket frame state reports it
+    //! Defers the stream credit of a server stream's data until the consume hook of its WebSocket frame state
+    //! reports it
     /** The frame state's hook (HttpStreamConsumeHook) grants the credit as the handler takes the messages made from the
         data, and in advance for a message in progress, within the connection's budget
         (getWebSocketAdvanceBudget()); data taken from the stream (takeStreamData()) is not credited then.
@@ -944,7 +961,7 @@ public:
     */
     DLLLOCAL bool isRequestStreamGone(int32_t stream_id) const;
 
-    //! Returns true if the peer reset the stream of a request whose dispatch has not ended
+    //! Returns true if the stream has been reset by the peer or ended by a server send bound
     /** Unlike the one-shot report (takePendingPeerResetReports()), the record is kept until the application releases
         the stream (cleanupStream(), releaseStream()), and that of a server's tunnel after that (@ref tunnel_resets);
         see @ref QuicSession::isStreamPeerReset().
@@ -952,7 +969,9 @@ public:
     DLLLOCAL bool isStreamPeerReset(int32_t stream_id) const {
         std::lock_guard<std::recursive_mutex> lg(m);
         auto it = streams.find(stream_id);
-        return (it != streams.end() && it->second->reset) || peer_reset_streams.count(stream_id);
+        return (it != streams.end() && it->second->reset)
+            || peer_reset_streams.count(stream_id)
+            || bound_ended_streams.count(stream_id);
     }
 
     //! Check if the remote peer has closed their side of the stream (sent END_STREAM)
@@ -1386,6 +1405,28 @@ public:
     //! Returns the last stream ID from GOAWAY
     DLLLOCAL int32_t getLastStreamId() const { return last_stream_id; }
 
+    //! Temporarily enables keep_open_on_eof on a socket and restores its previous value on scope exit (qore#9967)
+    class KeepOpenOnPeerEofGuard {
+    public:
+        DLLLOCAL explicit KeepOpenOnPeerEofGuard(qore_socket_private* s, bool enable = true);
+        DLLLOCAL ~KeepOpenOnPeerEofGuard();
+        KeepOpenOnPeerEofGuard(const KeepOpenOnPeerEofGuard&) = delete;
+        KeepOpenOnPeerEofGuard& operator=(const KeepOpenOnPeerEofGuard&) = delete;
+
+    private:
+        qore_socket_private* sock;
+        bool prev;
+    };
+
+    //! Returns the underlying qore_socket_private pointer
+    DLLLOCAL qore_socket_private* getSocketPriv() const { return sock; }
+
+    //! Records a fatal I/O or protocol error seen by a background flush helper so the owning poll operation reports it
+    DLLLOCAL void recordDeferredIoError(ExceptionSink* xsink);
+
+    //! Records peer EOF seen by a background flush helper so the owning poll operation reports closure without hanging
+    DLLLOCAL void recordDeferredPeerEof();
+
     //! Returns true if the session wants to read
     DLLLOCAL bool wantRead() const;
 
@@ -1682,6 +1723,8 @@ private:
     // GOAWAY state
     bool goaway_received = false;
     bool goaway_sent = false;
+    //! The fork generation of the process that made the session (see qore_fork_get_generation())
+    const unsigned fork_generation = qore_fork_get_generation();
     //! the error code of the GOAWAY frame of a connection error that the session sent, or -1 if it sent none
     int64_t goaway_error_sent = -1;
     //! the number of HTTP/2 error messages logged for the connection (see takeErrorLogSlot()); changed with m held
@@ -1692,6 +1735,13 @@ private:
     //! true once startDrain() was called; set under m, read without it by isDraining()
     std::atomic<bool> draining{false};
     int32_t last_stream_id = 0;
+
+    //! Deferred error or peer EOF observed by QoreSocketObjectHttp2SessionFlushPollOperation while the owning
+    //! Http2PollOperationPriv was paused at REQUEST_READY; protected by m (qore#9967)
+    std::string deferred_io_err;
+    std::string deferred_io_desc;
+    QoreValue deferred_io_arg;
+    bool deferred_peer_eof = false;
 
     // Request body data for callbacks - owns the data
     struct BodyData {
@@ -1762,6 +1812,13 @@ private:
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, uint32_t> peer_reset_streams;
+
+    //! Streams ended by a server send bound (minimum rate or stall timeout), mapped to the STREAM-SEND-TIMEOUT
+    //! description; recorded in endBoundBody() in the same locked step as submitRstStream() so onStreamCloseCallback()
+    //! does not blame the peer and sendStreamData() raises STREAM-SEND-TIMEOUT instead of HTTP2-STREAM-RESET.
+    //! Removed by cleanupStream() or releaseStream(), and bounded to @ref MaxTunnelResets by boundTunnelResetLocked()
+    //! for server CONNECT tunnels.
+    std::unordered_map<int32_t, std::string> bound_ended_streams;
 
     //! The most records in @ref peer_reset_streams of a server's tunnels whose dispatch has returned
     static constexpr size_t MaxTunnelResets = 100;
@@ -2072,7 +2129,8 @@ private:
         frees: an HTTP2-SEND-BOUND-ERROR exception is raised, which ends the connection's operation; so it is when the
         RST_STREAM frame cannot be submitted, as the body's data is not released without it
     */
-    DLLLOCAL void endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink);
+    DLLLOCAL void endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink,
+        const char* send_timeout_desc = nullptr);
 
     //! Checks the bounds of the response bodies; the bodies of a client below them are ended (qore#7280, qore#7653)
     DLLLOCAL void checkInputStreamSendBound(ExceptionSink* xsink);
@@ -2262,6 +2320,11 @@ public:
     /** @return the byte count, or -1 if the session is closed or nghttp2 no longer has the stream
     */
     DLLLOCAL int64_t streamTakenBytes(int32_t stream_id);
+
+    //! Returns the monotonic time (microseconds) of the last data received on a CONNECT stream, 0 if there was none
+    /** @return the time, or -1 if the session is closed or no more data can come on the stream
+    */
+    DLLLOCAL int64_t streamLastDataUs(int32_t stream_id);
 
     //! Returns the number of bytes of the stream's data that wait in its send buffer
     /** The data that nghttp2 has taken is not included, a pong frame kept for a full buffer is.

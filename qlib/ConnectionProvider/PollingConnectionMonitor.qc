@@ -72,7 +72,10 @@ public hashdecl PollingConnectionMonitorStopInfo {
     #! @ref True if every ping task of the monitor ended by the timeout, and \c io_processed is @ref True
     bool complete = True;
 
-    #! the number of ping tasks of the monitor that had not ended; at least the number of \c tasks, as it also counts a task that the async I/O controller had not started yet
+    #! the number of ping tasks of the monitor that had started and not ended; at least the number of \c tasks
+    /** A task that the async I/O controller had not started yet is not counted: the stop takes it back, and it does
+        nothing when the controller starts it (since ConnectionProvider 3.33)
+    */
     int outstanding = 0;
 
     #! the ping tasks that were still running, ordered by connection name
@@ -116,6 +119,7 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
             @code
             Mutex m_pin = m;
             @endcode
+            and locks and unlocks it with the local: the member can be gone when it is unlocked.
 
             Ping results are delivered on async I/O controller worker threads
             (@ref handlePingResult()), and the monitor can be destroyed —
@@ -185,8 +189,10 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         #! WaitGroup for tracking active/inactive state
         WaitGroup mcnt();
 
-        #! Counter for in-flight thread pool tasks dispatched by timer callbacks
-        Counter task_cnt();
+        #! The pings that wait for their timer or for a thread of the task pool, and the ping tasks that run
+        /** Their closures hold this object, not the monitor, which can be destroyed before they run
+        */
+        Priv::PingWork ping_work();
 
         #! The ping tasks that are running, by task ID; for the cancellation of ping starts and for stop(timeout)
         hash<string, hash<PingTaskInfo>> ping_tasks();
@@ -239,7 +245,11 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
     }
 
     #! Stops monitoring and destroys the object
+    /** As stop(): on a thread of the async I/O controller, a ping task that is running is not waited for; it ends
+        without a result, and the operation of its ping is aborted
+    */
     destructor() {
+        ping_work.close();
         stop();
     }
 
@@ -274,8 +284,8 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         Mutex m_pin = m;
         # messages queued by deferLog() under the lock are emitted after it is released
         on_exit flushDeferredLogs();
-        m.lock();
-        on_exit m.unlock();
+        m_pin.lock();
+        on_exit m_pin.unlock();
 
         if (stopping > 0) {
             throw "MONITOR-START-ERROR", "cannot start while the monitor is being stopped";
@@ -292,6 +302,15 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         cancelled through the @ref Qore::Thread::CancellationScope "CancellationScope" of its start (see
         @ref pcm_start_contract); the method then waits for every ping task of the monitor to end, however long
         that takes.  Use stop(timeout) to bound the wait.
+
+        A ping whose task has not started is taken back instead: it does nothing when the task starts.
+
+        On a thread of the async I/O controller, in a callback or in a task submitted with
+        @ref AsyncSocketIo::AsyncSocketIoController::submitTask() "submitTask()", the method requests the cancellation
+        of the ping tasks that are running and returns without waiting for them, as they can need such a thread
+        themselves; their results are discarded, as for stop(timeout).
+
+        @since ConnectionProvider 3.33 does not wait for ping tasks on a thread of the async I/O controller
     */
     stop() {
         stopIntern(False);
@@ -317,7 +336,8 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         variant with a timeout has not returned, start() throws an exception and add() and addOrUpdate() add
         connections without restarting monitoring; once every stop has returned, start() can start monitoring again
         (also while such a task is still running), and add() restarts it if \a autostart is set.  Destroying the
-        monitor calls stop(), which waits for such a task without a time limit.
+        monitor calls stop(), which waits for such a task without a time limit, but not on a callback worker or in a
+        task of the async I/O controller.
 
         @note When another stop is in progress, this method neither waits for it to return nor ends it: it waits for
         the ping tasks of the monitor and for the processing of the cancellation of the pings in their I/O that
@@ -338,7 +358,8 @@ if (!info.complete) {
     }
 
     #! Stops monitoring and clears all connections, waiting without a time limit for the monitor's ping tasks to end
-    /** As stop(), and removes every connection from the monitor.  Use stopClear(timeout) to bound the wait.
+    /** As stop(), and removes every connection from the monitor.  Use stopClear(timeout) to bound the wait.  As stop(),
+        it does not wait for running ping tasks on a callback worker or in a task of the async I/O controller.
     */
     stopClear() {
         stopIntern(True);
@@ -361,7 +382,8 @@ if (!info.complete) {
     /** @param clear if the connections are removed
         @param timeout_ms the longest time to wait; @ref nothing to wait without a time limit; 0 or less: no wait
 
-        @return the outcome of the stop; with no timeout, every task has ended
+        @return the outcome of the stop; with no timeout, every task has ended, unless the calling thread is one of the
+        async I/O controller that does not wait for them (see onSharedThread())
     */
     private:internal hash<PollingConnectionMonitorStopInfo> stopIntern(bool clear, *int timeout_ms) {
         # Pin @c m across this method: see @ref pcm_lock_pin
@@ -413,12 +435,7 @@ if (!info.complete) {
             # the pings that the other stops in progress cancel
             cancel_again_names = keys stop_cancel_names;
             foreach string name in (keys cache) {
-                if (cache{name}.timer_id) {
-                    if (controller.cancelTimer(cache{name}.timer_id)) {
-                        task_cnt.dec();
-                    }
-                    delete cache{name}.timer_id;
-                }
+                cancelPingTimer(name);
                 if (cache{name}.ping_active) {
                     cache{name}.ping_active = False;
                     # listed for the stops that run while this one is in progress, until the exit handler above
@@ -458,19 +475,23 @@ if (!info.complete) {
             int wait_ms = remainingMs(deadline_us);
             rv.io_processed = wait_ms > 0 ? controller.waitForProcessing(wait_ms) : False;
         }
-        # Wait for all in-flight thread pool tasks to complete
+        # Wait for all running ping tasks to complete
         if (!exists deadline_us) {
-            task_cnt.waitForZero();
+            # not on a thread that the tasks can need: they run in the task pool, and the start of a ping can wait for
+            # callbacks; with all such threads waiting here, none of the tasks would end
+            if (!onSharedThread()) {
+                ping_work.waitEnd();
+            }
         } else {
             # (the counter's wait has no time limit with a timeout of 0 or less)
             int wait_ms = remainingMs(deadline_us);
             if (wait_ms > 0) {
-                task_cnt.waitForZero(wait_ms);
+                ping_work.waitEnd(wait_ms);
             }
             # the tasks and the count are read together under the lock: a task leaves the list before it leaves
             # the count, so the count is at least the number of tasks listed
             AutoLock al(m);
-            rv.outstanding = task_cnt.getCount();
+            rv.outstanding = ping_work.getRunning();
             foreach hash<PingTaskInfo> task in (ping_tasks.values()) {
                 rv.tasks += <PollingConnectionMonitorTaskInfo>{
                     "name": task.name,
@@ -492,6 +513,26 @@ if (!info.complete) {
                 count == 1 ? "" : "s");
         }
         return rv;
+    }
+
+    #! Returns @ref True on a thread that other work of the async I/O controller can need
+    private:internal static bool onSharedThread() {
+        return Qore::AsyncIoController::onCallbackWorker() || Qore::AsyncIoController::onTaskWorker();
+    }
+
+    #! Cancels the timer of the next ping of a connection, if any; called with the lock held
+    /** An entry has a timer from the time its next ping is scheduled until the task of the ping takes the lock.  The
+        ping is taken back first, so it is not made even if its timer has fired and its task waits for a thread of
+        the task pool, which can be the thread that calls this method
+    */
+    private:internal cancelPingTimer(string name) {
+        *int timer_id = cache{name}.timer_id;
+        if (timer_id) {
+            # an entry with a timer has the generation that its ping was scheduled with
+            ping_work.takeBack(cache{name}.ping_gen);
+            delete cache{name}.timer_id;
+            controller.cancelTimer(timer_id);
+        }
     }
 
     #! Returns the milliseconds left until the given monotonic deadline, rounded up; 0 if it has passed
@@ -558,8 +599,8 @@ if (!info.complete) {
         }
         # messages queued by deferLog() under the lock are emitted after it is released
         on_exit flushDeferredLogs();
-        m.lock();
-        on_exit m.unlock();
+        m_pin.lock();
+        on_exit m_pin.unlock();
         if (*hash<PollInfo> info = cache{name}) {
             # if the connection has already been added, then ignore
             if (info.conn == conn) {
@@ -613,14 +654,16 @@ if (!info.complete) {
         @param start_pending wait until the next cycle to poll
     */
     private:internal replaceEntry(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
+        # Pin @c m across this method: see @ref pcm_lock_pin
+        Mutex m_pin = m;
         string name = conn.getName();
         # the messages queued by deferLog() under the lock are emitted by the caller, after the deferral
         while (True) {
             # the starts of the pings that are cancelled
             list<CancellationScope> start_scopes;
             {
-                m.lock();
-                on_exit m.unlock();
+                # not lock(), which can be a method of a subclass's own class and could not be cancelled here
+                AutoLock al(m_pin);
                 *hash<PollInfo> info = cache{name};
                 if (info) {
                     # if the connection has already been added, then ignore
@@ -628,12 +671,7 @@ if (!info.complete) {
                         return;
                     }
                     # cancel existing timer
-                    if (info.timer_id) {
-                        if (controller.cancelTimer(info.timer_id)) {
-                            task_cnt.dec();
-                        }
-                        delete cache{name}.timer_id;
-                    }
+                    cancelPingTimer(name);
                     # every ping of the entry is stale from now on: the end of a ping while the lock is released
                     # below, such as its result or its abandonment after an exception, must not handle its outcome
                     # or schedule a ping for the entry that is replaced
@@ -670,14 +708,10 @@ if (!info.complete) {
         list<CancellationScope> start_scopes;
 
         {
-            m.lock();
-            on_exit m.unlock();
+            m_pin.lock();
+            on_exit m_pin.unlock();
             if (cache{name}) {
-                if (cache{name}.timer_id) {
-                    if (controller.cancelTimer(cache{name}.timer_id)) {
-                        task_cnt.dec();
-                    }
-                }
+                cancelPingTimer(name);
                 need_cancel = cache{name}.ping_active;
                 if (need_cancel) {
                     start_scopes = takeStartScopes(name);
@@ -727,15 +761,11 @@ if (!info.complete) {
     *bool removeConnectionNoWait(string name) {
         # Pin @c m across this method: see @ref pcm_lock_pin
         Mutex m_pin = m;
-        m.lock();
-        on_exit m.unlock();
-        *hash<PollInfo> info = remove cache{name};
-        if (info) {
-            if (info.timer_id) {
-                if (controller.cancelTimer(info.timer_id)) {
-                    task_cnt.dec();
-                }
-            }
+        m_pin.lock();
+        on_exit m_pin.unlock();
+        if (cache{name}) {
+            cancelPingTimer(name);
+            remove cache{name};
             if (autostart && !cache && active) {
                 active = False;
                 mcnt.done();
@@ -804,34 +834,60 @@ if (!info.complete) {
             return;
         }
         # Cancel existing timer if any
-        if (cache{name}.timer_id) {
-            if (controller.cancelTimer(cache{name}.timer_id)) {
-                task_cnt.dec();
-            }
-            delete cache{name}.timer_id;
-        }
+        cancelPingTimer(name);
         string conn_name = name;
         int gen = cache{name}.ping_gen = nextGen();
-        task_cnt.inc();
+        # the closures below hold these, not the monitor, which can be destroyed before they run
+        Priv::PingWork work = ping_work;
+        AsyncSocketIo::AsyncSocketIoController ctrl = controller;
+        work.add(gen);
         # Create closures here (not nested inside the timer callback) to avoid
         # ThreadClosureVariableStack lookup failures on the I/O thread — nested
         # closures cannot resolve outer-scope closure variables across threads.
         code<nothing()> task = sub () {
-            on_exit task_cnt.dec();
-            submitPing(conn_name, gen);
+            if (!work.begin(gen)) {
+                # taken back meanwhile
+                return;
+            }
+            on_exit work.end();
+            try {
+                submitPing(conn_name, gen);
+            } catch (hash<ExceptionInfo> ex) {
+                # the monitor was destroyed by a thread that does not wait for this task
+                if (!PollingConnectionMonitor::endedWithMonitor(work, ex)) {
+                    rethrow;
+                }
+            }
         };
         code<nothing()> cancel_cb = sub () {
-            task_cnt.dec();
+            work.takeBack(gen);
         };
         try {
-            # the timer's cancel callback balances the count when the module cleanup cancels the timer at the end of
+            # the timer's cancel callback takes the ping back when the module cleanup cancels the timer at the end of
             # the process, as its callback never runs then (qore#7116)
             cache{name}.timer_id = controller.addTimerDelay(delay, sub () {
+                if (!work.isWaiting(gen)) {
+                    return;
+                }
                 try {
-                    controller.submitTask(task, cancel_cb);
+                    ctrl.submitTask(task, cancel_cb);
                 } catch (hash<ExceptionInfo> ex) {
+                    # the sandbox of the monitor has too many waiting tasks: the ping is made later; the new timer
+                    # takes the place of this one, so that it is not refused
+                    if (ex.err == "SANDBOX-QUEUE-LIMIT") {
+                        # the ping is taken back also if the monitor is destroyed meanwhile
+                        work.takeBack(gen);
+                        try {
+                            postponePing(conn_name, gen, ex);
+                        } catch (hash<ExceptionInfo> ex1) {
+                            if (!PollingConnectionMonitor::endedWithMonitor(work, ex1)) {
+                                rethrow;
+                            }
+                        }
+                        return;
+                    }
                     # at the end of the process, the module cleanup can refuse the task, whose cancel callback has
-                    # balanced the count then (qore#7116)
+                    # taken the ping back then (qore#7116)
                     if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
                         rethrow;
                     }
@@ -839,7 +895,7 @@ if (!info.complete) {
             # (no owner: the timer's callback is not tracked per owner, as before)
             }, "", cancel_cb);
         } catch (hash<ExceptionInfo> ex) {
-            task_cnt.dec();
+            work.takeBack(gen);
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the connection is not polled
             # again (qore#7027)
@@ -856,6 +912,8 @@ if (!info.complete) {
     private submitPing(string name, int gen) {
         # Pin @c m across this method: see @ref pcm_lock_pin
         Mutex m_pin = m;
+        # held here, as the monitor can be destroyed by a thread that does not wait for this task (see stop())
+        Priv::PingWork work = ping_work;
         # Step 1: check eligibility and capture the connection reference under the lock,
         # then release the lock BEFORE calling startPollConnect().
         #
@@ -881,19 +939,19 @@ if (!info.complete) {
         # the ping timeout that bounds the start, and the start of the ping
         date start_timeout;
         date ping_start;
-        {
-            # taken with the cancellation of the thread deferred: a cancellation raised by this wait would end the
-            # task of the timer before the ping starts, leaving the ID of the timer that fired set, and no ping would
-            # be scheduled again (qore#8892); a cancellation is raised by the first cancellation point of the ping
-            # instead, which is handled as below; a closure, as a reference to a method of a builtin class has no
-            # Program, and its deferral is refused for a sandboxed caller that may not control threads
-            defer_thread_cancel(sub () {
-                m.lock();
-            });
-            on_exit m.unlock();
+        # done with the cancellation of the thread deferred: a cancellation raised by the wait for m would end the task
+        # of the timer before the ping starts, leaving the ID of the timer that fired set, and no ping would be
+        # scheduled again (qore#8892); a cancellation is raised by the first cancellation point of the ping instead,
+        # which is handled as below; a closure, as a reference to a method of a builtin class has no Program, and its
+        # deferral is refused for a sandboxed caller that may not control threads.  With an AutoLock, as a subclass can
+        # set a lock of its own class, whose lock() would be code that cannot be cancelled here
+        bool current;
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
             if (!cache{name} || !active || cache{name}.ping_gen != gen || cache{name}.ping_active) {
                 return;
             }
+            current = True;
             delete cache{name}.timer_id;
             # Mark as active before releasing the lock to prevent concurrent submits
             cache{name}.ping_active = True;
@@ -919,11 +977,14 @@ if (!info.complete) {
                 # handled as a ping that could not be started, below
                 scope_ex = ex;
             }
+        });
+        if (!current) {
+            return;
         }
         # the task is no longer listed however it ends (a cancellation of the thread is deferred while the lock is
         # taken)
         on_exit defer_thread_cancel(sub () {
-            AutoLock al(m);
+            AutoLock al(m_pin);
             remove ping_tasks{task_id};
         });
         # the operation of the ping
@@ -937,7 +998,21 @@ if (!info.complete) {
         # (qore#8892): the ping ends without a result and the next one is scheduled (registered before the handlers
         # that hold m, so it runs after them)
         on_error if (!settled) {
-            defer_thread_cancel(\abandonPing(), name, cur_gen, spop, $1);
+            hash<ExceptionInfo> ping_ex = $1;
+            # aborted first, by a static method: a call of a method of the monitor is refused once it is destroyed
+            *hash<ExceptionInfo> abort_ex;
+            if (spop) {
+                defer_thread_cancel(sub () {
+                    abort_ex = PollingConnectionMonitor::abortOperation(spop);
+                });
+            }
+            try {
+                defer_thread_cancel(\abandonPing(), name, cur_gen, exists spop, abort_ex, ping_ex);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!PollingConnectionMonitor::endedWithMonitor(work, ex)) {
+                    rethrow;
+                }
+            }
         }
         # m is NOT held here — startPollConnect() may block for async ping ops
 
@@ -959,7 +1034,8 @@ if (!info.complete) {
             # removed or replaced) has no I/O: its operation is aborted, and the task ends
             if (!startEnded(task_id, name, gen)) {
                 settled = True;
-                abortDroppedPing(name, spop);
+                *hash<ExceptionInfo> abort_ex = PollingConnectionMonitor::abortOperation(spop);
+                logDroppedPing(name, abort_ex);
                 return;
             }
             log(LoggerLevel::DEBUG, "%y: starting connect ping to %y; poll state: %y", name,
@@ -975,8 +1051,8 @@ if (!info.complete) {
                 };
             }
             on_exit flushDeferredLogs();
-            m.lock();
-            on_exit m.unlock();
+            m_pin.lock();
+            on_exit m_pin.unlock();
             if (ping_tasks{task_id}) {
                 ping_tasks{task_id}.phase = "dispatch";
                 remove ping_tasks{task_id}.scope;
@@ -1007,11 +1083,12 @@ if (!info.complete) {
             # released (this handler is registered first, so it runs last)
             bool dropped = False;
             on_exit if (dropped) {
-                abortDroppedPing(name, spop);
+                *hash<ExceptionInfo> abort_ex = PollingConnectionMonitor::abortOperation(spop);
+                logDroppedPing(name, abort_ex);
             }
             on_exit flushDeferredLogs();
-            m.lock();
-            on_exit m.unlock();
+            m_pin.lock();
+            on_exit m_pin.unlock();
             if (!cache{name} || cache{name}.ping_gen != gen || !cache{name}.ping_active) {
                 dropped = True;
                 settled = True;
@@ -1039,11 +1116,12 @@ if (!info.complete) {
         # controller, is aborted after the lock is released (this handler is registered first, so it runs last)
         bool dropped = False;
         on_exit if (dropped) {
-            abortDroppedPing(name, spop);
+            *hash<ExceptionInfo> abort_ex = PollingConnectionMonitor::abortOperation(spop);
+            logDroppedPing(name, abort_ex);
         }
         on_exit flushDeferredLogs();
-        m.lock();
-        on_exit m.unlock();
+        m_pin.lock();
+        on_exit m_pin.unlock();
         if (!cache{name} || !active || cache{name}.ping_gen != gen || !cache{name}.ping_active) {
             # Stale: the connection was removed, replaced or added again, or the monitor was
             # stopped, while we were outside the lock.  An entry that replaces this ping's
@@ -1092,7 +1170,14 @@ if (!info.complete) {
         string conn_name = name;
         auto wrapped_spop = new DelegatingPollOperation(spop,
             sub (hash<SocketPollResultInfo> result) {
-                handlePingResult(conn_name, submit_gen, result);
+                try {
+                    handlePingResult(conn_name, submit_gen, result);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the result of a ping that the destruction of the monitor cancelled
+                    if (!PollingConnectionMonitor::endedWithMonitor(work, ex)) {
+                        rethrow;
+                    }
+                }
             });
         controller.submit(<SocketPollOperationInfo>{
             "sock": poll_info.socket,
@@ -1157,10 +1242,10 @@ if (!info.complete) {
         # ping active and the connection without pings (qore#8892): the ping ends without a result and the next one
         # is scheduled (this handler runs after m has been released)
         on_error if (!settled) {
-            defer_thread_cancel(\abandonPing(), name, gen, NOTHING, $1);
+            defer_thread_cancel(\abandonPing(), name, gen, False, NOTHING, $1);
         }
-        m.lock();
-        on_exit m.unlock();
+        m_pin.lock();
+        on_exit m_pin.unlock();
         if (!cache{name} || cache{name}.ping_gen != gen) {
             settled = True;
             return;  # connection removed or replaced; stale result
@@ -1242,14 +1327,16 @@ if (!info.complete) {
         thread that runs it (@ref Qore::cancel_thread() "cancel_thread()" or an interrupt of its program) at one of
         its cancellation points, would otherwise leave the ping active, and the monitor would never ping the
         connection again (qore#8892).  If the ping is still current, it ends without a result and the next ping is
-        scheduled; its operation, if it was not given to the async I/O controller, is aborted.
+        scheduled.
 
         @param name the connection name
         @param gen the generation under which the ping is current
-        @param spop the operation of the ping if it was not given to the controller
+        @param aborted if the ping had an operation that was not given to the controller, which the caller aborted
+        @param abort_ex the error of this abort, if any
         @param ex the exception that ended the ping
     */
-    private:internal abandonPing(string name, int gen, *AbstractPollOperation spop, hash<ExceptionInfo> ex) {
+    private:internal abandonPing(string name, int gen, bool aborted, *hash<ExceptionInfo> abort_ex,
+            hash<ExceptionInfo> ex) {
         {
             AutoLock al(m);
             if (cache{name} && cache{name}.ping_gen == gen) {
@@ -1262,24 +1349,70 @@ if (!info.complete) {
                 }
             }
         }
-        if (spop) {
-            abortDroppedPing(name, spop);
+        if (aborted) {
+            logDroppedPing(name, abort_ex);
         }
         # emitted here, as the handlers of the caller that flush its messages have run
         flushDeferredLogs();
     }
 
-    #! Aborts the operation of a ping that the monitor cancelled before giving it to the controller; called without the lock held
-    /** The operation was never given to the async I/O controller, so nothing else aborts it; an error of the abort
-        is logged
+    #! Schedules the next ping of a connection whose ping was refused as its sandbox has too many waiting tasks
+    /** Called by the timer of the ping, without the lock held
+
+        @param name the connection name
+        @param gen the generation of the refused ping
+        @param ex the refusal
     */
-    private:internal abortDroppedPing(string name, AbstractPollOperation spop) {
-        log(LoggerLevel::DEBUG, "%y: the ping was cancelled while it started; its operation is aborted", name);
+    private:internal postponePing(string name, int gen, hash<ExceptionInfo> ex) {
+        # Pin @c m across this method: see @ref pcm_lock_pin
+        Mutex m_pin = m;
+        # also in a cancelled thread, which gets no lock: the connection would never be polled again
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
+            if (cache{name} && active && cache{name}.ping_gen == gen && !cache{name}.ping_active) {
+                deferLog(LoggerLevel::WARN, sprintf("%y: the ping is postponed: %s", name,
+                    log_get_masked_exception_summary(ex)));
+                # the timer that fired
+                delete cache{name}.timer_id;
+                scheduleNextPing(name, ping_repeat);
+            }
+        });
+        flushDeferredLogs();
+    }
+
+    #! Logs that the operation of a ping was aborted, which was never given to the async I/O controller; called without the lock held
+    /** The caller aborts the operation first, with abortOperation(): nothing else aborts it, and a thread that does not
+        wait for the task can destroy the monitor at any time, after which every call of a method of the object is
+        refused.
+
+        @param name the connection name
+        @param ex the error of the abort, if any
+    */
+    private:internal logDroppedPing(string name, *hash<ExceptionInfo> ex) {
+        log(LoggerLevel::DEBUG, "%y: the ping was cancelled while it started; its operation was aborted", name);
+        if (ex) {
+            log(LoggerLevel::INFO, "%y: error aborting the operation of a cancelled ping: %s", name,
+                http_get_masked_exception_string(ex));
+        }
+    }
+
+    #! Returns @ref True if the exception ended the work of a ping because its monitor was destroyed meanwhile
+    /** Messages that the ping queued with deferLog() and that were not logged are lost then: the async I/O controller
+        clears the thread data after each task and callback, so no other monitor logs them.
+
+        @param work the ping work of the monitor
+        @param ex the exception
+    */
+    private:internal static bool endedWithMonitor(Priv::PingWork work, hash<ExceptionInfo> ex) {
+        return ex.err == "OBJECT-ALREADY-DELETED" && work.isClosed();
+    }
+
+    #! Aborts an operation that was not given to the async I/O controller; returns the error of the abort, if any
+    private:internal static *hash<ExceptionInfo> abortOperation(AbstractPollOperation spop) {
         try {
             spop.abort();
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::INFO, "%y: error aborting the operation of a cancelled ping: %s", name,
-                http_get_masked_exception_string(ex));
+            return ex;
         }
     }
 
@@ -1493,6 +1626,68 @@ hashdecl PollInfo {
 
     # other data stored alongside the connection
     *hash<auto> other;
+}
+
+# the pings of a monitor that wait for their timer or for a thread of the task pool, and its running ping tasks: whether
+# a ping runs or is taken back is decided in one step, so it is counted down exactly once; no other lock is taken here,
+# and a call is no cancellation point, so the count is also right on a cancelled thread
+class PingWork {
+    private {
+        # the ping tasks that started and have not ended
+        Counter running();
+        # the generations of the pings that no task has started
+        hash<string, bool> waiting();
+        # set when the monitor is being destroyed
+        bool closed = False;
+    }
+
+    # adds a ping whose timer is about to be set
+    synchronized add(int gen) {
+        waiting{gen} = True;
+    }
+
+    # called when the task of a ping starts; returns False if the ping was taken back: the task then does nothing
+    synchronized bool begin(int gen) {
+        if (!(remove waiting{gen})) {
+            return False;
+        }
+        running.inc();
+        return True;
+    }
+
+    # called when a task that began ends
+    end() {
+        running.dec();
+    }
+
+    synchronized bool isWaiting(int gen) {
+        return waiting{gen} ?? False;
+    }
+
+    synchronized takeBack(int gen) {
+        remove waiting{gen};
+    }
+
+    synchronized close() {
+        closed = True;
+    }
+
+    synchronized bool isClosed() {
+        return closed;
+    }
+
+    # waits for the running tasks; without a time limit if none is given; a limit must be positive
+    waitEnd(*int timeout_ms) {
+        if (exists timeout_ms) {
+            running.waitForZero(timeout_ms);
+        } else {
+            running.waitForZero();
+        }
+    }
+
+    int getRunning() {
+        return running.getCount();
+    }
 }
 
 # a ping task that is running

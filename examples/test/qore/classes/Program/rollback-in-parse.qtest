@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The initializer of a module that is loaded while code is parsed in a Program can roll back pending code in the same
+# Program, or make a parse there that fails: the parse that loads the module goes on, and what it parses afterwards has
+# its label and lines.  One process, a few seconds; run it with limits of 600 seconds and 8 GB.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class RollbackInParseTest
+
+public class RollbackInParseTest inherits QUnit::Test {
+    private {
+        #! for the modules that the test writes
+        TmpDir tmp("rollback-in-parse-");
+        #! the object that the modules share with the test
+        object shared;
+        #! for the names of the modules, each of which is initialized once
+        int count = 0;
+
+        #! rolls back the pending code
+        const Rollback = "p.parseRollback();";
+        #! a parse that fails
+        const Failed = "try { p.parse(\"int sub bad( {\", \"bad\"); } catch (hash<ExceptionInfo> ex) { "
+            "t.err = ex.err; }";
+        #! commits a function, which also commits the code parsed before the module is loaded
+        const Commit = "p.parse(\"int sub inner() { return 7; }\", \"inner\");";
+        #! adds a function that is not committed
+        const Pending = "p.parsePending(\"int sub dropped() { return 8; }\", \"dropped\");";
+
+        #! what the initializers do: the code, whether it commits, and whether a parse in it fails
+        const Actions = {
+            "rollback": (Rollback, False, False),
+            "failed parse": (Failed, False, True),
+            "commit and rollback": (Commit + " " + Pending + " " + Rollback, True, False),
+            "commit and failed parse": (Commit + " " + Failed, True, True),
+            "two rollbacks": (Rollback + " " + Pending + " " + Rollback, False, False),
+        };
+    }
+
+    constructor() : QUnit::Test("RollbackInParse", "1.0", \ARGV) {
+        shared = getSharedModule();
+        map addTestCase("%requires: " + $1.key, \loadTest(), ("%requires ", "\n") + $1.value), Actions.pairIterator();
+        map addTestCase("%try-module: " + $1.key, \loadTest(), ("%try-module ", "\n%endtry\n") + $1.value),
+            Actions.pairIterator();
+        map addTestCase("%module-cmd: " + $1.key, \commandTest(), $1.value), Actions.pairIterator();
+        map addTestCase("nested loads: " + $1.key, \nestedTest(), $1.value), Actions.pairIterator();
+        addTestCase("the parse fails after the module is loaded", \failAfterLoadTest());
+        addTestCase("an expression created after a rollback", \expressionTest());
+        set_return_value(main());
+    }
+
+    #! writes a module and returns its path
+    private string writeModule(string name, string init, string code = "") {
+        string path = sprintf("%s/%s.qm", tmp.path, name);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.printf("%%modern
+%smodule %s {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+%s}
+%s", init ? "%requires " + tmp.path + "/RipTarget.qm\n" : "", name, init, code);
+        f.close();
+        return path;
+    }
+
+    #! writes a module whose initializer runs the given code and returns its path
+    private string writeInitModule(string init) {
+        return writeModule("RipInit" + ++count, sprintf("    init = sub () {
+        RipTarget t = RipTarget::state;
+        Program p = t.target;
+        %s
+        ++t.done;
+    };
+", init));
+    }
+
+    #! loads the module that the modules share with the test, and returns its object
+    /** loaded at run time, so that the test and the modules have the same one also when this file is compiled
+    */
+    private object getSharedModule() {
+        load_module(writeModule("RipTarget", "", "public class RipTarget {
+    public {
+        # the Program in which the initializers work
+        *Program target;
+        # the error of a parse of an initializer
+        *string err;
+        # an expression that an initializer creates in the Program
+        *Expression expression;
+        # the number of initializers that ran to their end
+        int done = 0;
+
+        static RipTarget state();
+    }
+}
+public object sub rip_target() {
+    return RipTarget::state;
+}
+"));
+        return call_function("rip_target");
+    }
+
+    #! returns a Program with the committed function f(), which the initializers work in
+    private Program getTarget() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        p.parse("int sub f(int i) {\n    return 1 / i;\n}", "first");
+        shared.target = p;
+        shared.done = 0;
+        remove shared.err;
+        return p;
+    }
+
+    #! returns the code that is parsed: functions before the directive, and div() after it
+    private static string getCode(string directive) {
+        return "int sub before() { return 2; }\nint sub between() { return 3; }\n" + directive
+            + "int sub div(int i) {\n    return 1 / i;\n}\n";
+    }
+
+    #! checks that a division by zero in the function is raised in the given source and line
+    private checkDivision(Program p, string func, string label, int line) {
+        assertEq(1, p.callFunction(func, 1), func);
+        try {
+            p.callFunction(func, 0);
+            fail(func + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(("DIVISION-BY-ZERO", label, line), (ex.err, ex.file, ex.line), func);
+        }
+    }
+
+    #! checks what the initializer has left: what it committed, with the code parsed before it, and nothing else
+    private checkInitializer(Program p, bool commits, bool fails, int done = 1) {
+        assertEq(done, shared.done, "the initializers ran to their end");
+        assertEq(fails ? "PARSE-EXCEPTION" : NOTHING, shared.err, "the error of the parse of the initializer");
+        assertEq((commits, commits), (p.existsFunction("before"), p.existsFunction("inner")), "committed code");
+        assertFalse(p.existsFunction("dropped"), "code that was rolled back");
+        checkDivision(p, "f", "first", 2);
+    }
+
+    #! the code after the directive is committed, with its label and lines
+    loadTest(string start, string end, string init, bool commits, bool fails) {
+        Program p = getTarget();
+        on_exit remove shared.target;
+        string label = "outer-" + get_random_string(20);
+        p.parse(getCode(start + writeInitModule(init) + end), label);
+        checkInitializer(p, commits, fails);
+        # the line of the division: two functions, the directive and the line of the function before it
+        checkDivision(p, "div", label, end == "\n" ? 5 : 6);
+        checkReparse(p);
+    }
+
+    #! a user module has no commands: it is loaded, and the parse fails with the place of the directive
+    commandTest(string init, bool commits, bool fails) {
+        Program p = getTarget();
+        on_exit remove shared.target;
+        string label = "outer-" + get_random_string(20);
+        try {
+            p.parse(getCode("%module-cmd(" + writeInitModule(init) + ") command\n"), label);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(("PARSE-COMMAND-ERROR", label, 3), (ex.err, ex.file, ex.line));
+        }
+        checkInitializer(p, commits, fails);
+        assertFalse(p.existsFunction("div"), "the code after the directive is rolled back");
+        checkReparse(p);
+    }
+
+    #! an initializer parses code in the Program that loads another module, whose initializer does the given work
+    nestedTest(string init, bool commits, bool fails) {
+        string label = "middle-" + get_random_string(20);
+        string path = writeInitModule(sprintf("p.parse(\"%%requires %s\\n"
+            "int sub middle(int i) {\\n    return 1 / i;\\n}\", \"%s\");", writeInitModule(init), label));
+        Program p = getTarget();
+        on_exit remove shared.target;
+        string outer = "outer-" + get_random_string(20);
+        p.parse(getCode("%requires " + path + "\n"), outer);
+        checkInitializer(p, commits, fails, 2);
+        checkDivision(p, "middle", label, 3);
+        checkDivision(p, "div", outer, 5);
+        checkReparse(p);
+    }
+
+    #! returns the numbers of strings and locations of the Program, or nothing without library debugging
+    private static *hash<auto> getMetadata(Program p) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        # debug-builtin-guard: returned above without library debugging
+        return call_function("dbg_program_metadata", p){"strings", "locations"};
+    }
+
+    #! the rollback of the parse that loads the module removes its strings and locations, unless they were committed
+    failAfterLoadTest() {
+        foreach string init in ("", Rollback, Failed) {
+            Program p = getTarget();
+            on_exit remove shared.target;
+            *hash<auto> metadata = getMetadata(p);
+            assertThrows("PARSE-EXCEPTION", \p.parse(), (getCode("%requires " + writeInitModule(init) + "\n")
+                + "int sub bad( {", "outer"));
+            assertEq(metadata, getMetadata(p), "strings and locations: " + (init ?? "nothing done"));
+            assertFalse(p.existsFunction("before"));
+            checkInitializer(p, False, init == Failed);
+            checkReparse(p);
+        }
+    }
+
+    #! an expression that the initializer creates when no code is pending remains when the parse fails
+    /** The strings and locations of such a parse stay as well until the Program is deleted: the same number each time
+    */
+    expressionTest() {
+        Program p = getTarget();
+        on_exit {
+            remove shared.expression;
+            remove shared.target;
+        }
+        list<auto> metadata = (getMetadata(p),);
+        foreach int i in (1, 2) {
+            string label = "expression-" + get_random_string(20);
+            string path = writeInitModule(sprintf("%s t.expression = new Expression(p, \"1 / (f(1) - 1)\", \"%s\");",
+                Rollback, label));
+            assertThrows("PARSE-EXCEPTION", \p.parse(), (getCode("%requires " + path + "\n") + "int sub bad( {",
+                "outer"));
+            push metadata, getMetadata(p);
+            checkInitializer(p, False, False, i);
+            try {
+                shared.expression.eval();
+                fail("the expression did not raise an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(("DIVISION-BY-ZERO", label, 1), (ex.err, ex.file, ex.line));
+            }
+        }
+        if (metadata[0]) {
+            foreach string key in ("strings", "locations") {
+                int kept = metadata[1]{key} - metadata[0]{key};
+                assertGt(0, kept, key);
+                assertEq(kept, metadata[2]{key} - metadata[1]{key}, key);
+            }
+        }
+        checkReparse(p);
+    }
+
+    #! code can be parsed in the Program again
+    private checkReparse(Program p) {
+        p.parse("int sub later(int i) {\n    return 1 / i;\n}", "later");
+        checkDivision(p, "later", "later", 2);
+    }
+}

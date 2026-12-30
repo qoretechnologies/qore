@@ -164,7 +164,7 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
                 rethrow ex.err, getApiErrorDesc(method, ex), ex.arg;
             }
-        });
+        }, method);
     }
 
     #! Returns an enriched error description for non-BASELINKER-API-ERROR failures
@@ -246,7 +246,15 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
         Nothing is retried while
         @ref DataProvider::DataProviderRetryUtil::retriesSuppressed() "retries are suppressed".
     */
-    auto retryRequest(code func) {
+    auto retryRequest(code func, *string method = NOTHING) {
+        # The HTTP method is POST for every call, including reads. Unknown actions are writes.
+        bool read_only = inlist(method, (
+            "getCourierAccounts", "getCourierFields", "getCourierServices", "getCouriersList",
+            "getInventories", "getInventoryCategories", "getInventoryManufacturers",
+            "getInventoryProductsData", "getInventoryProductsList", "getInventoryProductsPrices",
+            "getInventoryProductsStock", "getJournalList", "getLabel", "getOrderPackages",
+            "getOrderReturnStatusList", "getOrderReturns", "getOrderSources", "getOrderStatusList",
+            "getOrders"));
         int retries = 0;
         while (True) {
             try {
@@ -276,7 +284,8 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
                         do_retry = True;
                     }
                 }
-                if (!do_retry) {
+                if (!do_retry || (ex.err != "BASELINKER-API-ERROR"
+                        && !RestClientIo::RestClientIo::canRepeatRequest("POST", ex, read_only))) {
                     rethrow;
                 }
                 ++retries;
@@ -587,6 +596,19 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
             };
         }
         return rv;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 

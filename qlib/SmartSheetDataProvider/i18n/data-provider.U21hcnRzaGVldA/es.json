@@ -1451,6 +1451,30 @@
           "source": "Fires when a sheet is updated in the Smartsheet account",
           "message": "Se activa cuando se actualiza una hoja en la cuenta de Smartsheet"
         },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Con qué frecuencia se consultan los eventos (segundos)"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Intervalo de sondeo en segundos (mínimo 60 s). El límite de Smartsheet es de 300 solicitudes por minuto"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID de la hoja"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hoja cuyos eventos se vigilan"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "El ID de la hoja cuyos eventos se vigilan; si no se indica, se informa de los eventos de todas las hojas"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.display_name": {
           "source": "Row created",
           "message": "Fila creada"
@@ -1462,6 +1486,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.desc": {
           "source": "Fires when a new row is created in a Smartsheet sheet",
           "message": "Se activa cuando se crea una nueva fila en una hoja de Smartsheet"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Con qué frecuencia se consultan los eventos (segundos)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Intervalo de sondeo en segundos (mínimo 60 s). El límite de Smartsheet es de 300 solicitudes por minuto"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID de la hoja"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hoja cuyos eventos se vigilan"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "El ID de la hoja cuyos eventos se vigilan; si no se indica, se informa de los eventos de todas las hojas"
         },
         "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.display_name": {
           "source": "Row updated",
@@ -1475,6 +1523,30 @@
           "source": "Fires when a row is updated in a Smartsheet sheet",
           "message": "Se activa cuando se actualiza una fila en una hoja de Smartsheet"
         },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Con qué frecuencia se consultan los eventos (segundos)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Intervalo de sondeo en segundos (mínimo 60 s). El límite de Smartsheet es de 300 solicitudes por minuto"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID de la hoja"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hoja cuyos eventos se vigilan"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "El ID de la hoja cuyos eventos se vigilan; si no se indica, se informa de los eventos de todas las hojas"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.display_name": {
           "source": "Row deleted",
           "message": "Fila eliminada"
@@ -1486,6 +1558,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.desc": {
           "source": "Fires when a row is deleted from a Smartsheet sheet",
           "message": "Se activa cuando se elimina una fila de una hoja de Smartsheet"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "Con qué frecuencia se consultan los eventos (segundos)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "Intervalo de sondeo en segundos (mínimo 60 s). El límite de Smartsheet es de 300 solicitudes por minuto"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "ID de la hoja"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "Hoja cuyos eventos se vigilan"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "El ID de la hoja cuyos eventos se vigilan; si no se indica, se informa de los eventos de todas las hojas"
         }
       }
     }

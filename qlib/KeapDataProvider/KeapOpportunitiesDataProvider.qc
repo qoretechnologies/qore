@@ -94,6 +94,26 @@ public class KeapOpportunitiesDataProvider inherits KeapDataProviderBase {
             },
         };
 
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "opportunities",
+            "id_option": "opportunity_id",
+            "filters": {
+                "contact_id": <KeapFilterInfo>{"name": "contact_id", "fields": ("contact.id",)},
+                "stage_id": <KeapFilterInfo>{"name": "stage_id", "fields": ("stage.id",)},
+            },
+            "orders": {
+                "date_created": "created_time",
+                "create_time": "created_time",
+                "last_updated": "update_time",
+                "next_action_date": "next_action_time",
+                "opportunity_name": "opportunity_title",
+            },
+            "default_order": "created_time",
+        };
+
         #! Child provider map
         const ChildMap = {
             "create": Class::forName("KeapCreateOpportunityDataProvider"),
@@ -138,35 +158,7 @@ public class KeapOpportunitiesDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # If opportunity_id provided, get single record
-        if (search_options.opportunity_id) {
-            hash<auto> result = doGet("opportunities/" + search_options.opportunity_id);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
-        }
-
-        # Build query params
-        hash<auto> params;
-        if (search_options.contact_id) {
-            params.contact_id = search_options.contact_id;
-        }
-        if (search_options.stage_id) {
-            params.stage_id = search_options.stage_id;
-        }
-        if (search_options.order_by) {
-            params.order_by = search_options.order_by;
-        }
-        if (search_options.order_direction) {
-            params.order_direction = search_options.order_direction;
-        }
-
-        list<hash<auto>> all_records = fetchAllPages("opportunities", "opportunities", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

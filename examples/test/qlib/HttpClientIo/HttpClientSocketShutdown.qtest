@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientSocketShutdownTest
+
+#! answers "/wait" only when it is released, and every other request at once
+class WaitHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! zero when a request for "/wait" has arrived
+        Counter arrived(1);
+        #! the answer is sent when it is zero
+        Counter release(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /wait/) {
+            arrived.dec();
+            release.waitForZero();
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Socket::shutdown() ends the use of a pooled connection whose operation waits in the I/O controller
+/** The request in progress gets one error at once, and the connection is not given to another request.  The thread that
+    makes the call can be cancelled: the connection is shut down all the same.
+*/
+class HttpClientSocketShutdownTest inherits QUnit::Test {
+    public {
+        #! the time limit of the requests, which they must not reach
+        const RequestTimeout = 15s;
+        #! the longest wait of the test itself: a hang guard only
+        const HoldWait = 60s;
+        #! the name and the options of each kind of connection
+        const Kinds = {
+            "HTTP/1.1": {"protocol": "h1", "tls": False},
+            "HTTP/1.1 with TLS": {"protocol": "h1", "tls": True},
+            "HTTP/2 with TLS": {"protocol": "h2", "tls": True},
+        };
+    }
+
+    constructor() : Test("HttpClientSocketShutdownTest", "1.0") {
+        foreach hash<auto> i in (Kinds.pairIterator()) {
+            addTestCase(i.key + ": the request in progress fails once", \requestTest(), (i.value, False));
+            addTestCase(i.key + ": the request in progress fails once, cancelled thread", \requestTest(),
+                (i.value, True));
+            addTestCase(i.key + ": an idle connection leaves the pool", \idleTest(), i.value);
+        }
+        set_return_value(main());
+    }
+
+    #! the request that waits for its response gets one error, and the next request another connection
+    requestTest(hash<auto> kind, bool cancelled) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        WaitHandler handler();
+        # the server's request ends before the server is stopped
+        on_exit handler.release.dec();
+        string url = getUrl(server, kind, handler);
+        HttpClientConnectionManager mgr = getManager(kind);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.waitForConnection();
+        HttpClientConnection conn = stream.getConnection();
+        Queue result();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                result.push(stream.request("GET", "/wait"));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        assertEq(0, handler.arrived.waitForZero(HoldWait), "the server has the request");
+        int start = clock_get_monotonic_us();
+        assertEq(0, shutdownSocket(conn.getSocket(), cancelled), "the result of the shutdown");
+        assertEq(0, done.waitForZero(HoldWait), "the request has ended");
+        assertLt(RequestTimeout.durationMicroseconds(), clock_get_monotonic_us() - start,
+            "it did not wait for its time limit");
+        auto v = result.get(HoldWait);
+        assertEq("hash<ExceptionInfo>", v.fullType(), sprintf("the request fails: %y", v));
+        assertNeq("HTTP-CLIENT-TIMEOUT", v.err, "the request does not reach its time limit");
+        assertEq(0, result.size(), "it fails once");
+        checkConnection(mgr, url, conn);
+    }
+
+    #! an idle connection that was shut down is not given to the next request
+    idleTest(hash<auto> kind) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        string url = getUrl(server, kind, new WaitHandler());
+        HttpClientConnectionManager mgr = getManager(kind);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        assertEq(200, stream.request("GET", "/ok").status_code, "the connection works");
+        HttpClientConnection conn = stream.getConnection();
+        assertEq(HttpClientConnectionState::Ready, conn.getConnectionState(), "the connection is idle");
+        assertEq(0, shutdownSocket(conn.getSocket(), False), "the result of the shutdown");
+        conn.waitForStateChange(HttpClientConnectionState::Ready, RequestTimeout);
+        checkConnection(mgr, url, conn);
+    }
+
+    #! shuts the socket down, in a thread that was cancelled before if \a cancelled is true
+    private auto shutdownSocket(Socket sock, bool cancelled) {
+        if (!cancelled) {
+            return sock.shutdown();
+        }
+        Queue result();
+        int tid = background sub () {
+            waitForCancellation();
+            try {
+                result.push(sock.shutdown());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        cancel_thread(tid, "test");
+        return result.get(HoldWait);
+    }
+
+    #! returns when the current thread has been cancelled; the cancellation stays pending
+    private waitForCancellation() {
+        try {
+            (new Queue()).get(HoldWait);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "THREAD-CANCELLED") {
+                rethrow;
+            }
+        }
+    }
+
+    #! the connection is closed, and the manager serves the next request over another one
+    private checkConnection(HttpClientConnectionManager mgr, string url, HttpClientConnection conn) {
+        # the request can get its error before the connection has its last state
+        int state = conn.getConnectionState();
+        while (state != HttpClientConnectionState::Closed) {
+            int last = state;
+            state = conn.waitForStateChange(last, RequestTimeout);
+            assertNeq(last, state, "the connection gets another state in time");
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        assertEq(200, stream.request("GET", "/ok").status_code, "the next request succeeds");
+        assertNeq(conn.uniqueHash(), stream.getConnection().uniqueHash(), "it was made on another connection");
+    }
+
+    private HttpClientConnectionManager getManager(hash<auto> kind) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": kind.protocol,
+            "accept_all_certs": True,
+            "request_timeout": RequestTimeout,
+            "max_request_retries": 0,
+        });
+    }
+
+    private string getUrl(HttpServer server, hash<auto> kind, AbstractHttpRequestHandler handler) {
+        server.setDefaultHandler("wait", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (kind.tls) {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        return sprintf("http%s://127.0.0.1:%d", kind.tls ? "s" : "", server.addListener(opts).port);
+    }
+}

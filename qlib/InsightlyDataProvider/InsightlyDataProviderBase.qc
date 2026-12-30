@@ -81,12 +81,13 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     "`X-Total-Count` response header",
             },
             "updated_after_utc": <DataProviderOptionInfo>{
-                "display_name": "Updated after (UTC)",
-                "short_desc": "Only return records updated after this UTC timestamp",
+                "display_name": "Updated after",
+                "short_desc": "Only return records updated after this timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only return records that were updated after the given UTC timestamp. "
+                "desc": "Only return records that were updated after the given timestamp. "
                     "Routes the request through Insightly's `/Search` endpoint. "
-                    "Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
+                    "Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in "
+                    "the server's time zone",
             },
             "field_name": <DataProviderOptionInfo>{
                 "display_name": "Field name",
@@ -203,13 +204,29 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @return a list of all result records
 
         Insightly returns flat JSON arrays; pagination is done via \c skip and \c top query params.
+
+        @throw PAGINATION-LIMIT-ERROR the list does not end
     */
     list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit) {
+        int page_count = 0;
+        return fetchPages(path, params, limit, \page_count);
+    }
+
+    #! Fetches all pages and counts the requests
+    /** @param path the API path
+        @param params optional query parameters
+        @param limit optional maximum number of results to return
+        @param page_count the number of the page that is requested; if an error is raised, the page that failed
+        @return a list of all result records
+    */
+    private list<hash<auto>> fetchPages(string path, *hash<auto> params, *int limit, reference<int> page_count) {
         list<hash<auto>> results = ();
         int skip = 0;
         int top = limit && limit < DefaultPageSize ? limit : DefaultPageSize;
+        hash<string, bool> seen_pages = {};
 
         while (True) {
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(skip), ++page_count);
             # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
             hash<auto!> qparams = params ?? {};
             qparams.skip = skip;
@@ -266,9 +283,9 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     default:
                         throw "INSIGHTLY-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                return response.body;
+                return InsightlyDataProviderBase::markUtcDates(response.body);
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -336,7 +353,10 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+            return False;
+        }
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
             return False;
         }
@@ -361,11 +381,48 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Formats a date value as an ISO 8601 UTC string for use with Insightly's <tt>updated_after_utc</tt>
-    /** @param d the date value (treated as UTC; Insightly accepts ISO 8601 with <tt>Z</tt> suffix)
+    /** @param d the date value, which is converted to UTC
         @return a string in the form \c "YYYY-MM-DDTHH:mm:SSZ"
     */
     static string formatUtcIso8601(date d) {
-        return d.format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+    }
+
+    #! Returns the body of an answer with the time zone in its UTC dates
+    /** Insightly documents a form without a time zone for the dates in the data of a record
+        (<tt>2026-07-01 08:30:00</tt>), and such a text is read as a date of the server's time zone.  So a date and time
+        without a time zone in a field whose name ends in \c _UTC is returned with it
+        (<tt>2026-07-01T08:30:00Z</tt>).  The date and the time can also have a \c "T" between them, and the seconds a
+        fraction.  A text in any other form and all other fields are not changed
+
+        @param body the body of an answer: a record or a list of records
+
+        @return the body with the time zone in its UTC dates
+    */
+    static auto markUtcDates(auto body) {
+        switch (body.typeCode()) {
+            case NT_LIST:
+                return map InsightlyDataProviderBase::markUtcDates($1), body;
+            case NT_HASH:
+                return body + (map {$1: replace(body{$1}, " ", "T") + "Z"}, keys body,
+                    $1 =~ /_UTC$/ && body{$1}.typeCode() == NT_STRING
+                    && body{$1} =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?$/);
+        }
+        return body;
+    }
+
+    #! Returns the body of a request with its UTC dates in the form that Insightly documents
+    /** Insightly documents the form \c "yyyy-MM-dd HH:mm:ss" for the dates in the data of a record, without a word on a
+        time zone.  Each date in a field whose name ends in \c _UTC is sent in this form, in UTC and without fractions
+        of a second; the other fields are not changed
+
+        @param body the body of a request that creates or updates a record
+
+        @return the body with its UTC dates as strings
+    */
+    static hash<auto> serializeUtcDates(hash<auto> body) {
+        return body + (map {$1: gmtime(body{$1}).format("YYYY-MM-DD HH:mm:SS")}, keys body,
+            $1 =~ /_UTC$/ && body{$1}.typeCode() == NT_DATE);
     }
 
     #! Builds list/search query parameters from a SearchOptions hash
@@ -443,25 +500,31 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Fetches records updated after the given timestamp via the <tt>/Search</tt> endpoint
-    /** Used by polling watch providers; returns up to \a max_records records sorted by
-        Insightly's default ordering. Falls back to the plain list endpoint if the
-        \c /Search endpoint returns an error.
+    /** Used by polling watch providers; returns all of the records in Insightly's default
+        ordering. Reads the plain list endpoint instead if Insightly refuses the search, which it does with HTTP 400
+        or 404 for the first page; any other error is raised.
+
+        @param resource the resource path
+        @param since the date and time from which changed records are listed
+        @param limit the maximum number of records to return
     */
-    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since,
-            int max_records = MaxPageSize) {
+    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int limit) {
+        int page_count = 0;
         try {
-            return doGetList(resource + "/Search", {
+            return fetchPages(resource + "/Search", {
                 "updated_after_utc": InsightlyDataProviderBase::formatUtcIso8601(since),
-                "top": max_records,
-                "skip": 0,
-            });
+            }, limit, \page_count);
         } catch (hash<ExceptionInfo> ex) {
+            *int status_code = get_exception_arg_hash(ex.arg).status_code;
+            if (page_count > 1 || (status_code != 400 && status_code != 404)) {
+                rethrow;
+            }
             log(LoggerLevel::WARN,
                 "Failed to fetch %s/Search?updated_after_utc=%s: %s -- "
                 "falling back to plain list",
                 resource, InsightlyDataProviderBase::formatUtcIso8601(since),
                 log_get_masked_exception_summary(ex));
-            return fetchAllPages(resource);
+            return fetchAllPages(resource, NOTHING, limit);
         }
     }
 
@@ -679,6 +742,19 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
             }
         }
         return parts.join("&");
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 

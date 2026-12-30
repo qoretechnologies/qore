@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore UnstructuredDataProvider module: Platform API job events
 
-/** UnstructuredPlatformEventDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* UnstructuredPlatformEventDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -97,6 +97,7 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
             },
             "workflow_id": <DataProviderOptionInfo>{
                 "display_name": "Workflow",
+                "ref_data": UnstructuredPlatformManifest::RefWorkflow,
                 "short_desc": "Watch only this workflow's runs",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Watch only the runs of this workflow.  Leave unset to watch every workflow in "
@@ -129,20 +130,30 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
 
     #! Creates the object from a client and options
     constructor(*UnstructuredRestClient::UnstructuredPlatformRestClientIo rest, *hash<auto> options)
-            : AbstractTimestampWatchDataProvider(
-                max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                options.start_date) {
+            : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         self.rest = rest;
-        workflow_id = options.workflow_id;
+        workflow_id = DataProviderDataContextHelper::getOptions(ConstructorOptions, options).workflow_id;
     }
 
     #! Creates the object from options alone
     constructor(*hash<auto> options)
-            : AbstractTimestampWatchDataProvider(
-                max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                options.start_date) {
+            : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         rest = options.platformclient;
-        workflow_id = options.workflow_id;
+        workflow_id = DataProviderDataContextHelper::getOptions(ConstructorOptions, options).workflow_id;
+    }
+
+    #! Returns the choices declared by this event's constructor options
+    *hash<string, bool> getSupportedReferenceData() {
+        return map {$1.value.ref_data: True}, getInfo().constructor_options.pairIterator(),
+            $1.value.ref_data.val();
+    }
+
+    #! Use the manifest's listing action with the event's client and the current form values
+    private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        if (rest && getSupportedReferenceData(){type}) {
+            string action = UnstructuredPlatformManifest::ReferenceData{type}.action;
+            return new UnstructuredPlatformDataProvider(rest).getChildProviderEx(action).getReferenceData(type, action_opts);
+        }
     }
 
     #! Stops the polling thread
@@ -161,6 +172,13 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
     #! The job listing is not ordered, so the watch orders the records itself
     string getSourceOrdering() {
         return WSO_UNKNOWN;
+    }
+
+    #! Returns the workflow to watch, if one is chosen
+    /** With another workflow, the provider enters the feed anew
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return workflow_id.val() ? {"workflow_id": workflow_id} : {};
     }
 
     #! Returns the event fired for a finished job
@@ -247,6 +265,19 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
             return;
         }
         return v.typeCode() == NT_DATE ? v : date(v.toString());
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 

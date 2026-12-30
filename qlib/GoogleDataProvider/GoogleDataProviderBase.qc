@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GoogleDataProvider module definition
 
-/** GoogleDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* GoogleDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -854,7 +854,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             try {
                 rv.setDefaultValue(default_value);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
                     rethrow;
                 }
                 # a documented default that the field cannot have is left out; see getDefaultFromSchemaInfo()

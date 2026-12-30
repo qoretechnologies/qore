@@ -31,8 +31,11 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreThreadList.h"
+#include "qore/intern/QoreWeakContainer.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreNeverDestroyed.h"
@@ -44,10 +47,16 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <type_traits>
 #include <utility>
 
 namespace {
@@ -232,7 +241,8 @@ QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.ty
         desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
         diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
         diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed),
-        host_origin(old.host_origin), loc_pids(old.loc_pids) {
+        host_origin(old.host_origin), parser_origin(old.parser_origin), from_info(old.from_info),
+        sandbox_budget_id(old.sandbox_budget_id), loc_pids(old.loc_pids) {
 #ifdef DEBUG
     QoreDbgExceptionConstructionScope dbg_scope;
 #endif
@@ -264,8 +274,9 @@ void QoreExceptionBase::init(const char* n_err) {
         // populate call stack, with the Programs that decide which code sees the location of each entry (qore#9255)
         const QoreStackLocation* w = get_runtime_stack_location();
         const QoreStackLocation* last = qore_exit_block_call_stack_end();
+        QoreFrameOwnerWalk owners;
         while (w) {
-            frame_pids.push_back(qore_get_call_stack_frame_pids(w));
+            frame_pids.push_back(qore_get_call_stack_frame_pids(w, owners));
             callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
             if (w == last) {
                 break;
@@ -426,7 +437,10 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
     }
     if (new_ex.size() > 0) {
         // replacing the exception with user-supplied values clears the runtime deleted-object tag (qore#9112)
+        // and any sandbox budget tag so a host rethrow with new values is never dropped as a duplicate (qore#9788)
         deleted_obj = nullptr;
+        parser_origin = false;
+        sandbox_budget_id = 0;
         // the text is the code's own from now on: the exception is only counted as one of the stack limit
         stack_failures = countStackLimit();
         stack_limit = false;
@@ -615,14 +629,14 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     }
 
     // the call stack is a list of the exception's own, as it is not given to the code that gave the hash; its
-    // entries are CallStackInfo hashes, as in an exception of the runtime: a CallStackInfo hash is shared, as it is
-    // never changed, and any other hash, such as the untyped hash that a function that rewrites the values of any hash
-    // returns, is checked and made a CallStackInfo hash, so that typed code can read the chain
+    // entries are CallStackInfo hashes, as in an exception of the runtime: a CallStackInfo hash is shared, or copied if
+    // a weak reference can change it, and any other hash, such as the untyped hash that a function that rewrites the
+    // values of any hash returns, is checked and made a CallStackInfo hash, so that typed code can read the chain
     ReferenceHolder<QoreListNode> call_stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), xsink);
     // the locations of the hash are those that the code that gives it has: they are seen by the code that sees the
     // locations of that code (qore#9255)
-    QoreCallStackFramePids giver_pids = qore_get_runtime_location_pids();
-    std::vector<QoreCallStackFramePids> frame_pids;
+    QoreRuntimeLocationPids giver_pids = qore_get_runtime_location_pids();
+    std::vector<QoreRuntimeLocationPids> frame_pids;
     {
         QoreValue v = info.getKeyValue("callstack");
         if (!v.isNothing()) {
@@ -638,7 +652,17 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
                         "%s; expecting a CallStackInfo hash", path, i.index(), e.getTypeName());
                     return nullptr;
                 }
-                const QoreHashNode* eh = e.get<const QoreHashNode>();
+                // the entry is read, and kept, only as one that nothing changes: a hash that a weak reference
+                // designates, or did before, is copied with the lock of the changes through such references
+                ReferenceHolder<QoreHashNode> entry(e.get<const QoreHashNode>()->hashRefSelf(), xsink);
+                if (qore_stable_view_needs_copy(**entry)) {
+                    ValueHolder copy(qore_weak_designated_snapshot(*entry, false, xsink), xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
+                    entry = copy.release().get<QoreHashNode>();
+                }
+                const QoreHashNode* eh = *entry;
                 ReferenceHolder<QoreHashNode> h(xsink);
                 if (eh->getHashDecl() == hashdeclCallStackInfo) {
                     h = no_external_info ? eh->copy() : eh->hashRefSelf();
@@ -672,6 +696,7 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     // the text of the hash is the giving code's, as with an exception that it raises: trusted code's names the paths of
     // the host by their file names to restricted code (qore#9181)
     e->host_origin = qore_running_code_is_trusted();
+    e->from_info = true;
     return e;
 }
 
@@ -994,6 +1019,66 @@ static bool host_path_starts_with(const std::string& path, const std::string& pr
     return path.size() == prefix.size() || prefix == "/" || path[prefix.size()] == '/';
 }
 
+#ifdef DEBUG
+namespace {
+//! the state of the hold of dbg_host_path_scrub_hold()
+struct DbgHostPathScrubHold {
+    std::mutex mtx;
+    std::condition_variable cv;
+    bool armed = false;
+    bool held = false;
+    bool released = false;
+};
+} // namespace
+
+static DbgHostPathScrubHold& dbg_host_path_scrub_hold_state() {
+    static QoreNeverDestroyed<DbgHostPathScrubHold> state;
+    return state.value;
+}
+
+void qore_dbg_host_path_scrub_hold_arm() {
+    DbgHostPathScrubHold& st = dbg_host_path_scrub_hold_state();
+    std::lock_guard<std::mutex> lck(st.mtx);
+    st.armed = true;
+    st.held = false;
+    st.released = false;
+}
+
+bool qore_dbg_host_path_scrub_wait_held(int64 timeout_ms) {
+    DbgHostPathScrubHold& st = dbg_host_path_scrub_hold_state();
+    std::unique_lock<std::mutex> lck(st.mtx);
+    if (!st.cv.wait_for(lck, std::chrono::milliseconds(timeout_ms), [&st] { return st.held || st.released; })) {
+        // disarmed, so that no later scrub waits with no thread left to release it
+        st.armed = false;
+        return false;
+    }
+    return st.held;
+}
+
+void qore_dbg_host_path_scrub_release() {
+    DbgHostPathScrubHold& st = dbg_host_path_scrub_hold_state();
+    {
+        std::lock_guard<std::mutex> lck(st.mtx);
+        st.armed = false;
+        st.released = true;
+    }
+    st.cv.notify_all();
+}
+
+static void qore_dbg_host_path_scrub_hold_point() {
+    DbgHostPathScrubHold& st = dbg_host_path_scrub_hold_state();
+    std::unique_lock<std::mutex> lck(st.mtx);
+    if (!st.armed) {
+        return;
+    }
+    st.armed = false;
+    st.held = true;
+    st.cv.notify_all();
+    st.cv.wait(lck, [&st] { return st.released; });
+    st.held = false;
+}
+#endif
+
 //! Scrubs the paths of the host from the text of an exception that restricted code receives (qore#9181)
 /** A path is an absolute path token (see the cases in scrub()); one that the receiving code's file-system policy
     declares as its own (QoreSandboxComposition::ownsPathLexically()), or that is in its temporary directory, is kept;
@@ -1002,6 +1087,27 @@ static bool host_path_starts_with(const std::string& path, const std::string& pr
     not see, qore#9255).  The policy and the temporary directory of the code running on the thread are looked up
     once, for the first path found; for a receiver that registered earlier, they are those of its view
     (QoreReceiverLocationView), captured when it registered
+
+    A list, hash or text that is referenced more than once can be reached in several ways: it is scrubbed once for each
+    depth (a text once), and its result is used again, so the time and the memory do not grow with the number of ways
+    through the value.  Texts that are parts of one larger text (views) are texts of their own here.  The results are
+    kept by addresses, so each value with a result is referenced as long as this object.  With a bound for the bytes
+    that are read, each way is scrubbed and counted instead.
+
+    A list or hash that a weak reference designates is changed in place for all its holders, also while it is read
+    here, and one that a weak reference designated before can be designated again: a copy of it is scrubbed, and the
+    receiving code gets a copy in any case, made with the lock of these changes, so that no later change through a
+    weak reference reaches it.  A weak reference to a list or hash itself gives no value: it can lead back to a value
+    that it is in.
+
+    The code of a sandbox receives the exception before it can be stopped, so a long scrub looks at the limits of its
+    call and at the interrupt of its Program itself (qore_check_element_limits()) and ends if one is due.  The receiving
+    code then gets the error of the limit in place of the exception (see finish()): a memory limit that only the
+    copies made here exceed is not due any more when they are released, so no later check would raise it.  In a chain,
+    the exceptions before the one whose scrub ended are given, and none after it.  A time or CPU limit found here
+    counts as reported, as at any other check: destructors that are skipped later in the same call raise no second error
+    for it.  The limits are those of the code running on the thread, so they are not looked at for a receiver that
+    registered (\a rv), nor with a bound for the bytes, which limits the work itself
 */
 class QoreHostPathScrub {
 public:
@@ -1009,18 +1115,55 @@ public:
 
     //! scrubs the text for the receiver \a rv: the paths that are its own are those of its view, not those of the
     //! code running on the converting thread (qore#9181)
-    DLLLOCAL explicit QoreHostPathScrub(const QoreReceiverLocationView& rv) : resolved(true), tmp(rv.own_tmp) {
+    DLLLOCAL explicit QoreHostPathScrub(const QoreReceiverLocationView& rv) : check_limits(false), resolved(true),
+            tmp(rv.own_tmp) {
         if (QoreSandboxManager* p = rv.policy.get()) {
             p->ref();
             sm = p;
         }
     }
 
+    //! scrubs the text for the code running on the thread, with a bound for the texts and keys that are read
+    /** @param bytes the bytes that can still be read; they are taken before a text or key is read, once for each way
+        that leads to it, so no result is used again.  If they do not suffice, nothing more of the value is read
+        (clearExhausted())
+
+        The caller bounds the number of the elements too, so the limits of the code are not looked at: the work is
+        short, and a value that is not given would not say why
+    */
+    DLLLOCAL explicit QoreHostPathScrub(size_t* bytes) : check_limits(false), bytes(bytes) {
+    }
+
+    //! returns true if the bytes did not suffice for the last value, whose result must not be used; another value can
+    //! be scrubbed then with the bytes that are left
+    DLLLOCAL bool clearExhausted() {
+        return std::exchange(exhausted, false);
+    }
+
     QoreHostPathScrub(const QoreHostPathScrub&) = delete;
     QoreHostPathScrub& operator=(const QoreHostPathScrub&) = delete;
 
+    DLLLOCAL ~QoreHostPathScrub() {
+        if (limit_error) {
+            limit_error->del(&release_xsink);
+        }
+        for (auto& i : shared) {
+            i.second.release(&release_xsink);
+        }
+    }
+
+    //! ends the scrub; the new values must still be referenced, as they count for a memory limit
+    /** @return the error of the limit that ended it (owned by this object), or nullptr: the values are whole
+    */
+    DLLLOCAL const QoreException* finish() {
+        // the work after the last check
+        checkLimits();
+        return limit_error;
+    }
+
     //! returns a new string with the paths of the host scrubbed, or nullptr if the text has none
     DLLLOCAL QoreStringNode* scrub(const QoreString& in) {
+        work += in.size() / TextUnit;
         const QoreEncoding* enc = in.getEncoding();
         if (!enc->isAsciiCompat()) {
             // the separators and delimiters are found in an ASCII-compatible form of the text
@@ -1044,10 +1187,160 @@ public:
         @return the new value (referenced) if \a changed is set, otherwise no value
     */
     DLLLOCAL QoreValue scrubValue(const QoreValue v, unsigned depth, bool& changed) {
+        // no further part is scrubbed after a limit was found, and none is given
+        if (checkLimits()) {
+            changed = true;
+            return QoreValue();
+        }
+        // only a value with a node that is referenced more than once can be reached again; the values of an enum member
+        // have the node of the member, whose reference count does not tell how many there are; with a bound for the
+        // bytes, each way to a value takes its bytes
+        const AbstractQoreNode* n = v.getInternalNode();
+        // a weak reference to a list or hash is not given: what is put in its target later would not be scrubbed
+        if (n && (n->getType() == NT_WEAKREF_HASH || n->getType() == NT_WEAKREF_LIST)) {
+            changed = true;
+            return QoreValue();
+        }
+        if (!n || bytes || (n->is_unique() && !v.isEnum())) {
+            return scrubValueIntern(v, depth, changed);
+        }
+        const qore_type_t t = v.getType();
+        if (t != NT_STRING && t != NT_LIST && t != NT_HASH) {
+            return QoreValue();
+        }
+        // the depth decides which lists and hashes are too deep; it has no meaning for a text
+        const std::pair<const AbstractQoreNode*, unsigned> key(n, t == NT_STRING ? 0 : depth);
+        auto i = shared.find(key);
+        if (i == shared.end()) {
+            SharedResult res(n);
+            res.value = scrubValueIntern(v, depth, res.changed);
+            i = shared.emplace(key, std::move(res)).first;
+        }
+        if (!i->second.changed) {
+            return QoreValue();
+        }
+        changed = true;
+        return i->second.value.refSelf();
+    }
+
+private:
+    //! the work after which the limits of the receiving code are checked again: a value counts 1, and a text 1 more for
+    //! each TextUnit bytes
+    static constexpr size_t CheckInterval = 256;
+    static constexpr size_t TextUnit = 64;
+
+    //! for the release of values that are not given
+    /** A copy of a list or hash that a weak reference designates can hold the last reference to an object, as the
+        code that owns the list or hash can replace the object meanwhile: an exception of its destructor is reported
+    */
+    ExceptionSink release_xsink;
+    //! the work since the last check of the limits
+    size_t work = 0;
+    //! false if the limits of the running code are not those of the receiver
+    const bool check_limits = true;
+    //! the error of the limit that ended the scrub, if any: every value being scrubbed then becomes no value
+    QoreException* limit_error = nullptr;
+
+    //! counts a value and returns true if the scrub is stopped
+    DLLLOCAL bool checkLimits() {
+        if (++work >= CheckInterval && !limit_error && check_limits) {
+            work = 0;
+            ExceptionSink xs;
+            if (qore_check_element_limits(&xs, "exception argument")) {
+                assert(xs);
+                if (!xs) {
+                    // the scrub must end with an error, or values that were not checked would be given
+                    xs.raiseException("PROGRAM-INTERRUPTED", "a limit ended the check of an exception argument");
+                }
+                limit_error = qore_exception_sink_ops(xs).catchException();
+            }
+        }
+        return limit_error;
+    }
+
+    //! the result for a value that is referenced more than once
+    struct SharedResult {
+        //! the value scrubbed (referenced): its address is not used for another value while the result is kept
+        AbstractQoreNode* node;
+        //! the new value (referenced, owned), if \a changed
+        QoreValue value;
+        bool changed = false;
+
+        DLLLOCAL explicit SharedResult(const AbstractQoreNode* n) : node(n->refSelf()) {
+        }
+        DLLLOCAL SharedResult(SharedResult&& old) noexcept : node(old.node), value(old.value), changed(old.changed) {
+            old.node = nullptr;
+            old.value = QoreValue();
+        }
+        SharedResult(const SharedResult&) = delete;
+        SharedResult& operator=(const SharedResult&) = delete;
+        SharedResult& operator=(SharedResult&&) = delete;
+
+        DLLLOCAL ~SharedResult() {
+            if (node) {
+                ExceptionSink xs;
+                release(&xs);
+            }
+        }
+
+        DLLLOCAL void release(ExceptionSink* xsink) {
+            value.discard(xsink);
+            value = QoreValue();
+            if (node) {
+                node->deref(xsink);
+                node = nullptr;
+            }
+        }
+    };
+
+    //! the results of the values that are referenced more than once, by their nodes and depths
+    std::map<std::pair<const AbstractQoreNode*, unsigned>, SharedResult> shared;
+
+    //! returns a scrubbed copy of a list or hash that a weak reference designates or designated before
+    /** \a changed is always set
+    */
+    DLLLOCAL QoreValue scrubDesignated(const AbstractQoreNode* n, unsigned depth, bool& changed) {
+        changed = true;
+        ExceptionSink xs;
+        // made with the lock of the changes through weak references
+        ValueHolder copy(qore_weak_designated_snapshot(n, false, &xs), &xs);
+        if (xs) {
+            // no value is given for one that could not be copied
+            xs.clear();
+            return QoreValue();
+        }
+#ifdef DEBUG
+        qore_dbg_host_path_scrub_hold_point();
+#endif
+        bool copy_changed = false;
+        QoreValue rv = scrubContents(*copy, depth, copy_changed);
+        return copy_changed ? rv : copy.release();
+    }
+
+    //! scrubs a value (see scrubValue()) without looking for an earlier result
+    DLLLOCAL QoreValue scrubValueIntern(const QoreValue v, unsigned depth, bool& changed) {
+        const qore_type_t t = v.getType();
+        if (t == NT_LIST || t == NT_HASH) {
+            // also one that is not designated now, but was before: another thread can designate it again while it is
+            // read here
+            if (qore_stable_view_needs_copy(v)) {
+                const AbstractQoreNode* n = t == NT_LIST
+                    ? static_cast<const AbstractQoreNode*>(v.get<const QoreListNode>()) : v.get<const QoreHashNode>();
+                return scrubDesignated(n, depth, changed);
+            }
+        }
+        return scrubContents(v, depth, changed);
+    }
+
+    //! scrubs a text, or the contents of a list or hash that is not changed meanwhile
+    DLLLOCAL QoreValue scrubContents(const QoreValue v, unsigned depth, bool& changed) {
         switch (v.getType()) {
             case NT_STRING: {
                 // a short string can be held inline in the value, with no QoreStringNode behind it (#7038)
                 QoreStringValueHelper in(v);
+                if (!take(in->size())) {
+                    return QoreValue();
+                }
                 QoreStringNode* str = scrub(**in);
                 if (str) {
                     changed = true;
@@ -1074,13 +1367,29 @@ public:
         return QoreValue();
     }
 
-private:
     //! true once the policy and the temporary directory were looked up (or given by the receiver's view)
     bool resolved = false;
     //! the file-system policy of the receiving code, if any
     ReferenceHolder<QoreSandboxManager> sm{nullptr};
     //! the receiving code's temporary directory, folded, or empty
     std::string tmp;
+    //! the bytes that can still be read, or nullptr if there is no bound
+    size_t* bytes = nullptr;
+    //! true if the bytes did not suffice
+    bool exhausted = false;
+
+    //! takes the bytes of a text or key, and returns false if they do not suffice
+    DLLLOCAL bool take(size_t n) {
+        if (!bytes) {
+            return true;
+        }
+        if (exhausted || n > *bytes) {
+            exhausted = true;
+            return false;
+        }
+        *bytes -= n;
+        return true;
+    }
 
     //! true if the folded path is the receiving code's own
     DLLLOCAL bool isOwn(const std::string& folded) {
@@ -1261,24 +1570,33 @@ private:
     /** The copy is a list of \c auto values, so that any value can replace an element of a typed list (a string for a
         value of another type, no value for a list or hash beyond the depth limit)
     */
-    DLLLOCAL QoreValue scrubList(const QoreListNode& l, unsigned depth, bool& changed) {
-        ReferenceHolder<QoreListNode> rv(nullptr);
+    DLLLOCAL QoreValue scrubList(const QoreListNode& list, unsigned depth, bool& changed) {
+        // the list is read twice; one that can change is a copy already (scrubDesignated()): none is made here
+        QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(&list, &release_xsink);
+        const QoreListNode& l = **snapshot;
+        ReferenceHolder<QoreListNode> rv(&release_xsink);
         for (size_t i = 0, e = l.size(); i < e; ++i) {
             bool ch = false;
-            ValueHolder v(scrubValue(l.retrieveEntry(i), depth + 1, ch), nullptr);
+            ValueHolder v(scrubValue(l.retrieveEntry(i), depth + 1, ch), &release_xsink);
+            // the value will not be used: to go on would only take time, here and in scrubHash()
+            if (exhausted || limit_error) {
+                changed = true;
+                return QoreValue();
+            }
             if (!ch) {
                 if (rv) {
-                    rv->push(l.retrieveEntry(i).refSelf(), nullptr);
+                    rv->push(l.retrieveEntry(i).refSelf(), &release_xsink);
                 }
                 continue;
             }
             if (!rv) {
                 rv = new QoreListNode(autoTypeInfo);
                 for (size_t j = 0; j < i; ++j) {
-                    rv->push(l.retrieveEntry(j).refSelf(), nullptr);
+                    rv->push(l.retrieveEntry(j).refSelf(), &release_xsink);
                 }
             }
-            rv->push(v.release(), nullptr);
+            // the value is released with the sink if the list cannot grow (std::bad_alloc)
+            rv->push(v.release(), &release_xsink);
         }
         if (!rv) {
             return QoreValue();
@@ -1295,10 +1613,13 @@ private:
         QoreValue value;
         bool key_changed = false;
         bool value_changed = false;
+        //! for the release of the value
+        ExceptionSink* xsink;
 
-        DLLLOCAL HashItem() = default;
+        DLLLOCAL explicit HashItem(ExceptionSink* xsink) : xsink(xsink) {
+        }
         DLLLOCAL HashItem(HashItem&& old) noexcept : key(std::move(old.key)), value(old.value),
-                key_changed(old.key_changed), value_changed(old.value_changed) {
+                key_changed(old.key_changed), value_changed(old.value_changed), xsink(old.xsink) {
             old.value = QoreValue();
         }
         HashItem(const HashItem&) = delete;
@@ -1306,20 +1627,26 @@ private:
         HashItem& operator=(HashItem&&) = delete;
 
         DLLLOCAL ~HashItem() {
-            value.discard(nullptr);
+            value.discard(xsink);
         }
     };
 
     //! returns a copy of the hash with its keys and strings scrubbed if any changes
-    DLLLOCAL QoreValue scrubHash(const QoreHashNode& h, unsigned depth, bool& changed) {
+    DLLLOCAL QoreValue scrubHash(const QoreHashNode& hash, unsigned depth, bool& changed) {
+        // see scrubList()
+        QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(&hash, &release_xsink);
+        const QoreHashNode& h = **snapshot;
         std::vector<HashItem> items;
         items.reserve(h.size());
         bool any = false;
         {
             ConstHashIterator hi(h);
             while (hi.next()) {
-                items.emplace_back();
+                items.emplace_back(&release_xsink);
                 HashItem& item = items.back();
+                if (!take(strlen(hi.getKey()))) {
+                    return QoreValue();
+                }
                 {
                     QoreString k(hi.getKey());
                     SimpleRefHolder<QoreStringNode> sk(scrub(k));
@@ -1329,6 +1656,10 @@ private:
                     }
                 }
                 item.value = scrubValue(hi.get(), depth + 1, item.value_changed);
+                if (exhausted || limit_error) {
+                    changed = true;
+                    return QoreValue();
+                }
                 if (item.value_changed) {
                     any = true;
                 }
@@ -1337,18 +1668,16 @@ private:
         if (!any) {
             return QoreValue();
         }
-        ExceptionSink xs;
         // the copy is a hash of \c auto values in the order of the hash, so that any value can replace a value of a
-        // typed hash or a hashdecl, and a key can be replaced
-        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
+        // typed hash or a hashdecl, and a key can be replaced; keys that are the same once scrubbed give the last value
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), &release_xsink);
         ConstHashIterator hi(h);
         for (HashItem& item : items) {
             hi.next();
             QoreValue v = item.value_changed ? item.value : hi.get().refSelf();
             item.value = QoreValue();
-            rv->setKeyValue(item.key_changed ? item.key.c_str() : hi.getKey(), v, &xs);
+            rv->setKeyValue(item.key_changed ? item.key.c_str() : hi.getKey(), v, &release_xsink);
         }
-        assert(!xs);
         changed = true;
         return rv.release();
     }
@@ -1368,6 +1697,290 @@ QoreHashNode* QoreException::makeExceptionObjectFor(bool no_external_info, int l
         : makeExceptionObjectImpl<false>(level, nullptr);
 }
 
+//! The greatest depth of the values of an exception that the callback of an origin capability is given
+static constexpr unsigned QORE_ORIGIN_MAX_DEPTH = 64;
+
+//! The greatest number of elements of lists and hashes in the values of an exception, with those chained to it, that
+//! the callback of an origin capability is given
+static constexpr size_t QORE_ORIGIN_MAX_ELEMENTS = 10000;
+
+//! The greatest number of bytes that are copied or scrubbed for the callback of an origin capability, in the values of
+//! an exception with those chained to it: the keys of a hash that is copied, and the texts and keys that are scrubbed
+static constexpr size_t QORE_ORIGIN_MAX_BYTES = 1000000;
+
+//! What can still be done for the values of an exception, with those chained to it
+struct QoreOriginBudget {
+    //! the elements of lists and hashes that can still be visited
+    size_t elements = QORE_ORIGIN_MAX_ELEMENTS;
+    //! the bytes of keys and texts that can still be copied or scrubbed
+    size_t bytes = QORE_ORIGIN_MAX_BYTES;
+
+    //! takes \a n from \a left, and returns false without taking anything if it does not suffice
+    DLLLOCAL static bool take(size_t& left, size_t n) {
+        if (n > left) {
+            return false;
+        }
+        left -= n;
+        return true;
+    }
+
+    //! takes the bytes of the keys of \a h, which a copy of it has too; returns false if they do not suffice
+    DLLLOCAL bool takeKeys(const QoreHashNode& h) {
+        ConstHashIterator i(h);
+        while (i.next()) {
+            if (!take(bytes, strlen(i.getKey()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+//! Makes the elements of the list or hash \a c readable for the callback of an origin capability
+/** If no weak reference can change \a c, it is read as it is, and \a stable is set to true: a weak assignment made
+    later designates another list or hash, as the exception, or what holds \a c here, has a reference to it
+    (qore_stable_view_needs_copy()).
+
+    Otherwise \a held gets a reference to each element, taken with the lock of the changes through weak references held,
+    and \a keys the keys.  The elements are not copied: a copy of \a c would have copies of those in it that a weak
+    reference designates, and so on, before they are counted (qore_store_needs_scan()).
+
+    The elements are taken from the budget, and the keys if they are copied, before anything else is done.
+
+    @return false if the budget does not suffice
+*/
+template <typename T>
+static bool qore_origin_read(const T& c, QoreOriginBudget& budget, QoreOriginHeldValues& held,
+        std::vector<std::string>& keys, bool& stable) {
+    stable = !qore_stable_view_needs_copy(c);
+    QoreWeakReadGuard guard(!stable);
+    if (!QoreOriginBudget::take(budget.elements, c.size())) {
+        return false;
+    }
+    if (stable) {
+        return true;
+    }
+    // the memory first, so that each reference taken has its place; at least twice as much when more is needed, so that
+    // the references held are not moved again for each of many small lists and hashes
+    const size_t needed = held.values.size() + c.size();
+    if (needed > held.values.capacity()) {
+        const size_t twice = held.values.capacity() * 2;
+        held.values.reserve(needed > twice ? needed : twice);
+    }
+    if constexpr (std::is_same_v<T, QoreHashNode>) {
+        if (!budget.takeKeys(c)) {
+            return false;
+        }
+        keys.reserve(c.size());
+        ConstHashIterator i(c);
+        while (i.next()) {
+            keys.push_back(i.getKey());
+            held.values.push_back(i.get().refSelf());
+        }
+    } else {
+        ConstListIterator i(c);
+        while (i.next()) {
+            held.values.push_back(i.getValue().refSelf());
+        }
+    }
+    return true;
+}
+
+//! Returns \a v without the values that could run code of a restricted Program
+/** Every object, every code value, and a value of a type that is not known here (or one that is nested too deeply)
+    become NOTHING.  Reading a member of an object of a restricted Program, calling a method of it (also one with the
+    name of a pseudo-method) or releasing it would run that Program's code, and an object or a closure of trusted code
+    can hold such an object: who judges an error needs its text and its places, not its objects.
+
+    The elements are counted before they are visited or copied, and one that can be reached in several ways is counted
+    each time, as whoever reads the value visits it each time: a list that has the same list twice at each level has
+    few elements in memory and 2^depth to read, and restricted code can throw one.  So the work here is bounded, and so
+    is that of a callback that reads the value it is given, and the answer does not depend on how the value is shared.
+    Texts and binary values are not copied, whatever their size.  A hash has its own copy of each of its keys, so the
+    bytes of the keys are counted before a hash is copied, in the same way: also once for each way to it.
+
+    Restricted code can change a list or hash in place through a weak reference, also after it was read here.  So a new
+    one is given for one that this can be done to, with the elements that were read (qore_origin_read()).
+
+    @param v the value
+    @param depth the depth of the value
+    @param budget what can still be visited and copied; nothing more is if it does not suffice
+    @param held gets the elements that were read of lists and hashes that weak references can change
+    @param withheld set to true if it did not: the value returned is incomplete, and the whole value is to be
+    withheld
+    @param changed set to true if the value returned is a new one; otherwise NOTHING is returned and \a v is kept
+*/
+static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth, QoreOriginBudget& budget,
+        QoreOriginHeldValues& held, bool& withheld, bool& changed) {
+    auto withhold = [&changed] () {
+        changed = true;
+        return QoreValue();
+    };
+    switch (v.getType()) {
+        case NT_NOTHING:
+        case NT_NULL:
+        case NT_BOOLEAN:
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_NUMBER:
+        case NT_STRING:
+        case NT_DATE:
+        case NT_BINARY:
+            return QoreValue();
+        case NT_LIST: {
+            if (depth >= QORE_ORIGIN_MAX_DEPTH) {
+                return withhold();
+            }
+            const QoreListNode* l = v.get<const QoreListNode>();
+            const size_t start = held.values.size();
+            std::vector<std::string> keys;
+            bool stable;
+            if (!qore_origin_read(*l, budget, held, keys, stable)) {
+                withheld = true;
+                return QoreValue();
+            }
+            const size_t size = stable ? l->size() : held.values.size() - start;
+            auto element = [&held, l, start, stable] (size_t i) {
+                return stable ? l->retrieveEntry(i) : held.values[start + i];
+            };
+            // a list of auto values, which takes NOTHING whatever the type of the list
+            ReferenceHolder<QoreListNode> rv(stable ? nullptr : new QoreListNode(autoTypeInfo), nullptr);
+            for (size_t i = 0; i < size; ++i) {
+                bool elem_changed = false;
+                ValueHolder n(qore_without_restricted_code(element(i), depth + 1, budget, held, withheld,
+                    elem_changed), nullptr);
+                if (withheld) {
+                    return QoreValue();
+                }
+                if (elem_changed && !rv) {
+                    // only the elements that were checked: a store copies what a weak reference designates
+                    rv = new QoreListNode(autoTypeInfo);
+                    for (size_t j = 0; j < i; ++j) {
+                        rv->push(element(j).refSelf(), nullptr);
+                    }
+                }
+                if (rv) {
+                    rv->push(elem_changed ? n.release() : element(i).refSelf(), nullptr);
+                }
+            }
+            if (!rv) {
+                return QoreValue();
+            }
+            changed = true;
+            return rv.release();
+        }
+        case NT_HASH: {
+            if (depth >= QORE_ORIGIN_MAX_DEPTH) {
+                return withhold();
+            }
+            const QoreHashNode* h = v.get<const QoreHashNode>();
+            const size_t start = held.values.size();
+            std::vector<std::string> keys;
+            bool stable;
+            if (!qore_origin_read(*h, budget, held, keys, stable)) {
+                withheld = true;
+                return QoreValue();
+            }
+            const size_t size = stable ? h->size() : keys.size();
+            std::optional<ConstHashIterator> hi;
+            if (stable) {
+                hi.emplace(h);
+            }
+            // a hash of auto values, which takes NOTHING whatever the type of the hash
+            ReferenceHolder<QoreHashNode> rv(stable ? nullptr : new QoreHashNode(autoTypeInfo), nullptr);
+            for (size_t i = 0; i < size; ++i) {
+                if (stable) {
+                    hi->next();
+                }
+                const char* key = stable ? hi->getKey() : keys[i].c_str();
+                const QoreValue e = stable ? hi->get() : held.values[start + i];
+                bool elem_changed = false;
+                ValueHolder n(qore_without_restricted_code(e, depth + 1, budget, held, withheld, elem_changed),
+                    nullptr);
+                if (withheld) {
+                    return QoreValue();
+                }
+                if (elem_changed && !rv) {
+                    // the copy has keys of its own
+                    if (!budget.takeKeys(*h)) {
+                        withheld = true;
+                        return QoreValue();
+                    }
+                    rv = new QoreHashNode(autoTypeInfo);
+                    // only the members that were checked, as for a list
+                    ConstHashIterator c(h);
+                    for (size_t j = 0; j < i; ++j) {
+                        c.next();
+                        rv->setKeyValue(c.getKey(), c.get().refSelf(), nullptr);
+                    }
+                }
+                if (rv) {
+                    rv->setKeyValue(key, elem_changed ? n.release() : e.refSelf(), nullptr);
+                }
+            }
+            if (!rv) {
+                return QoreValue();
+            }
+            changed = true;
+            return rv.release();
+        }
+        // also objects and code of trusted code, which can hold those of a restricted Program
+        case NT_OBJECT:
+        case NT_FUNCREF:
+        case NT_RUNTIME_CLOSURE:
+        default:
+            return withhold();
+    }
+}
+
+QoreHashNode* QoreException::makeExceptionObjectForOrigin(QoreOriginHeldValues& held) const {
+    // the locations do not depend on the code running on the thread: only the code that they are in counts
+    QoreCallStackLocationView view(QoreCallStackLocationView::TrustedCode);
+    ReferenceHolder<QoreHashNode> rv(makeExceptionObjectImpl<false>(0, &view), nullptr);
+    // the paths of the host are scrubbed where a catch block gets them scrubbed (see makeExceptionObjectImpl()): a host
+    // Program that restricted code calls can use its capability, and its errors can have values of its caller
+    const bool scrubs = runtime_no_external_info() && !qore_running_code_is_library();
+    // for all values of the exception and of those chained to it together
+    QoreOriginBudget budget;
+    QoreHostPathScrub scrub(&budget.bytes);
+    QoreHashNode* to = *rv;
+    const QoreException* from = this;
+    while (to) {
+        assert(from);
+        qore_hash_private* ph = qore_hash_private::get(*to);
+        const bool scrub_text = scrubs && from->host_origin;
+        auto give = [&budget, &held, &scrub, ph, scrub_text] (const char* key, const QoreValue& v) {
+            bool changed = false;
+            bool withheld = false;
+            // the elements are counted first, so that no value is scrubbed that is not given
+            ValueHolder n(qore_without_restricted_code(v, 0, budget, held, withheld, changed), nullptr);
+            // nothing is returned for a value that is withheld
+            assert(!withheld || !n);
+            if (!withheld && !changed) {
+                n = v.refSelf();
+            }
+            if (scrub_text) {
+                bool scrubbed = false;
+                ValueHolder s(scrub.scrubValue(*n, 0, scrubbed), nullptr);
+                if (scrub.clearExhausted()) {
+                    n = QoreValue();
+                } else if (scrubbed) {
+                    n = s.release();
+                }
+            }
+            // releases the value given if memory cannot be allocated
+            ph->setKeyValueIntern(key, n.release());
+        };
+        give("err", from->err);
+        give("desc", from->desc);
+        give("arg", from->arg);
+        QoreValue next = to->getKeyValue("next");
+        to = next.getType() == NT_HASH ? next.get<QoreHashNode>() : nullptr;
+        from = from->next;
+    }
+    return rv.release();
+}
+
 QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLocationView& rv, int level) const {
     // the view of the code that receives the exception, not of the code running on the thread (qore#9255)
     QoreCallStackLocationView view(rv);
@@ -1383,12 +1996,18 @@ QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLo
 /** The location of an exception raised without one (at \c <builtin>:-1) is that of the first entry of its call stack
     that has one, which the view must see as it sees the location of that entry; any other location is in the code
     that raised the exception (QoreExceptionBase::loc_pids)
+
+    The view of trusted code decides if a text is that of trusted code, so it goes by the Programs alone.  The name of a
+    source is the choice of who parses it, so an entry that is passed over because its file is \c <builtin> must be seen
+    as well, and so must the code that raised the exception
 */
 static void qore_exception_location_for_view(const QoreException& e, QoreExceptionLocation& loc,
         QoreCallStackLocationView& view) {
     assert(view.isRestricted());
     bool visible = false;
-    if (e.isBuiltin() && e.callStack) {
+    if (view.isTrustedCode() && !view.keepLocation(e.loc_pids)) {
+        assert(!visible);
+    } else if (e.isBuiltin() && e.callStack) {
         bool known = e.frame_pids.size() == e.callStack->size();
         ConstListIterator i(e.callStack);
         while (i.next()) {
@@ -1401,9 +2020,13 @@ static void qore_exception_location_for_view(const QoreException& e, QoreExcepti
                 continue;
             }
             QoreStringValueHelper str(kv);
+            const bool seen = known && view.keepLocation(e.frame_pids[i.index()]);
             if (strcmp(str->c_str(), "<builtin>")) {
                 // the entry whose location QoreException::getLocation() takes
-                visible = known && view.keepLocation(e.frame_pids[i.index()]);
+                visible = seen;
+                break;
+            }
+            if (!seen && view.isTrustedCode()) {
                 break;
             }
         }
@@ -1425,11 +2048,11 @@ static void qore_exception_location_for_view(const QoreException& e, QoreExcepti
 */
 template <bool no_external_info>
 static QoreListNode* qore_call_stack_for_view(const QoreListNode& stack,
-        const std::vector<QoreCallStackFramePids>& frame_pids, QoreCallStackLocationView& view) {
+        const std::vector<QoreRuntimeLocationPids>& frame_pids, QoreCallStackLocationView& view) {
     assert(view.isRestricted());
     bool known = frame_pids.size() == stack.size();
     // the Programs of a frame whose Programs were not recorded: unknown, so its location is redacted (fails closed)
-    const QoreCallStackFramePids unknown;
+    const QoreRuntimeLocationPids unknown;
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stack.getValueTypeInfo()), nullptr);
     ConstListIterator i(&stack);
     while (i.next()) {
@@ -1439,7 +2062,7 @@ static QoreListNode* qore_call_stack_for_view(const QoreListNode& stack,
             continue;
         }
         const QoreHashNode* h = v.get<const QoreHashNode>();
-        const QoreCallStackFramePids& pids = known ? frame_pids[i.index()] : unknown;
+        const QoreRuntimeLocationPids& pids = known ? frame_pids[i.index()] : unknown;
         if (!view.keepLocation(pids)) {
             // the list owns the hash whatever the outcome of the push
             rv->push(QoreCallStackLocationView::getRedactedHash(*h, view.redactedProgramId(pids)), nullptr);
@@ -1463,10 +2086,18 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
         const QoreReceiverLocationView* rv) const {
     QORE_TRACE("makeExceptionObject()");
 
+    // the values scrubbed can hold the last references to objects (see QoreHostPathScrub::release_xsink)
+    std::optional<ExceptionSink> release_xsink;
+    if constexpr (no_external_info) {
+        if (host_origin) {
+            release_xsink.emplace();
+        }
+    }
     // ExceptionInfo initializes no member (debug builds check it in qore_exception_strings::init()), so the hash is
     // made without its initialization, and each member is added without looking it up first, in the order it always
     // had
-    ReferenceHolder<QoreHashNode> h(qore_hash_private::newHashDecl(hashdeclExceptionInfo), nullptr);
+    ReferenceHolder<QoreHashNode> h(qore_hash_private::newHashDecl(hashdeclExceptionInfo),
+        release_xsink ? &*release_xsink : nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
     auto add = [ph](const char* key, QoreValue value) {
         assert(!ph->findMember(key));
@@ -1476,7 +2107,12 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
     QoreExceptionLocation loc;
     // the location of the exception in code whose locations a restricted view does not see is redacted, as the
     // location of a call stack frame is (qore#9255)
-    if (view) {
+    // the locations of an exception made from a hash are only what the hash says: the view of trusted code, which tells
+    // where the runtime recorded an exception, sees none of them
+    const bool given = view && view->isTrustedCode() && from_info;
+    if (given) {
+        loc.set(loc_builtin);
+    } else if (view) {
         qore_exception_location_for_view(*this, loc, *view);
     } else {
         getLocation(loc);
@@ -1502,13 +2138,20 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
     // given a copy with the file names of the sources only, and for code with a restricted view, which is given a
     // copy with the locations that it does not see redacted (qore#9255)
     if (view) {
-        add("callstack", qore_call_stack_for_view<no_external_info>(*callStack, frame_pids, *view));
+        add("callstack", qore_call_stack_for_view<no_external_info>(*callStack,
+            given ? std::vector<QoreRuntimeLocationPids>() : frame_pids, *view));
     } else if constexpr (no_external_info) {
         add("callstack", qore_restrict_call_stack_paths(*callStack));
     } else {
         add("callstack", callStack->refSelf());
     }
-    if constexpr (no_external_info) {
+    if (view && view->isTrustedCode()) {
+        // makeExceptionObjectForOrigin() counts the values before it gives them: a list or hash that a weak reference
+        // designates would be copied here, whatever its size.  The members keep their order
+        for (const char* key : {"err", "desc", "arg"}) {
+            add(key, QoreValue());
+        }
+    } else if constexpr (no_external_info) {
         // the text of trusted code names the paths of the host by their file names only (qore#9181), unless library
         // code that runs for the restricted code receives it in its own catch blocks, or registered to receive it
         // (rv: the receiver's view, not the converting thread's, also for the paths that are the receiver's own)
@@ -1527,6 +2170,10 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
             }
             if (arg) {
                 add("arg", text(arg));
+            }
+            if (const QoreException* e = scrub.finish()) {
+                // the error of a limit is short, and has no chain
+                return e->makeExceptionObjectImpl<no_external_info>(level, view);
             }
         } else {
             if (err) {

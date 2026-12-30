@@ -1,0 +1,198 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP tests for index/search highlight request and response types
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires RestClientIo
+%requires DataProvider
+%requires OpenSearchDataProvider
+%requires ElasticSearchDataProvider
+%requires json
+
+%exec-class IndexSearchHighlightTest
+
+class SearchHighlightMockHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<auto> next_response = {};
+    }
+
+    reset() {
+        requests = ();
+        next_response = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string text = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : (body ?? "");
+        string wire_path = cx.raw_path ?? hdr.path;
+        hash<auto> parsed = text.val() ? parse_json(text) : {};
+        push requests, {
+            "method": hdr.method,
+            "path": wire_path,
+            "body": parsed,
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(next_response),
+        };
+    }
+}
+
+class IndexSearchHighlightTest inherits QUnit::Test {
+    private {
+        SearchHighlightMockHandler handler();
+        HttpServer server;
+        RestClientIo rest;
+    }
+
+    constructor() : Test("IndexSearchHighlightTest", "1.0") {
+        addTestCase("OpenSearch index/search highlight", \openSearchTest());
+        addTestCase("ElasticSearch index/search highlight", \elasticSearchTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("hl", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("hl", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        rest = new RestClientIo({"url": "http://127.0.0.1:" + port, "data": "json"});
+    }
+
+    globalTearDown() {
+        if (rest) {
+            rest.close();
+        }
+        if (server) {
+            server.stop();
+        }
+    }
+
+    openSearchTest() {
+        OpenSearchIndexSearchDataProvider dp(rest);
+        runHighlightChecks(dp, "OpenSearch");
+        hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppActionEx("OpenSearch", "search-index");
+        assertTrue(act.options.hasKey("highlight"));
+        assertEq(dp.getResponseType().getName(), act.output_type.getName());
+    }
+
+    elasticSearchTest() {
+        ElasticSearchIndexSearchDataProvider dp(rest);
+        runHighlightChecks(dp, "ElasticSearch");
+        hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppActionEx("ElasticSearch", "search-index");
+        assertEq(dp.getResponseType().getName(), act.output_type.getName());
+    }
+
+    private runHighlightChecks(AbstractDataProvider dp, string label) {
+        handler.reset();
+
+        # 1. Request type exposes highlight
+        AbstractDataProviderType req_type = dp.getRequestType();
+        assertTrue(req_type.getFields().hasKey("highlight"), label + " request has highlight");
+
+        # 2. Response type exposes typed hits -> hits[] -> highlight
+        AbstractDataProviderType resp_type = dp.getResponseType();
+        assertTrue(resp_type.getFields().hasKey("hits"), label + " response has hits");
+        AbstractDataProviderType hits_type = resp_type.getField("hits").getType();
+        assertTrue(hits_type.getFields().hasKey("total"), label + " hits has total");
+        assertTrue(hits_type.getFields().hasKey("max_score"), label + " hits has max_score");
+        assertTrue(hits_type.getFields().hasKey("hits"), label + " hits has hits list");
+        AbstractDataProviderType hit_elem_type = hits_type.getField("hits").getType().getElementType();
+        assertTrue(hit_elem_type.getFields().hasKey("highlight"), label + " hit has highlight");
+        assertTrue(hit_elem_type.getFields().hasKey("_id"), label + " hit has _id");
+        assertTrue(hit_elem_type.getFields().hasKey("_source"), label + " hit has _source");
+
+        # 3. Round-trip doRequest with highlight in body and highlighted hits in response
+        hash<auto> hl_cfg = {
+            "pre_tags": ("<mark>",),
+            "post_tags": ("</mark>",),
+            "fragment_size": 150,
+            "number_of_fragments": 3,
+            "type": "unified",
+            "fields": {
+                "content": {},
+                "title": {"number_of_fragments": 0},
+            },
+        };
+        hash<auto> mock_resp = {
+            "took": 7,
+            "timed_out": False,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+            "hits": {
+                "total": {"value": 2, "relation": "eq"},
+                "max_score": 1.75,
+                "hits": (
+                    {
+                        "_index": "articles",
+                        "_id": "doc-1",
+                        "_score": 1.75,
+                        "_source": {"title": "Quick Fox", "content": "The quick brown fox jumps"},
+                        "highlight": {
+                            "title": ("<mark>Quick</mark> Fox",),
+                            "content": ("The <mark>quick</mark> brown fox jumps",),
+                        },
+                    },
+                    {
+                        "_index": "articles",
+                        "_id": "doc-2",
+                        "_score": NOTHING,
+                        "_source": {"title": "Lazy Dog", "content": "Another document"},
+                        "sort": (2,),
+                    },
+                ),
+            },
+            "aggregations": {"by_tag": {"buckets": ()}},
+        };
+        handler.next_response = mock_resp;
+
+        hash<auto> res = dp.doRequest({
+            "index": "articles",
+            "query": {"match": {"content": "quick"}},
+            "highlight": hl_cfg,
+        });
+        assertEq(1, handler.requests.size());
+        assertEq("POST", handler.requests[0].method);
+        assertEq("/articles/_search", handler.requests[0].path);
+        assertEq(hl_cfg, handler.requests[0].body.highlight);
+        assertEq({"match": {"content": "quick"}}, handler.requests[0].body.query);
+        assertEq(mock_resp, res);
+        assertEq(mock_resp, resp_type.acceptsValue(res));
+        assertEq(("<mark>Quick</mark> Fox",), res.hits.hits[0].highlight.title);
+
+        # 4. Response type also accepts rest_total_hits_as_int (int total) and int scores
+        hash<auto> int_total_resp = {
+            "took": 1,
+            "timed_out": False,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+            "hits": {
+                "total": 1,
+                "max_score": 1,
+                "hits": (
+                    {
+                        "_index": "articles",
+                        "_id": "doc-1",
+                        "_score": 1,
+                        "_source": {"title": "Quick Fox"},
+                        "highlight": {"title": ("<em>Quick</em> Fox",)},
+                    },
+                ),
+            },
+        };
+        assertEq(1.0, resp_type.acceptsValue(int_total_resp).hits.max_score);
+        assertEq(1, resp_type.acceptsValue(int_total_resp).hits.total);
+
+        # 5. Negative: invalid highlight type (string instead of hash) rejected before HTTP call
+        int before = handler.requests.size();
+        assertThrows("TYPE-VALUE-ERROR", "highlight", \dp.doRequest(), ({
+            "index": "articles",
+            "highlight": "invalid",
+        },));
+        assertEq(before, handler.requests.size());
+    }
+}

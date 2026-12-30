@@ -14,7 +14,7 @@ enforcement, in four phases:
 |---|---|---|---|
 | 1 | wall time per call, plus interrupt reason codes | `SANDBOX-TIMEOUT` | implemented |
 | 2 | stack size per call | `STACK-LIMIT-EXCEEDED` | implemented |
-| 3 | CPU time per call | `SANDBOX-TIMEOUT` | implemented |
+| 3 | CPU time per call, and in each period of a call | `SANDBOX-TIMEOUT` | implemented |
 | 4 | memory, then the `q_sb_*` allocation API | `SANDBOX-MEMORY-LIMIT` | implemented |
 
 It builds on [cooperative-cancellation.md](cooperative-cancellation.md) (how a request reaches a running or blocked
@@ -33,6 +33,28 @@ thread), [thread-sandbox-inheritance.md](thread-sandbox-inheritance.md) (which t
 | Memory that a trusted build allocates (`SandboxManager::createTrustedBuildCall()`) | charged to no caller; the caller's code that the build calls, and the arguments that the call converts to the parameter types, are charged to the caller, also while the build keeps them | the shared state of every caller; charging the first caller would bill it for as long as the state lives (see `design/sandbox-provenance.md`) |
 | Nested memory limits | every ancestor with a limit is charged | as for time: an inner sandbox cannot use more than its caller was given |
 | Limits of a sandbox that sandboxed code creates (qore#9420) | capped at the code's own: a new manager (constructor, `copy()`, presets) starts with each missing or looser limit set to the cap, and a looser limit or none is refused with `SANDBOX-ACCESS-ERROR` | the enclosing limits hold anyway; the cap keeps the limits that a sandbox reports the ones that hold. The cap of each kind is the tightest of the call budgets of the thread (`QoreSandboxBudgetStack::tightenLimitCaps()`) and of the manager that the code's threads count against (`qore_sandbox_limit_caps()`); trusted code is not capped |
+
+## Waiting tasks and timers
+
+`SandboxManager::setAsyncQueueLimits(max_tasks, max_timers)` limits the tasks and timers of the async I/O controller that
+wait for the code of a sandbox (10000 each for a new sandbox, 0 = none); beyond it, `submitTask()` and
+`addTimer*()` raise `SANDBOX-QUEUE-LIMIT`.  Only the work that the governed lane of the callback dispatcher runs is
+counted (see [async-socket-io.md](async-socket-io.md)): work of the host, also with a sandbox's policy only, is not.
+Completions, poll steps and releases are never refused, as the work that they end was accepted.
+
+- The limits and the counts live in the memory account of the manager (`QoreSandboxMemoryAccount`), which outlives the
+  manager as long as something counts in it.  Each pair is one atomic word: both limits are compared and set in one
+  step, and a count carries its fork generation, so that a child process starts at zero without a fork handler.
+- A `QoreAsyncQueueSlot` is one place.  It counts in the account of each governing sandbox and in those of the sandboxes
+  whose code created these, so that a sandbox gets no more places by creating others.  Its destructor gives the
+  place back, on every path: a canceled timer, a task that is dropped at a stop, an exception of the callback.
+- A task gives its place back when it starts; a timer keeps it until its callback has returned.  The first timer
+  that the callback adds for the same accounts takes the place over (`running_timer_slot`), so a timer that is
+  always set again is never refused, and no other thread can take the place between the two.  If the timer cannot be
+  added, the callback has the place again.
+- A refused task runs its cancel callback first, as at the end of the process (qore#7116).
+- The library handles the error where it would otherwise lose state: the polling connection monitor sets the timer of
+  the ping again, and the connection manager's races go on with the timeout of their watch operation.
 
 ## Phase 1: wall-time limit and reason codes
 
@@ -201,8 +223,8 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
   that scrypt and Argon2 allocate inside OpenSSL is charged so (issue #8191).
 - Cancel callbacks (`registerCancelCallback()`, used by database drivers to cancel a running query) are registered
   per manager, and a timeout targets threads, so a timeout does not invoke them; a thread blocked in such a query
-  sees the timeout when the query returns. Thread-targeted cancel callbacks would serve `cancel_thread()` as well and
-  are a follow-up.
+  sees the timeout when the query returns.  A query of a cleanup runs to its end for the same reason.
+  Thread-targeted cancel callbacks would serve `cancel_thread()` as well and are a follow-up.
 - The wake-up latency is the scheduling latency of the watchdog plus the distance to the next cancellation point.
 
 ### Tests (`examples/test/qore/security/sandbox-limits.qtest`)
@@ -308,6 +330,43 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
 - **Exception:** `SANDBOX-TIMEOUT`, `<operation>: the sandbox CPU time limit of <N> ms was exceeded`,
   `arg: {"cpu_time_limit": N}`; the wall-time one has `arg: {"wall_time_limit": N}`.
 
+### CPU-time limit for each period, and the CPU time of running calls (qore#10150)
+
+`setCPUPeriodLimit(limit, period)` limits the CPU time of a call in each period, for calls that run for a long time.
+The budget, its attachments and its event are those of the CPU-time limit; `QoreSandboxCallLimits` holds the limits
+that a call started with.
+
+- **One value.** The manager keeps the limit and the period in one atomic (`QoreSandboxMemoryAccount::cpu_period`, 32
+  bits each), so that a call cannot start with the limit of one setting and the period of another.
+- **Periods** follow each other from the start of the call. `lookAtCpu()` reads the monotonic time before and after the
+  thread clocks: a period starts before and ends after what is counted in it. If the period has ended, the look begins
+  the next one, with the CPU time of the call as its start value.
+- **Late looks.** A look can come long after the end of a period (a busy host, a suspended process).
+  `isPeriodUsedUp()` then ends the call only if more than the limit was certainly used in one period: the threads
+  cannot have used the surplus since the period ended, or the average over the periods is above the limit. A call is
+  never ended for work that could have been within its limit.
+- **Looks:** at the earliest point at which either limit could be used up, as for the CPU-time limit. A call that only
+  has the limit for each period and that used less than 1% of the time since the last look is looked at after 100 ms
+  at the earliest (`QSB_IDLE_CPU_CHECK_US`), as such calls live long and mostly wait. No look is planned after the end
+  of the present period (`nextCpuLook()`): otherwise a call that waits, works just before the end and waits again could
+  use nearly twice its limit in every period, as the time could belong to two periods at the late look. The setter
+  takes at least 10 ms in at least 100 ms, which bounds the looks at a busy call.
+- **`fork()`**: the clock of a thread is found by the thread's system ID, so a child cannot read any clock of the
+  parent, not even that of the forking thread, which has another ID there (before qore#10150, no CPU-time limit ended
+  a call in a child). `QoreTimedEvent::beforeFork()` records the CPU time of each call under the watchdog lock, which
+  the fork handler holds anyway; `afterFork()` gives the forking thread its own clock and drops the threads of the
+  parent, so the call goes on with the time that it had used, and a child gains no time.
+- **Running calls:** `getCallCPUTimes()` reads the budgets with a CPU-time limit of either kind, which are linked in
+  the sandbox's memory account under the watchdog lock. Threads attach and detach under this lock, so no clock of a
+  thread that has ended is read. The memory for the result is allocated before the lock is taken.
+- **Order of two limits:** neither of 10 ms in 100 ms and 50 ms in 1 s is tighter than the other. A limit is looser
+  than a cap if it allows more time or has a shorter period; several caps combine to the lowest time with the longest
+  period. A composition has a budget for each member; its getter gives the member with the smallest share of the time.
+- **Tests:** `sandbox-cpu-period-limit.qtest`; `dbg_sandbox_age_cpu_period()` moves the present period back, so that no
+  test waits for one, `dbg_sandbox_end_cpu_period_in()` lets it end soon, `dbg_sandbox_cpu_looks()` counts the looks,
+  `dbg_sandbox_cpu_next_look()` gives the time of the next one, and `dbg_sandbox_cpu_period_used_up()` gives the
+  answer of `isPeriodUsedUp()` for given values, as a test cannot make the watchdog late by an exact time.
+
 ### Tests
 
 - API, configuration key, `copy()`, presets, negative value.
@@ -330,6 +389,8 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
 | `setMemoryLimit(int64 bytes)` | `setMemoryLimit(int max_memory_bytes)` | 0 = unlimited; negative: `SANDBOX-CONFIG-ERROR` in Qore, 0 in C++ |
 | `getMemoryLimit()` | `getMemoryLimit()` | tightest constituent limit for a composite manager |
 | `getMemoryUsage()` | `getMemoryUsage()` | the bytes charged to the sandbox, including what threads have borrowed |
+| `getMemoryRefusals()` | `getMemoryRefusals()` | how many `SANDBOX-MEMORY-LIMIT` exceptions were raised for the sandbox; counted where they are raised |
+| — | static `getThreadMemoryLimit()` | the smallest limit that the current thread's memory is charged to, enclosing sandboxes included; 0 = none |
 | — | `SandboxConfigInfo::memory_limit` | |
 | `createLockdown()` / `createWebSafe()` | same | 10 MB / 100 MB (the values the removed presets documented) |
 | `q_sb_malloc(size, xsink)`, `q_sb_realloc(ptr, size, xsink)`, `q_sb_free(ptr)` | — | exported functions for modules; 16-byte header |
@@ -453,6 +514,102 @@ Found on the way, not related to this work: `s += "x"` on a local string in a fu
 - `decompression-memory-limit.qtest`: every format to binary and to string, above and just within the limit, with the
   peak of the process measured in a child process; damaged data, claimed sizes, threads, streams, HTTP bodies and
   WebSocket messages. `modules/avro/AvroMemoryLimit.qtest`: container files.
+
+## Cleanup after a limit
+
+Trusted code that a sandboxed call runs can hold a lock or a transaction when a limit runs out.  Before, the first
+check point of its destructor or exit block raised the exception of the limit again, so the cleanup was lost for the
+host, not only for the call.  Now the cleanups of trusted code go on for a bounded time and with a bounded amount of
+memory.  The guide has the rules (`sandbox_limit_cleanup`); this section has the mechanism.
+
+### Which code is a cleanup
+
+`ThreadData::dtor_cancel_defer_count` counts what runs: the low half the destructors of trusted classes
+(`QoreDestructorCancelHelper`), the high half (`CLEANUP_EXIT_BLOCK`) the exit blocks of trusted code.  One counter,
+because every entry into a sandboxed Program must hide both: `ProgramThreadCountContextHelper::suspendDeferral()` takes
+the whole value away and gives it back at the exit, so sandboxed code that a cleanup calls has nothing of it.
+
+An exit block is marked where it starts (`qore_exit_block_cleanup_begin()`) and only if the thread runs in a call of a
+sandbox and the code of the block isn't restricted.  In a process that has never seen a sandbox it costs one load
+(`qore_sandbox_seen_flag`); once one was created, every exit block asks whether the thread is in such a call.  The marks
+end on every way out of the block:
+
+|!Code|!Start|!End
+|AST and IR interpreter, handlers out of line in native code|`QoreExitBlockRunning::start()`|its destructor or `end()`
+|handlers inline in native code (JIT and AOT)|`qore_rt_start_inline_exit_block()`, recorded in the block's entry| \
+    `drop_native_exit_blocks()`: every removal of entries goes through it, also when an exception leaves the block
+
+The entries in native code keep the number of marks at and below them (`cleanups`), so that a removal of several entries
+subtracts once.  No instruction of the IR and no code of the AOT format is needed for it.
+
+`qore_thread_in_cleanup()` answers for the check: a mark is active and the code that runs isn't that of a sandboxed
+class or closure that runs in a trusted Program.
+
+### Whose cleanup it is
+
+The code of a sandbox that trusts it (`setUncontrolledApiPolicy(True)`) is trusted code for the marks, but after a time
+limit of its own sandbox it already has a second budget (qore#9788).  The two do not add up: `findExpiredInCleanup()` asks
+`qore_cleanup_is_governed()` for each expired budget, and a cleanup of code that the budget's sandbox governs ends with
+the budget, or with its second one.
+
+`ThreadData::cleanup_marks` has an entry for each cleanup that began in a call of a sandbox: the Program context of the
+thread at that time, and the Program of the cleanup's code if it was current already.  The cleanup is that of governed
+code if this Program is governed, or one that the thread has entered since.  So a function of the host that a governed
+cleanup calls belongs to that cleanup, and a destructor or an exit block of the host that runs in it is a cleanup of its
+own.  Nothing is asked before a limit has run out.  The code of a Program is governed by the Program's own sandbox and
+by that of the code that created it, not by the sandboxes of its callers: under the limit of a caller's sandbox, its
+cleanups have the time.  The memory limit and an interrupt have no second budget, so nothing changes for them.
+
+If the system has no memory left for the entry of a cleanup that runs in another one, the entry around it counts.  A
+governed destructor in a cleanup of the host can then use what is left of the host's time, which is given only once.
+
+### Time
+
+`QORE_SANDBOX_CLEANUP_TIME_US` (5 seconds) in `QoreSandboxLimits.h`.  `QoreSandboxBudgetStack::findExpiredInCleanup()`
+asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cleanupTimeLeft()`).
+
+- The first question starts the time (`cleanup_deadline_us`), and the watchdog gets an event at its end.  The budget is
+  shared by all threads and tasks of the call, and so is its time.  Nothing gives the time a second time.
+- The thread keeps its `QCR_SANDBOX_LIMIT` bit while the time runs, so every check asks again, and the code after the
+  cleanup ends at its first check.
+- At the end of the time, the event sets the bits of the call's threads and wakes their waits, as the limit did.
+- With several expired budgets, the first time that ends counts.  A budget that could not be recorded has no time, and
+  if the event cannot be scheduled there is none either.
+- The longest way: under an open sandbox, whose call gets a second budget (qore#9788), the host's cleanups have the time
+  after each of the two.  They end after twice the limit and twice the 5 seconds at the latest, however many calls and
+  sandboxes they make.
+
+### Memory
+
+`QORE_SANDBOX_CLEANUP_BYTES` (1 MB) in `QoreSandboxMemory.h`.  `QoreSandboxCharge::cleanupAllows()` takes what the call
+itself has charged at the first check of a cleanup and allows 1 MB more (`cleanup_limit`), also for the checks before a
+large allocation (`qore_sb_check_alloc()`).  A check before an allocation that would be the first to exceed the limit
+sets no value, as the allocation may not be made; if it is made, the 1 MB is counted from the bytes in use with it, so
+the cleanups of a call can exceed the limit by up to about 2 MB for one thread, and by about 1 MB more for each further
+thread that asks at the same moment.  The value is forgotten when no account of the charge is over its limit any more.
+A call with a memory limit only has no time that ends: its cleanups are bound by their memory.
+
+### Interrupt
+
+`QoreSandboxInterruptCleanup` (`QoreSandboxProvenance.h`) gives exit blocks the same time after a request at the
+sandbox or an enclosing one; the time belongs to the request, not to a call.  Trusted destructors defer an interrupt
+entirely, as before.  A cancel callback that a driver registers in an exit block of trusted code
+(`registerCancelCallback()`) is held until the time ends, so that a commit or rollback that has begun can finish; the
+callbacks of all other operations are called at once.  One case stays open: if a block passes its last check just
+before the end of the time and registers its callback just after it, nothing calls the callback any more, and an
+operation that makes no check itself runs to its own end.  `clearInterrupt()` and a new request reset the time.  The
+class is the only place that knows about it: with a `timeLeft()` that returns false and a `holdCallback()` that does
+nothing, interrupts behave as before.
+
+A cancellation of the thread (`cancel_thread()`) ends an exit block as before.
+
+### Tests
+
+- `examples/test/qore/security/cleanup-after-limit/cleanup-after-limit.qtest`: the same rows in every execution mode and
+  as a compiled program: each form of a cleanup with each limit and with an interrupt, with a lock that is free, held
+  for a time and never given back; what sandboxed code gets; nested sandboxes; threads; no mark that is left behind.
+- `examples/test/module-cpp-api/sandbox-cancel-callback/sandbox-cleanup-operation.qtest`: an operation of a driver that
+  still runs when the time ends.
 
 ## Documentation
 

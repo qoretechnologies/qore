@@ -65,6 +65,8 @@ string sub m_nested(string a) { return m_concat(a, "-"); }
 string sub m_number(int v) { return v.toString(); }
 string sub m_part(string a, string b, int n) { return (a + b).substr(n); }
 
+# not here yet: the functions and the class that the cases listed before "member" below need; they follow with the change
+# of the declared types
 string sub f_int_values(hash<string, int> v) { return v.a.type(); }
 string sub f_int_list(list<int> v) { return v[0].type(); }
 
@@ -202,6 +204,8 @@ final class Overloaded {
     static hash<string, int> make(int v) { return {"a": v}; }
     static string make(string v) { return v; }
 }
+
+# not here yet: the function for the case "element-closure", which follows with the change of the declared types
 
 list<int> sub c_list(Source s, int b) { return m_list(s.get_plain_int(), b); }
 hash<string, int> sub c_hash(Source s, int b) { return m_make(s.get_plain_int(), b); }
@@ -345,6 +349,9 @@ class Source {
                 *int i = 7;
                 return f_int_hash(i, get_hash());
             }
+            # NOT TESTED HERE YET: these cases follow with the change of the declared types: "replaced-hash",
+            # "replaced-list", "element-of-list", "element-of-hash", "element-of-ints", "element-static", "element-size"
+            # and "element-closure"
             case "member": {
                 set(get_hash());
                 return f_hash(member);
@@ -824,6 +831,7 @@ class Source {
                 rv += " " + f_value_int(a + 1);
                 return rv;
             }
+            # not here yet: "guarded-referenced", which follows with the change of the declared types
             case "guarded-string": {
                 int a = 7;
                 string rv;
@@ -1202,6 +1210,7 @@ const Cases = ("hash", "point", "list", "item", "string", "int", "plain-hash", "
     "plain-string", "plain-int", "soft", "own-method", "own-method-plain", "static-method", "default-argument",
     "other-object", "closure", "result-member", "typed-code", "call-reference", "conditional", "auto-local",
     "auto-local-result-member", "auto-local-closure", "optional-for-int",
+    # eight cases follow with the change of the declared types: "replaced-*" and "element-*", see Source::call()
     "optional-int-and-hash", "member", "getter", "checked-return",
     "receiver", "receiver-int", "receiver-string", "receiver-list", "receiver-chain", "receiver-final-method",
     "receiver-inherited-method", "receiver-own-method", "receiver-code",

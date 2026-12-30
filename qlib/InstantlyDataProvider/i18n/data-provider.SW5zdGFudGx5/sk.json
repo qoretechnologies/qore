@@ -4083,6 +4083,18 @@
           "source": "This event is triggered when a reply is received to a campaign email.",
           "message": "Táto udalosť sa spustí pri prijatí odpovede na e-mail kampane."
         },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID kampane"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Kampaň, ktorej udalosti sa sledujú"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "ID kampane Instantly na sledovanie udalostí. Bez ID sa sledujú všetky kampane."
+        },
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.display_name": {
           "source": "Email bounced",
           "message": "E-mail vrátený ako nedoručiteľný"
@@ -4094,6 +4106,18 @@
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.desc": {
           "source": "This event is triggered when a campaign email bounces.",
           "message": "Táto udalosť sa spustí, keď sa e-mail kampane vráti ako nedoručiteľný."
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID kampane"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Kampaň, ktorej udalosti sa sledujú"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "ID kampane Instantly na sledovanie udalostí. Bez ID sa sledujú všetky kampane."
         },
         "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.display_name": {
           "source": "Lead interested",
@@ -4107,6 +4131,18 @@
           "source": "This event is triggered when a lead's interest status changes to interested.",
           "message": "Táto udalosť sa spustí, keď sa stav záujmu leadu zmení na „má záujem“."
         },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID kampane"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Kampaň, ktorej udalosti sa sledujú"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "ID kampane Instantly na sledovanie udalostí. Bez ID sa sledujú všetky kampane."
+        },
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.display_name": {
           "source": "Campaign completed",
           "message": "Kampaň dokončená"
@@ -4118,6 +4154,18 @@
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.desc": {
           "source": "This event is triggered when a campaign finishes sending all its emails.",
           "message": "Táto udalosť sa spustí, keď kampaň dokončí odosielanie všetkých svojich e-mailov."
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "ID kampane"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "Kampaň, ktorej udalosti sa sledujú"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "ID kampane Instantly na sledovanie udalostí. Bez ID sa sledujú všetky kampane."
         }
       }
     }

@@ -283,6 +283,7 @@ class CancelAppender inherits LoggerAppenderWithLayout {
 class WebSocketHandlerCancelledTest inherits QUnit::Test {
     private {
         HttpServer server;
+        HttpServer h2c_server;
         CancelledHandler handler;
         WatchedHandler watched;
         Logger logger;
@@ -294,7 +295,8 @@ class WebSocketHandlerCancelledTest inherits QUnit::Test {
     constructor() : QUnit::Test("WebSocketHandlerCancelled", "1.0") {
         foreach string msg in ("wait", "wait and return") {
             string how = msg == "wait" ? "raises the error" : "handles the error";
-            addTestCase(sprintf("HTTP/1.1: the messages that follow are processed, the handler %s", how),
+            addTestCase(sprintf("HTTP/1.1: %s, the handler %s",
+                msg == "wait" ? "the connection ends" : "the messages that follow are processed", how),
                 \testNextMessages(), msg);
             addTestCase(sprintf("HTTP/1.1: the client leaves meanwhile, the handler %s", how), \testLeave(),
                 ("1.1", msg));
@@ -345,18 +347,28 @@ class WebSocketHandlerCancelledTest inherits QUnit::Test {
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
             "http_version": "auto",
         }).port;
-        h2c_port = server.addListener(<HttpListenerOptionInfo>{
+        # a thread for the stream whose message waits and one for the other stream of the connection
+        h2c_server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "max_handler_threads": 2,
+        });
+        h2c_server.setDefaultHandler("ws", handler);
+        h2c_server.setHandler("watched", "/watched", NOTHING, watched);
+        h2c_port = h2c_server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "http_version": "h2c",
         }).port;
         server.waitForAsyncIo();
+        h2c_server.waitForAsyncIo();
     }
 
     globalTearDown() {
-        if (server) {
-            server.stop();
-            delete server;
+        foreach *HttpServer hs in (remove server, remove h2c_server) {
+            if (hs) {
+                hs.stop();
+                delete hs;
+            }
         }
     }
 
@@ -399,6 +411,15 @@ class WebSocketHandlerCancelledTest inherits QUnit::Test {
         list<string> next = map "next " + $1, xrange(5);
         map client.send($1), next;
         cancel_thread(tid);
+        if (msg == "wait") {
+            # an exception that the handler does not catch fails the connection (qore#10424)
+            assertEq(NOTHING, msgs.get(HangGuard), "the messages that waited were not processed");
+            assertEq(WSCC_InternalServerError, client.getCloseCode(), "the client was told");
+            assertEq(WSCC_InternalServerError, conn.ended.get(HangGuard), "the connection ended in the server");
+            client.disconnect();
+            checkOtherClient();
+            return;
+        }
         assertEq(next, (map msgs.get(HangGuard), next), "the messages that waited were processed in their order");
         client.send("last");
         assertEq("last", msgs.get(HangGuard), "the connection goes on");

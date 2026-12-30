@@ -37,7 +37,7 @@
 module QdrantDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.6";
     desc = "user module providing a data provider API for Qdrant vector database instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -461,6 +461,24 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
     @endverbatim
 
     @section qdrantdataprovider_relnotes Release Notes
+
+    @subsection qdrantdataprovider_v1_6 QdrantDataProvider v1.6
+    - @ref QdrantDataProvider::QdrantCollectionTableDataProvider "Collection searches" now support null tests,
+      exclude missing fields from negated comparisons, include both bounds of \c between and reject empty logical groups
+
+    @subsection qdrantdataprovider_v1_5 QdrantDataProvider v1.5
+    - direct bulk create and upsert calls use the point batches and default wait setting of
+      @ref QdrantDataProvider::QdrantCollectionBulkOperation "QdrantCollectionBulkOperation" and bulk upsert
+      returns @ref DataProvider::UpsertResultVerified for each point because the response does not distinguish replacements
+    - creating, upserting or updating a point now rejects unsupported top-level fields before sending the write request
+      (see @ref QdrantDataProvider::QdrantCollectionTableDataProvider::validatePointFields "validatePointFields()",
+      <a href="https://github.com/qoretechnologies/qore/issues/10430">issue 10430</a>)
+
+    @subsection qdrantdataprovider_v1_4 QdrantDataProvider v1.4
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection qdrantdataprovider_v1_3 QdrantDataProvider v1.3
     - updates and deletes of points accept a condition with the IDs of points only, and refuse any other condition

@@ -10,7 +10,7 @@
 
 %exec-class DateLocalTimeConversionTest
 
-#! tests the conversion of a local time to an instant in a time zone (qore#8178)
+#! tests the conversion of a local time to an instant in a time zone (qore#8178, qore#10348)
 class DateLocalTimeConversionTest inherits QUnit::Test {
     public {
         #! the format of the results: the local time with microseconds and the UTC offset
@@ -25,6 +25,8 @@ class DateLocalTimeConversionTest inherits QUnit::Test {
         addTestCase("sweep of Pacific/Apia in 2011", \apiaSweep());
         addTestCase("all conversions of a local time", \conversions());
         addTestCase("gaps and overlaps in typical zones", \typicalZones());
+        addTestCase("a day whose midnight is in a gap", \midnightGaps());
+        addTestCase("gaps of other lengths", \otherGaps());
         addTestCase("gaps and overlaps in zones whose standard offset is the summer one", \summerStandardZones());
         addTestCase("sweep of the gaps and overlaps of zones", \ruleSweep());
         addTestCase("dates before 1970", \negativeEpochs());
@@ -116,15 +118,16 @@ string sub lit2() { return 2011-09-24T12:00:00.format(\"" + Fmt + "\"); }
     }
 
     #! the resolution of a local time in a gap or an overlap in zones whose standard UTC offset is the winter one
-    /** The local time is converted with the standard UTC offset of the zone first: a local time in a gap is moved
-        back by the gap, and a local time in an overlap gives the later occurrence
+    /** A local time in a gap is moved forward by the length of the gap, and a local time in an overlap gives the later
+        occurrence
     */
     typicalZones() {
         # Europe/Prague (+01:00 CET, +02:00 CEST)
         TimeZone prague("Europe/Prague");
         # the gap: 2026-03-29 02:00 CET -> 03:00 CEST
-        assertEq("2026-03-29T01:30:00.000000+01:00", prague.date("2026-03-29T02:30:00").format(Fmt));
-        assertEq("2026-03-29T01:00:00.000000+01:00", prague.date("2026-03-29T02:00:00").format(Fmt));
+        assertEq("2026-03-29T03:30:00.000000+02:00", prague.date("2026-03-29T02:30:00").format(Fmt));
+        assertEq("2026-03-29T03:00:00.000000+02:00", prague.date("2026-03-29T02:00:00").format(Fmt));
+        assertEq("2026-03-29T03:59:59.999999+02:00", prague.date("2026-03-29T02:59:59.999999").format(Fmt));
         assertEq("2026-03-29T01:59:59.000000+01:00", prague.date("2026-03-29T01:59:59").format(Fmt));
         assertEq("2026-03-29T03:00:00.000000+02:00", prague.date("2026-03-29T03:00:00").format(Fmt));
         # the overlap: 2026-10-25 03:00 CEST -> 02:00 CET
@@ -139,14 +142,84 @@ string sub lit2() { return 2011-09-24T12:00:00.format(\"" + Fmt + "\"); }
         p.parse("string sub gap() { return 2026-03-29T02:30:00.format(\"" + Fmt + "\"); }
 string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
 ", "pin");
-        assertEq("2026-03-29T01:30:00.000000+01:00", p.callFunction("gap"), "literal in the gap");
+        assertEq("2026-03-29T03:30:00.000000+02:00", p.callFunction("gap"), "literal in the gap");
         assertEq("2026-10-25T02:30:00.000000+01:00", p.callFunction("overlap"), "literal in the overlap");
 
         # America/New_York: the gap 2026-03-08 02:00 EST -> 03:00 EDT, the overlap 2026-11-01 02:00 EDT -> 01:00 EST
         TimeZone ny("America/New_York");
-        assertEq("2026-03-08T01:30:00.000000-05:00", ny.date("2026-03-08T02:30:00").format(Fmt));
+        assertEq("2026-03-08T03:30:00.000000-04:00", ny.date("2026-03-08T02:30:00").format(Fmt));
         assertEq("2026-11-01T01:30:00.000000-05:00", ny.date("2026-11-01T01:30:00").format(Fmt));
         assertEq("2026-11-01T00:59:59.000000-04:00", ny.date("2026-11-01T00:59:59").format(Fmt));
+    }
+
+    #! a date without a time is on its own day also if the clock is set forward over its midnight (qore#10348)
+    /** The day starts with the first instant after the gap, as midnight(), truncate() and get_midnight() give it
+    */
+    midnightGaps() {
+        # zone: the day and its first instant
+        list<list<string>> days = (
+            ("America/Santiago", "2024-09-08", "2024-09-08T01:00:00.000000-03:00"),
+            ("Asia/Beirut", "2024-03-31", "2024-03-31T01:00:00.000000+03:00"),
+            ("America/Havana", "2024-03-10", "2024-03-10T01:00:00.000000-04:00"),
+            ("Africa/Cairo", "2024-04-26", "2024-04-26T01:00:00.000000+03:00"),
+            ("America/Asuncion", "2023-10-01", "2023-10-01T01:00:00.000000-03:00"),
+            ("America/Sao_Paulo", "2018-11-04", "2018-11-04T01:00:00.000000-02:00"),
+            # by the time zone rule after the last transition of the zoneinfo file
+            ("America/Santiago", "2050-09-04", "2050-09-04T01:00:00.000000-03:00"),
+            ("America/Havana", "2050-03-13", "2050-03-13T01:00:00.000000-04:00"),
+            # before 1970
+            ("America/Havana", "1966-05-29", "1966-05-29T01:00:00.000000-04:00"),
+        );
+        foreach list<string> l in (days) {
+            TimeZone tz(l[0]);
+            string msg = l[0] + " " + l[1];
+            date d = tz.date(l[1]);
+            assertEq(l[2], d.format(Fmt), msg);
+            assertEq(d, tz.date(l[1] + "T00:00:00"), msg + " with the time");
+            assertEq(d, tz.date(l[1], "YYYY-MM-DD"), msg + " with a mask");
+            # the ways to the start of the day agree
+            date noon = tz.date(l[1] + "T12:00:00");
+            assertEq(d, noon.midnight(), msg + " midnight()");
+            assertEq(d, get_midnight(noon), msg + " get_midnight()");
+            assertEq(d, noon.truncate(DateUnit::Day), msg + " truncate()");
+            # the microsecond before is on the day before
+            assertEq("23:59:59.999999", (d - 1us).format("HH:mm:SS.xx"), msg + " the microsecond before");
+            # every minute of the gap is moved forward by an hour
+            for (int i = 0; i < 60; ++i) {
+                assertEq(sprintf("%sT01:%02d:00.000000", l[1], i),
+                    local(tz.date(sprintf("%sT00:%02d:00", l[1], i))), msg);
+            }
+        }
+    }
+
+    #! gaps that are not one hour, and days that a zone skips
+    otherGaps() {
+        # Australia/Lord_Howe: 2024-10-06 02:00 +10:30 -> 02:30 +11:00
+        TimeZone lord_howe("Australia/Lord_Howe");
+        assertEq("2024-10-06T01:59:59.000000+10:30", lord_howe.date("2024-10-06T01:59:59").format(Fmt));
+        assertEq("2024-10-06T02:30:00.000000+11:00", lord_howe.date("2024-10-06T02:00:00").format(Fmt));
+        assertEq("2024-10-06T02:59:59.000000+11:00", lord_howe.date("2024-10-06T02:29:59").format(Fmt));
+        assertEq("2024-10-06T02:30:00.000000+11:00", lord_howe.date("2024-10-06T02:30:00").format(Fmt));
+        # a whole day: Pacific/Apia 2011-12-30 (-10:00 -> +14:00), Pacific/Kwajalein 1993-08-21 (-12:00 -> +12:00)
+        foreach list<string> l in ((
+            ("Pacific/Apia", "2011-12-29", "2011-12-30", "2011-12-31", "-10:00", "+14:00"),
+            ("Pacific/Kwajalein", "1993-08-20", "1993-08-21", "1993-08-22", "-12:00", "+12:00"),
+        )) {
+            TimeZone tz(l[0]);
+            assertEq(l[1] + "T23:59:59.999999" + l[4], tz.date(l[1] + "T23:59:59.999999").format(Fmt), l[0]);
+            foreach string time in (("00:00:00", "12:34:56", "23:59:59")) {
+                assertEq(l[3] + "T" + time + ".000000" + l[5], tz.date(l[2] + "T" + time).format(Fmt), l[0]);
+                assertEq(tz.date(l[3] + "T" + time), tz.date(l[2] + "T" + time), l[0]);
+            }
+            # the start of the next day
+            assertEq(tz.date(l[3] + "T12:00:00").midnight(), tz.date(l[2]), l[0]);
+        }
+        # a gap that begins before midnight: America/Toronto 1919-03-30 23:30 -05:00 -> 1919-03-31 00:30 -04:00
+        TimeZone toronto("America/Toronto");
+        assertEq("1919-03-31T00:59:59.000000-04:00", toronto.date("1919-03-30T23:59:59").format(Fmt));
+        assertEq("1919-03-31T01:00:00.000000-04:00", toronto.date("1919-03-31").format(Fmt));
+        assertEq("1919-03-31T00:30:00.000000-04:00", toronto.date("1919-03-31").midnight().format(Fmt));
+        assertEq("1919-03-31T00:30:00.000000-04:00", toronto.date("1919-03-31T00:30:00").format(Fmt));
     }
 
     #! the resolution of a local time in a gap or an overlap in zones whose standard UTC offset is the summer one
@@ -170,14 +243,14 @@ string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
         # +01:00 (IST), and winter time (GMT) is a negative daylight saving time; in the "rearguard" form (ex: macOS),
         # the standard offset is +00:00 (GMT), and summer time (IST) is daylight saving time, as for Europe/London
         TimeZone dublin("Europe/Dublin");
+        # a gap moves forward in both forms
+        assertEq("2026-03-29T02:30:00.000000+01:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
         if (dublin_vanguard(dublin)) {
-            # the standard offset is the summer one: a gap moves forward, an overlap gives the earlier occurrence
-            assertEq("2026-03-29T02:30:00.000000+01:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
+            # the standard offset is the summer one: an overlap gives the earlier occurrence
             assertEq("2026-10-25T01:30:00.000000+01:00", dublin.date("2026-10-25T01:30:00").format(Fmt));
             assertEq(2026-10-25T00:30:00Z, dublin.date("2026-10-25T01:30:00"));
         } else {
-            # the standard offset is the winter one: a gap moves back, an overlap gives the later occurrence
-            assertEq("2026-03-29T00:30:00.000000+00:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
+            # the standard offset is the winter one: an overlap gives the later occurrence
             assertEq("2026-10-25T01:30:00.000000+00:00", dublin.date("2026-10-25T01:30:00").format(Fmt));
             assertEq(2026-10-25T01:30:00Z, dublin.date("2026-10-25T01:30:00"));
         }
@@ -195,11 +268,12 @@ string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
     #! every local time in the given years of zones with daylight saving time, every 30 minutes
     /** A local time that occurs once is converted to that instant; a local time in an overlap to the later occurrence
         in a zone whose standard offset is the winter one and to the earlier occurrence in a zone whose standard
-        offset is the summer one; a local time in a gap is moved back by the gap in the first kind of zone and forward
-        in the second.  The years are before the last transition of the zoneinfo files (1985) and after it (2040), where
-        local time is given by the time zone rule at the end of the file.
+        offset is the summer one; a local time in a gap is moved forward by the length of the gap in both.  The years
+        are before the last transition of the zoneinfo files (1985) and after it (2040), where local time is given by
+        the time zone rule at the end of the file.
     */
     ruleSweep() {
+        TimeZone utc("UTC");
         # zone: True if its standard offset is the winter one
         hash<string, bool> zones = {
             "Europe/Prague": True,
@@ -231,13 +305,12 @@ string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
                     string msg = sprintf("%s %s", i.key, l);
                     *list<date> occ = occurrences{l};
                     if (!occ) {
-                        # a gap
+                        # a gap: the length is the difference of the UTC offsets before and after it
                         ++gaps;
-                        if (i.value) {
-                            assertTrue(local(d) < l, msg + " moved back");
-                        } else {
-                            assertTrue(local(d) > l, msg + " moved forward");
-                        }
+                        date before = tz.date(d - 1D);
+                        int length = d.info().utc_secs_east - before.info().utc_secs_east;
+                        assertGt(0, length, msg + " length");
+                        assertEq((utc.date(l) + seconds(length)).format(LocalFmt), local(d), msg + " moved forward");
                         continue;
                     }
                     if (occ.size() == 1) {
@@ -261,7 +334,7 @@ string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
         # Europe/Prague in 1946: the gap 1946-05-06 02:00 CET -> 03:00 CEST, the overlap 1946-10-06 03:00 CEST ->
         # 02:00 CET
         TimeZone prague("Europe/Prague");
-        assertEq("1946-05-06T01:30:00.000000+01:00", prague.date("1946-05-06T02:30:00").format(Fmt));
+        assertEq("1946-05-06T03:30:00.000000+02:00", prague.date("1946-05-06T02:30:00").format(Fmt));
         assertEq("1946-10-06T02:30:00.000000+01:00", prague.date("1946-10-06T02:30:00").format(Fmt));
         assertEq("1946-07-01T12:00:00.000000+02:00", prague.date("1946-07-01T12:00:00").format(Fmt));
         # local mean time before the first transition

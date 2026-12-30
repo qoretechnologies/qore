@@ -934,6 +934,11 @@ DLLLOCAL bool qore_dbg_registration_walk_busy_now(bool private_data);
 DLLLOCAL void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook);
 //! Runs the code set with qore_dbg_set_registered_write_wait_hook(), if any, once (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink);
+//! Sets the code that a write through a weak reference into a registered graph runs after the graph of the change has
+//! been marked and before the change is compared and made, with the locks of the lvalue held (DEBUG builds; qore#9670)
+DLLLOCAL void qore_dbg_set_registered_write_commit_hook(ResolvedCallReferenceNode* hook);
+//! Runs the code set with qore_dbg_set_registered_write_commit_hook(), if any, once (DEBUG builds; qore#9670)
+DLLLOCAL void qore_dbg_run_registered_write_commit_hook(ExceptionSink* xsink);
 //! Makes the host marking walks of the thread ignore qore_object_private::created_detached, so that a test shows that
 //! the condition decides on its own (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_ignore_created_detached(bool ignore);
@@ -1495,6 +1500,14 @@ public:
         == (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME | AG_REGISTERED_HANDLE | GF_LENT_MEMBERS),
         "the gate_flags bits must not overlap");
 
+    //! Program ID of the unsandboxed functional-domain-restricted Program that created this object, or 0 (qore#9015)
+    /** Set once at construction time and never modified thereafter.  An object created by host code, by a sandboxed
+        Program, or by a module's Program records 0 (belongs to no restricted caller).  When the writing frame is an
+        unsandboxed functional-domain-restricted Program, a shared object stays mutable only by the exact Program whose
+        ID matches \c creator_pgm_id.  Program IDs are allocated monotonically and are not reused in normal operation.
+    */
+    qore_program_id_t creator_pgm_id = 0;
+
     //! write_gate: the object is shared by every Program of the process; set once, never cleared (qore#6843)
     static constexpr uint8_t WG_SHARED = 1;
     //! write_gate: a data breakpoint watches a member of the object (qore#5565); counted by the registry of the
@@ -1686,6 +1699,11 @@ public:
     //! Returns true if the object is marked as shared by every Program of the process; see write_gate
     DLLLOCAL bool isShared() const {
         return write_gate.load(std::memory_order_relaxed) & WG_SHARED;
+    }
+
+    //! Returns true if the writing code is restricted for shared-object checks on this object (qore#9015)
+    DLLLOCAL bool isCallerRestrictedForShared() const {
+        return qore_caller_is_restricted_for_shared_objects(creator_pgm_id);
     }
 
     //! Returns true if a member write must take the checked path: the object is shared, watched or registered; see
@@ -2403,6 +2421,22 @@ public:
             LexicalSemanticPolicy policy, SandboxWrite sandbox_write, const QoreReferenceBindPairList* bound = nullptr,
             uint8_t prepared_state = 0);
 
+    //! converts the values of \a h whose check for their member would read an iterator (qore#9672)
+    /** Called with no lock held, before the object's lock is taken: the methods of an iterator run Qore code, which can
+        use the object or wait for a thread that waits for it.  A weak list or hash is converted if a value of the
+        member's type can hold an iterator at all, without a look inside: an error is raised before any value is stored
+        then.  A value that the merge refuses anyway is left alone: the merge raises the error.
+
+        @param h the values merged: set to \a converted if a value was converted
+        @param converted set to a copy of \a h that has the converted values, if there are any
+
+        @return -1 if an exception was raised, 0 if not
+    */
+    template <bool Lexical>
+    DLLLOCAL QORE_INTERN_NOINLINE int mergeConvertIterators(const QoreHashNode*& h,
+            ReferenceHolder<QoreHashNode>& converted, const qore_class_private* class_ctx, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy);
+
     //! binds the reference elements of the values of \a h that the members merged into the object bind (qore#7391)
     /** Called before the object's lock is taken: each value of a member whose type can bind a reference is checked
         as the merge checks it, with a probe that records the references instead of binding them, and they are bound
@@ -2976,7 +3010,8 @@ public:
     DLLLOCAL bool callerReadsNonPublicMembersIntern() const;
 
     //! Returns a copy of the members of the object that the calling code may read as a whole (qore#7033)
-    /** As copyData(), but with the public members only if callerReadsNonPublicMembers() is false
+    /** For formatting: as copyData(), but with the public members only if callerReadsNonPublicMembers() is false or
+        a QoreFormatPublicMembersHelper exists in the thread
     */
     DLLLOCAL QoreHashNode* copyDataForCaller(ExceptionSink* xsink, bool throw_exception = true) const;
 
@@ -3291,18 +3326,24 @@ public:
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
     //! marks the object as deleted, and detaches and releases its members and private data; no destructor is called
-    /** @param sl holds the object's write lock, which is released before the values
+    /** @param sl holds the object's rsection; it is released before the values are released, or, when this object
+        was in a valid recursive set, handed over to cleanupInValidSet() (stay_locked()), which releases it
     */
     DLLLOCAL void invalidateIntern(QoreSafeVarRWWriteLocker& sl, ExceptionSink* xsink);
 
     //! Releases the members of an object deleted in a valid recursive set and rechecks the set's other members
-    /** Called by a deletion with the object's lock held, which it releases; takes the object out of its set and
-        invalidates the set, keeping the other members, releases the object's members and rechecks the members kept
-        (see RSetOrphans).  A function of its own, so that the deletion of an object outside a valid set runs the
-        instructions that it ran before (qore#9077).
+    /** Called by a deletion after it marked the object deleted and detached its members, with the object's rsection
+        still held exclusively and handed over by the caller (QoreSafeVarRWWriteLocker::stay_locked()); takes the
+        object out of its set and invalidates the set with the rsection held, keeping the other members, then releases
+        the rsection itself and releases the object's members and rechecks the members kept (see RSetOrphans).  A
+        function of its own, which owns the kept members (an array) and releases the rsection, so that the deletion of
+        an object outside a valid set neither passes its locker to this out-of-line call nor puts the kept members on
+        its frame, and so runs the instructions that it ran before, with no larger a frame nor a stack-protector check
+        (qore#9077, qore#9506).  The rsection is held continuously from the caller through the invalidation, so there
+        is no release/retake window.
     */
-    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void cleanupInValidSet(QoreSafeVarRWWriteLocker& sl,
-            ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid);
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void cleanupInValidSet(ExceptionSink* xsink, KeyList* pd,
+            QoreHashNode* td, QoreInternalDataSet* tid);
 
     //! Consume the failed construction's reference, including the usual cycle check.
     /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
@@ -3327,11 +3368,11 @@ public:
             qore_class_private::get(*theclass)->memberDiagnosticName());
     }
 
-    DLLLOCAL virtual const char* getName() const {
+    DLLLOCAL virtual const char* getName() const override {
         return theclass->getName();
     }
 
-    DLLLOCAL virtual void deleteObject() {
+    DLLLOCAL virtual void deleteObject() override {
         // Defense in depth: firing deleteObject() while the object is still inside its own user
         // destructor (data/cdmap/rset not yet cleared in doDeleteIntern) means a tDeref somewhere
         // took tRefs to zero too early — almost always a self-weak-ref pattern in private data
@@ -3343,11 +3384,11 @@ public:
         delete obj;
     }
 
-    DLLLOCAL virtual void releaseCycleReference(ExceptionSink* xsink) {
+    DLLLOCAL virtual void releaseCycleReference(ExceptionSink* xsink) override {
         customDeref(xsink, false);
     }
 
-    DLLLOCAL virtual bool isValidImpl() const {
+    DLLLOCAL virtual bool isValidImpl() const override {
         if (status != OS_OK || in_destructor) {
             printd(QRO_LVL, "qore_object_intern::isValidImpl() this: %p cannot delete graph obj status: %d "
                 "in_destructor: %d\n", this, status.load(), (int)in_destructor.load());
@@ -3357,16 +3398,16 @@ public:
     }
 
     //! Private data containers hold values that their own methods change without scanning this object
-    DLLLOCAL virtual bool valuesCanChangeWithoutScan() const {
+    DLLLOCAL virtual bool valuesCanChangeWithoutScan() const override {
         return scan_private_data.load(std::memory_order_relaxed) != 0;
     }
 
     DLLLOCAL virtual bool scanMembersIntern(RSetHelper& rsh, QoreHashNode* odata);
 
-    DLLLOCAL virtual bool scanMembers(RSetHelper& rsh);
+    DLLLOCAL virtual bool scanMembers(RSetHelper& rsh) override;
 
     // always called in the rsection lock, which a scan that changes nothing holds in shared mode
-    DLLLOCAL virtual bool needsScan(bool scan_now) {
+    DLLLOCAL virtual bool needsScan(bool scan_now) override {
         assert(rml.checkRSectionHeld());
         printd(5, "qore_object_private::needsScan() scan_count: %d scan_private_data: %d scan_now: %d\n",
             getScanCount(), scan_private_data.load(std::memory_order_relaxed), scan_now);
@@ -3547,11 +3588,13 @@ public:
     DLLLOCAL QORE_INTERN_NOINLINE void customDerefSlow(ExceptionSink* xsink, bool real, int fast);
 
     //! Runs the destructor and releases the object's data; see RObject::deleteOrDefer()
-    DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) override {
         // only a dereference that decided to delete the object defers or makes its deletion, and it has taken the
         // deletion's reference (takeLastDeleteReference(), takeCollectDeleteReference())
         doDeleteIntern(xsink, true);
     }
+
+    DLLLOCAL void activateReleaseBudget(QoreObjectReleaseBudgetGuard& guard) const override;
 
     DLLLOCAL void fastDeref();
 

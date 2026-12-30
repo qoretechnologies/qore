@@ -54,12 +54,10 @@ struct QoreParseAnalysis {
 
     uint32_t flags = None;
     const QoreTypeInfo* known_type = nullptr;
-    const QoreTypeInfo* narrowed_type = nullptr;
 
     void clear() {
         flags = None;
         known_type = nullptr;
-        narrowed_type = nullptr;
     }
 
     void setFlag(Flags f) {

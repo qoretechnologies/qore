@@ -5114,6 +5114,126 @@
         "app.RXhh.action.Z2V0LW1vbml0b3ItcnVu.option.aGFzQ2hhbmdl.desc": {
           "source": "Filter results by change status. Set to true for changed URLs only, or false for unchanged and errored URLs. Omit to return all results.",
           "message": "변경 여부로 결과를 필터링합니다. true이면 변경된 URL만, false이면 변경되지 않았거나 오류가 발생한 URL만 반환합니다. 모든 결과를 반환하려면 생략하세요."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "기준"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.short_desc": {
+          "source": "What makes the statement true and what makes it false",
+          "message": "명제가 참이 되는 조건과 거짓이 되는 조건"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.desc": {
+          "source": "What makes the statement true and what makes it false.",
+          "message": "명제가 참이 되는 조건과 거짓이 되는 조건입니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.display_name": {
+          "source": "False",
+          "message": "거짓"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.short_desc": {
+          "source": "When the statement is false",
+          "message": "명제가 거짓인 경우"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.desc": {
+          "source": "When the statement is false.",
+          "message": "명제가 거짓인 경우입니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.display_name": {
+          "source": "True",
+          "message": "참"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.short_desc": {
+          "source": "When the statement is true",
+          "message": "명제가 참인 경우"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.desc": {
+          "source": "When the statement is true.",
+          "message": "명제가 참인 경우입니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "지침"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "판단할 내용(일반적인 언어로 작성)"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "판단할 내용(일반적인 언어로 작성)입니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.dHlwZQ.allowed-value.c3RyaW5nOm5vdWw.display_name": {
+          "source": "noul",
+          "message": "noul"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "기준"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.short_desc": {
+          "source": "2 to 255 options",
+          "message": "2~255개 옵션"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.desc": {
+          "source": "2 to 255 options. Each key is an option the answer can return, and each value describes when it applies.",
+          "message": "2~255개 옵션입니다. 각 키는 응답이 반환할 수 있는 옵션이며, 각 값은 해당 옵션이 적용되는 경우를 설명합니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "지침"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "판단할 내용(일반적인 언어로 작성)"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "판단할 내용(일반적인 언어로 작성)입니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNob2ljZQ.display_name": {
+          "source": "choice",
+          "message": "선택"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "기준"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.short_desc": {
+          "source": "2 to 10 levels, lowest first",
+          "message": "2~10개 수준, 낮은 순"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.desc": {
+          "source": "2 to 10 levels, lowest first. Levels are indexed from 0.",
+          "message": "2~10개 수준, 낮은 순입니다. 수준은 0부터 인덱싱됩니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "지침"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "판단할 내용(일반적인 언어로 작성)"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "판단할 내용(일반적인 언어로 작성)입니다."
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.dHlwZQ.allowed-value.c3RyaW5nOnNjb3Jl.display_name": {
+          "source": "score",
+          "message": "점수"
         }
       }
     }

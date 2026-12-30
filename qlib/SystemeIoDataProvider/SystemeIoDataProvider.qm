@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) SystemeIoRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module SystemeIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.7";
     desc = "User module providing a data provider API for Systeme.io";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -731,6 +731,9 @@ module SystemeIoDataProvider {
             "desc": "Fires when a new contact is created in Systeme.io",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SystemeIoEventsDataProvider::ChildMap{EVENT_NEW_CONTACT},
+                SystemeIoEventsDataProvider::ConnectionOptions),
         };
 
         # New Tag Event
@@ -741,9 +744,13 @@ module SystemeIoDataProvider {
             "groups": "Events",
             "display_name": "New tag",
             "short_desc": "Trigger when a new tag is created",
-            "desc": "Fires when a new tag is created in Systeme.io",
+            "desc": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not "
+                "reported; at most 10,000 tags can be watched.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TAG,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SystemeIoEventsDataProvider::ChildMap{EVENT_NEW_TAG},
+                SystemeIoEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -763,6 +770,30 @@ module SystemeIoDataProvider {
     the Systeme.io API.
 
     @section systemeio_dataprovider_relnotes Release Notes
+
+    @subsection systemeio_dataprovider_v1_7 SystemeIoDataProvider v1.7
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
+
+    @subsection systemeio_dataprovider_v1_6 SystemeIoDataProvider v1.6
+    - the event for new tags compares the complete list of tags, as a tag has no time, and so has no option
+      \c start_date; before, no tag was reported
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the event for new contacts also reports a contact that is registered in the second of the last one that was
+      reported
+
+    @subsection systemeio_dataprovider_v1_5 SystemeIoDataProvider v1.5
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+
+    @subsection systemeio_dataprovider_v1_4 SystemeIoDataProvider v1.4
+    - the actions that create, update, and delete contact fields can be used
+    - the display name of a contact field is \c fieldName, as in the API, in requests and in records; it was \c name,
+      which the API refuses and does not return
+
+    @subsection systemeio_dataprovider_v1_3 SystemeIoDataProvider v1.3
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection systemeio_dataprovider_v1_2 SystemeIoDataProvider v1.2
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

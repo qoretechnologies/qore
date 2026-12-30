@@ -46,6 +46,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "qore/intern/QoreTypeDeclPin.h"
+
 /*  Binding reference elements outside the lvalue locks of a store (qore#7391)
 
     A value checked against a type that contains reference<T> binds each reference element whose variable has a wider
@@ -110,13 +112,44 @@
     A merge into an object binds the references of its values before it takes the object's lock
     (qore_object_private::mergeBindReferences()).
 
-    A type check made with a probe runs no Qore code: an assignment converts no hash to a hashdecl, whose member
-    initializers are the only Qore code that a conversion can run (a cast, which makes that conversion, holds no lvalue
-    lock).
+    The conversion of a value can run Qore code: a hash that is an element of a container, or a value added to one, is
+    converted to a hashdecl, with the default values of the members that it does not give, and an iterator is read for
+    a list type (QoreTypeInfo::convertMayRunCode()).  No such code runs while the thread holds the lock of the changes
+    through weak references, for which the readers of every container that a weak reference designates wait (qore#9670):
+    the code would run with all of them waiting, and could itself wait for one of them.  A store that holds this lock
+    makes its check with a QoreConversionProbe, on a reference of its own to the operand, so that the operand stays as
+    it is.  Where the code would run, the check ends with nothing run (qore_refuse_conversion_code()), and the store is
+    made again: QoreBindRetry keeps the operand, as a copy if a weak reference designates a container in it
+    (qore_weak_read_value()), so that nothing changes it any more, and QoreBindRetry::again() converts the whole operand
+    as any other conversion does, with no lock held.  The next round stores the converted value.  If the target has
+    another type then, the operand is converted again for that type, from the value kept: member initializers run once
+    for each hash that is made.  An iterator is read once: after that, the converted value takes the place of the
+    operand, also if the iterator was an element of it, and a value that the new type does not take ends the store with
+    the ordinary type error.  A list or a hash of the operand that the conversion leaves as it is, is stored itself, not
+    its copy, unless the operand was changed after it was copied (qore_weak_restore_containers()): weak references that
+    designate it stay valid, as in any other store.  One that the conversion changes is always a new list or hash, also
+    where a conversion that runs no code changes it in place.
 
-    += of an object to a hash that is changed through a weak reference uses the same retry (qore#9641): the lock of the
-    changes through weak references is held, with which no lock of an object is taken, so the store is made again with
-    a copy of the object's members, made with no lock held (QoreBindRetry::setOperandCopy()).
+    The elements are converted in their order, and the first error ends the store: an exception of a member initializer,
+    of an iterator or of the bind of a reference, or a type error, whichever comes first.  Nothing is stored then, also
+    by an operation that adds several values.  An exception is += of a hash, or of the members of an object, to a hash:
+    a member that the type refuses before any code is needed is left to the operation, which stores the others and
+    raises the error, as with a store that needs no conversion.  A member that is refused after its code has run ends
+    the store.
+
+    A conversion that would run code with that lock held and with no store to make again fails closed with
+    CONVERSION-ERROR.
+
+    With an lvalue lock alone (that of a variable or of an object), a value that holds an iterator that the type
+    converts to a list (QoreTypeInfo::storeReadsIterator()) is converted in the same way, as the methods of the iterator
+    can read the target of the store, or wait for a thread that waits for it (qore#9672).  The initializers of a value
+    without such an iterator run as before.  The test costs a store the cached byte of the type that is tested for
+    references, and a test of its value only if the type has a list<T> type.
+
+    += of an object to a hash that is changed with a lock held (that of the object that holds the hash, qore#9672, or
+    that of the changes through weak references, qore#9641) uses the same retry: no lock of another object is taken
+    with it held, so the store is made again with a copy of the object's members, made with no lock held
+    (QoreBindRetry::setOperandCopy()).
 
     A store that is put off while the lock of the changes through weak references is held evaluates nothing of its path
     again when it is made again (qore#9641): the values that its path read with accessors and read gates are kept for
@@ -137,6 +170,8 @@ class QoreTypeInfo;
 class ExceptionSink;
 class LValueHelper;
 class QoreBindRetry;
+enum class AssignmentMode : unsigned char;
+enum q_lvalue_vts_e : unsigned char;
 
 //! A reference element and the type that a bind applies to its lvalue (qore#7391)
 struct QoreReferenceBindPair {
@@ -192,6 +227,45 @@ private:
     std::vector<QoreReferenceBindPair> pairs;
 };
 
+// defined in QoreTypeInfo.h
+enum q_lvalue_vts_e : unsigned char;
+
+//! The conversion of the operand of a store that is made with no lock held (qore#9670)
+struct QoreStoreConversion {
+    //! what is converted
+    enum class Kind : unsigned char {
+        //! the value of an assignment, for the type of the lvalue
+        Assign,
+        //! a value added to a list, for its element type
+        Element,
+        //! the elements of a list added to a list, or another value added in place of them, for the element type
+        ListMerge,
+        //! the values of a hash added to a hash, for its value type
+        HashMerge,
+        //! the values of a hash added to a hash of a hashdecl, for the types of its members
+        HashDeclMerge,
+    };
+
+    Kind kind = Kind::Assign;
+    //! the type (of the hashdecl for Kind::HashDeclMerge)
+    const QoreTypeInfo* type = nullptr;
+    //! keeps the declarations that \a type names
+    QoreTypeDeclPin type_pin;
+    //! the hashdecl whose member is assigned, for the text of an exception, or nullptr
+    const TypedHashDecl* context = nullptr;
+    //! keeps \a context
+    QoreTypeDeclPin context_pin;
+    //! the description of the assignment, or the name of the hash key
+    std::string desc;
+    //! where the type of an assignment comes from, for the text of an exception
+    q_lvalue_vts_e type_source {};
+    //! the lexical semantic policy, if \a lexical is set
+    LexicalSemanticPolicy policy;
+    bool lexical = false;
+    //! true for an assignment by native code (LValueHelper::assignNative())
+    bool native = false;
+};
+
 //! A value that the path of a store read with an accessor or a read gate (QoreBindRetry::addGateValue(), qore#9641)
 /** The references that it holds are released by QoreBindRetry::release(), with no lock held
 */
@@ -222,6 +296,9 @@ struct QoreBindRetryState {
     ExceptionSink error;
     //! the value of the last round, if has_value is set
     QoreValue value;
+    //! the type of the target for which the last round left the store unmade, or nullptr if none is known
+    //! (getTargetType(), qore#9672)
+    const QoreTypeInfo* target_type = nullptr;
     //! the number of rounds that bound references
     unsigned rounds = 0;
     //! true if value holds the value of the last round
@@ -240,6 +317,24 @@ struct QoreBindRetryState {
     size_t next_gate = 0;
     //! values of \a gates that a later round did not take, as its path went elsewhere: released with the state
     std::vector<QoreBindRetryGate> old_gates;
+    //! the conversion of the operand, valid if conversion_pending or has_conversion is set (qore#9670)
+    QoreStoreConversion conversion;
+    //! the operand before its conversion, held with a reference, which nothing changes
+    QoreValue operand;
+    //! the value that operand is a copy of, if it was copied, held with a reference
+    QoreValue original;
+    //! the copies of designated lists and hashes in operand, which holds them (QoreWeakCopyHolders)
+    std::vector<AbstractQoreNode*> designated_copies;
+    //! the operand converted, if has_conversion is set, held with a reference
+    QoreValue converted;
+    //! true if the operand has to be converted before the store is made again
+    bool conversion_pending = false;
+    //! true if the operand has been converted
+    bool has_conversion = false;
+    //! true if the conversion read an iterator: the operand is not converted again
+    bool iterator_read = false;
+    //! true if the conversion was made from copy_members, false if it was made from the operand of the store
+    bool converts_members = false;
 
     DLLLOCAL explicit QoreBindRetryState(ExceptionSink* xsink) : xsink(xsink) {
     }
@@ -304,15 +399,30 @@ public:
         not take is handed to \a lvh, which releases it after its locks
         @param pairs the references to bind, which the retry takes
         @param error the exception that the check raised after it recorded the references, which the retry takes
+        @param ti the type of the target of an assignment, or nullptr for an operation on a container
         @param lvh the helper of the store, which holds an lvalue lock
     */
     DLLLOCAL void setPending(QoreValue& value, QoreReferenceBindPairList& pairs, ExceptionSink& error,
-            LValueHelper& lvh);
+            const QoreTypeInfo* ti, LValueHelper& lvh);
+
+    //! returns the type of the target for which the last round left the store unmade, or nullptr if none is known
+    /** The first value of a new container of a union selects the alternative of the union.  The value that the retry
+        keeps can be converted already, so it could select another one: the next round takes the one with elements of
+        this type again, if the union has one.  It is the type of the last step of the path only, not of the
+        containers on the way to it (see LValueHelper::selectUnionContainer(); qore#9672)
+
+        Known limit: if the iterator that is read replaces the target's container with one of another alternative of
+        the union, the value has been converted for the old one, and the store can be refused with RUNTIME-TYPE-ERROR;
+        nothing is stored then, and no lock is held.
+    */
+    DLLLOCAL const QoreTypeInfo* getTargetType() const {
+        return state ? state->target_type : nullptr;
+    }
 
     //! records that the store has to be made again with a copy of the members of its operand \a o (qore#9641)
-    /** For += of an object to a hash that is changed through a weak reference: the lock of such changes is held (see
-        LValueHelper::lockWeakWrite()), and no lock of an object is taken with it held, so the members are copied by
-        again(), with no lock held, and the next rounds add the copy (getOperandCopy())
+    /** For += of an object to a hash that is changed with a lock held (see LValueHelper::holdsAnyLock()): no lock of
+        another object is taken with it held, so the members are copied by again(), with no lock held, and the next
+        rounds add the copy (getOperandCopy()), with the values converted if they are (see setConversion())
 
         @param o the operand, which the retry references
         @param xsink the exception sink of the store
@@ -330,6 +440,78 @@ public:
     DLLLOCAL QoreObject* getCopiedOperand() const {
         assert(state && state->copy_members);
         return state->copy_object;
+    }
+
+    //! records that the store has to be made again with its operand converted with no lock held (qore#9670)
+    /** @param operand the operand, which the retry takes; for a round after a conversion, the value of
+        getConversionSource()
+        @param kind what is converted
+        @param type the type; see QoreStoreConversion
+        @param context the hashdecl whose member is assigned, or nullptr
+        @param desc the description of the assignment, or an empty string; a copy, as the name of a key can be released
+        before this call
+        @param policy the lexical semantic policy, or nullptr
+        @param native true for an assignment by native code
+        @param lvh the helper of the store, which holds a lock
+
+        @return 0, or -1 if the operand could not be copied (an exception was raised)
+    */
+    DLLLOCAL int setConversion(QoreValue& operand, QoreStoreConversion::Kind kind, const QoreTypeInfo* type,
+            const TypedHashDecl* context, std::string&& desc, q_lvalue_vts_e type_source,
+            const LexicalSemanticPolicy* policy, bool native,
+            LValueHelper& lvh);
+
+    //! drops the conversion if it was made from another value than the round takes now
+    /** += of an object adds its members to a hash, and the object, or what it gives as an iterator, to a list: what was
+        converted for one of them is not used for the other if the target was changed meanwhile.  An iterator is read
+        again only if the target is changed back.
+
+        @param operand the operand of the round: the object, or the copy of its members (getOperandCopy())
+        @param is_hash true if the target is a hash
+        @param lvh the helper of the store, which releases the values
+    */
+    DLLLOCAL void checkConversionSource(const QoreValue& operand, bool is_hash, LValueHelper& lvh);
+
+    //! returns true if the last round has to be made again with its operand converted (see setConversion())
+    DLLLOCAL bool isConversionPending() const {
+        return state && state->is_pending && state->conversion_pending;
+    }
+
+    //! forgets the rounds of the store, which starts again with another value; called with no lvalue lock held
+    DLLLOCAL void restart() {
+        if (state) {
+            release();
+        }
+    }
+
+    //! returns true if the operand has been converted with no lock held
+    DLLLOCAL bool hasConversion() const {
+        return state && state->has_conversion;
+    }
+
+    //! returns true if the operand has been converted for \a type as \a kind
+    DLLLOCAL bool isConvertedFor(QoreStoreConversion::Kind kind, const QoreTypeInfo* type) const {
+        return hasConversion() && state->conversion.kind == kind && state->conversion.type == type;
+    }
+
+    //! returns the converted operand, which the retry holds; called only if hasConversion() returns true
+    DLLLOCAL QoreValue getConverted() const {
+        assert(hasConversion());
+        return state->converted;
+    }
+
+    //! returns the value that was converted: the operand, or the copy of it that was made before the conversion
+    DLLLOCAL QoreValue getOperand() const {
+        assert(hasConversion());
+        return state->operand;
+    }
+
+    //! returns the value to check for another type than that of the conversion, which the retry holds
+    /** The operand, or the converted value if the conversion read an iterator
+    */
+    DLLLOCAL QoreValue getConversionSource() const {
+        assert(hasConversion());
+        return state->iterator_read ? state->converted : state->operand;
     }
 
     //! starts to record the values that the path of the current round read, before the store is made again
@@ -374,6 +556,12 @@ private:
     //! binds the references recorded and returns true if the store has to be made again
     DLLLOCAL bool againIntern();
 
+    //! converts the operand (see setConversion()); returns -1 with an exception raised if it cannot be converted
+    DLLLOCAL int convertOperand();
+
+    //! takes the value of the store for the next round (setPending())
+    DLLLOCAL void keepValue(QoreValue& value, LValueHelper& lvh);
+
     //! releases the value and the references held
     DLLLOCAL void release();
 };
@@ -399,6 +587,14 @@ public:
     */
     DLLLOCAL QoreReferenceBindProbe(const QoreBindRetry* retry, const QoreReferenceBindPairList* bound, bool locked);
 
+    //! for a conversion made with no lock held: a reference is bound where it is found, and recorded as well
+    struct BindNow {};
+
+    //! installs the probe for the conversion of an operand (QoreBindRetry::convertOperand(), qore#9670)
+    /** @param bound the references that were bound already
+    */
+    DLLLOCAL QoreReferenceBindProbe(const QoreReferenceBindPairList& bound, BindNow);
+
     //! uninstalls the probe if it is still installed; the pairs left are released with no exception sink
     DLLLOCAL ~QoreReferenceBindProbe();
 
@@ -423,6 +619,11 @@ public:
         return locked;
     }
 
+    //! returns true if a reference that is recorded is bound at once
+    DLLLOCAL bool bindsNow() const {
+        return bind_now;
+    }
+
     //! the references recorded, which have to be bound before the store can be made
     QoreReferenceBindPairList pairs;
 
@@ -439,6 +640,8 @@ private:
     bool verify = false;
     //! true if the thread holds an lvalue lock while the probe is installed
     bool locked = true;
+    //! true if a reference that is recorded is bound at once
+    bool bind_now = false;
 };
 
 //! the probe installed for the current thread, or nullptr
@@ -465,6 +668,101 @@ private:
     QoreReferenceBindProbe* prev;
 };
 
+//! The probe of a conversion for the code that it runs (qore#9670)
+/** Installed for the current thread by a store: while the store checks its value with a lock held, the probe is told
+    that the conversion needs code, which does not run then; while the operand is converted with no lock held, it is
+    told that an iterator was read.
+*/
+class QoreConversionProbe {
+public:
+    //! installs the probe
+    /** @param refuses true if a conversion that needs code ends with nothing run: the check of a store
+    */
+    DLLLOCAL explicit QoreConversionProbe(bool refuses);
+
+    DLLLOCAL ~QoreConversionProbe();
+
+    QoreConversionProbe(const QoreConversionProbe&) = delete;
+    QoreConversionProbe& operator=(const QoreConversionProbe&) = delete;
+
+    DLLLOCAL void noteNeedsCode() {
+        needs_code = true;
+    }
+
+    DLLLOCAL void noteIteratorRead() {
+        iterator_read = true;
+    }
+
+    //! returns true if the conversion ended where it would have run code; its result is not used then
+    DLLLOCAL bool needsCode() const {
+        return needs_code;
+    }
+
+    //! returns true if the conversion read an iterator
+    DLLLOCAL bool iteratorRead() const {
+        return iterator_read;
+    }
+
+    //! returns true if a conversion that needs code ends with nothing run
+    DLLLOCAL bool refusesCode() const {
+        return refuses;
+    }
+
+private:
+    QoreConversionProbe* prev;
+    const bool refuses;
+    bool needs_code = false;
+    bool iterator_read = false;
+};
+
+//! the conversion probe installed for the current thread, or nullptr
+DLLLOCAL extern thread_local constinit QoreConversionProbe* qore_conversion_probe;
+
+//! returns true if a conversion of the current thread must run no Qore code (see qore_refuse_conversion_code())
+/** The thread holds the lock of the changes through weak references, or a store checks its value with a probe
+*/
+DLLLOCAL inline bool qore_conversion_code_refused() {
+    return qore_weak_lock_depth || (qore_conversion_probe && qore_conversion_probe->refusesCode());
+}
+
+//! Uninstalls the probes of a conversion while it runs code, whose conversions are its own (qore#9670)
+/** The probe for references is left if the thread holds an lvalue lock: the code binds none with it held
+*/
+class QoreConversionCodeScope {
+public:
+    DLLLOCAL QoreConversionCodeScope() : prev(qore_conversion_probe) {
+        if (prev) [[unlikely]] {
+            suspend();
+        }
+    }
+
+    DLLLOCAL ~QoreConversionCodeScope() {
+        if (prev) [[unlikely]] {
+            restore();
+        }
+    }
+
+    QoreConversionCodeScope(const QoreConversionCodeScope&) = delete;
+    QoreConversionCodeScope& operator=(const QoreConversionCodeScope&) = delete;
+
+private:
+    QoreConversionProbe* prev;
+    QoreReferenceBindProbe* prev_bind = nullptr;
+
+    DLLLOCAL void suspend();
+    DLLLOCAL void restore();
+};
+
+//! Ends a conversion that would run Qore code where it must not (see qore_conversion_code_refused())
+/** Tells the probe of the store, if there is one, which makes the conversion again with no lock held; the exception
+    raised is dropped then.  Without one, the exception stays (qore#9670).
+
+    @param xsink the exception sink of the conversion, or nullptr
+
+    @return -1
+*/
+DLLLOCAL QORE_INTERN_COLD int qore_refuse_conversion_code(ExceptionSink* xsink);
+
 //! A bind of a reference in progress in the current thread (qore#7391)
 /** A reference that an outer bind of the same thread is binding to the same type is accepted without binding it again,
     so that a cycle of references (a variable that holds a reference to another one that holds a reference to the
@@ -488,26 +786,29 @@ private:
     QoreReferenceBindFrame* prev;
 };
 
-//! returns true if a value stored into the list or the hash \a container can bind a reference element (qore#7391)
+//! returns true if += of \a operand to the list or the hash \a container can bind a reference element (qore#7391)
+//! or read an iterator (qore#9672)
 /** For an operation that stores values into the container that its lvalue holds (push, unshift, splice, +=) with the
-    lock of the lvalue held: its element type, its value type or the member types of its hashdecl can bind a reference
+    lock of the lvalue held: its element type, its value type or the member types of its hashdecl can bind a
+    reference, or make a list of an iterator that \a operand is or holds
 */
-DLLLOCAL bool qore_container_store_may_bind(const QoreValue& container);
+DLLLOCAL bool qore_container_store_needs_probe(const QoreValue& container, const QoreValue& operand);
 
 //! returns a copy of the members of \a o that += adds to a hash, made with the object's lock alone (qore#9641)
 /** Called with no lvalue lock held; returns nullptr if an exception was raised
 */
 DLLLOCAL QoreHashNode* qore_copy_operand_members(const QoreObject& o, ExceptionSink* xsink);
 
-//! returns true if push or unshift into the lvalue of \a lvh, which has no value, can bind a reference (qore#7391)
+//! returns true if push or unshift of \a operand into the lvalue of \a lvh, which has no value, can bind a reference
+//! (qore#7391) or read an iterator (qore#9672)
 /** The operation assigns the lvalue a new list of the element type of its list type first: true if that type can
     bind a reference.  Out of line, for an lvalue with no value; the caller tests a list's own element type inline
-    (qore_list_private::elementMayBindReference()).
+    (qore_list_private::elementStoreNeedsProbe()).
 */
-DLLLOCAL bool qore_list_push_nothing_may_bind(const LValueHelper& lvh);
+DLLLOCAL bool qore_list_push_nothing_needs_probe(const LValueHelper& lvh, const QoreValue& operand);
 
 //! Checks the values that an operation stores into the container that \a lvh holds before it changes it (qore#7391)
-/** For a container for which qore_container_store_may_bind() returns true, or an lvalue with no value whose type can
+/** For a container for which qore_container_store_needs_probe() returns true, or an lvalue with no value whose type can
     bind a reference, before the operation stores the container that it makes for it.  The values are checked as the
     operation checks them, on references of their own, with a probe installed; the members of an object operand of +=
     on a hash are copied under the object's read lock first.  If the probe records references, nothing is changed and
@@ -517,8 +818,13 @@ DLLLOCAL bool qore_list_push_nothing_may_bind(const LValueHelper& lvh);
     check of the operation, as a value of the wrong type is, before the operation stores it.  An exception that the
     check raises here is dropped: the operation raises it again.
 
+    If the check would run Qore code while the lock of the changes through weak references is held, or read an iterator
+    while an lvalue lock is held, the operand is converted with no lock held first, and the store is made again with the
+    converted operand (qore#9670, qore#9672).
+
     @param lvh the helper of the operation, which holds the lvalue lock
-    @param operand the value that the operation stores
+    @param operand the value that the operation stores; replaced by the converted operand, which the retry or the helper
+    holds, if there is one: the operation stores the value that this argument has afterwards
     @param merge true if the operation stores the elements of a list operand (into a list) or the members of a hash
     or an object operand (into a hash), false if it stores \a operand itself
     @param policy the lexical semantic policy of the operation, if any
@@ -527,7 +833,7 @@ DLLLOCAL bool qore_list_push_nothing_may_bind(const LValueHelper& lvh);
 
     @return -1 if the operation must not be made: the store is made again; 0 if not
 */
-DLLLOCAL int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool merge,
+DLLLOCAL int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge,
         const LexicalSemanticPolicy* policy, std::optional<QoreReferenceBindProbe>& probe);
 
 //! Binds a reference to the reference type of \a pair.type with no lvalue lock held (lib/QoreTypeInfo.cpp)

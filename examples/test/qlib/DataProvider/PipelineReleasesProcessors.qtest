@@ -1,0 +1,273 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The destructor of a pipeline releases the processors, the data that was not processed and the callbacks before it
+# returns, also when a queue thread that has ended its work still holds its queue; the user of the pipeline can
+# delete the Program of a processor's class then
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PipelineReleasesProcessorsTest
+
+const HangTimeout = 30s;
+
+#! records the end of an object
+class Tracked {
+    public {
+        string name;
+        Queue ends;
+    }
+
+    constructor(string name, Queue ends) {
+        self.name = name;
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(name);
+    }
+}
+
+#! Holds each queue thread after it has reported its end
+/** The thread that waits for the queue threads goes on, as the count is released before the thread is held
+*/
+class HoldingWaitGroup inherits WaitGroup {
+    public {
+        #! each thread that has reported its end
+        Queue held();
+        #! released when the threads may go on
+        Counter go(1);
+        #! released when the destructor waits for the threads
+        Counter waiting(1);
+    }
+
+    int wait(timeout ms = 0) {
+        waiting.dec();
+        return WaitGroup::wait(ms);
+    }
+
+    done() {
+        WaitGroup::done();
+        held.push(gettid());
+        go.waitForZero(HangTimeout);
+    }
+}
+
+#! a pipeline whose threads are counted with the given object
+class HeldPipeline inherits DataProvider::DataProviderPipeline {
+    constructor(WaitGroup wg, *hash<PipelineOptionInfo> opts) : DataProviderPipeline(opts) {
+        cnt = wg;
+        pmap."0".cnt = wg;
+    }
+}
+
+#! holds an object, and passes the records on or raises an error
+class TrackedProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        Tracked tracked;
+        *string fail;
+        #! released when a record that fails is there
+        Counter called(1);
+        #! a record fails when this is released
+        *Counter go;
+    }
+
+    constructor(string name, Queue ends, *string fail, *Counter go) {
+        tracked = new Tracked(name, ends);
+        self.fail = fail;
+        self.go = go;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (fail) {
+            called.dec();
+            go.waitForZero(HangTimeout);
+            throw fail, "the record failed";
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds an object
+class TrackedCollector inherits DataProvider::AbstractPipelineMetricsCollector {
+    public {
+        Tracked tracked;
+    }
+
+    constructor(Queue ends) {
+        tracked = new Tracked("collector", ends);
+    }
+
+    int getIntervalMs() {
+        return 0;
+    }
+
+    int getRecordInterval() {
+        return 1;
+    }
+
+    reportMetrics(hash<PipelineMetricsSnapshot> snapshot) {
+    }
+
+    shutdown() {
+    }
+
+    reset() {
+    }
+}
+
+public class PipelineReleasesProcessorsTest inherits QUnit::Test {
+    constructor() : Test("PipelineReleasesProcessors", "1.0") {
+        addTestCase("the threads hold their queues", \heldTest());
+        addTestCase("a failed pipeline", \failedTest());
+        addTestCase("a second run", \secondRunTest());
+        addTestCase("a copy keeps its processors", \copyTest());
+        addTestCase("the destructor runs in a queue thread", \queueThreadTest());
+        set_return_value(main());
+    }
+
+    #! Returns the names of the objects that have ended, in the order of the alphabet
+    private static list<auto> ended(Queue ends) {
+        list<auto> rv = ();
+        while (exists (*string name = ends.size() ? ends.get() : NOTHING)) {
+            push rv, name;
+        }
+        return sort(rv);
+    }
+
+    #! Returns the options of a pipeline whose callbacks hold objects
+    private static hash<PipelineOptionInfo> getOptions(Queue ends) {
+        Tracked log("log", ends);
+        Tracked output("output", ends);
+        return <PipelineOptionInfo>{
+            "debug_log": sub (string fmt, ...) { string n = log.name; },
+            "output_callback": sub (auto rec) { string n = output.name; },
+            "metrics_collector": new TrackedCollector(ends),
+        };
+    }
+
+    #! Two queues; both threads hold their queues when the destructor returns
+    heldTest() {
+        Queue ends();
+        HoldingWaitGroup wg();
+        on_exit wg.go.dec();
+        {
+            HeldPipeline pipe(wg, getOptions(ends));
+            pipe.append(new TrackedProcessor("first", ends));
+            int id = pipe.appendQueue(0);
+            pipe.append(id, new TrackedProcessor("second", ends));
+            pipe.submit({"a": 1});
+            delete pipe;
+        }
+        assertEq(2, (map wg.held.get(HangTimeout), xrange(2)).size(), "both threads are held");
+        assertEq(("collector", "first", "log", "output", "second"), ended(ends));
+    }
+
+    #! The error of the record is raised, and the processor and the record that was not processed are released also then
+    /** The thread still processes the first record when the destructor waits for it
+    */
+    failedTest() {
+        Queue ends();
+        HoldingWaitGroup wg();
+        on_exit wg.go.dec();
+        HeldPipeline pipe(wg);
+        Counter called;
+        {
+            TrackedProcessor proc("processor", ends, "TEST-ERROR", wg.waiting);
+            called = proc.called;
+            pipe.append(proc);
+        }
+        pipe.submit(new Tracked("record", ends));
+        called.waitForZero(HangTimeout);
+        pipe.submit(new Tracked("waiting record", ends));
+        assertThrows("PIPELINE-FAILED", sub () { delete pipe; });
+        assertEq(("processor", "record", "waiting record"), ended(ends));
+    }
+
+    #! The end of a run does not release the processors
+    secondRunTest() {
+        Queue ends();
+        HoldingWaitGroup wg();
+        # the threads are not held here
+        wg.go.dec();
+        HeldPipeline pipe(wg);
+        TrackedProcessor proc("processor", ends);
+        pipe.append(proc);
+        remove proc;
+        pipe.submit({"a": 1});
+        pipe.waitDone();
+        assertEq((), ended(ends));
+        pipe.reset();
+        pipe.submit({"a": 2});
+        pipe.waitDone();
+        assertEq(1, pipe.getInfo().record_count);
+        assertEq((), ended(ends));
+        delete pipe;
+        assertEq(("processor",), ended(ends));
+    }
+
+    #! A copy uses the processors of the original, which can end before it
+    copyTest() {
+        Queue ends();
+        Queue out();
+        DataProvider::DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "output_callback": sub (auto rec) { out.push(rec); },
+        });
+        pipe.append(new TrackedProcessor("processor", ends));
+        pipe.submit({"a": 1});
+        pipe.waitDone();
+        DataProvider::DataProviderPipeline pipe2 = pipe.copy();
+        delete pipe;
+        assertEq((), ended(ends));
+        pipe2.submit({"a": 2});
+        pipe2.waitDone();
+        assertEq({"a": 1}, out.get(HangTimeout));
+        assertEq({"a": 2}, out.get(HangTimeout));
+        delete pipe2;
+        assertEq(("processor",), ended(ends));
+    }
+
+    #! The last reference is that of a queue thread, which releases it at its end
+    queueThreadTest() {
+        Queue ends();
+        Queue released();
+        Counter in_hook(1);
+        Counter go(1);
+        int main_tid = gettid();
+        code release_hook = sub (int id, code release) {
+            in_hook.dec();
+            go.waitForZero(HangTimeout);
+            release();
+            released.push({"tid": gettid(), "ended": ended(ends)});
+        };
+        try {
+            call_static_method("DataProvider::DataProviderPipeline", "setTestHooks", NOTHING, NOTHING, release_hook);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module that was not built with QoreDebug has no test hooks
+            testSkip(sprintf("the pipeline has no test hooks: %s: %s", ex.err, ex.desc));
+        }
+        on_exit call_static_method("DataProvider::DataProviderPipeline", "setTestHooks");
+        {
+            # the thread logs with the pipeline, so that it holds it until it waits for more data
+            DataProvider::DataProviderPipeline pipe(getOptions(ends));
+            pipe.append(new TrackedProcessor("processor", ends));
+            pipe.submit({"a": 1});
+            in_hook.waitForZero(HangTimeout);
+        }
+        go.dec();
+        hash<auto> h = released.get(HangTimeout);
+        assertNeq(main_tid, h.tid);
+        # the thread logs with the state of the pipeline, which holds the log, after this
+        assertEq(("collector", "output", "processor"), h.ended);
+        assertEq("log", ends.get(HangTimeout));
+    }
+}

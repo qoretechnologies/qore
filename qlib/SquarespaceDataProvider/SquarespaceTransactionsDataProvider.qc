@@ -101,18 +101,16 @@ public class SquarespaceTransactionsDataProvider inherits SquarespaceDataProvide
         # If transaction_id provided, get single record
         if (search_options.transaction_id) {
             hash<auto> result = doGet("1.0/commerce/transactions/" + search_options.transaction_id);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
+            # the answer is one record, also with several IDs, because the action for one transaction takes only one
+            if (result.documents.lsize() == 1) {
+                result = result.documents[0] + result;
+            }
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)), where_cond, search_options);
         }
 
         # Build query params
         hash<auto> params;
-        if (search_options.modified_after) {
-            params.modifiedAfter = search_options.modified_after;
-        }
-        if (search_options.modified_before) {
-            params.modifiedBefore = search_options.modified_before;
-        }
+        params += getModifiedParams(search_options.modified_after, search_options.modified_before);
 
         list<hash<auto>> all_records = fetchAllPages("1.0/commerce/transactions", "documents",
             params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);

@@ -1,0 +1,280 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Clients with connections of their own cannot be copied, and a refused copy leaves the connections of the original
+# open (qoretechnologies/qore#10009)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires DiscordWebSocketClient
+%requires OneRecordClient
+%requires McpClient
+%requires JsonRpcClientIo
+%requires YamlRpcClientIo
+%requires Connect
+
+%exec-class ClientCopyRefusedTest
+
+#! Answers every request in the form that it asks for, and records the connection of each
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the client's port of each request
+        list<int> ports();
+
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            ports += cx."peer-info".port;
+        }
+        string type = hdr."content-type" ?? MimeTypeJson;
+        string text = "{}";
+        if (type =~ /yaml/) {
+            text = "{yamlrpc: \"1.0\", id: 1, result: \"answer\"}";
+        } else if (body.val()) {
+            text = "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": \"answer\"}";
+        }
+        return makeResponse(200, text, {"Content-Type": type});
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        send("echo " + msg);
+    }
+
+    gotMessage(binary msg) {
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+#! Shows if the watchdog for the gateway's first message is set
+class WatchdogClient inherits DiscordWebSocketClient {
+    constructor(hash<auto> opts) : DiscordWebSocketClient(opts) {
+    }
+
+    setWatchdog() {
+        armHelloWatchdog(1);
+    }
+
+    int getWatchdog() {
+        AutoLock al(hello_watchdog_lock);
+        return hello_watchdog_timer;
+    }
+}
+
+#! A subclass with a destructor of its own
+class SubClient inherits WebSocketClient {
+    public {
+        #! one entry for each destructor that ran: True for a refused copy
+        Queue ended;
+    }
+
+    constructor(code cb, hash<auto> opts, Queue ended) : WebSocketClient(cb, opts) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.push(isRefusedCopy());
+    }
+}
+
+#! Fails to be copied before the class of the client is asked
+class FailingBase {
+    copy() {
+        throw "BASE-COPY-ERROR", "invented";
+    }
+}
+
+class FailingOneRecordClient inherits FailingBase, OneRecordClient {
+    constructor(string url) : OneRecordClient(url) {
+    }
+}
+
+class FailingMcpClient inherits FailingBase, McpClient {
+    constructor(string url) : McpClient(url) {
+    }
+}
+
+class FailingJsonRpcClient inherits FailingBase, JsonRpcClientIo {
+    constructor(string url) : JsonRpcClientIo(url) {
+    }
+}
+
+class FailingYamlRpcClient inherits FailingBase, YamlRpcClientIo {
+    constructor(string url) : YamlRpcClientIo(url) {
+    }
+}
+
+class FailingConnectClient inherits FailingBase, ConnectClient {
+    constructor(string url) : ConnectClient(url, NOTHING, <ConnectClientOptions>{"protocol": "h1"}) {
+    }
+}
+
+class FailingWebSocketClient inherits FailingBase, WebSocketClient {
+    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+    }
+}
+
+class ClientCopyRefusedTest inherits QUnit::Test {
+    private {
+        #! Creates each client, and makes a request with it
+        const Clients = {
+            "OneRecordClient": {
+                "failing": object sub (string url) { return new FailingOneRecordClient(url); },
+                "create": object sub (string url) { return new OneRecordClient(url); },
+                "use": auto sub (object client) { return client.getServerInfo(); },
+            },
+            "McpClient": {
+                "failing": object sub (string url) { return new FailingMcpClient(url); },
+                "create": object sub (string url) { return new McpClient(url); },
+                "use": auto sub (object client) {
+                    return client.initialize(<McpClientInfo>{"name": "test", "version": "1"});
+                },
+            },
+            "JsonRpcClientIo": {
+                "failing": object sub (string url) { return new FailingJsonRpcClient(url); },
+                "create": object sub (string url) { return new JsonRpcClientIo({"url": url}); },
+                "use": auto sub (object client) { return client.call("test"); },
+            },
+            "YamlRpcClientIo": {
+                "failing": object sub (string url) { return new FailingYamlRpcClient(url); },
+                "create": object sub (string url) { return new YamlRpcClientIo({"url": url}); },
+                "use": auto sub (object client) { return client.call("test"); },
+            },
+            "ConnectClient": {
+                "failing": object sub (string url) { return new FailingConnectClient(url); },
+                "create": object sub (string url) {
+                    return new ConnectClient(url, NOTHING, <ConnectClientOptions>{"protocol": "h1"});
+                },
+                "use": auto sub (object client) { return client.call("Service", "Method", {"a": 1}); },
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("ClientCopyRefused", "1.0") {
+        foreach string cls in (keys Clients) {
+            addTestCase(cls, \clientTest(), (cls, "create"));
+            addTestCase(cls + ": the copy method of another base class fails", \clientTest(), (cls, "failing"));
+        }
+        addTestCase("WebSocketClient", \webSocketTest(), (False,));
+        addTestCase("WebSocketClient: the copy method of another base class fails", \webSocketTest(), (True,));
+        addTestCase("a subclass of WebSocketClient", \subclassTest());
+        addTestCase("DiscordWebSocketClient", \discordTest());
+        set_return_value(main());
+    }
+
+    clientTest(string cls, string how) {
+        RecordingHandler handler();
+        run(handler, sub (string url) {
+            code create = Clients{cls}{how};
+            object client = create(url);
+            use(cls, client);
+            int count = handler.ports.size();
+            assertGt(0, count, "the client made a request");
+            assertRefused(client);
+            use(cls, client);
+            assertGt(count, handler.ports.size(), "the original makes requests");
+            hash<string, bool> ports = map {$1.toString(): True}, handler.ports;
+            assertEq(1, ports.size(), "the connection of the original stays open");
+        });
+    }
+
+    webSocketTest(bool failing) {
+        run(new EchoHandler(), sub (string url) {
+            Queue messages();
+            code cb = sub (*data msg) { messages.push(msg); };
+            WebSocketClient client = failing
+                ? new FailingWebSocketClient(cb, {"url": url})
+                : new WebSocketClient(cb, {"url": url});
+            client.connect();
+            on_exit client.disconnect();
+            assertRefused(client);
+            assertTrue(client.isOpen(), "the original is connected");
+            client.send("one");
+            assertEq("echo one", messages.get(30s));
+        });
+    }
+
+    subclassTest() {
+        run(new EchoHandler(), sub (string url) {
+            Queue ended();
+            Queue messages();
+            SubClient client(sub (*data msg) { messages.push(msg); }, {"url": url}, ended);
+            client.connect();
+            assertRefused(client);
+            assertEq(1, ended.size(), "the destructor ran for the copy");
+            assertTrue(ended.get(), "the destructor knows the refused copy");
+            client.send("one");
+            assertEq("echo one", messages.get(30s));
+            client.disconnect();
+            delete client;
+            assertFalse(ended.get(30s), "and the original");
+        });
+    }
+
+    discordTest() {
+        WatchdogClient client({"url": "ws://127.0.0.1:1", "token": "invented"});
+        client.setWatchdog();
+        int timer = client.getWatchdog();
+        assertNeq(0, timer, "the watchdog is set");
+        assertRefused(client);
+        assertEq(timer, client.getWatchdog(), "the watchdog of the original stays");
+    }
+
+    private assertRefused(object client) {
+        hash<ExceptionInfo> ex;
+        try {
+            object copy = client.copy();
+            delete copy;
+            fail("the copy is not refused");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        if (client instanceof FailingBase) {
+            assertEq("BASE-COPY-ERROR", ex.err);
+        } else {
+            assertEq("COPY-ERROR", ex.err);
+            assertRegex("a " + client.className() + " cannot be copied", ex.desc);
+        }
+    }
+
+    #! makes a request; an answer that the client refuses doesn't matter, an unusable client does
+    private use(string cls, object client) {
+        code call = Clients{cls}.use;
+        try {
+            call(client);
+        } catch (hash<ExceptionInfo> ex) {
+            assertNeq("HTTPCLIENT-SHUTDOWN", ex.err, "the client can be used");
+        }
+    }
+
+    private run(AbstractHttpRequestHandler handler, code test) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        test(sprintf("%s://127.0.0.1:%d", handler instanceof WebSocketHandler ? "ws" : "http", port));
+    }
+}

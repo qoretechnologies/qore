@@ -77,6 +77,9 @@ class SandboxOpenedFilePolicyTest inherits QUnit::Test {
         "hstat", "stat", "is_file", "is_readable", "is_writable",
     );
 
+    #! slashes that are put before an absolute path
+    const Slashes = ("", "/", "//", "///");
+
     #! the code of the sandbox
     const SandboxCode = '
 auto sub run(string op, string path) {
@@ -180,6 +183,7 @@ auto sub run(string op, string path) {
         addTestCase("a procfs link to a removed file is denied", \removedProcLinkTest());
         addTestCase("a directory replaced while it is listed is not read", \dirListSwapTest());
         addTestCase("a link can be made only to a target that the policy allows", \symlinkTargetTest());
+        addTestCase("slashes at the start of a path make no difference for the policy", \leadingSlashesTest());
         set_return_value(main());
     }
 
@@ -521,6 +525,49 @@ auto sub run(string op, string path) {
             assertThrows("FILESYSTEM-ACCESS-DENIED", sub () { p.callFunction("run", t[0], link); }, NOTHING,
                 sprintf("a link to %y", t[0]));
             assertFalse(is_link(link), sprintf("no link to %y", t[0]));
+        }
+    }
+
+    # "//name" is the same file as "/name" on the systems supported, whatever realpath() of the C library returns
+    leadingSlashesTest() {
+        string missing = outside + "/missing";
+        foreach string rule in (Slashes) {
+            SandboxManager denied();
+            denied.setFilesystemDefaultPolicy(True);
+            denied.addFilesystemDeniedPath(rule + outside);
+
+            SandboxManager granted();
+            granted.setFilesystemDefaultPolicy(False);
+            granted.addFilesystemAllowedPath(rule + allowed, QSEC_READ);
+
+            SandboxManager rooted();
+            rooted.setFilesystemDefaultPolicy(True);
+            rooted.setFilesystemSandboxRoot(rule + allowed);
+
+            hash<string, SandboxManager> managers = {
+                "denied path": denied,
+                "allowed path": granted,
+                "sandbox root": rooted,
+            };
+            foreach hash<auto> i in (managers.pairIterator()) {
+                Program p(PO_MODERN);
+                p.setSandboxManager(i.value);
+                p.parse(SandboxCode, "slashes");
+                foreach string name in (Slashes) {
+                    string label = sprintf("%s with %d more slashes, name with %d", i.key, rule.size(), name.size());
+                    foreach string op in (("File::open2", "ReadOnlyFile::readTextFile", "FileInputStream")) {
+                        assertEq(Inside, p.callFunction("run", op, name + inside_file), label + ": " + op);
+                        assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+                            p.callFunction("run", op, name + secret_file);
+                        }, NOTHING, label + ": " + op);
+                    }
+                    foreach string path in ((secret_file, missing)) {
+                        assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+                            p.callFunction("run", "hstat", name + path);
+                        }, NOTHING, label + ": hstat");
+                    }
+                }
+            }
         }
     }
 

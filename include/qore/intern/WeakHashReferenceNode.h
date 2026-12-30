@@ -36,17 +36,31 @@
 class WeakHashReferenceNode : public AbstractQoreNode {
 public:
     //! \a sandbox_made: true if the weak reference is made from another one that code that a sandbox governs made
-    DLLLOCAL WeakHashReferenceNode(QoreHashNode* h, bool sandbox_made = false)
+    /** \a counted: false if the weak reference is counted as one that designates the hash only from startCount() on
+    */
+    DLLLOCAL WeakHashReferenceNode(QoreHashNode* h, bool sandbox_made = false, bool counted = true)
             : AbstractQoreNode(NT_WEAKREF_HASH, false, true), h(h),
-            sandbox_made(sandbox_made || qore_weak_reference_by_sandbox()) {
+            sandbox_made(sandbox_made || qore_weak_reference_by_sandbox()), counted(counted) {
+        h->weakRef();
+        if (counted) {
+            qore_weak_holder(h, 1);
+        }
+    }
+
+    DLLLOCAL WeakHashReferenceNode(const WeakHashReferenceNode& old) : AbstractQoreNode(old), h(old.h),
+            sandbox_made(old.sandbox_made), counted(true) {
+        assert(old.counted);
         h->weakRef();
         qore_weak_holder(h, 1);
     }
 
-    DLLLOCAL WeakHashReferenceNode(const WeakHashReferenceNode& old) : AbstractQoreNode(old), h(old.h),
-            sandbox_made(old.sandbox_made) {
-        h->weakRef();
+    //! Counts a weak reference that was made uncounted (see ObjectIndexMap::startCounts())
+    /** The caller holds a reference to this node; only the deserialization that made it calls this
+    */
+    DLLLOCAL void startCount() {
+        assert(!counted);
         qore_weak_holder(h, 1);
+        counted = true;
     }
 
     //! Returns a new reference to the hash, or a new empty hash that cannot be changed if its last reference was released
@@ -80,16 +94,30 @@ public:
         return sandbox_made;
     }
 
+    //! lets the weak reference, which only the caller holds, designate \a n instead, which is pinned (qore#9670)
+    DLLLOCAL void retarget(QoreHashNode* n) {
+        n->weakRef();
+        qore_weak_holder(n, 1);
+        QoreHashNode* old = h;
+        h = n;
+        qore_weak_holder(old, -1);
+        old->weakDeref();
+    }
+
 protected:
     QoreHashNode* h;
     //! see isSandboxMade(); decided when the weak reference is made, and kept by its copies
     const bool sandbox_made;
+    //! false while the hash does not count this weak reference; in the padding after sandbox_made
+    bool counted;
 
     static QoreString& nstr;
 
     DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) {
         // before the weak reference is released, which can delete the hash
-        qore_weak_holder(h, -1);
+        if (counted) {
+            qore_weak_holder(h, -1);
+        }
         h->weakDeref();
         return true;
     }
@@ -119,5 +147,8 @@ protected:
         return "weak hash reference";
     }
 };
+
+static_assert(sizeof(WeakHashReferenceNode) == sizeof(AbstractQoreNode) + 2 * sizeof(void*),
+    "the mark of a counted weak reference must not make the node larger");
 
 #endif

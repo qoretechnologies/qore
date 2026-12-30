@@ -18,6 +18,93 @@
 
 %exec-class SandboxedBatchesTest
 
+#! A server that gives the messages of each request to a queue
+class BatchServer {
+    public {
+        #! The messages of each request
+        Queue received();
+        #! For each request, if the server closes the connection after the answer
+        Queue closing();
+        #! The server's port
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+    }
+
+    #! Listens on the given port; connections are accepted after @ref start()
+    constructor(int port = 0) {
+        listener.bind("127.0.0.1:" + port, True);
+        listener.listen();
+        self.port = listener.getSocketInfo().port;
+    }
+
+    #! Starts the thread that accepts connections
+    start() {
+        running.inc();
+        on_error running.dec();
+        background run();
+    }
+
+    #! Closes the listener
+    stop() {
+        if (listener.isOpen()) {
+            listener.shutdown();
+            listener.close();
+        }
+    }
+
+    #! Closes the listener and lets every request that waits be answered, so that the thread can end
+    /** The thread ends when its client has closed the connection, too
+    */
+    release() {
+        map closing.push(True), xrange(100);
+        stop();
+    }
+
+    #! Returns @ref True if the thread has ended
+    bool waitForEnd(date timeout) {
+        return !running.waitForZero(timeout);
+    }
+
+    private run() {
+        on_exit running.dec();
+        while (True) {
+            Socket s;
+            try {
+                s = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                # the listener was closed
+                return;
+            }
+            try {
+                while (True) {
+                    hash<auto> hdr = s.readHTTPHeader();
+                    string body = s.recv(hdr."content-length".toInt());
+                    # an end that is not announced could meet the next request, which the client does not repeat
+                    bool close = closing.get();
+                    s.sendHTTPResponse(200, "OK", "1.1", {
+                        "Content-Type": "application/json",
+                        "Connection": close ? "close" : "keep-alive",
+                    }, "{\"errors\": false, \"items\": []}");
+                    if (close) {
+                        s.shutdown();
+                        s.close();
+                    }
+                    received.push(GateClient::messages(body));
+                    if (close) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+            }
+        }
+    }
+}
+
 #! What a method of a derived class or of a client sees when it is called
 hashdecl CallInfo {
     string what;
@@ -277,9 +364,13 @@ public class SandboxedBatchesTest inherits QUnit::Test {
     }
 
     #! Registers the logger with its appenders for the process
+    /** The global controller logs the I/O operations of every thread, so nothing is logged while it has the logger
+    */
     static register(Logger logger) {
+        logger.setLevel(LoggerLevel::getLevelOff());
         getGlobalAsyncIoController().setLogger(logger);
         getGlobalAsyncIoController().setLogger();
+        logger.setLevel(LoggerLevel::getLevelAll());
     }
 
     #! Returns a sandboxed Program that can log
@@ -304,72 +395,32 @@ sub drop() { remove kept; }", "sandboxed");
         return p;
     }
 
-    #! Starts a server on the given port that gives the messages of each request to a queue
-    private Socket startServer(Queue received, Queue closing, int port = 0) {
-        Socket listener();
-        listener.bind("127.0.0.1:" + port, True);
-        listener.listen();
-        background sub () {
-            while (True) {
-                Socket s;
-                try {
-                    s = listener.accept();
-                } catch (hash<ExceptionInfo> ex) {
-                    # the listener was closed
-                    return;
-                }
-                try {
-                    while (True) {
-                        hash<auto> hdr = s.readHTTPHeader();
-                        string body = s.recv(hdr."content-length".toInt());
-                        # an end that is not announced could meet the next request, which the client does not repeat
-                        bool close = closing.get();
-                        s.sendHTTPResponse(200, "OK", "1.1", {
-                            "Content-Type": "application/json",
-                            "Connection": close ? "close" : "keep-alive",
-                        }, "{\"errors\": false, \"items\": []}");
-                        if (close) {
-                            s.shutdown();
-                            s.close();
-                        }
-                        received.push(GateClient::messages(body));
-                        if (close) {
-                            break;
-                        }
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    # the client closed the connection
-                }
-            }
-        }();
-        return listener;
-    }
-
     #! The events are sent for every kind of sandbox and in every state of the connection
     private deliveryTest() {
         foreach string how in ("plain", "registered") {
             foreach string who in (Callers) {
                 string row = how + ", " + who;
-                Queue received();
-                Queue closing();
-                Socket listener = startServer(received, closing);
+                BatchServer server();
                 OpenSearchLoggerAppender::OpenSearchLoggerAppender appender("delivery",
                     new LoggerLayoutPattern("%m"), options(3, {
-                        "url": "http://127.0.0.1:" + listener.getSocketInfo().port,
+                        "url": "http://127.0.0.1:" + server.port,
                     }));
                 Logger logger = loggerFor(appender);
+                # a failure must not leave the server waiting
                 on_exit {
+                    server.release();
                     appender.close();
-                    listener.shutdown();
-                    listener.close();
+                    delete appender;
+                    assertTrue(server.waitForEnd(Wait), row + ": the server's thread has ended");
                 }
                 if (how == "registered") {
                     register(logger);
                 }
+                server.start();
                 Program p = program(who);
                 # a new connection, one that the server has closed, an open one, and then a batch of the host
                 foreach string state in ("new", "closed", "open", "host") {
-                    closing.push(state == "new");
+                    server.closing.push(state == "new");
                     logger.info(state + "-1");
                     logger.info(state + "-2");
                     if (state == "host") {
@@ -377,7 +428,7 @@ sub drop() { remove kept; }", "sandboxed");
                     } else {
                         p.callFunction("line", logger, state + "-3");
                     }
-                    assertEq((map state + "-" + $1, (1, 2, 3)), received.get(Wait), row + ": " + state);
+                    assertEq((map state + "-" + $1, (1, 2, 3)), server.received.get(Wait), row + ": " + state);
                 }
             }
         }
@@ -386,10 +437,9 @@ sub drop() { remove kept; }", "sandboxed");
     #! A batch for a server that does not answer is lost and reported; the next ones arrive when the server is back
     private serverBackTest() {
         foreach string who in (Callers) {
-            Queue received();
-            Queue closing();
-            Socket listener = startServer(received, closing);
-            int port = listener.getSocketInfo().port;
+            BatchServer server();
+            server.start();
+            int port = server.port;
             RestClientIo::RestClientIo rest({"url": "http://127.0.0.1:" + port, "data": "json"});
             HostAppender appender("back", new LoggerLayoutPattern("%m"), rest, options(2));
             Logger logger = loggerFor(appender);
@@ -397,31 +447,28 @@ sub drop() { remove kept; }", "sandboxed");
             Program p = program(who);
             # a failure must not leave the server waiting
             on_exit {
-                closing.push(True);
-                if (listener.isOpen()) {
-                    listener.shutdown();
-                    listener.close();
-                }
+                server.release();
             }
-            closing.push(True);
+            server.closing.push(True);
             logger.info("1");
             p.callFunction("line", logger, "2");
-            assertEq(("1", "2"), received.get(Wait), who);
+            assertEq(("1", "2"), server.received.get(Wait), who);
             assertEq("response", appender.calls.get(Wait).what, who);
 
-            listener.shutdown();
-            listener.close();
+            server.stop();
+            assertTrue(server.waitForEnd(Wait), who + ": the first server's thread has ended");
             logger.info("3");
             p.callFunction("line", logger, "4");
             hash<CallInfo> call = appender.calls.get(Wait);
             assertEq("error", call.what, who + ": the server is down");
             assertEq(2, call.data.lost, who + ": the number of lost events");
 
-            listener = startServer(received, closing, port);
-            closing.push(False);
+            server = new BatchServer(port);
+            server.start();
+            server.closing.push(False);
             logger.info("5");
             p.callFunction("line", logger, "6");
-            assertEq(("5", "6"), received.get(Wait), who + ": the server is back");
+            assertEq(("5", "6"), server.received.get(Wait), who + ": the server is back");
             assertEq("response", appender.calls.get(Wait).what, who);
         }
     }

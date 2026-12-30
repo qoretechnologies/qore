@@ -48,4 +48,27 @@ public class ReflectionAccessProbe {
     static auto callStatic(StaticMethodVariant method) {
         return method.call();
     }
+
+    static hash<auto> doCast(TypedHash th, hash<auto> h = {}) {
+        return th.doCast(h);
+    }
+
+    #! Casts in a background thread of the module with no application Program on the call stack
+    static hash<auto> doCastInBg(TypedHash th, hash<auto> h = {}) {
+        Counter done(1);
+        hash<auto> rv;
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.val = th.doCast(h);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex;
+            }
+        }();
+        done.waitForZero();
+        if (rv.ex) {
+            throw rv.ex.err, rv.ex.desc, rv.ex.arg;
+        }
+        return rv.val;
+    }
 }

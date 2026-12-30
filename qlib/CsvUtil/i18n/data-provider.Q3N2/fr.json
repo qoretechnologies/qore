@@ -36,8 +36,8 @@
           "message": "L'emplacement du fichier d'entrée"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
-          "message": "L'emplacement des données CSV ; est en conflit avec `stream` et `data` ; résolu par un appel à [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094). Pour les chemins locaux `file://`, `Util::substitute_env_vars()` remplace les variables d’environnement (`$VAR`, `${VAR}`, `$(VAR)`). Une variable non définie est remplacée par une chaîne vide. Pour obtenir un `$` littéral, écrivez `$$`."
+          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
+          "message": "L'emplacement des données CSV ; est en conflit avec `stream` et `data` ; résolu par un appel à [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094). Pour les chemins locaux `file://`, `Util::substitute_env_vars()` remplace les variables d’environnement (`$VAR`, `${VAR}`, `$(VAR)`). Une variable non définie est remplacée par une chaîne vide. Il n’existe pas de syntaxe d’échappement pour `$`."
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
           "source": "Automatically detect headers",
@@ -983,6 +983,18 @@
           "source": "The maximum number of rows read and profiled; the total row count is still reported, and a `partial_profile` finding notes that the file has more rows",
           "message": "Le nombre maximal de lignes lues et profilées ; le nombre total de lignes est tout de même indiqué, et un constat `partial_profile` signale que le fichier contient davantage de lignes"
         },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.display_name": {
+          "source": "Timeout",
+          "message": "Délai maximal"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.short_desc": {
+          "source": "Time limit for CSV profiling",
+          "message": "Délai maximal de profilage du CSV"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.desc": {
+          "source": "Positive time limit in milliseconds or as a relative time for reading and profiling the CSV data, including counting rows beyond the row limit",
+          "message": "Durée maximale positive en millisecondes ou en temps relatif pour la lecture et le profilage des données CSV, y compris le comptage des lignes au-delà de la limite"
+        },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.display_name": {
           "source": "Sample rows",
           "message": "Lignes d'exemple"
@@ -1028,8 +1040,8 @@
           "message": "Emplacement où écrire le fichier de sortie CSV"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
-          "message": "L'emplacement du fichier de données CSV de sortie ; mutuellement exclusif avec « stream » ; l'emplacement de sortie est géré par un appel à [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9). Pour les chemins locaux `file://`, `Util::substitute_env_vars()` remplace les variables d’environnement (`$VAR`, `${VAR}`, `$(VAR)`). Une variable non définie est remplacée par une chaîne vide. Pour obtenir un `$` littéral, écrivez `$$`."
+          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
+          "message": "L'emplacement du fichier de données CSV de sortie ; mutuellement exclusif avec « stream » ; l'emplacement de sortie est géré par un appel à [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9). Pour les chemins locaux `file://`, `Util::substitute_env_vars()` remplace les variables d’environnement (`$VAR`, `${VAR}`, `$(VAR)`). Une variable non définie est remplacée par une chaîne vide. Il n’existe pas de syntaxe d’échappement pour `$`."
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
           "source": "Output stream",

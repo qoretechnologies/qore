@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MistralDataProvider root class definition
 
-/** MistralManifest.qc Copyright 2026 Qore Technologies, s.r.o.
+/* MistralManifest.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -32,6 +32,28 @@ public namespace MistralDataProvider {
 */
 public class MistralManifest {
     public {
+        #! The locations of the schemas of credentials in the vendored description
+        /** They are declared sensitive in the schemas (see @ref MistralDataProvider::MistralSchema "MistralSchema"),
+            so that every action that takes one declares it, at any depth of its options.  Headers are sensitive as a
+            whole: a header has a flag that makes its value a secret, whatever its name is.
+        */
+        const SensitiveSchemas = (
+            "AuthData/properties/client_secret",
+            "Oauth2MetadataSecrets/properties/client_secret",
+            "APIKeyAuth/properties/value",
+            "OAuth2TokenAuth/properties/value",
+            "CreateConnectorRequest/properties/headers",
+            "CreateConnectorRequest/properties/global_headers",
+            "CreateHTTPConnectorRequest/properties/headers",
+            "CreateHTTPConnectorRequest/properties/global_headers",
+            "AuthenticationMethodCreateOrUpdateRequest/properties/global_headers",
+            "ConnectionCredentialsInput/properties/headers",
+            "ConnectionCredentialsInput/properties/query_params",
+            "ConnectionCredentialsInput/properties/bearer_token",
+            "OAuth2ClientCredentialsInput/properties/client_secret",
+            "OAuth2ClientCredentialsInput/properties/client_private_key",
+        );
+
         #! The display names of the values of enumerations the actions reach at more than one location
         /** Keyed by the location of the enumeration's schema in the vendored description, then by value.  They are
             given to the schema once (see @ref MistralDataProvider::MistralSchema "MistralSchema"), so that every

@@ -29,7 +29,7 @@ public namespace LinearDataProvider {
 public const EVENT_COMMENT_CREATED = "comment-created";
 
 #! Linear comment event data provider - watches for new comments via webhooks
-public class LinearCommentEventDataProvider inherits LinearDataProviderBase, DataProvider::DelayedObservable {
+public class LinearCommentEventDataProvider inherits LinearBaseEventDataProvider {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -43,27 +43,16 @@ public class LinearCommentEventDataProvider inherits LinearDataProviderBase, Dat
     }
 
     private {
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! Linear webhook ID for cleanup
-        *string linear_webhook_id;
-
         #! Comment event data type
         static LinearCommentWebhookEventDataType commentEventDataType();
     }
 
     #! Creates the object from constructor options
-    constructor(*hash<auto> options) : LinearDataProviderBase(options) {
+    constructor(*hash<auto> options) : LinearBaseEventDataProvider(options) {
     }
 
     #! Creates the object with a REST client
-    constructor(LinearRestClient::LinearRestClientIo rest, *hash<auto> options) : LinearDataProviderBase(rest) {
-    }
-
-    #! Stops observing and deletes the object
-    destructor() {
-        stopEventsIntern();
+    constructor(LinearRestClient::LinearRestClientIo rest, *hash<auto> options) : LinearBaseEventDataProvider(rest) {
     }
 
     #! Returns the data provider name
@@ -76,44 +65,13 @@ public class LinearCommentEventDataProvider inherits LinearDataProviderBase, Dat
         return "Linear comment created event data provider";
     }
 
-    #! Called when all observers have been added to the object
-    observersReady() {
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
-
-        # Register webhook with Linear for Comment events
+    #! Returns what the webhook is registered for
+    private hash<auto> getWebhookScope() {
         # Linear requires either teamId or allPublicTeams
-        hash<auto> input = {
-            "url": webhook_info.url,
+        return {
             "resourceTypes": ("Comment",),
-            "label": "Qorus comment-created webhook",
             "allPublicTeams": True,
         };
-
-        try {
-            hash<auto> result = doGraphQL(CreateWebhookMutation, {"input": input});
-            if (!result.webhookCreate.success) {
-                throw "LINEAR-WEBHOOK-ERROR", "Failed to create webhook with Linear";
-            }
-            linear_webhook_id = result.webhookCreate.webhook.id;
-            log(LoggerLevel::INFO, "LinearCommentEventDataProvider: registered webhook %y with Linear (ID: %s)",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
-        } catch (hash<ExceptionInfo> ex) {
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            rethrow;
-        }
-    }
-
-    #! Called to stop generating events
-    stopEvents() {
-        stopEventsIntern();
     }
 
     #! Returns a hash of all supported event types
@@ -152,29 +110,8 @@ public class LinearCommentEventDataProvider inherits LinearDataProviderBase, Dat
         return ProviderInfo;
     }
 
-    #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete webhook from Linear first
-        if (linear_webhook_id) {
-            try {
-                doGraphQL(DeleteWebhookMutation, {"id": linear_webhook_id});
-                log(LoggerLevel::INFO, "LinearCommentEventDataProvider: deleted Linear webhook %s", linear_webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "LinearCommentEventDataProvider: error deleting Linear webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove linear_webhook_id;
-        }
-
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
-    }
-
-    #! Handle incoming webhook events from Linear
-    private handleWebhookEvent(hash<auto> payload) {
+    #! Handles the content of a delivery whose signature is right
+    private handleVerifiedEvent(hash<auto> payload) {
         # Check if this is a comment event
         string action = payload.action;
         string type = payload.type;
@@ -187,7 +124,7 @@ public class LinearCommentEventDataProvider inherits LinearDataProviderBase, Dat
             return;
         }
 
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: comment created on issue %s",
+        log(LoggerLevel::DEBUG, "handleVerifiedEvent: comment created on issue %s",
             payload.data.issue.identifier ?? "<unknown>");
         notifyObservers(EVENT_COMMENT_CREATED, payload);
     }

@@ -132,13 +132,32 @@ public hashdecl RestSchemaRecordFilterSplit {
     - A word that has a meaning of its own for the API, such as \c "all" for a state, is refused with its field,
       whatever the operator is and wherever the comparison is in the condition
     - A boolean field used as a condition is evaluated as described above
+    - A list that is written as a condition is refused, also an empty one; see @ref restschemarecordfilter_lists
+    - An operator \c and, \c or or \c not without operands is refused as an empty condition, at any depth
 
     An update or a delete whose condition is only the identity of a record is sent without a search.  If a search option
     is given too, the record is read and compared with the option; an option that cannot be compared with the record is
     refused, unless it leaves no record out, such as a sort order.  The record must have the identity that was asked
     for, or nothing is written; see @ref restschemaactions_records_identity.
 
-    @since RestSchemaActions 1.12 the records are compared once more before an update or a delete
+    @section restschemarecordfilter_lists Lists as Conditions
+
+    A list that is written as an operand of \c and, \c or or \c not, by any name of the operator and at any depth, or
+    that is the whole condition, is not a condition.  It is refused with \c INVALID-OPERATION before a request is made,
+    whether it has elements or not: in an update as \c UPDATE-RECORDS-ERROR, in a delete as \c DELETE-RECORDS-ERROR,
+    each with this code in its description, and in a search with this code itself.  The elements are combined with
+    \c and or \c or instead.  Lists as operands of a comparison, such as those of \c in, are not affected.
+
+    A function such as \c split can compute a list for each record. As a condition, this list is true if it has
+    elements and false if it is empty.
+
+    The operators \c value and \c template stand for their argument, also under another name with which an application
+    has registered their definition, so a list in them is refused in the same way.  In an update and a delete, this
+    applies to the value of a template reference too.  A search does not know this value when it checks the condition: a
+    template reference whose value is a list with elements counts as true there.
+
+    @since RestSchemaActions 1.12 the records are compared once more before an update or a delete, and a list as a
+    condition is refused
 */
 public class RestSchemaRecordFilter {
     public {
@@ -213,6 +232,8 @@ public class RestSchemaRecordFilter {
         the intersection, and for that example returns nothing, which is the right answer.
 
         @return the listing options carrying what the API will evaluate, and the predicate left over
+
+        @throw INVALID-OPERATION a list is written as a condition; see @ref restschemarecordfilter_lists
     */
     hash<RestSchemaRecordFilterSplit> split(*hash<auto> where_cond, *hash<string, bool> reserved) {
         hash<RestSchemaRecordFilterSplit> rv = <RestSchemaRecordFilterSplit>{"options": {}};
@@ -225,6 +246,7 @@ public class RestSchemaRecordFilter {
             return RestSchemaRecordFilter::plainHashSplit(rv, where_cond);
         }
         hash<DataProviderExpression> cond = cast<hash<DataProviderExpression>>(where_cond);
+        RestSchemaRecordWriteCondition::checkLists(cond);
         rv.id = getSingleId(cond);
 
         list<auto> conjuncts = getConjuncts(cond);
@@ -234,7 +256,7 @@ public class RestSchemaRecordFilter {
         foreach auto arg in (conjuncts) {
             if (!(arg instanceof hash<DataProviderExpression>)) {
                 # a literal conjunct is not a predicate on a field; the client side evaluates it
-                residual += arg;
+                push residual, arg;
                 continue;
             }
             hash<DataProviderExpression> c = cast<hash<DataProviderExpression>>(arg);
@@ -293,21 +315,24 @@ public class RestSchemaRecordFilter {
         the first should get the same pushdown as one who wrote the second.  Flattening is what makes that
         true, and it is what
         @ref DataProvider::AbstractDataProvider::splitPushdownableExpression() "splitPushdownableExpression()"
-        does as well.
+        does as well.  An AND is taken apart by any of its names.
 
         @param cond the predicate
+
+        @return the conjuncts; an argument that is not an expression is returned as it is, also a list, which
+        @ref split() refuses
     */
     list<auto> getConjuncts(hash<DataProviderExpression> cond) {
-        if (cond.exp != DP_OP_AND) {
+        if ((OperatorAliasMap{cond.exp} ?? cond.exp) != DP_OP_AND) {
             return (cond,);
         }
         list<auto> rv = ();
         foreach auto arg in (cond.args) {
-            if (arg instanceof hash<DataProviderExpression>
-                && cast<hash<DataProviderExpression>>(arg).exp == DP_OP_AND) {
+            if (arg instanceof hash<DataProviderExpression>) {
                 rv += getConjuncts(cast<hash<DataProviderExpression>>(arg));
             } else {
-                rv += arg;
+                # push: "+=" would leave out an empty list
+                push rv, arg;
             }
         }
         return rv;

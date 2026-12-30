@@ -153,7 +153,7 @@ public class KeapCreateTaskDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("tasks", req);
+        return KeapRecords::read("tasks", doPost("tasks", req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

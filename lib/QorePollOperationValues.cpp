@@ -103,7 +103,7 @@ bool poll_operation_holds_socket_only(const std::type_info& t) {
         &typeid(SocketSendAndReadHeaderPollOperation),
         // only numbers, names and flags
         &typeid(SocketLingeringClosePollOperation),
-        &typeid(SocketShutdownPollOperation),
+        &typeid(SocketShutdownWritePollOperation),
         &typeid(SocketSetupPollOperation),
         &typeid(SocketDataAvailablePollOperation),
         &typeid(HttpIdlePollOperationPriv),

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http2SseStream.qc SSE streaming over HTTP/2
 
-/** Http2SseStream.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* Http2SseStream.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -468,6 +468,8 @@ public class Http2SseStream inherits AbstractSseConnection {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex hbm_pin = heartbeat_mutex;
         binary msg;
+        int interval_ms;
+        int sent_us;
         {
             AutoLock al(heartbeat_mutex);
             if (!stream_open || !headers_sent || heartbeat_ms <= 0
@@ -481,18 +483,19 @@ public class Http2SseStream inherits AbstractSseConnection {
                 return;
             }
             msg = heartbeat_msg;
+            interval_ms = heartbeat_ms;
+            sent_us = last_send_us;
         }
 
-        # the callback of a handler that generates the message runs without the lock of the stream held
-        *binary generated = nextHeartbeatMessage();
-        if (exists generated) {
-            if (generated.empty()) {
-                # an empty message is a heartbeat that is not sent, as in release 2.2.1: the next one is due after
-                # the interval
-                noteSseDataSent();
-                return;
+        # a handler that generates the message does so on a handler thread, which sends it
+        if (*int next_ms = startHeartbeatMessage(msg, interval_ms)) {
+            AutoLock al(heartbeat_mutex);
+            # the handler thread can have sent the message already: the next heartbeat is due after the interval then
+            if (generation == heartbeat_generation && last_send_us == sent_us) {
+                last_send_us = clock_get_monotonic_us() - (interval_ms - next_ms) * 1000;
             }
-            msg = generated;
+            rescheduleHeartbeatTimerLocked();
+            return;
         }
 
         try {

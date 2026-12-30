@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore HuggingFaceDataProvider module definition
 
-/** HuggingFaceDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
+/* HuggingFaceDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -73,10 +73,9 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
             },
         };
 
-        #! IO errors for REST retries
+        #! The connection manager already handles closed sockets and HTTP transport errors.
         const RetrySet = {
             "SOCKET-SSL-ERROR": True,
-            "SOCKET-CLOSED": True,
         };
 
         #! Max retries
@@ -240,29 +239,28 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
         if (!client) {
             client = rest;
         }
+        bool write = method =~ /^(POST|PUT|PATCH|DELETE)$/i;
         int retries = 0;
         while (True) {
             try {
                 if (isDebugEnabled()) {
                     debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
                 }
-                switch (method.upr()) {
-                    case "GET":
-                        return client.restGet(path, hdr);
-                    case "POST":
-                        return client.restPost(path, body, hdr);
-                    case "PUT":
-                        return client.restPut(path, body, hdr);
-                    case "PATCH":
-                        return client.restPatch(path, body, hdr);
-                    case "DELETE":
-                        return client.restDel(path, body, hdr);
-                    default:
-                        return client.restDoRequest(method, path, body, hdr);
+                if (write) {
+                    # The inference endpoint and callers can supply a generic client. Stop its redirect follower
+                    # as well, even when the caller normally asks to receive errors as responses.
+                    return client.restDoRequestWithOptions(method, path, body, hdr,
+                        {"redirect_passthru": True, "error_passthru": False, "isolate_remote_errors": True});
                 }
+                return method.upr() == "GET" ? client.restGet(path, hdr) : client.restDoRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
+                if (write && ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code >= 300
+                        && ex.arg.status_code < 400) {
+                    throw "REST-RESPONSE-ERROR", sprintf("HTTP %d redirect refused. The app may have acted.",
+                        ex.arg.status_code), {"status_code": ex.arg.status_code};
+                }
                 *string redirect_path;
-                if (retry(ex, \retries, \redirect_path)) {
+                if (retry(method, ex, \retries, \redirect_path)) {
                     if (redirect_path) {
                         path = redirect_path;
                     }
@@ -275,9 +273,10 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, reference<*string> redirect_path) {
-        # retry on I/O errors
-        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
+    private bool retry(string method, hash<ExceptionInfo> ex, reference<int> retries,
+            reference<*string> redirect_path) {
+        if (RestClientIo::RestClientIo::canRepeatRequest(method, ex)
+                && DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
@@ -298,6 +297,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
         }
         # retry on rate limit (429), unless retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
         if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429
+                && RestClientIo::RestClientIo::canRepeatRequest(method, ex)
                 && !DataProviderRetryUtil::retriesSuppressed()) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);

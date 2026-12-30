@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires RestSchemaActions
+%requires IntercomDataProvider
+%requires KlaviyoDataProvider
+%requires PaddleDataProvider
+%requires PineconeDataProvider
+%requires UnstructuredDataProvider
+
+%include RecordTablesOfApps.qc
+
+%exec-class RecordTablesOfAppsPart2
+
+#! Checks the record tables of Intercom, Klaviyo, Paddle, Pinecone and Unstructured
+class RecordTablesOfAppsPart2 inherits RecordTablesOfAppsBase {
+    constructor() : RecordTablesOfAppsBase("RecordTablesOfAppsPart2") {
+        addTestCase("the tables of Intercom", \intercomTest());
+        addTestCase("the tables of Klaviyo", \klaviyoTest());
+        addTestCase("the tables of Paddle", \paddleTest());
+        addTestCase("the tables of Pinecone", \pineconeTest());
+        addTestCase("the tables of Unstructured", \unstructuredTest());
+        set_return_value(main());
+    }
+
+    intercomTest() {
+        checkTables(IntercomSchema::getActionSet(), IntercomRecordTables::Tables, NOTHING,
+            {"Intercom-Version": "2.9"});
+    }
+
+    klaviyoTest() {
+        checkTables(KlaviyoSchema::getActionSet(), KlaviyoRecordTables::Tables, {
+            # one of several identifiers is needed
+            "profiles": {"email": "user@example.com"},
+            "segments": {"definition": {"condition_groups": (
+                {"conditions": (
+                    {"type": "profile-group-membership", "is_member": True, "group_ids": ("x",)},
+                )},
+            )}},
+            # none of the fields is required, but at least one is needed
+            "campaigns": {"name": "x"},
+        });
+    }
+
+    paddleTest() {
+        checkTables(PaddleSchema::getActionSet(), PaddleRecordTables::Tables, {
+            "transactions": {"items": (
+                {"price_id": "pri_01gsz8z1q1n00f12qt82y31smh", "quantity": 1},
+            )},
+            "reports": {"body": {"type": "transactions"}},
+        });
+    }
+
+    pineconeTest() {
+        checkTables(PineconeSchema::getActionSets(), PineconeRecordTables::Tables, {
+            "indexes": {"schema": {"fields": {
+                "_values": {"type": "dense_vector", "dimension": 2, "metric": "cosine"},
+            }}},
+            "vectors": {"id": "v1", "values": (1.0, 0.0)},
+        });
+    }
+
+    unstructuredTest() {
+        checkTables(UnstructuredPlatformSchema::getActionSet(), UnstructuredPlatformRecordTables::Tables);
+    }
+}

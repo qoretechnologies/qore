@@ -143,7 +143,7 @@ public class PdfCoConvertFromPdfToImagesDataProvider inherits PdfCoDataProviderB
             throw "PDFCO-ERROR", sprintf("unsupported image output format: %y; supported formats: %y",
                 output_format, keys ConvertToImageFormatMap);
         }
-        return doPost(path, req);
+        return doConversion(path, req);
     }
 
     #! Returns static provider info

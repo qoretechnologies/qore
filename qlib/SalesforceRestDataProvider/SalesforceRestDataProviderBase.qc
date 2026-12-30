@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SalesforceRestDataProvider module definition
 
-/** SalesforceRestDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* SalesforceRestDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -188,16 +188,29 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
     */
     private RestClientIo::RestClientIo getApiRest() {
         if (!api_rest) {
-            api_rest = cast<SalesforceRestClient::SalesforceRestClientIo>(rest).getApiClient();
+            RestClientIo::RestClientIo c = cast<SalesforceRestClient::SalesforceRestClientIo>(rest).getApiClient();
+            api_rest = c;
+            syncLazyClientLogger(c, rest, True);
         }
         return api_rest;
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST clients
+    /** Each REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        *RestClientIo::RestClientIo cur_api = api_rest;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_api,));
+        if (*RestClientIo::RestClientIo after_api = api_rest) {
+            if (after_api !== cur_api && after_api !== rest) {
+                syncLazyClientLogger(after_api);
+            }
         }
     }
 
@@ -239,7 +252,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                         return api.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex, path), ex.arg;
@@ -292,9 +305,10 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(string method, hash<ExceptionInfo> ex, reference<int> retries) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # retry on I/O errors

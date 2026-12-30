@@ -317,10 +317,9 @@ int QoreHashObjectDereferenceOperatorNode::parseInitImpl(QoreValue& val, QorePar
         parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);
         parse_context.analysis.known_type = typeInfo;
     }
-    if (left_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)
-        && right_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {
-        parse_context.analysis.setFlag(QoreParseAnalysis::DefinitelyAssigned);
-    }
+    // A member or hash key lookup can evaluate to NOTHING at runtime even when the container and key are
+    // definitely assigned (uninitialized or deleted member / missing hash key), so do not mark it
+    // DefinitelyAssigned (qore#10271).
     return err;
 }
 
@@ -337,8 +336,7 @@ QoreValue qore_hash_object_deref_through_reference(const QoreValue& ref,
             return qore_hash_private::get(*h)->getSlice(key.get<const QoreListNode>(), xsink);
         }
         QoreStringNodeValueHelper k(key);
-        QoreValue v = h->getKeyValue(**k, xsink);
-        return *xsink ? QoreValue() : v.refSelf();
+        return qore_hash_private::get(*h)->getReferencedKeyValue(**k, xsink);
     }
     if (l->getType() != NT_OBJECT) {
         return QoreValue();
@@ -362,8 +360,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_hash_object_deref_values(const Q
             return qore_hash_private::get(*h)->getSlice(r.get<const QoreListNode>(), xsink);
 
         QoreStringNodeValueHelper key(r);
-        QoreValue v = h->getKeyValue(**key, xsink);
-        return *xsink ? QoreValue() : v.refSelf();
+        return qore_hash_private::get(*h)->getReferencedKeyValue(**key, xsink);
     }
     if (l.getType() != NT_OBJECT) {
         // a member of a reference element is a member of the referenced value (qore#6662)

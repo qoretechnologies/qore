@@ -4208,8 +4208,8 @@
           "message": "Запускати, коли замовлення створюється або оновлюється"
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information.",
-          "message": "Спрацьовує, коли в ShipStation створюється нове замовлення або оновлюється наявне. Надає відомості про замовлення без інформації про позиції."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Спрацьовує, коли в ShipStation створюється нове замовлення або оновлюється наявне. Надає відомості про замовлення без інформації про позиції. Сервіс не підписує свої доставки; адреса, яка їх отримує, випадкова й нова під час кожного запуску."
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4232,8 +4232,8 @@
           "message": "Запускати, коли замовлення створюється або оновлюється (включно з позиціями)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items.",
-          "message": "Спрацьовує, коли в ShipStation створюється нове замовлення або оновлюється наявне. Надає повні відомості про замовлення, включно з усіма позиціями."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Спрацьовує, коли в ShipStation створюється нове замовлення або оновлюється наявне. Надає повні відомості про замовлення, включно з усіма позиціями. Сервіс не підписує свої доставки; адреса, яка їх отримує, випадкова й нова під час кожного запуску."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4256,8 +4256,8 @@
           "message": "Спрацьовувати, коли створюється транспортна етикетка"
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address.",
-          "message": "Спрацьовує, коли для замовлення створюється транспортна етикетка. Надає деталі відправлення, включно з номером відстеження, перевізником і адресою доставки."
+          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Спрацьовує, коли для замовлення створюється транспортна етикетка. Надає деталі відправлення, включно з номером відстеження, перевізником і адресою доставки. Сервіс не підписує свої доставки; адреса, яка їх отримує, випадкова й нова під час кожного запуску."
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4280,8 +4280,8 @@
           "message": "Запускати, коли створюється транспортна накладна (включно з позиціями)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment.",
-          "message": "Спрацьовує, коли для замовлення створюється транспортна накладна. Надає повні відомості про відправлення, включно з номером відстеження, перевізником, адресою доставки та всіма позиціями у відправленні."
+          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Спрацьовує, коли для замовлення створюється транспортна накладна. Надає повні відомості про відправлення, включно з номером відстеження, перевізником, адресою доставки та всіма позиціями у відправленні. Сервіс не підписує свої доставки; адреса, яка їх отримує, випадкова й нова під час кожного запуску."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",

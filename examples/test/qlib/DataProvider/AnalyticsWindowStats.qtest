@@ -227,12 +227,11 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
                         (new HistoryMovingAverage(opts), "history list")) {
                     list<hash<auto>> ev = events(p[0], values);
                     string label = sprintf("%s, window %d, %s", c.name, w.w, p[1]);
-                    assertEq(values.lsize() + 1, ev.lsize(), label + ": one event per value and the flush");
+                    assertEq(values.lsize(), ev.lsize(), label + ": one event per value");
                     foreach list<string> e in (w.ends) {
                         assertSame(num(e[1]), ev[$#].sma, sprintf("%s: event %d", label, $#));
                     }
-                    # the flush: the mean of the last window
-                    assertSame(num(w.ends.last()[1]), ev.last().sma, label + ": flush");
+                    assertEq(values.lsize(), ev.last().window_count, label + ": final count");
                 }
             }
         }
@@ -254,7 +253,7 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
                         (new HistoryRateOfChange(opts), "history list")) {
                     list<hash<auto>> ev = events(p[0], values);
                     string label = sprintf("%s, window %d, %s", c.name, w.w, p[1]);
-                    assertEq(n + 1, ev.lsize(), label + ": one event per value and the flush");
+                    assertEq(n, ev.lsize(), label + ": one event per value");
                     for (int i = 1; i < n; ++i) {
                         # the window before the value: its mean with more than one value, else its value
                         float prev = min(i, w.w) > 1 ? num(w.ends[i - 1][1]) : values[i - 1];
@@ -262,12 +261,13 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
                         assertSame(exp[0], ev[i].rate_of_change, sprintf("%s: rate %d", label, i));
                         assertSame(exp[1], ev[i].percent_change, sprintf("%s: percent %d", label, i));
                     }
-                    # the flush: the last value against the mean of the other values of the last window
+                    # Exercise the explicit window API independently of the record stream.
                     int last = min(n, w.w);
                     if (last > 1) {
                         float prev = last > 2 ? num(w.flush_prev) : values[n - 2];
                         list<float> exp = rate(values[n - 1], prev);
-                        assertSame(exp[0], ev.last().rate_of_change, label + ": flush rate");
+                        auto summary = p[0].analyzeWindow("v", values[(n - last)..], n);
+                        assertSame(exp[0], summary.rate_of_change, label + ": window rate");
                     }
                 }
             }
@@ -275,11 +275,11 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
     }
 
     literalCases() {
-        # a small value next to large values that cancel; the flush of the window that ends with the last value
+        # a small value next to large values that cancel
         list<hash<auto>> ev = events(new QoreMovingAverageProcessor({"fields": "v", "window_size": 3}),
             (2.0, 1e20, -1e20));
         assertEq((2.0, 5e19, 2.0 / 3), map $1.sma, ev[0..2]);
-        assertEq(2.0 / 3, ev[3].sma, "immediate flush");
+        assertEq(3, ev.size());
         # the window sum beyond the largest float: the mean of the scaled sum
         float t = pow(2.0, -1022);
         ev = events(new QoreMovingAverageProcessor({"fields": "v", "window_size": 2}), (1e308, 1e308, t, t));
@@ -289,16 +289,15 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
         # two rounding steps: the sum scaled by 2^-64 is rounded, then divided
         assertEq(1.7976931348623155e308, AbstractAnalyticsProcessor::getListWindowStats(map dmax, xrange(5)).mean);
         assertTrue(AbstractAnalyticsProcessor::getListWindowStats((dmax, dmax)).sum.infp());
-        # rate of change: the events use the window before the value, the flush the last window without its last
-        # value: with window 3 they differ, with window 4 they are the same window
+        # The rate uses the window before the current value.
         ev = events(new QoreRateOfChangeProcessor({"fields": "v", "window_size": 3, "smoothing": True}),
             (2.0, 1e20, -1e20, 4.0));
         assertEq(4.0 - 2.0 / 3, ev[3].rate_of_change, "window 3: event");
-        assertEq(4.0, ev[4].rate_of_change, "window 3: flush (the mean of 1e20 and -1e20 is 0)");
+        assertEq(4, ev.size());
         ev = events(new QoreRateOfChangeProcessor({"fields": "v", "window_size": 4, "smoothing": True}),
             (2.0, 1e20, -1e20, 4.0));
         assertEq(4.0 - 2.0 / 3, ev[3].rate_of_change, "window 4: event");
-        assertEq(4.0 - 2.0 / 3, ev[4].rate_of_change, "window 4: flush");
+        assertEq(4, ev.size());
         # without smoothing the previous value is the last one
         ev = events(new QoreRateOfChangeProcessor({"fields": "v", "window_size": 3, "smoothing": False}),
             (2.0, 1e20, -1e20, 4.0));
@@ -507,20 +506,14 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
                 list<hash<auto>> ev = events(proc, values);
                 string label = sprintf("%s, window %d", c.name, w.w);
                 assertSameEvents(events(new HistoryRateOfChange(opts), values), ev, label + ": the history list path");
-                assertEq(n + 1, ev.lsize(), label + ": one event per value and the flush");
+                assertEq(n, ev.lsize(), label + ": one event per value");
                 for (int i = 1; i < n; ++i) {
                     list<float> exp = rate(values[i], values[i - 1]);
                     assertSame(exp[0], ev[i].rate_of_change, sprintf("%s: rate %d", label, i));
                     assertSame(exp[1], ev[i].percent_change, sprintf("%s: percent %d", label, i));
                     assertEq(i + 1, ev[i].window_count, sprintf("%s: count %d", label, i));
                 }
-                # the flush: the last value against the one before it, when the window holds two values
-                if (min(n, w.w) > 1) {
-                    assertSame(rate(values[n - 1], values[n - 2])[0], ev.last().rate_of_change, label + ": flush");
-                } else {
-                    assertEq(0.0, ev.last().rate_of_change, label + ": flush of a window of one value");
-                }
-                assertEq(n + 1, ev.last().window_count, label + ": flush count");
+                assertEq(n, ev.last().window_count, label + ": final count");
             }
         }
 

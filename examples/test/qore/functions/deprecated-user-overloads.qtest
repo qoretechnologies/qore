@@ -874,9 +874,9 @@ DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
         assertEq(12, res.pgm.callFunction("callMeth", api, "abcd"));
 
 %ifndef NoReflection
-        # Module's own Program has 3 variants (1 private non-deprecated); a restricted caller whose export boundary
-        # applies (caller.appliesModuleExports(f->pgm) == true) sees only the 2 exported deprecated variants on the
-        # module's own Reflection::Function handle
+        # Module's own Program has 3 variants (1 private non-deprecated); a sandboxed caller whose read export boundary
+        # applies (caller.appliesModuleExports(f->pgm) == true, qore#7938) sees only the 2 exported deprecated variants
+        # on the module's own Reflection::Function handle
         {
             Program p_restr(PO_MODERN | PO_NO_PROCESS_CONTROL);
             p_restr.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires DepOverMod\n%%requires reflection\n"
@@ -885,6 +885,7 @@ DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
                 "    return {'n': f.numVariants(), 'flags': f.getCodeFlags(), 'list': f.getCodeFlagList(),\n"
                 "            'inside': DepOverMod::inspectInsideModule()};\n"
                 "}\n", src_dir), "restr-refl");
+            p_restr.setSandboxManager(new SandboxManager());
             hash<auto> rinfo = p_restr.callFunction("checkRestricted");
             assertEq(3, rinfo.inside.n);
             assertEq(CF_NO_FLAGS, rinfo.inside.flags);

@@ -62,23 +62,9 @@ public class UnleashedNewSalesOrderEventDataProvider inherits UnleashedWatchData
         return "Triggers when a new sales order is created or modified";
     }
 
-    #! Poll for sales order updates
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "modifiedSince": formatDate(since),
-            "pageSize": MaxPageSize,
-        };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for new sales orders since %y", since));
-        auto response = doGet("/SalesOrders", params);
-
-        list<hash<auto>> orders;
-        if (response.typeCode() == NT_HASH && response.Items.typeCode() == NT_LIST) {
-            orders = response.Items;
-        }
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: found %d new/modified sales orders", orders.size()));
-        return orders;
+    #! Returns the path of the list
+    private string getListPath() {
+        return "/SalesOrders";
     }
 
     #! Get the unique ID from a sales order record

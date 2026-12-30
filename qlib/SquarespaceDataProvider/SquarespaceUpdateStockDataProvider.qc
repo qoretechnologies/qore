@@ -109,9 +109,9 @@ public class SquarespaceUpdateStockDataProvider inherits SquarespaceDataProvider
 
         string key;
         if (operation == "DECREMENT") {
-            key = "decrementQuantity";
+            key = "decrementOperations";
         } else {
-            key = "incrementQuantity";
+            key = "incrementOperations";
         }
 
         hash<auto> body = {
@@ -123,7 +123,7 @@ public class SquarespaceUpdateStockDataProvider inherits SquarespaceDataProvider
             ),
         };
 
-        return doPost("1.0/commerce/inventory/adjustments", body);
+        return doPostOnce("1.0/commerce/inventory/adjustments", body);
     }
 
     #! Returns static provider info

@@ -30,7 +30,9 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ql_string.h"
 #include "qore/intern/QoreTransliteration.h"
@@ -40,6 +42,7 @@
 #include "qore/intern/InputStreamLineIterator.h"
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/StringReaderHelper.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <cctype>
 #include <cerrno>
@@ -299,7 +302,11 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
         if (const char* p = qore_string_private::memmem_aligned(cstr, size - (cstr - str->c_str()),
                 pattern, plen, align, cstr - str->c_str())) {
             replaced_at_start = (p == str->c_str());
+            QoreWalkWork work;
             do {
+                if (work.add(static_cast<size_t>(p - cstr) + t2->size(), xsink, "replace")) {
+                    return nullptr;
+                }
                 //printd(5, "str: %p p: %p '%s' '%s'->'%s'\n", cstr, p, cstr, pattern, t2->c_str());
                 if (p != cstr) {
                     nstr->concat(cstr, p - cstr);
@@ -337,48 +344,7 @@ static const char* memstr(const char* str, const char* pattern, size_t pl, size_
     if (!pl) {
         return nullptr;
     }
-    if (b.charlen) {
-        return qore_string_private::memmem_boundary(str, len, pattern, pl, b.charlen);
-    }
-    const unsigned align = b.align;
-    const char* ostr = str;
-    while (true) {
-        const char* p = (const char*)memchr(str, pattern[0], len);
-        if (!p)
-            return nullptr;
-
-        // in encodings that are not self-synchronizing (UTF-16*) a byte-oriented match can start in
-        // the middle of a character; skip those matches
-        if (align > 1 && ((base + (p - ostr)) % align)) {
-            len -= (p - str + 1);
-            str = p + 1;
-            continue;
-        }
-
-        //printd(5, "memstr() pattern: %s str: %p p: %p len: %d pl: %d remaining: %d (%c %c %c)\n", pattern, str, p,
-        //  len, pl, len-(p-str), p[1], p[2], p[3]);
-
-        // if there is not enough string left for the pattern, then return
-        if ((len - (p - str)) < pl)
-            return nullptr;
-
-        bool found = true;
-        for (size_t i = 1; i < pl; ++i) {
-            if (pattern[i] != p[i]) {
-                len -= (p - str + 1);
-                str = p + 1;
-                found = false;
-                break;
-            }
-        }
-        if (!found)
-            continue;
-
-        // found
-        //printd(5, "memstr() got it! p: %p\n", p);
-        return p;
-    }
-    return nullptr;
+    return qore_string_private::memmem_aligned(str, len, pattern, pl, b, base);
 }
 
 static void split_add_element(QoreListNode* l, const char* str, unsigned len, const QoreEncoding* enc) {
@@ -477,8 +443,32 @@ static size_t count_quotes(const char*& str, size_t& len, const char* quote, siz
     return rv;
 }
 
+// returns the offset in "str" (length "len") from which the search for a quote (length "quotelen") goes on when more
+// text is added to "str", in which no quote was found from offset "pos": a match cannot start before this offset;
+// "pos" is at a character boundary, and so is the offset returned
+static size_t get_next_quote_search_pos(const char* str, size_t len, size_t pos, size_t quotelen,
+        const QoreEncoding* enc) {
+    const qore_char_boundary b = qore_string_private::get_char_alignment(enc);
+    if (!b.charlen) {
+        // only the start of a quote can be at the end of the text
+        const size_t keep = quotelen - 1;
+        size_t rv = len > keep ? len - keep : 0;
+        rv -= rv % b.align;
+        return rv > pos ? rv : pos;
+    }
+    // the characters are walked up to the last one that the text added cannot change: a character that is not complete
+    // at the end of the text can be completed by it
+    const size_t width = enc->getMaxCharWidth();
+    const size_t keep = quotelen > width ? quotelen : width;
+    while (len - pos >= keep) {
+        qore_offset_t l = b.charlen(str + pos, len - pos);
+        pos += l > 0 ? l : 1;
+    }
+    return pos;
+}
+
 QoreListNode* split_with_quote(ExceptionSink* xsink, const QoreString* sep, const QoreString* str,
-        const QoreString* quote, bool trim_unquoted, AbstractIteratorHelper* h, const QoreString* eol,
+        const QoreString* quote, bool trim_unquoted, LineRecordIteratorHelper* h, const QoreString* eol,
         bool keep_trailing_empty, const QoreString* quote_escape, QoreLineTerminatorSource* lts) {
     // convert pattern encoding to string encoding if necessary
     TempEncodingHelper pat(sep, str->getEncoding(), xsink);
@@ -505,7 +495,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const QoreString* sep, cons
 }
 
 QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t patlen, const QoreString* str,
-        const char* quote, size_t quotelen, bool trim_unquoted, AbstractIteratorHelper* h, const QoreString* eol,
+        const char* quote, size_t quotelen, bool trim_unquoted, LineRecordIteratorHelper* h, const QoreString* eol,
         bool keep_trailing_empty, const char* esc, size_t esclen, QoreLineTerminatorSource* lts) {
     const QoreEncoding* enc = str->getEncoding();
     if (!enc->isAsciiCompat()) {
@@ -621,14 +611,22 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
             // find next quote character, ignore escaped and doubled quotes; the field can continue on the next line,
             // also when its opening quote is the last character of the line
             const char* p;
+            // the bytes from ststr that have no quote: they are not searched again when the next line is added, or the
+            // time for a field would grow with the square of its lines
+            size_t searched = 0;
             while (true) {
                 // make sure len is always calculated correctly
                 assert(len == (str->size() - (ststr - ostr)));
+                assert(searched <= len);
 
-                p = len
-                    ? memstr(ststr, quote, quotelen, len, qore_string_private::get_char_alignment(
-                        str->getEncoding()), ststr - ostr)
+                p = len > searched
+                    ? memstr(ststr + searched, quote, quotelen, len - searched,
+                        qore_string_private::get_char_alignment(str->getEncoding()), ststr - ostr + searched)
                     : nullptr;
+#ifdef DEBUG
+                // for tests that check that the time for a field grows with its length
+                qore_dbg_string_scan_bytes += (p ? p - ststr : len) - searched;
+#endif
                 if (!p) {
                     // retrieve another line and add it to the current one if possible
                     if (h) {
@@ -638,7 +636,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                             line_end = lts->getRemovedLineTerminator();
                         }
                         // advance line index to add the next line to the current one
-                        if (!h->next(xsink)) {
+                        if (!h->nextLine(xsink)) {
                             if (!*xsink) {
                                 xsink->raiseException("SPLIT-ERROR", "cannot find closing quote '%s' in field " QLLD
                                     " (starting with 1); no more line content in iterator", quote, (int64)(l->size() + 1));
@@ -661,6 +659,8 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                         if (!buf) {
                             buf = new QoreStringNode(*str);
                         }
+
+                        searched = get_next_quote_search_pos(ststr, len, searched, quotelen, str->getEncoding());
 
                         // get ostr offset so we can recalculate after concatenating
                         size_t offset = ststr - ostr;
@@ -716,8 +716,9 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                 //printd(5, "f " QSD " found closing quote in pos " QSD " (len " QSD ") str: '%s' ('%s')\n",
                 //    l->size() + 1, p - ststr, len, ststr, field->c_str());
 
-                // the text up to the quote
+                // the text up to the quote; the next search starts after the quote
                 size_t text_len = p - ststr;
+                searched = 0;
                 // a quote preceded by the escape (outside RFC 4180 mode) is part of the field's text; the escape is
                 // not, and the field continues
                 if (!rfc && text_len >= esclen && !memcmp(p - esclen, esc, esclen)) {
@@ -826,9 +827,15 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
     const char* sep_ptr = p0->c_str() + bom.bom_len;
     const size_t sep_len = p0->size() - bom.bom_len;
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(sep_enc));
+    // the conversions can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> list(l, xsink);
 
-    for (unsigned i = offset; i < l->size(); i++) {
-        QoreValue p = l->retrieveEntry(i);
+    // the limits are checked after so much text or so many elements
+    static constexpr size_t CheckBytes = 65536;
+    static constexpr unsigned CheckElements = 4096;
+    size_t check_at = CheckBytes;
+    for (unsigned i = offset; i < list->size(); i++) {
+        QoreValue p = list->retrieveEntry(i);
         if (!p.isNothing()) {
             QoreStringValueHelper t(p, bom.eff_enc, xsink);
             if (*xsink) {
@@ -839,7 +846,14 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
                 str->concat(t->c_str(), t->size());
             }
         }
-        if (i < (l->size() - 1) && sep_len) {
+        // the separator and an element that is in the list many times can be large
+        if (str->size() >= check_at || i % CheckElements == CheckElements - 1) {
+            if (qore_check_walk_limits(xsink, "join", CheckElements)) {
+                return nullptr;
+            }
+            check_at = str->size() + CheckBytes;
+        }
+        if (i < (list->size() - 1) && sep_len) {
             str->concat(sep_ptr, sep_len);
         }
     }
@@ -959,6 +973,12 @@ hashdecl Qore::FormatBounds {
     int max_depth = 8;
     //! The maximum number of elements expanded in any single container; 0 means unlimited
     int max_elements = 128;
+    //! If @ref True, a container referenced more than once is expanded each time, without YAML anchors and aliases
+    /** The output is then the same as that of the \c "%n", \c "%N", \c "%y" and \c "%Y"
+        @ref string_formatting "format specifications" as long as no bound is reached; \c max_bytes should be set, as
+        it is what bounds the cost of formatting a value that uses its containers in many places
+    */
+    bool expand_shared = False;
 }
 
 //! The byte order of UTF-16 or UTF-32 text found at the start of data, as returned by @ref Qore::get_unicode_byte_order() "get_unicode_byte_order()"
@@ -2230,7 +2250,7 @@ bool b = regex("hello", "^hel"); # returns True
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 bool regex(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-   QoreRegex qr(*pattern, options, xsink);
+   QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
    if (*xsink)
       return QoreValue();
 
@@ -2291,7 +2311,7 @@ string regex_subst(string str, string pattern, string replacement, int options =
    else
       global = false;
 
-   QoreRegexSubst qrs(pattern, (int)options, xsink);
+   QoreRegexSubst qrs(QoreRegexSubst::CachedTag{}, pattern, (int)options, str->size(), xsink);
    if (*xsink)
       return QoreValue();
 
@@ -2344,7 +2364,7 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
         do_global = false;
     }
 
-    QoreRegexSubst qrs(pattern, (int)options, xsink);
+    QoreRegexSubst qrs(QoreRegexSubst::CachedTag{}, pattern, (int)options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -2385,7 +2405,7 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 *list<*string> regex_extract(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-   QoreRegex qr(*pattern, options, xsink);
+   QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
    if (*xsink)
       return QoreValue();
 
@@ -2418,7 +2438,7 @@ int n = regex_count("abc 123 def 456", "\\d+"); # returns 2
     @since %Qore 3.0
 */
 int regex_count(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -2450,7 +2470,7 @@ auto h = regex_extract_named("2026-04-08", "(?<year>\\d{4})-(?<month>\\d{2})-(?<
     @since %Qore 3.0
 */
 auto regex_extract_named(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -2482,7 +2502,7 @@ auto regex_extract_named(string str, string pattern, int options = 0) [flags=RET
     @since %Qore 3.0
 */
 *list<hash<RegexMatchInfo>> regex_extract_detailed(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -3248,7 +3268,7 @@ string vsprintf() [flags=NOOP] {
 
     Containers referenced more than once (including recursive references) are expanded only once; they are
     formatted with a YAML anchor (ex: \c "&1 {a: 1}"), and any further reference to the same container is formatted
-    as a YAML alias (ex: \c "*1").
+    as a YAML alias (ex: \c "*1"), unless \c expand_shared is set in the bounds.
 
     Any output elided due to the bounds is marked in the string returned:
     - \c "...<truncated>": the \c max_bytes limit was reached
@@ -3279,6 +3299,50 @@ string format_bounded(auto value, *hash<FormatBounds> bounds) [flags=RET_VALUE_O
         return QoreValue();
     }
     return q_format_bounded(value, FMT_YAML_SHORT, fb, xsink);
+}
+
+//! Returns @ref True if a value has more parts than given, counting a list or hash in each place where it is used
+/** For code that processes a value in Qore code by visiting its lists and hashes recursively, such as code that makes a
+    copy of a value for a log: if a list or hash is used in many places in a value, the work of visiting it in each of
+    them can be very large, although the value needs little memory.  This function counts that work and ends when it
+    exceeds the limit, so that its own work does not depend on the size of the value; only a list or hash that a weak
+    reference designates is copied first.
+
+    Each value counts as one part, also a list or hash, and each key of a hash as another one; a string, a key, binary
+    data or the text of a number counts as one more part for each 256 bytes.  Objects are not entered.
+
+    @param value the value
+    @param parts the number of parts
+    @param max_depth lists and hashes in this number of others are not entered (0 to 250); -1 for no limit
+
+    @return @ref True if the value has more parts than \a parts
+
+    @par Example:
+    @code{.py}
+string str = value_exceeds(v, 10000) ? format_bounded(v) : sprintf("%y", process_value(v));
+    @endcode
+
+    @throw VALUE-EXCEEDS-ERROR \a parts is negative or \a max_depth is not in the range -1 to 250
+    @throw STACK-LIMIT-EXCEEDED the value has more levels than the stack of the thread allows (only with -1 for
+    \a max_depth)
+
+    @see @ref format_bounded()
+
+    @since %Qore 3.0
+*/
+bool value_exceeds(auto value, int parts, int max_depth = 32) [flags=RET_VALUE_ONLY] {
+    if (parts < 0) {
+        xsink->raiseException("VALUE-EXCEEDS-ERROR", "the number of parts cannot be negative (got " QLLD ")",
+            parts);
+        return false;
+    }
+    if (max_depth < -1 || max_depth > 250) {
+        xsink->raiseException("VALUE-EXCEEDS-ERROR", "the depth must be in the range -1 to 250 (got " QLLD ")",
+            max_depth);
+        return false;
+    }
+    // -1 is the greatest number of levels
+    return q_value_exceeds(value, parts, static_cast<unsigned>(max_depth), xsink);
 }
 
 //! Returns a formatted string as with @ref sprintf(), where all value @ref string_formatting "format specifications" are bounded

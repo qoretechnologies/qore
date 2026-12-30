@@ -1570,13 +1570,12 @@ bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQ
     if (callee_ir->param_take_over) {
         return true;
     }
-    // the IR of the AOT compiler does not set QoreIRFunction::param_take_over: it is computed once for the callee
-    int8_t state = callee_ir->take_over_params_state.load(std::memory_order_acquire);
-    if (!state) {
-        state = qore_ir_collect_take_over_params(*callee_ir, nullptr) ? 2 : 1;
-        callee_ir->take_over_params_state.store(state, std::memory_order_release);
-    }
-    return state == 2;
+    // IR made from an AOT image does not set QoreIRFunction::param_take_over.  The answer was stored before the IR was
+    // published: the body is not read here, as the callee can be a function of another Program, which this code does
+    // not hold
+    const int8_t state = callee_ir->take_over_params_state.load(std::memory_order_acquire);
+    assert(state);
+    return state != 1;
 }
 
 //! Returns true if a parameter of a container type takes an argument of another container type of its kind, because
@@ -4023,7 +4022,8 @@ llvm::Value* QoreIRToLLVM::emitNodeTypeInline(llvm::Module& module, llvm::Value*
     return builder->CreateAnd(builder->CreateLShr(word, shift), llvm::ConstantInt::get(i32_type, 0x7ff));
 }
 
-llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value) {
+llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value,
+        bool view) {
     llvm::Type* i1 = llvm::Type::getInt1Ty(ctx);
     return emitWithValueLayout(module, func, i1, [&](const QoreValueLayout& l) -> llvm::Value* {
         llvm::Type* i8 = llvm::Type::getInt8Ty(ctx);
@@ -4062,7 +4062,11 @@ llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Functi
             pick(offsetof(QoreValueLayout, hash_holders_offset), l.hash_holders_offset,
                 offsetof(QoreValueLayout, list_holders_offset), l.list_holders_offset)), llvm::MaybeAlign(4));
         holders->setAtomic(llvm::AtomicOrdering::SequentiallyConsistent);
-        llvm::Value* shared = builder->CreateICmpNE(holders, llvm::ConstantInt::get(i32_type, 0));
+        // a container that was ever pinned has a mark in the word, which only a reader that needs a container that does
+        // not change tests (qore#9670)
+        llvm::Value* word = view ? static_cast<llvm::Value*>(holders)
+            : builder->CreateAnd(holders, llvm::ConstantInt::get(i32_type, ~QoreWeakSourceWord::Pinned));
+        llvm::Value* shared = builder->CreateICmpNE(word, llvm::ConstantInt::get(i32_type, 0));
         builder->CreateBr(done_bb);
 
         builder->SetInsertPoint(done_bb);
@@ -4072,7 +4076,8 @@ llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Functi
         phi->addIncoming(shared, cont_bb);
         return phi;
     }, [&]() -> llvm::Value* {
-        auto helper = module.getOrInsertFunction("qore_rt_value_is_weak_shared",
+        auto helper = module.getOrInsertFunction(view ? "qore_rt_value_needs_view_copy"
+            : "qore_rt_value_is_weak_shared",
             llvm::FunctionType::get(i32_type, {i64_type}, false));
         if (auto* helper_fn = llvm::dyn_cast<llvm::Function>(helper.getCallee())) {
             // it only reads the value
@@ -4183,9 +4188,9 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
 }
 
 llvm::Value* QoreIRToLLVM::emitWeakShareCheck(llvm::Module& module, llvm::Function* func, llvm::Value* owned,
-        llvm::Value* xsink, llvm::Value* current) {
+        llvm::Value* xsink, llvm::Value* current, bool view) {
     llvm::LLVMContext& ctx = module.getContext();
-    llvm::Value* shared = emitWeakSharedTest(module, func, owned);
+    llvm::Value* shared = emitWeakSharedTest(module, func, owned, view);
     llvm::BasicBlock* tested = builder->GetInsertBlock();
     llvm::BasicBlock* copy_bb = llvm::BasicBlock::Create(ctx, "ws_copy", func);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "ws_done", func);
@@ -4211,6 +4216,75 @@ llvm::Value* QoreIRToLLVM::emitWeakShareCheck(llvm::Module& module, llvm::Functi
     llvm::PHINode* phi = builder->CreatePHI(i64_type, 2);
     phi->addIncoming(owned, tested);
     phi->addIncoming(copied, copy_bb);
+    return phi;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::loopSourceStaysHeld(uint32_t id) const {
+    auto def_it = value_definitions.find(id);
+    if (def_it == value_definitions.end() || !def_it->second || !nanboxed_values.count(id)
+            || weak_load_result_ids.count(id) || iterator_element_allocas.count(id)) {
+        return false;
+    }
+    const QoreIRInstruction* def = def_it->second;
+    if (def->opcode == QoreIROpcode::LoadLocal) {
+        // the variable holds the list for the whole loop: nothing in the function assigns it before the loop ends, and
+        // no weak assignment takes it as its source, which would designate the list itself while only the variable
+        // holds it
+        const auto* load = static_cast<const QoreIRLocalInstruction*>(def);
+        const void* key = reinterpret_cast<const void*>(load->local);
+        return current_ir_func && !current_ir_func->has_opaque_ast_local_access && qore_ir_is_plain_local_read(*load)
+            && !load->local->isWeakAssigned() && !load->local->isWeakSource() && !overwritten_local_reads.count(id)
+            && !reference_read_slots.count(id) && !weak_assigned_locals.count(key)
+            && !ir_only_element_locals.count(key);
+    }
+    // the value of a call has a reference of its own, which the statement or the frame holds
+    return qore_ir_call_arg_start(def) >= 0 && invoke_alloca_map.count(id);
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::captureHeldLoopList(llvm::Value* source, uint32_t result_id, llvm::Module& module,
+        llvm::Function* func, llvm::Value* xsink) {
+    llvm::AllocaInst* slot = nullptr;
+    values[result_id] = captureListForRead(source, module, func, xsink, slot);
+    nanboxed_values.insert(result_id);
+    setInvokeAlloca(result_id, slot);
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::captureListForRead(llvm::Value* source, llvm::Module& module, llvm::Function* func,
+        llvm::Value* xsink, llvm::AllocaInst*& slot) {
+    llvm::LLVMContext& ctx = module.getContext();
+    // the slot of the copy, which only a list that weak references designate needs
+    slot = createRarelyHeldSlot(func, "loop_list");
+
+    llvm::Value* shared = emitWeakSharedTest(module, func, source, true);
+    llvm::BasicBlock* tested = builder->GetInsertBlock();
+    llvm::BasicBlock* copy_bb = llvm::BasicBlock::Create(ctx, "loop_list_copy", func);
+    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "loop_list_done", func);
+    builder->CreateCondBr(shared, copy_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+
+    builder->SetInsertPoint(copy_bb);
+    auto refself_fn = module.getOrInsertFunction("qore_rt_refself",
+        llvm::FunctionType::get(i64_type, {i64_type}, false));
+    auto copy_fn = module.getOrInsertFunction("qore_rt_weak_share_copy",
+        llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+    auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
+        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    llvm::Value* copied = builder->CreateCall(copy_fn, {builder->CreateCall(refself_fn, {source}), xsink});
+    // the copy of the loop's previous execution
+    llvm::Value* old = builder->CreateLoad(i64_type, slot);
+    builder->CreateStore(copied, slot);
+    // the end of the statement releases the slot only if the flag is set
+    builder->CreateStore(llvm::ConstantInt::get(builder->getInt8Ty(), 1), element_read_held_flag);
+    builder->CreateCall(decref_fn, {old, xsink});
+    llvm::BasicBlock* copied_bb = builder->GetInsertBlock();
+    builder->CreateBr(done_bb);
+
+    builder->SetInsertPoint(done_bb);
+    llvm::PHINode* phi = builder->CreatePHI(i64_type, 2);
+    phi->addIncoming(source, tested);
+    phi->addIncoming(copied, copied_bb);
     return phi;
 }
 
@@ -7821,6 +7895,14 @@ void QoreIRToLLVM::retireHandlerIRLocals(llvm::Module& module) {
     materialized_handler_locals.clear();
 }
 
+void QoreIRToLLVM::accountForOmittedHandlerCheck() {
+    // Without handlers there are no locals to publish or retire. Allow for the count, compare and branch,
+    // the call and branch back, saving and restoring the body location, and the hand-over count and PHI.
+    // A held return can instead need a variable number of slots (finalizeHandlerReturnHoldSites()).
+    size_reductions.catch_saved_max = handler_return_hold ? std::numeric_limits<size_t>::max()
+        : SizeReductions::addBound(size_reductions.catch_saved_max, 16);
+}
+
 llvm::BasicBlock* QoreIRToLLVM::beginPendingHandlerRun(llvm::Module& module, llvm::Value* saved_count) {
     llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
     auto count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
@@ -7831,7 +7913,13 @@ llvm::BasicBlock* QoreIRToLLVM::beginPendingHandlerRun(llvm::Module& module, llv
     llvm::BasicBlock* run_bb = llvm::BasicBlock::Create(ctx, "obe.pending", llvm_func);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "obe.done", llvm_func);
     // a handler is pending only on the exits that an exception, a thread_exit or a return from a handler takes
-    builder->CreateCondBr(pending, run_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1 << 20));
+    auto* check = builder->CreateCondBr(pending, run_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1 << 20));
+    if (size_reference_mode && !obe_saved_count) {
+        // Count the original instructions in the budget, but keep the extra run block and the split at
+        // done_bb out of the big-function threshold, just like a reference-only coercion check (#8143).
+        ref_only_exception_checks.emplace_back(check);
+        ref_only_check_blocks.emplace_back(run_bb);
+    }
     builder->SetInsertPoint(run_bb);
     return done_bb;
 }
@@ -12142,26 +12230,95 @@ void QoreIRToLLVM::emitExceptionExitCatchUnwind(llvm::Module& module) {
     builder->CreateCall(helper, {target, xsink_arg});
 }
 
+// Keep the cold catch stack bookkeeping in two local functions per module (#6392). Use the existing runtime
+// entry points so that a qmod needs no new symbols. The saved depth stays in memory across a nonlocal exit
+// (keepCatchFrameSlotsInMemory() can only mark accesses in the caller).
 void QoreIRToLLVM::emitCatchScopeEnter(llvm::Module& module) {
     if (!catch_scope_count) {
         return;
     }
-
-    // CatchException is already an exceptional/cold path, so obtaining the
-    // current depth here is cheaper than burdening every normal invocation.
-    // Preserve the first depth until all scopes entered by this frame balance.
-    llvm::Value* count = builder->CreateLoad(i64_type, catch_scope_count);
-    auto depth_fn = module.getOrInsertFunction("qore_rt_catch_depth",
+    if (size_reference_mode) {
+        // Count the original per-site save of the first catch depth for the JIT budget (#6392).
+        auto* count = builder->CreateLoad(i64_type, catch_scope_count);
+        auto depth_fn = module.getOrInsertFunction("qore_rt_catch_depth",
             llvm::FunctionType::get(i64_type, {}, false));
-    llvm::Value* current_depth = builder->CreateCall(depth_fn, {});
-    llvm::Value* saved_depth = builder->CreateLoad(i64_type,
-            llvm::cast<llvm::AllocaInst>(catch_depth_saved));
-    llvm::Value* first_scope = builder->CreateICmpEQ(count,
-            llvm::ConstantInt::get(i64_type, 0));
-    builder->CreateStore(builder->CreateSelect(first_scope, current_depth,
-            saved_depth), catch_depth_saved);
-    builder->CreateStore(builder->CreateAdd(count,
-            llvm::ConstantInt::get(i64_type, 1)), catch_scope_count);
+        auto* current = builder->CreateCall(depth_fn, {});
+        auto* saved = builder->CreateLoad(i64_type, catch_depth_saved);
+        builder->CreateStore(builder->CreateSelect(builder->CreateIsNull(count), current, saved), catch_depth_saved);
+        builder->CreateStore(builder->CreateAdd(count, builder->getInt64(1)), catch_scope_count);
+        return;
+    }
+    // Eight instructions inline in place of one call.
+    size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 7);
+    auto* enter = module.getFunction("qore.catch.enter");
+    if (!enter) {
+        enter = llvm::Function::Create(llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false),
+            llvm::GlobalValue::InternalLinkage, "qore.catch.enter", module);
+        enter->setUWTableKind(llvm::UWTableKind::Default);
+        enter->addFnAttr(llvm::Attribute::NoInline);
+        llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx, "entry", enter));
+        auto* first = llvm::BasicBlock::Create(ctx, "first", enter);
+        auto* push = llvm::BasicBlock::Create(ctx, "push", enter);
+        auto* active = b.CreateLoad(i64_type, enter->getArg(1));
+        b.CreateCondBr(b.CreateIsNull(active), first, push);
+        b.SetInsertPoint(first);
+        auto depth = module.getOrInsertFunction("qore_rt_catch_depth",
+            llvm::FunctionType::get(i64_type, {}, false));
+        b.CreateStore(b.CreateCall(depth, {}), enter->getArg(0), true);
+        b.CreateBr(push);
+        b.SetInsertPoint(push);
+        b.CreateStore(b.CreateAdd(active, b.getInt64(1)), enter->getArg(1));
+        b.CreateRetVoid();
+    }
+    builder->CreateCall(enter, {catch_depth_saved, catch_scope_count});
+}
+
+// A landing pad or exception anchor may run before this frame has entered a catch, or after it has left
+// all catches above the requested depth. Unwinding then would delete a caller's exception before its rethrow.
+static llvm::Function* qore_llvm_catch_unwind_to(llvm::Module& module) {
+    if (auto* existing = module.getFunction("qore.catch.unwind.to")) {
+        return existing;
+    }
+    auto& ctx = module.getContext();
+    auto* ptr = llvm::PointerType::getUnqual(ctx);
+    auto* i64 = llvm::Type::getInt64Ty(ctx);
+    auto* type = llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), {ptr, ptr, i64, ptr}, false);
+    auto* fn = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage, "qore.catch.unwind.to", module);
+    fn->setUWTableKind(llvm::UWTableKind::Default);
+    fn->addFnAttr(llvm::Attribute::NoInline);
+    llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx, "entry", fn));
+    auto* unwind = llvm::BasicBlock::Create(ctx, "unwind", fn);
+    auto* done = llvm::BasicBlock::Create(ctx, "done", fn);
+    auto* active = b.CreateLoad(i64, fn->getArg(1));
+    auto* depth = fn->getArg(2);
+    b.CreateCondBr(b.CreateICmpUGT(active, depth), unwind, done);
+    b.SetInsertPoint(unwind);
+    auto* base = b.CreateLoad(i64, fn->getArg(0), true);
+    auto helper = module.getOrInsertFunction("qore_rt_catch_unwind",
+        llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), {i64, ptr}, false));
+    b.CreateCall(helper, {b.CreateAdd(base, depth), fn->getArg(3)});
+    b.CreateStore(depth, fn->getArg(1));
+    b.CreateBr(done);
+    b.SetInsertPoint(done);
+    b.CreateRetVoid();
+    return fn;
+}
+
+void QoreIRToLLVM::emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth) {
+    if (size_reference_mode) {
+        auto* base = builder->CreateLoad(i64_type, catch_depth_saved);
+        auto* active = builder->CreateLoad(i64_type, catch_scope_count);
+        auto* left = builder->CreateICmpUGT(active, depth);
+        auto* target = builder->CreateSelect(left, builder->CreateAdd(base, depth), builder->getInt64(UINT64_MAX));
+        auto unwind = module.getOrInsertFunction("qore_rt_catch_unwind",
+            llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+        builder->CreateCall(unwind, {target, xsink_arg});
+        builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
+        return;
+    }
+    // Eight instructions inline in place of one call.
+    size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 7);
+    builder->CreateCall(qore_llvm_catch_unwind_to(module), {catch_depth_saved, catch_scope_count, depth, xsink_arg});
 }
 
 void QoreIRToLLVM::emitCatchScopeExit(unsigned count) {
@@ -26931,8 +27088,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 error = "cancelled during LLVM typed foreach snapshot analysis";
                 return false;
             }
-            if (definition->opcode != QoreIROpcode::RefSelf
-                    || definition->operands.size() != 1) {
+            // the capture of the list of a loop has two operands, the list each time
+            if (definition->opcode != QoreIROpcode::CopyCallArg || definition->operands.size() != 2) {
                 continue;
             }
             auto source = value_definitions.find(definition->operands[0].id);
@@ -32968,8 +33125,26 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!value) {
                 return false;
             }
+            // the list of a typed foreach statement whose variable keeps it (see elided_typed_foreach_refself_values)
+            auto foreach_list = aot_mode ? elided_typed_foreach_refself_values.find(inst->result.id)
+                : elided_typed_foreach_refself_values.end();
+            bool borrow = inst->operands.size() == 2;
+            assert(borrow || foreach_list == elided_typed_foreach_refself_values.end());
+            if (borrow && !loopSourceStaysHeld(id)) {
+                borrow = false;
+                if (foreach_list != elided_typed_foreach_refself_values.end()) {
+                    // the statement has a reference of its own, which it releases when the loop has ended
+                    elided_typed_foreach_refself_values.erase(foreach_list);
+                }
+            }
+            if (borrow) {
+                captureHeldLoopList(boxValue(value, id), inst->result.id, module, llvm_func, xsink_arg);
+                return true;
+            }
             llvm::Value* owned = emitHelperRef(module, boxValue(value, id));
-            llvm::Value* arg = emitWeakShareCheck(module, llvm_func, owned, xsink_arg);
+            // the list of a loop must not change while the loop runs; an argument is shared
+            llvm::Value* arg = emitWeakShareCheck(module, llvm_func, owned, xsink_arg, nullptr,
+                inst->operands.size() == 2);
             values[inst->result.id] = arg;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(arg, inst->result.id, llvm_func);
@@ -32991,11 +33166,6 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
             llvm::Value* boxed = boxValue(val, inst->operands[0].id);
-            if (aot_mode && elided_typed_foreach_refself_values.count(inst->result.id)) {
-                values[inst->result.id] = boxed;
-                nanboxed_values.insert(inst->result.id);
-                return true;
-            }
             const uint32_t id = inst->operands.front().id;
             auto slot = invoke_alloca_map.find(id);
             llvm::Value* retained = boxed;
@@ -36533,6 +36703,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const auto* lp_inst = static_cast<const QoreIRLandingPadInstruction*>(inst);
             if (lp_inst->try_scope_id != 0) {
                 auto it = scope_obe_counts.find(lp_inst->try_scope_id);
+                if (!obe_saved_count && !size_reference_mode) {
+                    accountForOmittedHandlerCheck();
+                }
                 if (it != scope_obe_counts.end()) {
                     llvm::Value* saved_count = it->second;
                     // the blocks left by the exception have usually run their handlers already; the handlers run
@@ -36547,14 +36720,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         qore_ir_landing_pad_catch_returns(*current_ir_func, inst)), true);
                     retireHandlerIRLocals(module);
                     endPendingHandlerRun(done_bb);
-                    // On-block-exit handlers execute through the AST path and can modify any local variable on the
-                    // thread-local stack.  The local caches are invalidated on both paths: the instruction that
-                    // raised the exception can have left the cache of a local it assigns through the runtime empty
-                    // (a member assignment of an object whose memberNotification() throws takes the local's cached
-                    // value and stores the result in the runtime variable), so the catch block must reload it
-                    // (examples/test/qore/misc/member-notification); invalidating costs only an increment
-                    reloadAllLocalsFromRuntime(module, llvm_func);
                 }
+                // Even without handlers, the instruction that raised the exception may have left the cache of a
+                // local empty (a member assignment whose memberNotification() throws takes the cached value and
+                // stores the result in the runtime variable, see examples/test/qore/misc/member-notification).
+                reloadAllLocalsFromRuntime(module, llvm_func);
                 // the catch blocks opened in the try block that the exception left (a call in a catch block raised
                 // it, or a thread_exit) are left, after their handlers ran, as the AST interpreter leaves them: the
                 // code after the try statement and the handlers of the enclosing blocks see the exception that the
@@ -36564,15 +36734,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     auto unwind_fn = module.getOrInsertFunction("qore_rt_catch_unwind",
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     if (catch_scope_count) {
-                        // the frame's catch scopes are counted from the depth of the catch stack at its first one
-                        llvm::Value* base = builder->CreateLoad(i64_type, catch_depth_saved);
-                        llvm::Value* active = builder->CreateLoad(i64_type, catch_scope_count);
-                        llvm::Value* left = builder->CreateICmpUGT(active, cc->second);
-                        // without a catch scope opened in the try block, the base is not set: nothing is left
-                        llvm::Value* target = builder->CreateSelect(left, builder->CreateAdd(base, cc->second),
-                            llvm::ConstantInt::get(i64_type, UINT64_MAX));
-                        builder->CreateCall(unwind_fn, {target, xsink_arg});
-                        builder->CreateStore(builder->CreateSelect(left, cc->second, active), catch_scope_count);
+                        emitCatchUnwindTo(module, cc->second);
                     } else {
                         builder->CreateCall(unwind_fn, {cc->second, xsink_arg});
                     }
@@ -36651,19 +36813,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     llvm::Value* depth = llvm::ConstantInt::get(i64_type, ci->second);
                     if (catch_scope_count) {
-                        // the frame's catch scopes are counted from the depth of the catch stack at its first one;
-                        // only the scopes that the frame opened above the depth of the cleanup are closed: an
-                        // exception anchor's cleanup (emitCatchLeave()) is also reached by an exception raised before
-                        // the frame opened a catch scope (or after it closed them), when the base is not set or no
-                        // scope of the frame is open above the depth, and unwinding there would close the catch
-                        // scopes of the callers and delete their exceptions, which a rethrow in them then needs
-                        llvm::Value* base = builder->CreateLoad(i64_type, catch_depth_saved);
-                        llvm::Value* active = builder->CreateLoad(i64_type, catch_scope_count);
-                        llvm::Value* left = builder->CreateICmpUGT(active, depth);
-                        llvm::Value* target = builder->CreateSelect(left, builder->CreateAdd(base, depth),
-                            llvm::ConstantInt::get(i64_type, UINT64_MAX));
-                        builder->CreateCall(unwind_fn, {target, xsink_arg});
-                        builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
+                        emitCatchUnwindTo(module, depth);
                     } else {
                         builder->CreateCall(unwind_fn, {builder->CreateAdd(catch_depth_saved, depth), xsink_arg});
                     }
@@ -45890,17 +46040,20 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const char* helper_throwing_name = hashdecl_base_assigned
                     ? "qore_rt_hashdecl_member_peek_slot_throwing"
                     : "qore_rt_hashdecl_member_peek_slot_guarded_throwing";
-                auto ft = llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i32_type, i32_type, ptr_type},
-                    false);
+                // keeps the value of a hash that a weak reference designates (qore#9670)
+                llvm::AllocaInst* holder = createRarelyHeldSlot(llvm_func, "hash_member_read");
+                auto ft = llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i32_type, i32_type, ptr_type,
+                    ptr_type, ptr_type}, false);
                 auto helper = module.getOrInsertFunction(helper_name, ft);
                 auto helper_throwing = module.getOrInsertFunction(helper_throwing_name, ft);
                 values[inst->result.id] = emitMaybeInvoke(helper, helper_throwing,
                     {base_boxed, key_const,
                         llvm::ConstantInt::get(i32_type, static_cast<uint32_t>(hka_inst->key_name.size())),
-                        llvm::ConstantInt::get(i32_type, hashdecl_member_slot), xsink_arg},
+                        llvm::ConstantInt::get(i32_type, hashdecl_member_slot), holder, element_read_held_flag,
+                        xsink_arg},
                     module, llvm_func, inst);
-                // borrowed from the hash that the local holds until the comparison (see findComparedMemberReads()):
-                // no cleanup
+                // borrowed from the hash that the local holds until the comparison (see findComparedMemberReads()), or
+                // from the holder: no cleanup
                 nanboxed_values.insert(inst->result.id);
                 emitExceptionCheck(module, llvm_func, inst);
                 return true;
@@ -51230,6 +51383,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     return true;
                 }
                 slot = alloca_it->second;
+                if (inst->operands.size() == 1 && !inst->element_type && element_read_held_flag
+                        && rarely_held_cleanup_allocas.count(slot)) {
+                    // the slot has a value only if the flag is set (the copy of the list of a loop, see
+                    // captureHeldLoopList()): one test for all other lists
+                    llvm::BasicBlock* held_bb = llvm::BasicBlock::Create(ctx, "release_rarely_held", llvm_func);
+                    llvm::BasicBlock* released_bb = llvm::BasicBlock::Create(ctx, "released_rarely_held", llvm_func);
+                    llvm::Value* flag = builder->CreateLoad(builder->getInt8Ty(), element_read_held_flag);
+                    builder->CreateCondBr(builder->CreateICmpNE(flag, builder->getInt8(0)), held_bb, released_bb,
+                        llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+                    builder->SetInsertPoint(held_bb);
+                    emitCleanupSlotRelease(slot, module.getOrInsertFunction("qore_rt_decref",
+                        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false)));
+                    builder->CreateBr(released_bb);
+                    builder->SetInsertPoint(released_bb);
+                    return true;
+                }
                 auto def = value_definitions.find(value_id);
                 if (inst->operands.size() == 1 && def != value_definitions.end()
                         && (def->second->opcode == QoreIROpcode::NewObject
@@ -51446,11 +51615,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // === Scope enter/exit for on_exit handler management ===
         case QoreIROpcode::ScopeEnter: {
             const auto* sinst = static_cast<const QoreIRScopeEnterInstruction*>(inst);
-            // Save the current on_block_exit handler count for this scope
-            auto obe_count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
+            // A function that cannot register a handler needs no per-try handler stack checks either (#6392).
+            // Its catch stack and exception checks are independent of handler registration.
+            if (obe_saved_count || size_reference_mode) {
+                auto obe_count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
                     llvm::FunctionType::get(i64_type, {}, false));
-            llvm::Value* count = builder->CreateCall(obe_count_fn, {});
-            scope_obe_counts[sinst->scope_id] = count;
+                scope_obe_counts[sinst->scope_id] = builder->CreateCall(obe_count_fn, {});
+            } else {
+                // A call to get the handler count.
+                size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 1);
+            }
             // the catch scopes of the frame open at the start of the scope (#5969)
             if (catch_scope_count) {
                 scope_catch_counts[sinst->scope_id] = builder->CreateLoad(i64_type, catch_scope_count,
@@ -51471,6 +51645,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const auto* sinst = static_cast<const QoreIRScopeExitInstruction*>(inst);
             // Execute on_block_exit handlers registered since the matching ScopeEnter
             auto it = scope_obe_counts.find(sinst->scope_id);
+            if (!obe_saved_count && !size_reference_mode) {
+                accountForOmittedHandlerCheck();
+            }
             if (it != scope_obe_counts.end() && sinst->trim) {
                 // The scope stays open: drop the handlers registered after its first keep_handlers ones without
                 // running them (they are lowered inline), and record that one of them runs; see
@@ -51567,13 +51744,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         phi->addIncoming(handed, run_end_bb);
                         values[inst->result.id] = phi;
                     }
-                    // On-block-exit handlers execute user code and can modify any local variable on the
-                    // thread-local stack.  The local caches are invalidated on both paths, as at a landing pad: this
-                    // exit is on an exception path, where the cache of a local can have been left empty by the
-                    // instruction that raised the exception (see the LandingPad case)
-                    reloadAllLocalsFromRuntime(module, llvm_func);
-                    emitExceptionCheck(module, llvm_func, inst);
                 }
+            }
+            if (!sinst->trim && !sinst->inline_lowered && (!obe_saved_count || it != scope_obe_counts.end())) {
+                // A scope exit on an exception path needs the reload even without handlers (see LandingPad).
+                reloadAllLocalsFromRuntime(module, llvm_func);
+                emitExceptionCheck(module, llvm_func, inst);
             }
             // a ScopeExit has a result only if it is one past the inline cap outside the cleanups of a return
             // statement: whether its handlers handed a value over (#6552); false if it ran no handler
@@ -51625,17 +51801,23 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 llvm::Value* flags_int = ensureIntTypeInline(flags, inst->operands[0].id);
                 llvm::Value* count_int = ensureIntTypeInline(count, inst->operands[1].id);
-                auto ft = llvm::FunctionType::get(ptr_type, {i64_type, i64_type, i64_type, ptr_type}, false);
-                auto helper = module.getOrInsertFunction("qore_rt_iterator_create_selectors", ft);
-                result = builder->CreateCall(helper, {iterable_boxed, flags_int, count_int, xsink_arg});
-                lowered_selector_iterators.insert(inst->result.id);
                 // the selector-segment loop of a list whose values hold no reference: the cursor lives in the frame,
                 // and the iterator only keeps the sequence (qore#5711)
                 auto* flags_const = llvm::dyn_cast<llvm::ConstantInt>(flags_int);
                 auto* count_const = llvm::dyn_cast<llvm::ConstantInt>(count_int);
-                if (flags_const && count_const
-                        && (flags_const->getSExtValue() & static_cast<int64_t>(QoreIRListSelectorFlag::Segment))
-                        && !QORE_ENV_IS_SET("QORE_DISABLE_LLVM_SELECTOR_SEGMENT_LOOP")) {
+                const bool segment_loop = flags_const && count_const
+                    && (flags_const->getSExtValue() & static_cast<int64_t>(QoreIRListSelectorFlag::Segment))
+                    && !QORE_ENV_IS_SET("QORE_DISABLE_LLVM_SELECTOR_SEGMENT_LOOP");
+                if (segment_loop) {
+                    // the loop reads the storage of the list inline; the iterator holds what the loop reads
+                    llvm::AllocaInst* list_slot = nullptr;
+                    iterable_boxed = captureListForRead(iterable_boxed, module, llvm_func, xsink_arg, list_slot);
+                }
+                auto ft = llvm::FunctionType::get(ptr_type, {i64_type, i64_type, i64_type, ptr_type}, false);
+                auto helper = module.getOrInsertFunction("qore_rt_iterator_create_selectors", ft);
+                result = builder->CreateCall(helper, {iterable_boxed, flags_int, count_int, xsink_arg});
+                lowered_selector_iterators.insert(inst->result.id);
+                if (segment_loop) {
                     llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
                     SelectorSegmentState state;
                     state.cursor = ab.CreateAlloca(i64_type,
@@ -54278,7 +54460,9 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
     if (!list) {
         return false;
     }
-    llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
+    llvm::AllocaInst* list_slot = nullptr;
+    llvm::Value* list_boxed = captureListForRead(boxValue(list, inst->operands[0].id), module, llvm_func, xsink_arg,
+        list_slot);
 
     // Get list size
     auto size_helper = module.getOrInsertFunction("qore_rt_list_size",
@@ -54343,7 +54527,9 @@ bool QoreIRToLLVM::emitFusedMapFoldLoop(const QoreIRInstruction* inst, llvm::Mod
     if (!list) {
         return false;
     }
-    llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
+    llvm::AllocaInst* list_slot = nullptr;
+    llvm::Value* list_boxed = captureListForRead(boxValue(list, inst->operands[0].id), module, llvm_func, xsink_arg,
+        list_slot);
     llvm::Value* map_constant = nullptr;
     if (map_mode != FusedMapMode::Square) {
         map_constant = getVal(inst->operands[1].id, error);

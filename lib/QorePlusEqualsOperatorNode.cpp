@@ -253,8 +253,11 @@ QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHel
         }
         vt = v.getType();
     }
-    if ((((vt == NT_LIST || vt == NT_HASH) && qore_container_store_may_bind(v.getValue()))
-            || ((vt == NT_NOTHING || vt == NT_NULL) && QoreTypeInfo::mayBindReference(v.getTypeInfo())))
+    if ((((vt == NT_LIST || vt == NT_HASH) && qore_container_store_needs_probe(v.getValue(), *right_holder))
+            || ((vt == NT_NOTHING || vt == NT_NULL) && (v.selectsUnionContainer()
+                || QoreTypeInfo::storeNeedsProbe(v.getTypeInfo(), get_or_nothing_base_type(v.getTypeInfo()),
+                    *right_holder, true, true)))
+            || v.operandMayRunCode())
             && !right_holder->isNothing()) [[unlikely]] {
         LexicalSemanticPolicy policy;
         if constexpr (Lexical) {
@@ -262,8 +265,14 @@ QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHel
         }
         v.enableBindRetry();
         may_bind = true;
-        if (qore_container_store_probe(v, *right_holder, true, Lexical ? &policy : nullptr, probe)) {
+        QoreValue operand = *right_holder;
+        if (qore_container_store_probe(v, operand, true, Lexical ? &policy : nullptr, probe)) {
             return -1;
+        }
+        // the values converted with no lock held take the place of the operand (qore#9670)
+        if (operand.rawBits() != right_holder->rawBits()) {
+            v.saveTemp(right_holder.release());
+            right_holder = operand.refSelf();
         }
     } else if (right_holder->getType() == NT_OBJECT) [[unlikely]] {
         // the members of an object can have to be copied before they are added (qore#9641)

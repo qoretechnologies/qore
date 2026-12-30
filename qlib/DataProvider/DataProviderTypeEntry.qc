@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProviderTypeEntry.qc data provider type entry
 
-/** DataProviderTypeEntry.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DataProviderTypeEntry.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -124,6 +124,15 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
 
         #! True if the entry is in the process-wide type cache, whose entries sandboxed code cannot change (qore#6744)
         transient bool shared = False;
+
+        #! The fields of the types described, if the entries of the fields of the type are not stored (qore#10289)
+        /** Set for the type of a field that has its entries at another place below the registered type, as a type that
+            refers to itself has no end of field paths; the entries of its fields are made when they are asked for
+        */
+        *DataProviderTypeFieldTable field_table;
+
+        #! The identity of the type in \c field_table
+        *string field_identity;
     }
 
     #! Allocates a fresh ephemeral type ID respecting the sign mode (qore#9071)
@@ -177,12 +186,16 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         objects, so that restricted code that gets it from the cache cannot change, delete, copy or serialize it; the
         code that registered it still can.  It is published strictly: every other object that the type reaches must be
         frozen already, as every caller of the cache would share it (qore#8992).  It is published before the entry
-        stores it, so that a publication that fails stores nothing
+        stores it, so that a publication that fails stores nothing.  The types of its fields are published with it if one
+        of them isn't shared yet or the type refers to itself; otherwise they are shared already
+
+        @param type the type
+        @param table the fields of the type and of the types that it refers to
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the type reaches an object that is not frozen, or its publication was
         refused otherwise
     */
-    private:internal freezeShared(AbstractDataProviderType type) {
+    private:internal freezeShared(AbstractDataProviderType type, DataProviderTypeFieldTable table) {
         if (shared) {
             # what every caller gets cannot be stored unpublished: code that cannot create shared objects (restricted,
             # or acting for restricted code) is refused, whatever its other checks admitted (qore#8245)
@@ -207,6 +220,16 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             # walked, also if trusted code shared it before (qore#8992)
             DataProviderSandboxState::publish("data provider type", path, type, DataProviderSandboxState::TypeClasses,
                 True);
+            # the same for the types of the fields that the entries give, if the type does not reach one of them; the
+            # table itself is kept only by the entries of a type that refers to itself
+            list<AbstractDataProviderType> unshared = map $1, table.getTypes(), !SandboxManager::isSharedObject($1);
+            if (!unshared && !table.isCyclic()) {
+                return;
+            }
+            map Priv::freeze_for_shared($1), unshared;
+            DataProviderSandboxState::markRegistration("type", path, table);
+            DataProviderSandboxState::publish("data provider type", path, table,
+                DataProviderSandboxState::TypeClasses + "DataProvider::DataProviderTypeFieldTable", True);
         }
     }
 
@@ -445,8 +468,10 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
 
         # everything that can fail is done before the entry changes, so that a failure leaves it unchanged: the
         # entries of the type's fields first, so that a type whose fields fail is not published (qore#8950)
-        hash<Priv::DataProviderTypeEntryChildren> tc = getTypeChildren(type);
-        freezeShared(type);
+        DataProviderTypeFieldTable table = DataProviderTypeFieldTable::make(type, path, shared);
+        hash<string, bool> stored = {};
+        hash<Priv::DataProviderTypeEntryChildren> tc = getTypeChildren(table.getIdentity(), table, \stored);
+        freezeShared(type, table);
         # the code of the type that ran (getFields(), freeze()) can have set a type on this entry, through the type
         # cache on this thread, whose lock is reentrant: checked again, with no code of the type running until the
         # entry is changed (qore#8950)
@@ -497,8 +522,10 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         DataProviderTypeEntryPrivate::checkReplaceType(self, type);
         # everything that can fail is done before the entry changes, so that a failure leaves it unchanged: the
         # entries of the type's fields first, so that a type whose fields fail is not published (qore#8950)
-        hash<Priv::DataProviderTypeEntryChildren> tc = getTypeChildren(type);
-        freezeShared(type);
+        DataProviderTypeFieldTable table = DataProviderTypeFieldTable::make(type, path, shared);
+        hash<string, bool> stored = {};
+        hash<Priv::DataProviderTypeEntryChildren> tc = getTypeChildren(table.getIdentity(), table, \stored);
+        freezeShared(type, table);
         if (info && shared) {
             # every caller of the cache gets the information too: published before it is stored (qore#8245), strictly,
             # as the type: an object that it reaches must be a type or field, which the publication freezes, or frozen
@@ -526,7 +553,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     #! Returns information about this entry
     /** @param rec_children_only if @ref True, then only children with fields are returned
 
-        @return information about this entry
+        @return information about this entry; the entry of a field below a type that refers to itself has no
+        \c epheremal_type_id where the entries of the fields of the type are stored at another place (since
+        %DataProvider 3.69)
 
         @note Not to be confused with @ref getFreeFormInfo()
     */
@@ -540,8 +569,8 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             "has_type": exists type,
             "locked": locked,
             "children": rec_children_only
-                ? keys (rec_children + children)
-                : keys (type_children + children),
+                ? keys (getFieldNames(True) + children)
+                : keys (getFieldNames() + children),
         };
         if (epheremal_type_id) {
             rv.epheremal_type_id = epheremal_type_id;
@@ -557,6 +586,8 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     /**
         @note types are stored based on the path provided which may differ from their type names (which may be generic
         and therefore not suitable for indexing)
+        @note the fields of a type that refers to itself are listed once: a field whose type is already described on the
+        path to it is listed without its own fields (since %DataProvider 3.69); getChild() gives the entries of these
     */
     *list<string> listTypes() {
         *list<string> l;
@@ -596,7 +627,30 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     /** @return a list of child entry names, if any
     */
     *list<string> getChildNames() {
-        return keys (type_children + children);
+        return keys (getFieldNames() + children);
+    }
+
+    #! Returns a hash whose keys are the names of the fields of the type
+    /** @param rec_only if @ref True, then only the fields whose types have fields
+    */
+    private:internal *hash<auto> getFieldNames(*bool rec_only) {
+        if (field_table) {
+            return field_table.getFieldNames(field_identity, rec_only);
+        }
+        return rec_only ? rec_children : type_children;
+    }
+
+    #! Returns the entry of the given field of the type, if there is one
+    /** The entry of a field of a type whose field entries are stored at another place is made here, for the caller
+        only, with no ephemeral ID, as the readers of a type cache do not change its entries (qore#10289)
+    */
+    private *DataProviderTypeEntry getFieldEntry(string field) {
+        if (!field_table) {
+            return type_children{field};
+        }
+        if (*hash<DataProviderTypeFieldInfo> f = field_table.getField(field_identity, field)) {
+            return new DataProviderTypeEntry(path, field, f, shared, field_table);
+        }
     }
 
     # process-wide registry getter (qore#8245)
@@ -624,9 +678,12 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     # process-wide registry getter (qore#8245)
     #! Returns the given child, if any
     /** @return the given child, if any
+
+        @note Below a type that refers to itself, the entries of fields can be made when they are asked for: each call
+        returns a new object then, which belongs to the caller; a change of it does not reach the type cache
     */
     *DataProviderTypeEntry getChild(string child) {
-        return children{child} ?? type_children{child};
+        return children{child} ?? getFieldEntry(child);
     }
 
     # process-wide registry getter (qore#8245)
@@ -725,6 +782,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
         if (!locked && type) {
             remove type;
+            setTypeChildren(<Priv::DataProviderTypeEntryChildren>{});
         }
         foreach DataProviderTypeEntry entry in (children.iterator()) {
             if (entry.clear()) {
@@ -804,6 +862,8 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         epheremal_type_id = old.epheremal_type_id;
         info = old.info;
         orphan = old.orphan;
+        field_table = old.field_table;
+        field_identity = old.field_identity;
         children = old.children ? map {$1.key: $1.value.copy()}, old.children.pairIterator() : NOTHING;
         type_children = old.type_children
             ? map {$1.key: $1.value.copy()}, old.type_children.pairIterator()
@@ -834,23 +894,26 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         seq = new Sequence(n);
     }
 
-    #! Returns the entries of the attributes of the given type, which can be referenced as children
-    /** The entry is not changed, so that a failure (such as in AbstractDataProviderType::getFields()) leaves it as it
-        was (qore#8950)
+    #! Returns the entries of the attributes of a type, which can be referenced as children
+    /** The entry is not changed, so that a failure leaves it as it was (qore#8950); runs no code of a type
+
+        @param identity the identity of the type in \a table
+        @param table the fields of the type and of the types that it refers to
+        @param stored the identities of the types whose fields have entries, if a type refers to itself: with one place
+        for each type, the number of entries does not grow with the number of paths to a type
     */
-    private:internal hash<Priv::DataProviderTypeEntryChildren> getTypeChildren(AbstractDataProviderType type) {
+    private:internal hash<Priv::DataProviderTypeEntryChildren> getTypeChildren(string identity,
+            DataProviderTypeFieldTable table, reference<hash<string, bool>> stored) {
         hash<Priv::DataProviderTypeEntryChildren> rv();
-        *hash<string, AbstractDataField> fields = type.getFields();
-        if (fields) {
-            # the fields that the type gives are checked before their code runs (their types; qore#6947)
-            if (shared) {
-                DataProviderSandboxState::checkPublishable("data provider type", path, fields);
-            }
+        if (table.isCyclic()) {
+            stored{identity} = True;
+        }
+        if (*hash<string, hash<DataProviderTypeFieldInfo>> infos = table.getFields(identity)) {
             # the entries of the fields of the type are marked shared if this entry is (issue #7674)
-            rv.type_children = map {$1.key: new DataProviderTypeEntry(path, $1.key, $1.value.getType(), shared)},
-                fields.pairIterator();
-            rv.rec_children = map {$1.key: $1.value}, rv.type_children.pairIterator(),
-                $1.value.getType().getFields();
+            foreach hash<auto> i in (infos.pairIterator()) {
+                rv.type_children{i.key} = new DataProviderTypeEntry(path, i.key, i.value, shared, table, \stored);
+            }
+            rv.rec_children = map {$1.key: rv.type_children{$1.key}}, infos.pairIterator(), $1.value.has_fields;
             if (!rv.rec_children) {
                 remove rv.rec_children;
             }
@@ -862,26 +925,195 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     private:internal setTypeChildren(hash<Priv::DataProviderTypeEntryChildren> tc) {
         type_children = tc.type_children;
         rec_children = tc.rec_children;
+        removeFieldTable();
     }
 
-    #! Creates the entry as a child node
-    /**
+    #! Removes the table that the entries of the fields of the type are made from, if there is one (qore#10289)
+    private removeFieldTable() {
+        remove field_table;
+        remove field_identity;
+    }
+
+    #! Creates the entry as the entry of a field of a type
+    /** @param path the path of the entry of the type
+        @param name the name of the field
+        @param field the type of the field
+        @param shared if the entry of the type is in the process-wide type cache
+        @param table the fields of the types that the registered type refers to
+        @param stored the identities of the types whose fields have entries (see getTypeChildren()); if not given, the
+        entry is made for a reader of an entry whose field entries are not stored (qore#10289)
     */
-    private:internal constructor(string path, string name, AbstractDataProviderType type, bool shared) {
+    private:internal constructor(string path, string name, hash<DataProviderTypeFieldInfo> field, bool shared,
+            DataProviderTypeFieldTable table, *reference<hash<string, bool>> stored) {
         if (path == "/") {
             self.path = "/" + name;
         } else {
             self.path = path + "/" + name;
         }
         self.name = name;
-        self.type = type;
+        self.type = field.type;
+        if (!exists stored) {
+            # not an entry of the cache; sandboxed code cannot change it either, as any other entry of the type
+            self.shared = shared;
+            field_table = table;
+            field_identity = field.identity;
+            return;
+        }
         if (shared) {
             # the entry of a field of a type of the process-wide cache, which its parent stores once it is created
             # (qore#7674, qore#8245); the type was published with the parent's type
             shareEntry();
         }
         epheremal_type_id = neg ? -seq.next() : seq.next();
-        setTypeChildren(getTypeChildren(type));
+        if (!field.has_fields) {
+            return;
+        }
+        if (stored{field.identity}) {
+            field_table = table;
+            field_identity = field.identity;
+            return;
+        }
+        setTypeChildren(getTypeChildren(field.identity, table, \stored));
+    }
+}
+
+#! A field of a type in a @ref DataProvider::DataProviderTypeFieldTable "DataProviderTypeFieldTable"
+/** @since DataProvider 3.69
+*/
+public hashdecl DataProviderTypeFieldInfo {
+    #! The type of the field
+    AbstractDataProviderType type;
+
+    #! The identity of the type in the table
+    string identity;
+
+    #! If the type has fields
+    bool has_fields;
+}
+
+#! The fields of a registered type and of the types that it refers to, by the identity of the type (qore#10289)
+/** Filled once, before the entries of the fields are made, and only read later.  If a type refers to itself, directly
+    or through other types, the entries of the fields of each type are stored at one place only, and every other field
+    with the type gives its fields from here: they are read once, when the type is registered, as code with fewer rights
+    than the owner of a hashdecl cannot read them.
+
+    @note This class is used by @ref DataProvider::DataProviderTypeEntry "DataProviderTypeEntry"; it is public so that
+    an entry can be deserialized
+
+    @since DataProvider 3.69
+*/
+public class DataProviderTypeFieldTable inherits Qore::Serializable {
+    private:internal {
+        #! The identity of the registered type
+        string identity;
+
+        #! The fields of each type with fields
+        hash<string, hash<string, hash<DataProviderTypeFieldInfo>>> types = {};
+
+        #! If a type refers to itself, directly or through other types
+        bool cyclic = False;
+    }
+
+    #! Creates an empty table; see @ref make()
+    private:internal constructor(string identity) {
+        self.identity = identity;
+    }
+
+    #! Returns a table with the fields of a type and of every type that it refers to
+    /** @param type the type
+        @param path the path of the entry of the type
+        @param shared if the entry of the type is in the process-wide type cache
+    */
+    static DataProviderTypeFieldTable make(AbstractDataProviderType type, string path, bool shared) {
+        # the type of a hashdecl member is a new object each time that it is read: types are compared by identity
+        bool own_identities = Priv::open_type_identities();
+        on_exit if (own_identities) {
+            remove Priv::type_identities;
+        }
+        DataProviderTypeFieldTable rv(Priv::get_described_identity(type));
+        hash<string, bool> opened = {};
+        if (*hash<string, AbstractDataField> fields = type.getFields()) {
+            rv.addFields(path == "/" ? "" : path, rv.identity, fields, shared, \opened);
+        }
+        return rv;
+    }
+
+    #! Records the fields of a type and of the types that they refer to, each type once
+    /** @param path the path of the entry of the type
+        @param id the identity of the type
+        @param fields the fields of the type
+        @param shared if the entry of the type is in the process-wide type cache
+        @param opened the identities of the types on the path to this one
+    */
+    private:internal addFields(string path, string id, hash<string, AbstractDataField> fields, bool shared,
+            reference<hash<string, bool>> opened) {
+        # the fields that the type gives are checked before their code runs (their types; qore#6947)
+        if (shared) {
+            DataProviderSandboxState::checkPublishable("data provider type", path, fields);
+        }
+        opened{id} = True;
+        hash<string, hash<DataProviderTypeFieldInfo>> infos = {};
+        foreach hash<auto> i in (fields.pairIterator()) {
+            AbstractDataProviderType type = cast<AbstractDataField>(i.value).getType();
+            string type_id = Priv::get_described_identity(type);
+            *hash<string, AbstractDataField> type_fields = type.getFields();
+            infos{i.key} = <DataProviderTypeFieldInfo>{
+                "type": type,
+                "identity": type_id,
+                "has_fields": type_fields.val(),
+            };
+            if (!type_fields) {
+                continue;
+            }
+            if (opened{type_id}) {
+                cyclic = True;
+            } else if (!types{type_id}) {
+                addFields(path + "/" + i.key, type_id, type_fields, shared, \opened);
+            }
+        }
+        types{id} = infos;
+        remove opened{id};
+    }
+
+    #! Returns the identity of the registered type
+    string getIdentity() {
+        return identity;
+    }
+
+    #! Returns True if a type refers to itself, directly or through other types
+    bool isCyclic() {
+        return cyclic;
+    }
+
+    #! Returns the types of all fields
+    list<AbstractDataProviderType> getTypes() {
+        list<AbstractDataProviderType> rv = ();
+        foreach hash<string, hash<DataProviderTypeFieldInfo>> fields in (types.iterator()) {
+            rv += (map $1.type, fields.iterator());
+        }
+        return rv;
+    }
+
+    #! Returns the fields of a type, if it has any
+    *hash<string, hash<DataProviderTypeFieldInfo>> getFields(string id) {
+        return types{id};
+    }
+
+    #! Returns the given field of a type, if there is one
+    *hash<DataProviderTypeFieldInfo> getField(string id, string field) {
+        return types{id}{field};
+    }
+
+    #! Returns a hash whose keys are the names of the fields of a type
+    /** @param id the identity of the type
+        @param rec_only if @ref True, then only the fields whose types have fields
+    */
+    *hash<auto> getFieldNames(string id, *bool rec_only) {
+        *hash<auto> rv = types{id};
+        if (rec_only) {
+            rv = map {$1.key: True}, rv.pairIterator(), $1.value.has_fields;
+        }
+        return rv ? rv : NOTHING;
     }
 }
 }
@@ -1016,17 +1248,17 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
         entry.parent = True;
         entry.type_children = prepared.type_children;
         entry.rec_children = prepared.rec_children;
+        # a prepared entry stores the entries of the fields of its type
+        entry.removeFieldTable();
     }
 
     #! Removes the type of the entry, with what goes with it, so that it is an entry without a type (qore#8961)
     static clearType(DataProviderTypeEntry entry) {
-        remove entry.type;
+        removeType(entry);
         entry.locked = False;
         entry.parent = False;
         remove entry.epheremal_type_id;
         remove entry.info;
-        remove entry.type_children;
-        remove entry.rec_children;
     }
 
     #! Removes the given child entry, if the entry has it as its child; returns True if it was removed (qore#8961)
@@ -1054,7 +1286,7 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
         if (entry.children{child}.locked) {
             throw "TYPE-LOCK-ERROR", sprintf("%s/%s is locked and cannot be removed", entry.path, child);
         }
-        if (!entry.children{child} && entry.type_children{child}) {
+        if (!entry.children{child} && entry.getFieldEntry(child)) {
             throw "TYPE-LOCK-ERROR", sprintf("%s/%s is an attribute of the type and cannot be removed", entry.path,
                 child);
         }
@@ -1072,6 +1304,9 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
     #! Removes the type of the entry as DataProviderTypeEntry::clear() does (qore#8950)
     static removeType(DataProviderTypeEntry entry) {
         remove entry.type;
+        remove entry.type_children;
+        remove entry.rec_children;
+        entry.removeFieldTable();
     }
 
     #! Removes the given child entry of the entry, as DataProviderTypeEntry::removeChild() does (qore#8950)

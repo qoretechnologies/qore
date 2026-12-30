@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore Fireworks AI action catalog
 
-/** FireworksManifest.qc Copyright 2026 Qore Technologies, s.r.o.
+/* FireworksManifest.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -7463,6 +7463,10 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    # the signature in the URL gives access to the file
+                    "metricsFileSignedUrl": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "thinkingTraceHistoryMode": <RestSchemaFieldOverlayInfo>{
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -7743,6 +7747,10 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    # the signature in the URL gives access to the file
+                    "metricsFileSignedUrl": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "thinkingTraceHistoryMode": <RestSchemaFieldOverlayInfo>{
                         "allowed_values": (
                             <AllowedValueInfo>{

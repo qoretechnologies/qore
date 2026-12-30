@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GrokDataProvider module definition
 
-/** GrokResponseDeleteDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GrokResponseDeleteDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -58,7 +58,7 @@ public class GrokResponseDeleteDataProvider inherits GrokDataProviderCommon {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("DELETE", "responses/" + req.id).body;
+        return doRestCommand("DELETE", "responses/" + encode_url(req.id, True)).body;
     }
 
     #! Returns the description of a successful request message, if any

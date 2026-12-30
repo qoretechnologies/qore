@@ -2452,8 +2452,8 @@
           "message": "이메일 발송 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc2VudA.desc": {
-          "source": "Receive a notification when an email is sent via Customer.io.",
-          "message": "Customer.io를 통해 이메일이 발송될 때 알림을 받습니다."
+          "source": "Receive a notification when an email is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 이메일이 발송될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.display_name": {
           "source": "Watch email delivered",
@@ -2464,8 +2464,8 @@
           "message": "이메일 전달 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.desc": {
-          "source": "Receive a notification when an email is delivered via Customer.io.",
-          "message": "Customer.io를 통해 이메일이 전달될 때 알림을 받습니다."
+          "source": "Receive a notification when an email is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 이메일이 전달될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.display_name": {
           "source": "Watch email opened",
@@ -2476,8 +2476,8 @@
           "message": "이메일 열람 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.desc": {
-          "source": "Receive a notification when an email is opened via Customer.io.",
-          "message": "Customer.io를 통해 이메일이 열람될 때 알림을 받습니다."
+          "source": "Receive a notification when an email is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 이메일이 열람될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.display_name": {
           "source": "Watch email clicked",
@@ -2488,8 +2488,8 @@
           "message": "이메일 클릭 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in an email is clicked via Customer.io.",
-          "message": "Customer.io를 통해 이메일의 링크를 클릭할 때 알림을 받습니다."
+          "source": "Receive a notification when a link in an email is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 이메일의 링크를 클릭할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.display_name": {
           "source": "Watch email bounced",
@@ -2500,8 +2500,8 @@
           "message": "이메일 반송 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.desc": {
-          "source": "Receive a notification when an email bounces via Customer.io.",
-          "message": "Customer.io를 통해 이메일이 반송될 때 알림을 받습니다."
+          "source": "Receive a notification when an email bounces via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 이메일이 반송될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.display_name": {
           "source": "Watch email dropped",
@@ -2512,8 +2512,8 @@
           "message": "이메일 드롭 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.desc": {
-          "source": "Receive a notification when an email is dropped by Customer.io.",
-          "message": "Customer.io에서 이메일이 드롭될 때 알림을 받습니다."
+          "source": "Receive a notification when an email is dropped by Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io에서 이메일이 드롭될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.display_name": {
           "source": "Watch email spammed",
@@ -2524,8 +2524,8 @@
           "message": "이메일 스팸 표시 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.desc": {
-          "source": "Receive a notification when an email is marked as spam via Customer.io.",
-          "message": "Customer.io를 통해 이메일이 스팸으로 표시될 때 알림을 받습니다."
+          "source": "Receive a notification when an email is marked as spam via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 이메일이 스팸으로 표시될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch email unsubscribed",
@@ -2536,8 +2536,8 @@
           "message": "이메일 구독 취소 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io.",
-          "message": "Customer.io의 이메일을 통해 수신자가 구독을 취소할 때 알림을 받습니다."
+          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io의 이메일을 통해 수신자가 구독을 취소할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.display_name": {
           "source": "Watch SMS sent",
@@ -2548,8 +2548,8 @@
           "message": "SMS 발송 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.desc": {
-          "source": "Receive a notification when an SMS message is sent via Customer.io.",
-          "message": "Customer.io를 통해 SMS 메시지가 발송될 때 알림을 받습니다."
+          "source": "Receive a notification when an SMS message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 SMS 메시지가 발송될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.display_name": {
           "source": "Watch SMS delivered",
@@ -2560,8 +2560,8 @@
           "message": "SMS 전달 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.desc": {
-          "source": "Receive a notification when an SMS message is delivered via Customer.io.",
-          "message": "Customer.io를 통해 SMS 메시지가 전달될 때 알림을 받습니다."
+          "source": "Receive a notification when an SMS message is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 SMS 메시지가 전달될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.display_name": {
           "source": "Watch SMS failed",
@@ -2572,8 +2572,8 @@
           "message": "SMS 발송 실패 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.desc": {
-          "source": "Receive a notification when an SMS message fails to send via Customer.io.",
-          "message": "Customer.io를 통해 SMS 메시지 발송이 실패할 때 알림을 받습니다."
+          "source": "Receive a notification when an SMS message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 SMS 메시지 발송이 실패할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.display_name": {
           "source": "Watch SMS clicked",
@@ -2584,8 +2584,8 @@
           "message": "SMS 클릭 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.desc": {
-          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io.",
-          "message": "Customer.io를 통해 SMS 메시지의 링크를 클릭할 때 알림을 받습니다."
+          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 SMS 메시지의 링크를 클릭할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.display_name": {
           "source": "Watch push sent",
@@ -2596,8 +2596,8 @@
           "message": "푸시 전송 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.desc": {
-          "source": "Receive a notification when a push notification is sent via Customer.io.",
-          "message": "Customer.io를 통해 푸시 알림이 전송될 때 알림을 받습니다."
+          "source": "Receive a notification when a push notification is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 푸시 알림이 전송될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.display_name": {
           "source": "Watch push delivered",
@@ -2608,8 +2608,8 @@
           "message": "푸시 전달 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.desc": {
-          "source": "Receive a notification when a push notification is delivered via Customer.io.",
-          "message": "Customer.io를 통해 푸시 알림이 전달될 때 알림을 받습니다."
+          "source": "Receive a notification when a push notification is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 푸시 알림이 전달될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.display_name": {
           "source": "Watch push opened",
@@ -2620,8 +2620,8 @@
           "message": "푸시 열림 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.desc": {
-          "source": "Receive a notification when a push notification is opened via Customer.io.",
-          "message": "Customer.io를 통해 푸시 알림이 열릴 때 알림을 받습니다."
+          "source": "Receive a notification when a push notification is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 푸시 알림이 열릴 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.display_name": {
           "source": "Watch push failed",
@@ -2632,8 +2632,8 @@
           "message": "푸시 실패 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.desc": {
-          "source": "Receive a notification when a push notification fails to send via Customer.io.",
-          "message": "Customer.io를 통해 푸시 알림 전송에 실패할 때 알림을 받습니다."
+          "source": "Receive a notification when a push notification fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 푸시 알림 전송에 실패할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.display_name": {
           "source": "Watch Slack sent",
@@ -2644,8 +2644,8 @@
           "message": "Slack 전송 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.desc": {
-          "source": "Receive a notification when a Slack message is sent via Customer.io.",
-          "message": "Customer.io를 통해 Slack 메시지가 전송될 때 알림을 받습니다."
+          "source": "Receive a notification when a Slack message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 Slack 메시지가 전송될 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.display_name": {
           "source": "Watch Slack clicked",
@@ -2656,8 +2656,8 @@
           "message": "Slack 클릭 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io.",
-          "message": "Customer.io를 통해 Slack 메시지의 링크를 클릭할 때 알림을 받습니다."
+          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 Slack 메시지의 링크를 클릭할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.display_name": {
           "source": "Watch Slack failed",
@@ -2668,8 +2668,8 @@
           "message": "Slack 실패 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.desc": {
-          "source": "Receive a notification when a Slack message fails to send via Customer.io.",
-          "message": "Customer.io를 통해 Slack 메시지 전송에 실패할 때 알림을 받습니다."
+          "source": "Receive a notification when a Slack message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 Slack 메시지 전송에 실패할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.display_name": {
           "source": "Watch subscribed",
@@ -2680,8 +2680,8 @@
           "message": "고객 구독 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.desc": {
-          "source": "Receive a notification when a customer subscribes via Customer.io.",
-          "message": "Customer.io를 통해 고객이 구독할 때 알림을 받습니다."
+          "source": "Receive a notification when a customer subscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 고객이 구독할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch unsubscribed",
@@ -2692,8 +2692,8 @@
           "message": "고객 구독 취소 이벤트 감시"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a customer unsubscribes via Customer.io.",
-          "message": "Customer.io를 통해 고객이 구독을 취소할 때 알림을 받습니다."
+          "source": "Receive a notification when a customer unsubscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io를 통해 고객이 구독을 취소할 때 알림을 받습니다. Customer.io는 전송에 서명하는 키를 자체 페이지에만 표시하므로 서명은 확인되지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         }
       }
     }

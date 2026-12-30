@@ -111,10 +111,13 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         @param ssl_verify_cert the TLS verification setting; @ref nothing: the process-wide TLS verification mode
         applies
         @param ssl_trust_store the CA certificates that the server is verified against, if not those of the process
+        @param max_response_body_size the maximum size in bytes of the file; 0 or @ref nothing: no limit
 
         @throw LOCATION-ERROR the location does not name a file
+        @throw FTP-OPTION-ERROR \a max_response_body_size is negative
     */
-    constructor(string scheme, string location, *bool ssl_verify_cert, *SSLTrustStore ssl_trust_store) {
+    constructor(string scheme, string location, *bool ssl_verify_cert, *SSLTrustStore ssl_trust_store,
+            *int max_response_body_size) {
         url = scheme + "://" + location;
         hash<UrlInfo> url_info = parse_url(url);
         if (url_info.path.val()) {
@@ -131,7 +134,7 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         op = new FtpClientIo::FtpClientPollOperation(url_info.host, url_info.port ?? DefaultFtpPort, secure,
             secure, decode_url_userinfo(url_info.username, False, "FTP-URL-ERROR"),
             decode_url_userinfo(url_info.password, True, "FTP-URL-ERROR"), NOTHING, ssl_verify_cert,
-            ssl_trust_store);
+            ssl_trust_store, max_response_body_size);
     }
 
     #! Returns the goal of the operation
@@ -245,6 +248,11 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
         */
         const FtpClientLocationReadOpts = FtpClientLocationOpts + {
             "encoding_errors": EncodingErrorsOption,
+            "max_response_body_size": <FileHandlerOptionInfo>{
+                "type": "int",
+                "desc": "the maximum size in bytes of a file that is received into memory, 0 (the default) for no "
+                    "limit; a larger file fails the read; a file that is read as a stream is not limited",
+            },
         };
     }
 
@@ -312,12 +320,14 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
     */
     private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
             *hash<auto> opts) {
-        # the value is read only as a boolean value, as for a location string (qore#8909)
+        # the values are read only as a boolean value and an integer, as for a location string (qore#8909)
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
         *SSLTrustStore store = FileLocationHandlerFtp::getCaTrustStore(opts);
         return new FileLocationHandlerFtpPollOperation(scheme, location, exists opts.ssl_verify_cert
             ? location_bool_option(scheme + "://" + location, "ssl_verify_cert", opts.ssl_verify_cert)
-            : (store ? True : NOTHING), store);
+            : (store ? True : NOTHING), store, exists opts.max_response_body_size
+                ? location_int_option(scheme + "://" + location, "max_response_body_size", opts.max_response_body_size)
+                : NOTHING);
     }
 
     #! Returns a stream reader for the file's data at the given location
@@ -455,6 +465,10 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
             if (!exists opts.ssl_verify_cert) {
                 f.setSslVerifyCert(True);
             }
+        }
+        if (exists opts.max_response_body_size) {
+            f.setMaxResponseBodySize(location_int_option(location, "max_response_body_size",
+                opts.max_response_body_size));
         }
         f.connect();
         string dir = dirname(url_info.path);

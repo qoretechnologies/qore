@@ -57,7 +57,7 @@ HttpAcceptPollOperationPriv::HttpAcceptPollOperationPriv(QoreObject* self,
         QoreSSLCertificate* cert,
         QoreSSLPrivateKey* key,
         int ssl_verify_flags,
-        bool ssl_accept_all_certs,
+        std::optional<bool> ssl_accept_all_certs,
         const char* http_version,
         bool do_ssl_handshake)
     : SocketPollOperationBase(self),
@@ -73,6 +73,7 @@ HttpAcceptPollOperationPriv::HttpAcceptPollOperationPriv(QoreObject* self,
       is_http2(false),
       ssl_verify_flags(ssl_verify_flags),
       ssl_accept_all_certs(ssl_accept_all_certs),
+      keep_alpn(!http_version),
       http_version(http_version ? http_version : "auto"),
       cert(cert),
       key(key) {
@@ -424,16 +425,20 @@ QoreHashNode* HttpAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink* x
     printd(5, "HttpAcceptPollOperationPriv::handleAcceptComplete() client_sock=%p ssl=%d\n",
         client_sock, (int)ssl);
 
+    // the accept operation has run the TLS handshake itself if the listening socket has a certificate and it was not
+    // told to accept the TCP connection only (see the constructor)
+    secure = qore_socket_object_private(client_sock).isSecureForAsyncPoll();
+    if (secure) {
+        if (checkAlpn(xsink)) {
+            return nullptr;
+        }
+        accept_state = AcceptState::COMPLETE;
+        return nullptr;
+    }
+
     if (ssl) {
-        // Check if SSL handshake was already performed during accept
-        // (happens when the listener socket has SSL configured — startPollAccept()
-        // automatically upgrades the accepted socket to SSL)
-        secure = qore_socket_object_private(client_sock).isSecureForAsyncPoll();
-        if (secure) {
-            if (checkAlpn(xsink)) {
-                return nullptr;
-            }
-            accept_state = AcceptState::COMPLETE;
+        // for the handshake here and for that of the caller
+        if (setTlsSettings(xsink)) {
             return nullptr;
         }
 
@@ -475,9 +480,7 @@ QoreHashNode* HttpAcceptPollOperationPriv::handleSslComplete(ExceptionSink* xsin
     return nullptr;
 }
 
-int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
-    printd(5, "HttpAcceptPollOperationPriv::startSslHandshake() client_sock=%p\n", client_sock);
-
+int HttpAcceptPollOperationPriv::setTlsSettings(ExceptionSink* xsink) {
     // Configure SSL on the client socket before starting the handshake
     if (cert) {
         // setCertificate takes ownership of the reference
@@ -490,24 +493,35 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
         key = nullptr;
     }
 
-    // Set SSL verify mode and enable certificate capture for client certs
-    if (ssl_verify_flags != SSL_VERIFY_NONE) {
-        client_sock->setSslVerifyMode(ssl_verify_flags);
-        client_sock->captureRemoteCertificates(true);
+    // the verification mode and the acceptance of client certificates; the connection does not go on without them.
+    // What the operation was not given, the connection keeps as it has it from its listener
+    if (qore_socket_object_private(client_sock).setSslVerificationForAsyncPoll(
+            ssl_verify_flags != SSL_VERIFY_NONE ? &ssl_verify_flags : nullptr, ssl_accept_all_certs, xsink)) {
+        closeFailedClientSocket();
+        accept_state = AcceptState::COMPLETE;
+        return -1;
     }
 
-    // Configure client certificate acceptance behavior
-    client_sock->acceptAllCertificates(ssl_accept_all_certs);
-
-    // Set ALPN protocols based on http_version mode
-    ReferenceHolder<QoreListNode> alpn(buildAlpnList(), xsink);
-    if (alpn) {
+    // Set ALPN protocols based on http_version mode; without one, those of the listener stay
+    if (!keep_alpn || !qore_socket_object_private(client_sock).hasAlpnProtocolsForAsyncPoll()) {
+        ReferenceHolder<QoreListNode> alpn(buildAlpnList(), xsink);
         qore_socket_object_private(client_sock).setAlpnProtocolsForAsyncPoll(*alpn, xsink);
         if (*xsink) {
             closeFailedClientSocket();
             accept_state = AcceptState::COMPLETE;
             return -1;
         }
+    }
+
+    return 0;
+}
+
+int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
+    printd(5, "HttpAcceptPollOperationPriv::startSslHandshake() client_sock=%p\n", client_sock);
+
+    // keep the client's certificate if it is verified; a caller that runs the handshake decides on it itself
+    if (ssl_verify_flags != SSL_VERIFY_NONE) {
+        client_sock->captureRemoteCertificates(true);
     }
 
     // Release the accept operation before starting the SSL operation
@@ -670,22 +684,40 @@ qclass HttpAcceptPollOperationBase [
     @param ssl_verify_flags SSL verification flags for client certificate verification:
     @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER", which can be
     combined with the other @ref ssl_mode_constants and 8 (post-handshake authentication); other flags without
-    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" are refused if \a ssl_required is @ref True
-    @param accept_all_certificates if True, accept all client certificates including self-signed
-    @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"
+    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" are refused if \a ssl_required is @ref True; with
+    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", the accepted connection has the mode of \a listener; if this
+    operation runs the handshake, a client certificate that is verified with that mode is kept only if \a listener
+    captures it (see
+    @ref Qore::Socket::captureRemoteCertificates() "Socket::captureRemoteCertificates()")
+    @param accept_all_certificates if True, accept all client certificates including self-signed; if not given, the
+    accepted connection has the setting of \a listener
+    @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"; if not given, "auto" is used, and
+    the ALPN protocols of \a listener are offered, if it has any
     @param perform_ssl_handshake if False, defer SSL handshake to the caller: the accept operation then accepts the
     TCP connection only, also when the listening socket has a certificate (which otherwise makes it run the
     handshake), and the caller runs the handshake of the accepted socket, for example with
     @ref Qore::Socket::startPollUpgradeServerToSSL() "Socket::startPollUpgradeServerToSSL()" in an operation with a
     deadline of its own
 
+    If \a ssl_required is @ref True, the accepted connection has the TLS settings given here, whether this operation
+    runs the handshake or its caller, and also if \a listener has a certificate; the certificate and the key of
+    \a listener are used for those that are not given.  All other TLS settings of the connection, such as its trust
+    store, are those of \a listener.
+
+    If \a ssl_required is @ref False, no TLS setting given here is used; an accept operation of a \a listener with a
+    certificate then runs the handshake with the settings of \a listener, unless \a perform_ssl_handshake is
+    @ref False.  A connection that does not negotiate HTTP/2 is closed then too if \a http_version requires it.
+
     @throw HTTPACCEPTPOLLOPERATIONBASE-ERROR \a ssl_verify_flags has any other value, \a accept_operation is not a
-    socket poll operation, it requires worker dispatch, or \a perform_ssl_handshake is @ref False and it has already
-    accepted a connection
+    socket poll operation, it requires worker dispatch, \a perform_ssl_handshake is @ref False and it has already
+    accepted a connection, \a ssl_required is @ref True and it has already started a TLS handshake or is not from
+    @ref Qore::Socket::startPollAccept() "Socket::startPollAccept()", or this operation
+    has to run the handshake and neither it nor \a listener has a certificate and a private key, or the private key is
+    not that of the certificate (those of \a listener are checked as they are when the operation is created)
 */
 HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, object accept_operation,
         bool ssl_required, *object certificate, *object private_key, int ssl_verify_flags,
-        bool accept_all_certificates, string http_version, bool perform_ssl_handshake) [flags=NAMED_ARGS] {
+        *bool accept_all_certificates, *string http_version, bool perform_ssl_handshake) [flags=NAMED_ARGS] {
     if (qore_check_ssl_verify_mode(ssl_verify_flags, "HTTPACCEPTPOLLOPERATIONBASE-ERROR",
         "HttpAcceptPollOperationBase::constructor()", xsink)) {
         return;
@@ -716,6 +748,82 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
             "accept_operation requires worker dispatch and cannot be used by HttpAcceptPollOperationBase");
         return;
     }
+    // NOTE: We intentionally do NOT set the "sock" member to the listener Socket here.
+    // The inner accept operation (current_op) already holds a "sock" reference to the
+    // listener, and duplicating it causes a DGC-related leak: during member hash cleanup,
+    // doDelete is called on the Socket from this object's "sock" member, setting its
+    // status to OS_DELETED before the inner accept op releases its own "sock" ref,
+    // leaving the Socket with a non-zero ref count.
+    // The C++ listener_sock ref provides the needed listener reference for I/O operations.
+    qore_poll_op_set_member(self, "goal", new QoreStringNode("http_accept"), xsink);
+
+    // Extract SSLCertificate from the certificate QoreObject (if provided)
+    ReferenceHolder<QoreSSLCertificate> cert_holder(xsink);
+    if (certificate) {
+        cert_holder = reinterpret_cast<QoreSSLCertificate*>(
+            const_cast<QoreObject*>(certificate)->getReferencedPrivateData(CID_SSLCERTIFICATE, xsink));
+        if (*xsink) {
+            return;
+        }
+        if (!cert_holder) {
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR",
+                "certificate must be an SSLCertificate object");
+            return;
+        }
+    }
+
+    // Extract SSLPrivateKey from the private_key QoreObject (if provided)
+    ReferenceHolder<QoreSSLPrivateKey> key_holder(xsink);
+    if (private_key) {
+        key_holder = reinterpret_cast<QoreSSLPrivateKey*>(
+            const_cast<QoreObject*>(private_key)->getReferencedPrivateData(CID_SSLPRIVATEKEY, xsink));
+        if (*xsink) {
+            return;
+        }
+        if (!key_holder) {
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR",
+                "private_key must be an SSLPrivateKey object");
+            return;
+        }
+    }
+
+    // no handshake can succeed without them; a caller that runs the handshake can still set them on the accepted socket
+    if (perform_ssl_handshake && ssl_required) {
+        using ServerKeyPair = qore_socket_object_private::ServerKeyPair;
+        const ServerKeyPair pair = qore_socket_object_private(*listener).checkServerKeyPairForAsyncPoll(*cert_holder,
+            *key_holder);
+        if (pair == ServerKeyPair::Missing) {
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "a TLS handshake needs a certificate and a "
+                "private key, and neither this operation nor its listener has both");
+            return;
+        }
+        if (pair == ServerKeyPair::Mismatch) {
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "the private key %s is not the key of the "
+                "certificate %s, so every TLS handshake would fail", key_holder ? "given" : "of the listener",
+                cert_holder ? "given" : "of the listener");
+            return;
+        }
+    }
+
+    // The accept operation is changed last, so that it is as it was if the arguments are refused.
+    // A handshake with the arguments of this operation: if the listening socket has a certificate, the accept operation
+    // would run it with the settings of that socket only, and a client certificate that is required here would not be
+    // asked for
+    if (perform_ssl_handshake && ssl_required) {
+        SocketAcceptPollOperation* accept_op = dynamic_cast<SocketAcceptPollOperation*>(*accept_priv);
+        if (!accept_op) {
+            // another accept operation could run a handshake of its own, which has none of the settings given here
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "accept_operation (class '%s') is not a "
+                "SocketAcceptPollOperation, so the TLS settings given here cannot be used for the accepted connection",
+                accept_cls->getName());
+            return;
+        }
+        if (accept_op->acceptWithoutTls() && accept_op->acceptsWithTls()) {
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "accept_operation has already accepted a "
+                "connection and started its TLS handshake, so the settings given here cannot be used for it");
+            return;
+        }
+    }
     // a deferred handshake: the accept operation accepts the TCP connection only, even if the listening socket has a
     // certificate; the caller runs the handshake as an operation with its own deadline, and a peer that does not
     // complete it holds only its own connection, not the accept operation (qore#9470)
@@ -736,51 +844,6 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
         }
     }
 
-    // NOTE: We intentionally do NOT set the "sock" member to the listener Socket here.
-    // The inner accept operation (current_op) already holds a "sock" reference to the
-    // listener, and duplicating it causes a DGC-related leak: during member hash cleanup,
-    // doDelete is called on the Socket from this object's "sock" member, setting its
-    // status to OS_DELETED before the inner accept op releases its own "sock" ref,
-    // leaving the Socket with a non-zero ref count.
-    // The C++ listener_sock ref provides the needed listener reference for I/O operations.
-    qore_poll_op_set_member(self, "goal", new QoreStringNode("http_accept"), xsink);
-
-    // Extract SSLCertificate from the certificate QoreObject (if provided)
-    QoreSSLCertificate* cert_ptr = nullptr;
-    if (certificate) {
-        cert_ptr = reinterpret_cast<QoreSSLCertificate*>(
-            const_cast<QoreObject*>(certificate)->getReferencedPrivateData(CID_SSLCERTIFICATE, xsink));
-        if (*xsink) {
-            return;
-        }
-        if (!cert_ptr) {
-            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR",
-                "certificate must be an SSLCertificate object");
-            return;
-        }
-    }
-
-    // Extract SSLPrivateKey from the private_key QoreObject (if provided)
-    QoreSSLPrivateKey* key_ptr = nullptr;
-    if (private_key) {
-        key_ptr = reinterpret_cast<QoreSSLPrivateKey*>(
-            const_cast<QoreObject*>(private_key)->getReferencedPrivateData(CID_SSLPRIVATEKEY, xsink));
-        if (*xsink) {
-            if (cert_ptr) {
-                cert_ptr->deref(xsink);
-            }
-            return;
-        }
-        if (!key_ptr) {
-            if (cert_ptr) {
-                cert_ptr->deref(xsink);
-            }
-            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR",
-                "private_key must be an SSLPrivateKey object");
-            return;
-        }
-    }
-
     // Ref the listener socket
     QoreSocketObject* listener_ptr = *listener;
     listener_ptr->ref();
@@ -791,8 +854,9 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
     self->setPrivate(CID_HTTPACCEPTPOLLOPERATIONBASE,
         new HttpAcceptPollOperationPriv(self, accept_priv.release(),
             const_cast<QoreObject*>(accept_operation),
-            listener_ptr, ssl_required, cert_ptr, key_ptr, static_cast<int>(ssl_verify_flags),
-            accept_all_certificates, http_version->c_str(), perform_ssl_handshake));
+            listener_ptr, ssl_required, cert_holder.release(), key_holder.release(), static_cast<int>(ssl_verify_flags),
+            get_param_value(args, 6).isNothing() ? std::nullopt : std::optional<bool>(accept_all_certificates),
+            http_version ? http_version->c_str() : nullptr, perform_ssl_handshake));
 }
 
 //! Destroys the object

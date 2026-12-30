@@ -52,9 +52,48 @@ class ClientFieldStream inherits OutputStream {
     }
 }
 
+#! Uses the client that writes to the stream: each method that needs the connection is refused
+class ClientCallStream inherits OutputStream {
+    public {
+        hash<string, string> errs = {};
+        hash<auto> info = {};
+        binary data = binary();
+    }
+
+    private {
+        FtpClient client;
+        code action;
+    }
+
+    constructor(FtpClient client, code action) {
+        self.client = client;
+        self.action = action;
+    }
+
+    write(binary data) {
+        self.data += data;
+        action(self, client);
+    }
+
+    call(string name, code c) {
+        try {
+            c();
+            errs{name} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            errs{name} = ex.err;
+        }
+    }
+
+    close() {
+    }
+}
+
 class FtpClientStreamCallbackTest inherits QUnit::Test {
     constructor() : Test("FtpClient stream callback", "1.0", \ARGV) {
         addTestCase("read client fields during a download", \download());
+        addTestCase("use the client during a download", \useClient());
+        addTestCase("delete the client during a download", \deleteClient());
+        addTestCase("a stream that is closed", \closedStream());
         set_return_value(main());
     }
 
@@ -86,5 +125,141 @@ class FtpClientStreamCallbackTest inherits QUnit::Test {
         assertTrue(stream.path_ok);
         assertTrue(stream.host_ok);
         assertTrue(stream.bytes > 0);
+    }
+
+    #! Returns a connected client
+    private FtpClient getClient(FtpServer server, string mode) {
+        FtpClient client(sprintf("ftp://127.0.0.1:%d", server.getPort()));
+        client.setUserName("anonymous");
+        client.setPassword(getpid().toString());
+        client.setTimeout(60s);
+        call_object_method(client, "setMode" + mode);
+        client.connect();
+        return client;
+    }
+
+    useClient() {
+        FtpServer server(0, 0, "127.0.0.1");
+        on_exit server.shutdown();
+        foreach string mode in ("PASV", "EPSV", "PORT") {
+            FtpClient client = getClient(server, mode);
+            binary expected = client.getAsBinary("sample");
+            assertGt(0, expected.size());
+
+            hash<string, code> commands = {
+                "connect": sub (FtpClient c) { c.connect(); },
+                "disconnect": sub (FtpClient c) { c.disconnect(); },
+                "list": sub (FtpClient c) { *string str = c.list(); },
+                "nlst": sub (FtpClient c) { *string str = c.nlst(); },
+                "getFeatures": sub (FtpClient c) { hash<string, string> h = c.getFeatures(); },
+                "mlsd": sub (FtpClient c) { list<auto> l = c.mlsd(); },
+                "mlst": sub (FtpClient c) { list<auto> l = c.mlst(); },
+                "pwd": sub (FtpClient c) { string str = c.pwd(); },
+                "cwd": sub (FtpClient c) { c.cwd("/"); },
+                "put": sub (FtpClient c) { c.put(new BinaryInputStream(<00>), "x"); },
+                "putData": sub (FtpClient c) { c.putData(<00>, "x"); },
+                "rename": sub (FtpClient c) { c.rename("x", "y"); },
+                "get": sub (FtpClient c) { c.get("sample", new BinaryOutputStream()); },
+                "get with an offset": sub (FtpClient c) { c.get("sample", new BinaryOutputStream(), 1); },
+                "size": sub (FtpClient c) { int i = c.size("sample"); },
+                "getAsString": sub (FtpClient c) { string str = c.getAsString("sample"); },
+                "getAsBinary": sub (FtpClient c) { binary b = c.getAsBinary("sample"); },
+                "del": sub (FtpClient c) { c.del("x"); },
+                "mkdir": sub (FtpClient c) { c.mkdir("x"); },
+                "rmdir": sub (FtpClient c) { c.rmdir("x"); },
+                "sendControlMessage": sub (FtpClient c) { hash<auto> h = c.sendControlMessage("NOOP", ""); },
+            };
+            # these need no connection, or read only its state
+            hash<string, code> local = {
+                "setUserName": sub (FtpClient c) { c.setUserName("other"); c.setUserName("anonymous"); },
+                "setPassword": sub (FtpClient c) { c.setPassword("other"); },
+                "getURL": sub (FtpClient c) { string str = c.getURL(); },
+                "getUsageInfo": sub (FtpClient c) { hash<auto> h = c.getUsageInfo(); },
+                "getControlSocketInfo": sub (FtpClient c) { hash<auto> h = c.getControlSocketInfo(); },
+                "getSSLCipherName": sub (FtpClient c) { *string str = c.getSSLCipherName(); },
+                "setMode": sub (FtpClient c) { call_object_method(c, "setMode" + mode); },
+                "setWarningQueue": sub (FtpClient c) { c.setWarningQueue(1000000, 1, new Queue()); },
+                "clearWarningQueue": sub (FtpClient c) { c.clearWarningQueue(); },
+                "setEventQueue": sub (FtpClient c) { c.setEventQueue(); },
+            };
+            ClientCallStream stream(client, sub (ClientCallStream s, FtpClient c) {
+                foreach hash<auto> i in ((commands + local).pairIterator()) {
+                    code call = i.value;
+                    s.call(i.key, sub () { call(c); });
+                }
+            });
+            client.get("sample", stream);
+            assertEq(expected, stream.data, mode + ": the data of the transfer");
+            map assertEq("FTP-IN-USE-ERROR", stream.errs{$1}, mode + ": " + $1), keys commands;
+            map assertEq("OK", stream.errs{$1}, mode + ": " + $1), keys local;
+
+            # the connection is as before, also after an exception of the stream
+            assertTrue(client.isConnected());
+            assertEq(expected, client.getAsBinary("sample"), mode + ": the next transfer");
+            stream = new ClientCallStream(client, sub (ClientCallStream s, FtpClient c) { string str = c.pwd(); });
+            assertThrows("FTP-IN-USE-ERROR", \client.get(), ("sample", stream));
+            assertEq(expected, client.getAsBinary("sample"), mode + ": the transfer after the exception");
+
+            # another thread waits for the end of the transfer
+            Queue q();
+            stream = new ClientCallStream(client, sub (ClientCallStream s, FtpClient c) {
+                if (!s.info) {
+                    Counter started(1);
+                    s.info.tid = background sub () {
+                        started.dec();
+                        try {
+                            q.push(c.getAsBinary("sample").size());
+                        } catch (hash<ExceptionInfo> ex) {
+                            q.push(ex.err);
+                        }
+                    }();
+                    started.waitForZero();
+                    s.info.waiting = q.empty();
+                }
+            });
+            client.get("sample", stream);
+            assertEq(expected.size(), q.get(5m), mode + ": another thread");
+        }
+    }
+
+    deleteClient() {
+        FtpServer server(0, 0, "127.0.0.1");
+        on_exit server.shutdown();
+        foreach string mode in ("PASV", "PORT") {
+            FtpClient client;
+            foreach list<auto> args in ((("sample",), ("sample", 1))) {
+                client = getClient(server, mode);
+                Queue events();
+                client.setEventQueue(events);
+                ClientCallStream stream(client, sub (ClientCallStream s, FtpClient c) { delete c; });
+                assertThrows("OBJECT-ALREADY-DELETED", \client.get(), (args[0], stream) + args[1]);
+                assertThrows("OBJECT-ALREADY-DELETED", \client.isConnected());
+                # the end of the transfer closes both connections, as the end of the object does otherwise
+                list<auto> got = ();
+                while (!events.empty()) {
+                    got += events.get().event;
+                }
+                assertEq(EVENT_DELETED, got.last(), mode + ": the last event of the client");
+                assertGt(1, (select got, $1 == EVENT_CHANNEL_CLOSED).size(), mode + ": the connections are closed");
+            }
+            # the server serves the next client
+            client = getClient(server, mode);
+            assertGt(0, client.getAsBinary("sample").size());
+        }
+    }
+
+    closedStream() {
+        FtpServer server(0, 0, "127.0.0.1");
+        on_exit server.shutdown();
+        foreach string mode in ("PASV", "PORT") {
+            FtpClient client = getClient(server, mode);
+            binary expected = client.getAsBinary("sample");
+            foreach OutputStream os in ((new BinaryOutputStream(), new StringOutputStream())) {
+                os.close();
+                assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \client.get(), ("sample", os));
+                assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \client.get(), ("sample", os, 1));
+                assertEq(expected, client.getAsBinary("sample"), mode + ": the next transfer");
+            }
+        }
     }
 }

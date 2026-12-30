@@ -202,9 +202,15 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, track_rest,));
+        *RestClientIo::RestClientIo cur_track = track_rest;
+        # the owner check, then the REST clients (read once here), which get the logger only if the caller may give it
+        # to them, and the logger of the provider, which its child providers get: all or nothing (qore#9623, qore#10282)
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_track,));
+        if (*RestClientIo::RestClientIo after_track = track_rest) {
+            if (after_track !== cur_track) {
+                syncLazyClientLogger(after_track);
+            }
+        }
     }
 
     #! Makes a GET request to the Customer.io App API
@@ -238,7 +244,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with the fields: %y", path, keys body));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -255,7 +261,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with the fields: %y", path, keys body));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
@@ -298,18 +304,16 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             # the TLS options of the App API client for the Track API, another server: its trust options, with which
             # the server is verified; a pin or a verification opt-out applies only to the App API's origin
             # (rest_tls_options_for_url(); qore#9124); and its proxy
-            track_rest = new RestClientIo::RestClientIo({
+            RestClientIo::RestClientIo tc = new RestClientIo::RestClientIo({
                 "url": base_url,
                 "username": site_id,
                 "password": tracking_api_key,
                 "data": "json",
                 "url_path_mask_source": rest,
             } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
-            # the logger of the provider, else that of the App API client (qore#9623)
-            *LoggerInterface l = getTrackLogger();
-            if (l) {
-                Logger::LoggerWrapper::setLoggerOf(track_rest, l, self);
-            }
+            track_rest = tc;
+            syncLazyClientLogger(tc, rest, True);
+            return tc;
         }
         return track_rest;
     }
@@ -324,7 +328,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doTrackPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         RestClientIo::RestClientIo tc = getTrackRestClient();
-        @debug(log(LoggerLevel::DEBUG, "doTrackPost: POST %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doTrackPost: POST %s with the fields: %y", path, keys body));
         hash<auto> response = tc.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doTrackPost: success"));
@@ -341,7 +345,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doTrackPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         RestClientIo::RestClientIo tc = getTrackRestClient();
-        @debug(log(LoggerLevel::DEBUG, "doTrackPut: PUT %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doTrackPut: PUT %s with the fields: %y", path, keys body));
         hash<auto> response = tc.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doTrackPut: success"));
@@ -380,9 +384,9 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             "data": "json",
             "url_path_mask_source": rest,
         } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
-        # the logger of the provider, else that of the App API client (qore#9623)
+        # the logger of the provider, else that of the App API client (qore#9623, qore#10282)
         *LoggerInterface l = getTrackLogger();
-        if (l) {
+        if (l && Logger::LoggerWrapper::mayGiveLoggerTo(v2, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(v2, l, self);
         }
         return v2;
@@ -407,7 +411,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 "for Track API v2 operations";
         }
         RestClientIo::RestClientIo v2 = getTrackV2RestClient();
-        @debug(log(LoggerLevel::DEBUG, "doTrackV2Post: POST %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doTrackV2Post: POST %s with the fields: %y", path, keys body));
         hash<auto> response = v2.restPost(path, body);
         checkResponse(response);
         return response.body;
@@ -573,8 +577,8 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             } else {
                 err_msg = sprintf("Customer.io API error (HTTP %d)", response.status_code);
             }
-            @debug(log(LoggerLevel::DEBUG, "checkResponse: Customer.io API error: %s (status: %d)",
-                err_msg, response.status_code));
+            @debug(log(LoggerLevel::DEBUG, "checkResponse: Customer.io API error (status: %d)",
+                response.status_code));
             throw "CUSTOMERIO-API-ERROR", err_msg, response.body;
         }
     }

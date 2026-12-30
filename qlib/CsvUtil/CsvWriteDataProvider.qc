@@ -82,7 +82,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); "
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
-                    "string and `$$` gives a literal dollar sign",
+                    "string and `$` has no escape syntax",
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Output stream",
@@ -370,7 +370,14 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        writer.writeLine(rec);
+        if (data_stream && keep_limited) {
+            keepValue("csv-write", rec);
+            on_error cancelKeptRecord();
+            writer.writeLine(rec);
+            acceptKeptRecord();
+        } else {
+            writer.writeLine(rec);
+        }
         ++created;
         return rec;
     }
@@ -390,10 +397,13 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
     */
     private *hash<GeneratedDataInfo> finishCreateImpl() {
         if (data_stream) {
-            return <GeneratedDataInfo>{
+            hash<GeneratedDataInfo> rv = <GeneratedDataInfo>{
                 "data": data_stream.getData(),
                 "record_count": created,
             };
+            # the data is not kept here anymore
+            releaseAllKept();
+            return rv;
         }
         *OutputStream stream = remove location_stream;
         if (stream && stream != path_output) {

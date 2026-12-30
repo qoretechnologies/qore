@@ -32653,6 +32653,7 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
         const std::string& output_path,
         int opt_level, const char* target_triple, bool include_source,
         std::string& error,
+        const std::string& exec_class_name,
         size_t module_cmd_begin = 0,
         size_t module_cmd_end = std::numeric_limits<size_t>::max(),
         int* compiled_count_out = nullptr,
@@ -32800,6 +32801,9 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
             }
             serializeAOTUnrunTopLevelCode(writer, unrun);
         }
+        // the class of the source's own %exec-class, which an executable linked from the object creates; no section is
+        // written without one
+        serializeProgramMetadata(writer, exec_class_name.c_str());
 
         // Every script fragment carries the full program-wide dependency set.
         // This is conservative but harmless: already-loaded modules are no-ops,
@@ -33652,6 +33656,20 @@ struct QoreAOTSiblingPreload {
     }
 };
 
+//! Returns the name of the class that %exec-class named in the source parsed last, and removes it from the Program
+/** The directive is a property of the source that has it: the Program that a source is parsed in for its object is
+    not run, and the other sources of a batch are parsed in the same one.
+
+    @return the name, or an empty string if no %exec-class was parsed since the last call
+*/
+static std::string aotTakeExecClass(QoreProgram& pgm) {
+    qore_program_private* pp = qore_program_private::get(pgm);
+    std::string rv;
+    rv.swap(pp->exec_class_name);
+    pp->exec_class = false;
+    return rv;
+}
+
 //! Restores the program's parse options after one batch or aggregate source is parsed.
 /** A batch parses many sources into one program, and a parse directive is a
     property of the source that wrote it, not of the batch.  `%exec-class`
@@ -33793,6 +33811,8 @@ bool QoreAOT::compileScriptFilesBatch(
         std::vector<std::string> dep_sources;
         size_t module_cmd_begin = 0;
         size_t module_cmd_end = 0;
+        //! the class that %exec-class names in the source
+        std::string exec_class_name;
     };
     std::vector<SrcEntry> entries;
     entries.reserve(target_files.size());
@@ -33985,6 +34005,7 @@ bool QoreAOT::compileScriptFilesBatch(
         // once with the first emitted source so linked binaries replay the
         // same setup once before batch deserialization.
         e.module_cmd_begin = i == 0 ? 0 : batch_pp->module_parse_commands.size();
+        aotTakeExecClass(**qpgm);
         QoreParseOptions file_po;
         {
             AOTBatchDepConsumerGuard consumer_guard(e.canon.c_str());
@@ -34012,11 +34033,15 @@ bool QoreAOT::compileScriptFilesBatch(
             return false;
         }
         e.module_cmd_end = batch_pp->module_parse_commands.size();
+        e.exec_class_name = aotTakeExecClass(**qpgm);
     }
     // Resolve the preloaded siblings far enough that one parseCommit() can
     // commit the combined source/sibling program, then finalize them after it --
     // the same two-phase handoff the single-source path performs.
     AOTSiblingInjectionCheckGuard injection_check_guard;
+    // the binaries are loaded into the Program of the compilation, which nothing else uses until it ends: their
+    // signatures are resolved by the loader and by the parse and commit of the source between its two phases
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     if (sibling_preload.mdes) {
         ExceptionSink pch_xsink;
         ProgramRuntimeParseContextHelper pch(&pch_xsink, *qpgm);
@@ -34338,7 +34363,7 @@ bool QoreAOT::compileScriptFilesBatch(
             &body_contract_dependencies);
         if (!emitScriptQoFromParsedProgram(*qpgm, e.canon, e.source,
                 e.out_path, opt_level, target_triple, include_source,
-                per_err, e.module_cmd_begin, e.module_cmd_end,
+                per_err, e.exec_class_name, e.module_cmd_begin, e.module_cmd_end,
                 &per_file_compiled_count, report_artifacts,
                 shared_batch_callees.empty() ? nullptr : &shared_batch_callees,
                 &batch_const_reverse_map,
@@ -35345,9 +35370,12 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         AOTSourceSymbolGuard source_symbol_guard(source_symbols);
         AOTPreloadedSourceGuard preloaded_source_guard(&sibling_source_labels);
         AOTParseSourceGuard parse_source_guard(&parsed_decl_files_canon);
+        // only the target source's %exec-class counts, not one of a stub file
+        aotTakeExecClass(**qpgm);
         qore_program_private::get(**qpgm)->parsePending(source_text, target_canon.c_str(), &xsink,
             &wsink, QP_WARN_DEFAULT);
     }
+    const std::string exec_class_name = aotTakeExecClass(**qpgm);
     if (xsink.isException()) {
         // the warnings of the parse, then its errors (issue #6555)
         qoreAotReportParseDiagnostics(wsink, true);
@@ -35363,6 +35391,9 @@ bool QoreAOT::compileScriptFile(const char* target_file,
     // parse_get_parse_options() (same invariant the runtime module-init path
     // observes — see QoreAOTRuntime.cpp:6911).
     AOTSiblingInjectionCheckGuard injection_check_guard;
+    // the binaries are loaded into the Program of the compilation, which nothing else uses until it ends: their
+    // signatures are resolved by the loader and by the parse and commit of the source between its two phases
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     if (sibling_mdes) {
         ExceptionSink pch_xsink;
         ProgramRuntimeParseContextHelper pch(&pch_xsink, *qpgm);
@@ -35566,6 +35597,9 @@ bool QoreAOT::compileScriptFile(const char* target_file,
             }
             serializeAOTUnrunTopLevelCode(writer, unrun);
         }
+        // the class of the source's own %exec-class, which an executable linked from the object creates; no section is
+        // written without one
+        serializeProgramMetadata(writer, exec_class_name.c_str());
 
         // Every script fragment carries the full program-wide dependency set.
         // This is conservative but harmless: already-loaded modules are no-ops,
