@@ -415,6 +415,16 @@ or a date, and a \c date-time string property of an object alternative a date
     format, the value is accepted; for an object, the check of the schema of the \c not then decides whether it is
     accepted or refused with that error.
 
+    In both requests and responses, when sending or receiving an object, the property check treats \c null
+    (@ref NOTHING) for an optional, non-nullable property as missing. It rejects \c null for a required,
+    non-nullable property. A nullable property can retain its explicit \c null. The check omits skipped properties
+    when it builds the result from other properties. If none remain, it keeps the original object.
+
+    A \c not constraint sees the properties actually received or sent. For example, with optional, non-nullable
+    \c a and integer \c b, the check of \c {"a":null,"b":1} against \c {"not":{"required":["a"]}} refuses
+    the received object because \c a is present. When sending the same object, the check accepts it because only
+    \c b is sent.
+
     In a \c not, a value is read exactly as the text of the schema says, also where the check of a value without \c not
     is more generous or stricter: an integral number such as 5.0 is an \c integer as of OpenAPI 3.1, a property without
     a value is \c null and not missing, a single value is a list only for the schema with the \c not, and a number is
