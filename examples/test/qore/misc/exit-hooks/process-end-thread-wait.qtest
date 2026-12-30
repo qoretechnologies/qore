@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the wait of the end of the process for its threads and the wakeup of a cancelled condition wait
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class ProcessEndThreadWaitTest
+
+#! The end of the process waits for its threads whatever cancellation its main thread gets
+/** The threads of the child processes run in another Program than the main one, as the teardown of a Program waits
+    for the threads that run in it in any case.  Such a thread goes on when the exit hooks run, just before the
+    process waits for its threads, and then waits for the release of the main Program's data, which must not come
+    before the thread has ended.  The time that it waits is the limit of a wait for something that must not happen,
+    not a delay that anything depends on: a library that does not wait for the thread releases the data at once.
+    A case therefore takes about two seconds when it passes.
+*/
+class ProcessEndThreadWaitTest inherits QUnit::Test {
+    private {
+        const Script = '%modern
+class Marker {
+    private {
+        Queue<bool> released;
+    }
+    constructor(Queue<bool> released) {
+        self.released = released;
+    }
+    destructor() {
+        released.push(True);
+    }
+}
+
+# the variables are released in this order: the marker before the other Program, whose deletion waits for its thread
+our Queue<bool> released();
+our Marker marker(released);
+our Program other(PO_MODERN);
+our Queue<bool> ending();
+
+sub run_thread(bool cancel) {
+    other.parse("sub start(int tid, bool cancel, Queue<bool> ending, Queue<bool> released) {
+        background sub () {
+            ending.get();
+            if (cancel) {
+                cancel_thread(tid);
+            }
+            bool early = False;
+            try {
+                early = released.get(2s);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != \"QUEUE-TIMEOUT\") {
+                    rethrow;
+                }
+            }
+            printf(\"data released while the thread runs: %y\\n\", early);
+        }();
+    }", "other");
+    other.callFunction("start", gettid(), cancel, ending, released);
+    register_exit_hook(sub () { ending.push(True); });
+}
+';
+
+        #! the main thread is cancelled when its code has ended and the last exit hook has released the other thread
+        /** The cancellation comes while the process waits for its threads, or just before that wait begins: nothing
+            shows that the wait has begun.  The result must be the same.
+        */
+        const CancelledInWait = 'run_thread(True);
+printf("cancelled at the end: %y\n", thread_cancelled());
+';
+
+        #! the main thread is cancelled before its code ends
+        const CancelledBefore = 'run_thread(False);
+int tid = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        cancel_thread(tid);
+    }();
+    done.waitForZero();
+    printf("cancelled at the end: %y\n", thread_cancelled());
+});
+';
+    }
+
+    constructor() : Test("ProcessEndThreadWaitTest", "1.0", \ARGV) {
+        addTestCase("a cancellation that comes when the process waits for its threads", \endTest(),
+            (CancelledInWait, False));
+        addTestCase("the main Program's data stay until a thread of another Program has ended", \endTest(),
+            (CancelledBefore, True));
+        set_return_value(main());
+    }
+
+    endTest(string code_str, bool cancelled) {
+        TmpDir tmp("process-end-");
+        string script = tmp.path + "/end.q";
+        {
+            File f();
+            f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(Script + code_str);
+        }
+        # a process that never ends fails the test
+        hash<EndedChildInfo> r = TestInterpreter::run_to_end(get_script_path(), script, 60s);
+        assertTrue(r.ended, "the process ended by itself");
+        # an exception of the main thread would be in the output too
+        assertEq(sprintf("cancelled at the end: %y\ndata released while the thread runs: False\n", cancelled),
+            r.output);
+        assertEq(0, r.rc);
+    }
+}
