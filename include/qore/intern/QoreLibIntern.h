@@ -1433,6 +1433,13 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_weak_loop_hash_of_lists(Qo
     return qore_weak_ever_pinned.load(std::memory_order_seq_cst) ? qore_weak_loop_hash_of_lists_designated(h) : h;
 }
 
+//! returns the code of the error in \a xsink if it is that of the thread that ran the code, or nullptr
+/** The thread was cancelled, its Program was interrupted, or it reached a limit of its sandbox or its stack: this says
+    nothing about the value that the code worked on, such as the initializer of a constant, which another thread can
+    still compute, or a value that is converted
+*/
+DLLLOCAL const char* qore_thread_error_code(ExceptionSink& xsink);
+
 //! replaces \a v, which the caller owns, by a copy that no weak reference can change, at any depth, if one can
 /** For code that reads the whole value while other code runs (qore#9670); without a designated container this is one
     test of the global count.

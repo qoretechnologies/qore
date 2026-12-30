@@ -240,6 +240,79 @@ hash<auto> sub weak_replaced() {
     }
     return {\"wrong\": wrong, \"stored\": stored, \"other\": read_in_other_thread()};
 }
+
+# the conversion of a value for a store through a weak reference that needs the initializer of a hashdecl is made
+# before the store, with no lock held; each creation of a hash member fails once, so that one of the checks under the
+# lock, the conversion or the store cannot be made: the code catches the exception, nothing is stored, the object in the
+# value is released once, and other threads can read (qore#9670)
+hashdecl Made {
+    int a;
+    auto r;
+    int n = next_number();
+}
+
+hashdecl MadeOuter {
+    list<hash<Made>> infos;
+}
+
+hash<auto> sub weak_convert() {
+    hash<auto> rv;
+    foreach string kind in (\"element\", \"list\", \"hash\", \"hashdecl\") {
+        int wrong = 0;
+        int refused = 0;
+        int stored = 0;
+        for (int i = 1; i <= 20; ++i) {
+            auto target;
+            switch (kind) {
+                case \"element\":
+                case \"list\": target = new list<list<hash<Made>>>(); break;
+                case \"hash\": target = new hash<string, list<hash<Made>>>(); break;
+                case \"hashdecl\": target = <MadeOuter>{}; break;
+            }
+            auto w := target;
+            hash<auto> e = {\"a\": i, \"r\": new Reader()};
+            list<auto> v = (e,);
+            remove e;
+            dtors = 0;
+            *string err;
+            # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+            call_function(\"dbg_fail_allocation\", i, -1);
+            try {
+                switch (kind) {
+                    case \"element\": push w, v; break;
+                    case \"list\": w += (v,); break;
+                    case \"hash\": w += {\"m\": v}; break;
+                    case \"hashdecl\": w += {\"infos\": v}; break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+            call_function(\"dbg_fail_allocation\", 0, -1);
+            remove v;
+            bool is_stored = kind == \"hashdecl\" ? target.infos.size() > 0 : target.size() > 0;
+            if (err) {
+                ++refused;
+                if (err != \"MEMORY-ALLOCATION-ERROR\") {
+                    rv{kind + \" error\"} = err;
+                }
+            } else {
+                ++stored;
+            }
+            # the object is released with the value if nothing was stored
+            if (is_stored != !err || dtors != (err ? 1 : 0)) {
+                ++wrong;
+            }
+            remove w;
+            remove target;
+            if (dtors != 1) {
+                ++wrong;
+            }
+        }
+        rv{kind} = {\"wrong\": wrong, \"refused\": refused > 0, \"stored\": stored > 0};
+    }
+    return rv + {\"other\": read_in_other_thread()};
+}
 ";
 
 #! the result of each function of the code: every saved value released once, after the lock, and no exception
@@ -263,6 +336,14 @@ const Expected = {
     # the object is stored or released once, whichever allocation fails
     "weak_release": {"wrong": 0, "stored": True, "refused": True, "other": "read 5"},
     "weak_replaced": {"wrong": 0, "stored": 8, "other": "read 5"},
+    # nothing is stored if the conversion of the value cannot get memory
+    "weak_convert": {
+        "element": {"wrong": 0, "refused": True, "stored": True},
+        "list": {"wrong": 0, "refused": True, "stored": True},
+        "hash": {"wrong": 0, "refused": True, "stored": True},
+        "hashdecl": {"wrong": 0, "refused": True, "stored": True},
+        "other": "read 5",
+    },
 };
 
 public class LvalueSaveAllocFailureTest inherits QUnit::Test {
