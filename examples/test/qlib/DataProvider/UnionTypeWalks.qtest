@@ -232,6 +232,12 @@ class UnionTypeWalksTest inherits QUnit::Test {
         assertNothing(new QoreUnionDataType((other, other)).getElementType(), "two element types");
         assertNothing(new QoreUnionDataType((same, other)).getElementType(), "one and two element types");
         assertEq("string", new QoreUnionDataType((same, same)).getInfo().element_type.name, "a description");
+        # nothing is kept after a call: the alternative has other types at the next one
+        QoreUnionDataType inner((texts, texts));
+        QoreUnionDataType outer((inner, inner));
+        assertEq("string", outer.getElementType().getName(), "before the change");
+        inner.setUnionTypes((numbers, numbers));
+        assertEq("int", outer.getElementType().getName(), "after the change");
     }
 
     cycleTest() {
