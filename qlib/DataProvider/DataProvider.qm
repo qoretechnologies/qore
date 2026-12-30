@@ -2615,6 +2615,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()" and
       @ref DataProvider::WebhookDelivery::getCheckedJson() "WebhookDelivery::getCheckedJson()"
     - a bracket that is not closed in a DPQL text is named with its place
+    - the time to build a block from a list of records grows with the number of records and no longer with its square
+      (see @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "alignedRecordsToHashList()")
 
     @section dataprovider_v3_71 DataProvider v3.71
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
