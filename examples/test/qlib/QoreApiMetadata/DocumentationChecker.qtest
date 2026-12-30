@@ -387,6 +387,42 @@ public class B inherits A {
         )) {
             assertEq(("6 comment method B::f()",), check(sprintf(source, types[0], types[1])), types[1]);
         }
+        # types with the same name in several namespaces; the class with the comment is in namespace "Left"
+        source = "public namespace Left { class X {}\nclass A {\n#! text\n f(%s x) {} } }\n"
+            "public namespace Right { class X {}\n#! class\npublic class B inherits Left::A {\n f(%s x) {} } }\n"
+            "namespace Left { hashdecl H { int i; }\nenum E { V }\ntypedef int T; }\n"
+            "namespace Right { hashdecl H { int i; }\nenum E { V }\ntypedef int T; }\n";
+        foreach hash<auto> i in ((
+            {"base": "Left::X", "type": "Right::X", "same": False},
+            {"base": "X", "type": "X", "same": False},
+            {"base": "X", "type": "Right::X", "same": False},
+            {"base": "X", "type": "Left::X", "same": True},
+            {"base": "::Left::X", "type": "Left::X", "same": True},
+            {"base": "Right::X", "type": "X", "same": True},
+            {"base": "*list<X>", "type": "*list<Left::X>", "same": True},
+            {"base": "*list<X>", "type": "*list<X>", "same": False},
+            {"base": "hash<string, X>", "type": "hash<string, Right::X>", "same": False},
+            {"base": "hash<H>", "type": "hash<H>", "same": False},
+            {"base": "hash<H>", "type": "hash<Left::H>", "same": True},
+            {"base": "E", "type": "E", "same": False},
+            {"base": "T", "type": "Left::T", "same": True},
+            {"base": "T", "type": "Right::T", "same": False},
+            # types that are not in the files
+            {"base": "Queue", "type": "Queue", "same": True},
+            {"base": "Qore::Queue", "type": "Qore::Queue", "same": True},
+            {"base": "Qore::Queue", "type": "Queue", "same": False},
+            {"base": "Queue", "type": "::Qore::Queue", "same": False},
+            {"base": "hash<string, Queue>", "type": "hash<string, Qore::Queue>", "same": False},
+            # one of the types is in the files
+            {"base": "Left::X", "type": "P::X", "same": False},
+            {"base": "P::Queue", "type": "Qore::Queue", "same": False},
+            {"base": "Queue", "type": "MyQueue", "same": False},
+            {"base": "P::X", "type": "X", "same": False},
+        )) {
+            assertEq(i.same ? () : ("8 comment method Right::B::f()",),
+                check(sprintf(source, i.base, i.type)), sprintf("%s, %s", i.base, i.type));
+        }
+
         # each of several methods with the same name
         assertEq(("7 comment method B::f()",), check("class A {\n#! text\n f() {}\n f(int i) {} }\n"
             "#! class\npublic class B inherits A {\n f(int i) {}\n f() {} }\n"));
