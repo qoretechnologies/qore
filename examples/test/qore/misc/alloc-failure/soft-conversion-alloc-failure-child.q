@@ -1148,8 +1148,87 @@ hash<auto> sub osl_7(int n) {
     return {"err": err, "same": v == mk()};
 }
 
-# runs a case with each of its allocations failing in turn until it succeeds; with arguments, only the cases named
-sub sweep(string label, code c) {
+# ---- the value of a reference is converted to the type of the parameter; once the call has returned, the variable has
+# the new value, also if an allocation of the code after it (the arguments of disarm()) fails
+sub take_rsb(reference<softbinary> v) {
+}
+
+hash<auto> sub rsb(int n) {
+    auto v = text();
+    bool done;
+    *string err;
+    try {
+        arm(n);
+        take_rsb(\v);
+        done = True;
+        disarm();
+    } catch (hash<ExceptionInfo> ex) {
+        disarm();
+        err = ex.err;
+    }
+    return {"err": err, "same": done || v === text()};
+}
+
+sub take_rss(reference<softstring> v) {
+}
+
+hash<auto> sub rss(int n) {
+    auto v = num();
+    bool done;
+    *string err;
+    try {
+        arm(n);
+        take_rss(\v);
+        done = True;
+        disarm();
+    } catch (hash<ExceptionInfo> ex) {
+        disarm();
+        err = ex.err;
+    }
+    return {"err": err, "same": done || v === num()};
+}
+
+sub take_rsi(reference<softint> v) {
+}
+
+hash<auto> sub rsi(int n) {
+    auto v = num().toString();
+    bool done;
+    *string err;
+    try {
+        arm(n);
+        take_rsi(\v);
+        done = True;
+        disarm();
+    } catch (hash<ExceptionInfo> ex) {
+        disarm();
+        err = ex.err;
+    }
+    return {"err": err, "same": done || v === num().toString()};
+}
+
+# ---- an argument that is not given is converted to an empty list
+sub take_missing(softlist<auto> v) {
+}
+
+hash<auto> sub msl(int n) {
+    # made here: compiled code makes a literal where it is used
+    string name = "take_missing";
+    *string err;
+    try {
+        arm(n);
+        call_function(name);
+        disarm();
+    } catch (hash<ExceptionInfo> ex) {
+        disarm();
+        err = ex.err;
+    }
+    return {"err": err, "same": True};
+}
+
+# runs a case with each of its allocations failing in turn until it succeeds; with arguments, only the cases named;
+# no_memory: the conversion itself needs no memory, so that there can be no allocation to fail
+sub sweep(string label, code c, *bool no_memory) {
     if (ARGV && !inlist(label, ARGV)) {
         return;
     }
@@ -1165,7 +1244,7 @@ sub sweep(string label, code c) {
         # counted when the case's values, and its result, are released
         int leaked = dbg_live_hash_count() - before;
         if (!err) {
-            printf("%s: %s\n", label, n == 1 ? "NO allocation failed" : "every allocation fails cleanly");
+            printf("%s: %s\n", label, n == 1 && !no_memory ? "NO allocation failed" : "every allocation fails cleanly");
             return;
         }
         if (err != "MEMORY-ALLOCATION-ERROR" || !same || leaked) {
@@ -1233,3 +1312,7 @@ sweep("*softlist<auto> from hash<auto>, argument", \osl_4());
 sweep("*softlist<auto> from hash<auto>, local variable", \osl_5());
 sweep("*softlist<auto> from hash<auto>, member", \osl_6());
 sweep("*softlist<auto> from hash<auto>, cast", \osl_7());
+sweep("softbinary from string, reference parameter", \rsb());
+sweep("softstring from number, reference parameter", \rss());
+sweep("softint from string, reference parameter", \rsi(), True);
+sweep("softlist<auto>, argument not given", \msl());

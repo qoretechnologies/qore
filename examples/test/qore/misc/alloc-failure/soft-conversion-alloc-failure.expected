@@ -54,3 +54,7 @@ softlist<auto> from hash<auto>, cast: every allocation fails cleanly
 *softlist<auto> from hash<auto>, local variable: every allocation fails cleanly
 *softlist<auto> from hash<auto>, member: every allocation fails cleanly
 *softlist<auto> from hash<auto>, cast: every allocation fails cleanly
+softbinary from string, reference parameter: every allocation fails cleanly
+softstring from number, reference parameter: every allocation fails cleanly
+softint from string, reference parameter: every allocation fails cleanly
+softlist<auto>, argument not given: every allocation fails cleanly

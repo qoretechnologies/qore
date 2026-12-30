@@ -6,7 +6,8 @@
 # A value that is not a container and is converted to a soft type raises MEMORY-ALLOCATION-ERROR if the memory for the
 # new value cannot be allocated, and leaves the value converted unchanged with one owner (qore#10028): a return value of
 # a function, a method, a static method and a closure, an argument, an assignment to a local variable and to a member,
-# and a cast, for softbinary, softstring and softlist and their or-nothing types.  The allocations fail with
+# and a cast, for softbinary, softstring and softlist and their or-nothing types; the value of a reference, and an
+# argument that is not given.  The allocations fail with
 # dbg_fail_binary_reserve_over() and dbg_fail_allocation() (debug builds; the test is skipped in a release build).  The
 # worker runs in every execution mode, with and without --enable-debug, and compiled with qcc.
 

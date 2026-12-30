@@ -45,6 +45,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/qore_enum_decl_private.h"
 
 #include <algorithm>
@@ -70,28 +71,44 @@ static QoreValue resolveRtConstRefDeep(const QoreValue& start, ExceptionSink* xs
     (from the parse types of the expressions); its value is retyped to it as well, unless it already has that type:
     retyping a container to its own type gives the containers that it holds its value type, which drops the more
     specific types that they have, as the AST interpreter keeps them (#5925).
+
+    A value that does not have the type is kept as it is.  If memory is missing, the value could have the type: that is
+    an error.  This is a safeguard: no known module reaches it, as the compiler converts the values before it writes
+    them, and a value that an initializer gives to a constant with a declared type is converted before it is stored.
+
+    @return 0 for OK, -1 if memory was missing: MEMORY-ALLOCATION-ERROR has been raised; the caller owns the value
 */
-static void reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, bool explicit_type) {
+static int reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, bool explicit_type,
+        ExceptionSink* xsink) {
     if (!typeInfo || value.isNothing()) {
-        return;
+        return 0;
     }
     // complex types are unique, so the same type is the same pointer; QoreTypeInfo::equal() does not tell a code
     // type from one with a signature
     if (!explicit_type && value.getFullTypeInfo() == typeInfo) {
-        return;
+        return 0;
     }
 
     ExceptionSink type_xsink;
-    // an error of the conversion is dropped
+    // an error of the conversion is dropped, but for missing memory
     QoreUncheckedConversionHelper unchecked(true);
     QoreTypeInfo::retypeValue(value, typeInfo, &type_xsink);
     if (type_xsink) {
+        if (qore_list_private::isAllocationError(&type_xsink)) {
+            xsink->assimilate(type_xsink);
+            return -1;
+        }
         type_xsink.clear();
     }
     QoreTypeInfo::acceptAssignment(typeInfo, "<constant>", value, &type_xsink);
     if (type_xsink) {
+        if (qore_list_private::isAllocationError(&type_xsink)) {
+            xsink->assimilate(type_xsink);
+            return -1;
+        }
         type_xsink.clear();
     }
+    return 0;
 }
 
 //! Finds user code that the conversion of a constant's value to its declared type can run
@@ -611,8 +628,9 @@ void ConstantEntry::setRuntimeValue(QoreValue result, ExceptionSink* xsink) {
     if (convertRuntimeValue(result, xsink)) {
         return;
     }
-    if (!explicit_type) {
-        reapplyConstantType(typeInfo, result, false);
+    if (!explicit_type && reapplyConstantType(typeInfo, result, false, xsink)) {
+        result.discard(xsink);
+        return;
     }
 
 #ifdef DEBUG
@@ -667,7 +685,11 @@ void ConstantEntry::materializeRuntimeRefs(ExceptionSink* xsink) {
 
     // an init function's value with a declared type has no references here: convertRuntimeValue() resolved them and
     // reported any error of the conversion
-    reapplyConstantType(typeInfo, resolved, explicit_type);
+    if (reapplyConstantType(typeInfo, resolved, explicit_type, xsink)) {
+        // the entry keeps its references, which are resolved when the constant is read
+        resolved.discard(xsink);
+        return;
+    }
 
     {
         std::lock_guard<std::mutex> value_lock(runtimeValueLock());
@@ -709,7 +731,15 @@ void ConstantEntry::materializeAOTParseShellValue(ExceptionSink* xsink) {
         resolved.discard(nullptr);
         return;
     }
-    reapplyConstantType(typeInfo, resolved, explicit_type);
+    if (reapplyConstantType(typeInfo, resolved, explicit_type, xsink)) {
+        // as above: the consuming parse defers the initializer
+        xsink->clear();
+        resolved.discard(nullptr);
+        aot_parse_shell_value.discard(nullptr);
+        aot_parse_shell_value = QoreValue();
+        aot_parse_shell_value_set = false;
+        return;
+    }
     aot_parse_shell_value.discard(xsink);
     aot_parse_shell_value = resolved;
 }
