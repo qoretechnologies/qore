@@ -4979,8 +4979,8 @@
           "message": "Метрика відстані для пошуку за подібністю"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.desc": {
-          "source": "The distance metric used for similarity search.\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
-          "message": "Метрика відстані для пошуку за подібністю. Можливі значення: `cosine`, `dotproduct` або `euclidean`."
+          "source": "The distance metric used for similarity search.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
+          "message": "Метрика відстані для пошуку за схожістю.\n\nМожливі значення: `cosine`, `dotproduct`, `euclidean`."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.display_name": {
           "source": "Type",
@@ -5026,51 +5026,135 @@
           "source": "sparse_vector",
           "message": "sparse_vector"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
           "message": "Опис"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZGVzY3JpcHRpb24.short_desc": {
           "source": "Optional description for this field, at most 256 bytes",
           "message": "Необов’язковий опис поля, щонайбільше 256 байтів"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZGVzY3JpcHRpb24.desc": {
           "source": "Optional description for this field, at most 256 bytes.",
           "message": "Необов’язковий опис поля, щонайбільше 256 байтів."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZW1iZWQ.display_name": {
+          "source": "Embed",
+          "message": "Векторизувати"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZW1iZWQ.short_desc": {
+          "source": "Dense embedding configuration for a 'string' field",
+          "message": "Налаштування щільних векторів для поля типу 'string'"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZW1iZWQ.desc": {
+          "source": "Dense embedding configuration for a `string` field. Pinecone embeds the field's text when documents are upserted or updated, and the query text when a search scores the field with an `embed` scoring method.\n\nEvery key is optional; `{}` selects the default model at its default dimension and metric. Fixed at creation.",
+          "message": "Налаштування щільних векторів для поля типу `string`. Pinecone векторизує текст поля під час додавання чи оновлення документів і текст запиту, коли пошук оцінює поле методом `embed`.\n\nУсі ключі необов’язкові. `{}` вибирає стандартну модель зі стандартною розмірністю та метрикою. Налаштування фіксується під час створення."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.ZGltZW5zaW9u.display_name": {
+          "source": "Dimension",
+          "message": "Розмірність"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.ZGltZW5zaW9u.short_desc": {
+          "source": "The dimension of the embedding vectors",
+          "message": "Розмірність векторів"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.ZGltZW5zaW9u.desc": {
+          "source": "The dimension of the embedding vectors. Defaults to the model's default dimension.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for each model's supported dimensions.",
+          "message": "Розмірність векторів. Типово використовується стандартна розмірність моделі.\n\nПідтримувані розмірності кожної моделі наведено в [посібнику з моделей](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "Метрика"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bWV0cmlj.short_desc": {
+          "source": "The distance metric used for similarity search",
+          "message": "Метрика відстані для пошуку за подібністю"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bWV0cmlj.desc": {
+          "source": "The distance metric used for similarity search. Defaults to the model's default metric.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
+          "message": "Метрика відстані для пошуку за схожістю. Типово використовується стандартна метрика моделі.\n\nМожливі значення: `cosine`, `dotproduct`, `euclidean`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bW9kZWw.display_name": {
+          "source": "Model",
+          "message": "Модель"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bW9kZWw.short_desc": {
+          "source": "The name of a hosted dense embedding model",
+          "message": "Назва розміщеної на сервері моделі щільних векторів"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bW9kZWw.desc": {
+          "source": "The name of a hosted dense embedding model. Defaults to `llama-text-embed-v2`.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models.",
+          "message": "Назва розміщеної на сервері моделі щільних векторів. Типове значення — `llama-text-embed-v2`.\n\nДоступні моделі наведено в [посібнику з моделей](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cHJvY2Vzc2luZ19sb2NhdGlvbg.display_name": {
+          "source": "Processing location",
+          "message": "Місце обробки"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cHJvY2Vzc2luZ19sb2NhdGlvbg.short_desc": {
+          "source": "Where the model processes your data",
+          "message": "Де модель обробляє дані"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cHJvY2Vzc2luZ19sb2NhdGlvbg.desc": {
+          "source": "Where the model processes your data. Defaults to the model's default processing location.\n\nSupported processing locations depend on the model and your plan. See [Processing locations](https://docs.pinecone.io/guides/index-data/processing-locations).",
+          "message": "Де модель обробляє дані. Типово використовується стандартне місце обробки моделі.\n\nДоступні місця залежать від моделі й тарифного плану. Див. [Місця обробки](https://docs.pinecone.io/guides/index-data/processing-locations)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cmVhZF9wYXJhbWV0ZXJz.display_name": {
+          "source": "Read parameters",
+          "message": "Параметри читання"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as…",
+          "message": "Параметри моделі для векторизації тексту запиту, наприклад…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cmVhZF9wYXJhbWV0ZXJz.desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Параметри моделі для векторизації тексту запиту, наприклад `truncate`. Для пропущених параметрів діють стандартні значення моделі."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.d3JpdGVfcGFyYW1ldGVycw.display_name": {
+          "source": "Write parameters",
+          "message": "Параметри запису"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as…",
+          "message": "Параметри моделі для векторизації тексту документа, наприклад…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.d3JpdGVfcGFyYW1ldGVycw.desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Параметри моделі для векторизації тексту документа, наприклад `truncate`. Для пропущених параметрів діють стандартні значення моделі."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZnVsbF90ZXh0X3NlYXJjaA.display_name": {
           "source": "Full text search",
           "message": "Повнотекстовий пошук"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZnVsbF90ZXh0X3NlYXJjaA.short_desc": {
           "source": "Full-text search configuration",
           "message": "Налаштування повнотекстового пошуку"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.desc": {
-          "source": "Full-text search configuration. When present, the field is indexed for full-text search.\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`.",
-          "message": "Налаштування повнотекстового пошуку. Якщо задано, поле індексується для повнотекстового пошуку. `stop_words` потребує `stemming: true`. `ngram` не можна поєднувати з `stemming` або `stop_words`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZnVsbF90ZXh0X3NlYXJjaA.desc": {
+          "source": "Full-text search configuration. When present, the field is indexed for full-text search.\n\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`.",
+          "message": "Налаштування повнотекстового пошуку. Якщо їх задано, поле індексується для такого пошуку.\n\nДля `stop_words` потрібно `stemming: true`. `ngram` не можна поєднувати зі `stemming` або `stop_words`."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bGFuZ3VhZ2U.display_name": {
           "source": "Language",
           "message": "Мова"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bGFuZ3VhZ2U.short_desc": {
           "source": "The language for text analysis",
           "message": "Мова для аналізу тексту"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.desc": {
-          "source": "The language for text analysis. Defaults to `en` if not specified.",
-          "message": "Мова для аналізу тексту. Типове значення — `en`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bGFuZ3VhZ2U.desc": {
+          "source": "The language for text analysis.",
+          "message": "Мова аналізу тексту."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bmdyYW0.display_name": {
           "source": "Ngram",
           "message": "N-грама"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bmdyYW0.short_desc": {
           "source": "Character n-gram tokenization for substring matching",
           "message": "Токенізація за символьними n-грамами для пошуку підрядків"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bmdyYW0.desc": {
           "source": "Character n-gram tokenization for substring matching. When present, the field is tokenized into character n-grams instead of words. Cannot be combined with `stemming` or `stop_words`.",
           "message": "Токенізація за символьними n-грамами для пошуку підрядків. Ділить поле на символьні n-грами замість слів. Не можна поєднувати з `stemming` або `stop_words`."
         },
@@ -5083,8 +5167,8 @@
           "message": "Максимальна довжина n-грами"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.desc": {
-          "source": "Maximum n-gram length. Must be no less than `min_gram` and at most 10.",
-          "message": "Максимальна довжина n-грами. Має бути не меншою за `min_gram` і не більшою за 10."
+          "source": "Maximum n-gram length.",
+          "message": "Максимальна довжина n-грами."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.display_name": {
           "source": "Min gram",
@@ -5095,8 +5179,8 @@
           "message": "Мінімальна довжина n-грами"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.desc": {
-          "source": "Minimum n-gram length. Must be at least 1 and no greater than `max_gram`.",
-          "message": "Мінімальна довжина n-грами. Має бути не меншою за 1 і не більшою за `max_gram`."
+          "source": "Minimum n-gram length. Must be no greater than `max_gram`.",
+          "message": "Мінімальна довжина n-грами. Не може перевищувати `max_gram`."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.display_name": {
           "source": "Prefix only",
@@ -5107,46 +5191,106 @@
           "message": "Якщо задано 'true', утворюються лише префіксні n-грами від початку токена…"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.desc": {
-          "source": "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete). Defaults to `false`.",
-          "message": "Якщо задано `true`, утворюються лише префіксні n-грами від початку токена (наприклад, для автодоповнення). Типове значення — `false`."
+          "source": "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete).",
+          "message": "За значення `true` генеруються лише префіксні n-грами від початку токена, наприклад для автодоповнення."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RlbW1pbmc.display_name": {
           "source": "Stemming",
           "message": "Виділення основи слова"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RlbW1pbmc.short_desc": {
           "source": "Whether to apply stemming during text analysis",
           "message": "Чи виділяти основи слів під час аналізу тексту"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.desc": {
-          "source": "Whether to apply stemming during text analysis. Defaults to `false`.",
-          "message": "Чи виділяти основи слів під час аналізу тексту. Типове значення — `false`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RlbW1pbmc.desc": {
+          "source": "Whether to apply stemming during text analysis.",
+          "message": "Чи визначати основи слів під час аналізу тексту."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RvcF93b3Jkcw.display_name": {
           "source": "Stop words",
           "message": "Стоп-слова"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RvcF93b3Jkcw.short_desc": {
           "source": "Whether to filter stop words during text analysis",
           "message": "Чи відфільтровувати стоп-слова під час аналізу тексту"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.desc": {
-          "source": "Whether to filter stop words during text analysis. Requires `stemming: true`. Defaults to `false`.",
-          "message": "Чи відфільтровувати стоп-слова під час аналізу тексту. Потребує `stemming: true`. Типове значення — `false`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RvcF93b3Jkcw.desc": {
+          "source": "Whether to filter stop words during text analysis. Requires `stemming: true`.",
+          "message": "Чи відфільтровувати стоп-слова під час аналізу тексту. Потрібно `stemming: true`."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3BhcnNlX2VtYmVk.display_name": {
+          "source": "Sparse embed",
+          "message": "Розріджений вектор"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3BhcnNlX2VtYmVk.short_desc": {
+          "source": "Learned-sparse embedding configuration for a 'string' field",
+          "message": "Налаштування навчених розріджених векторів для поля типу 'string'"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3BhcnNlX2VtYmVk.desc": {
+          "source": "Learned-sparse embedding configuration for a `string` field. Pinecone embeds the field's text when documents are upserted or updated, and the query text when a search scores the field with a `sparse_embed` scoring method.\n\nEvery key is optional; `{}` selects the default model. Fixed at creation.",
+          "message": "Налаштування навчених розріджених векторів для поля типу `string`. Pinecone векторизує текст поля під час додавання чи оновлення документів і текст запиту, коли пошук оцінює поле методом `sparse_embed`.\n\nУсі ключі необов’язкові. `{}` вибирає стандартну модель. Налаштування фіксується під час створення."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.bW9kZWw.display_name": {
+          "source": "Model",
+          "message": "Модель"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.bW9kZWw.short_desc": {
+          "source": "The name of a hosted sparse embedding model",
+          "message": "Назва розміщеної на сервері моделі розріджених векторів"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.bW9kZWw.desc": {
+          "source": "The name of a hosted sparse embedding model. Defaults to `pinecone-sparse-english-v0`.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models.",
+          "message": "Назва розміщеної на сервері моделі розріджених векторів. Типове значення — `pinecone-sparse-english-v0`.\n\nДоступні моделі наведено в [посібнику з моделей](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.cmVhZF9wYXJhbWV0ZXJz.display_name": {
+          "source": "Read parameters",
+          "message": "Параметри читання"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as…",
+          "message": "Параметри моделі для векторизації тексту запиту, наприклад…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.cmVhZF9wYXJhbWV0ZXJz.desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Параметри моделі для векторизації тексту запиту, наприклад `truncate`. Для пропущених параметрів діють стандартні значення моделі."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.d3JpdGVfcGFyYW1ldGVycw.display_name": {
+          "source": "Write parameters",
+          "message": "Параметри запису"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as…",
+          "message": "Параметри моделі для векторизації тексту документа, наприклад…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.d3JpdGVfcGFyYW1ldGVycw.desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Параметри моделі для векторизації тексту документа, наприклад `truncate`. Для пропущених параметрів діють стандартні значення моделі."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3RvcmVfdGV4dA.display_name": {
+          "source": "Store text",
+          "message": "Зберігати текст"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3RvcmVfdGV4dA.short_desc": {
+          "source": "Whether to store the field's text",
+          "message": "Чи зберігати текст поля"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3RvcmVfdGV4dA.desc": {
+          "source": "Whether to store the field's text. A stored field is always indexed for full-text search, with default settings if `full_text_search` is omitted.\n\nSet to `false` to embed the text without storing it. The field must then declare `embed` or `sparse_embed`, can't declare `full_text_search`, can't be named in `include_fields`, and can't be searched by text. Fixed at creation.",
+          "message": "Чи зберігати текст поля. Збережене поле завжди індексується для повнотекстового пошуку. Якщо `full_text_search` не задано, діють стандартні налаштування.\n\nЗадайте `false`, щоб векторизувати текст без збереження. Тоді поле має оголошувати `embed` або `sparse_embed`, не може оголошувати `full_text_search` чи входити до `include_fields`, а пошук за текстом недоступний. Налаштування фіксується під час створення."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "Тип"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.short_desc": {
           "source": "Identifies this as a string field",
           "message": "Позначає поле рядкового типу"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.desc": {
           "source": "Identifies this as a string field. Must be `string`.",
           "message": "Позначає поле рядкового типу. Значення має бути `string`."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
           "source": "string",
           "message": "string"
         },

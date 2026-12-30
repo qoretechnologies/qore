@@ -4979,8 +4979,8 @@
           "message": "Metrika vzdialenosti na vyhľadávanie podľa podobnosti"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.desc": {
-          "source": "The distance metric used for similarity search.\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
-          "message": "Metrika vzdialenosti na vyhľadávanie podľa podobnosti. Možné hodnoty: `cosine`, `dotproduct` alebo `euclidean`."
+          "source": "The distance metric used for similarity search.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
+          "message": "Metrika vzdialenosti pri vyhľadávaní podľa podobnosti.\n\nMožné hodnoty sú `cosine`, `dotproduct`, `euclidean`."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.display_name": {
           "source": "Type",
@@ -5026,51 +5026,135 @@
           "source": "sparse_vector",
           "message": "sparse_vector"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
           "message": "Popis"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZGVzY3JpcHRpb24.short_desc": {
           "source": "Optional description for this field, at most 256 bytes",
           "message": "Voliteľný opis poľa, najviac 256 bajtov"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZGVzY3JpcHRpb24.desc": {
           "source": "Optional description for this field, at most 256 bytes.",
           "message": "Voliteľný opis poľa, najviac 256 bajtov."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZW1iZWQ.display_name": {
+          "source": "Embed",
+          "message": "Vektorizovať"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZW1iZWQ.short_desc": {
+          "source": "Dense embedding configuration for a 'string' field",
+          "message": "Nastavenie hustých vektorov pre pole typu 'string'"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZW1iZWQ.desc": {
+          "source": "Dense embedding configuration for a `string` field. Pinecone embeds the field's text when documents are upserted or updated, and the query text when a search scores the field with an `embed` scoring method.\n\nEvery key is optional; `{}` selects the default model at its default dimension and metric. Fixed at creation.",
+          "message": "Nastavenie hustých vektorov pre pole typu `string`. Pinecone prevádza text poľa na vektor pri vložení alebo aktualizácii dokumentu a text dopytu pri vyhľadávaní, ktoré hodnotí pole metódou `embed`.\n\nVšetky kľúče sú voliteľné. `{}` vyberie predvolený model s predvolenou dimenziou a metrikou. Nastavenie sa určí pri vytvorení."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.ZGltZW5zaW9u.display_name": {
+          "source": "Dimension",
+          "message": "Dimenzia"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.ZGltZW5zaW9u.short_desc": {
+          "source": "The dimension of the embedding vectors",
+          "message": "Dimenzia vektorov"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.ZGltZW5zaW9u.desc": {
+          "source": "The dimension of the embedding vectors. Defaults to the model's default dimension.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for each model's supported dimensions.",
+          "message": "Dimenzia vektorov. Použije sa predvolená dimenzia modelu.\n\nPodporované dimenzie jednotlivých modelov uvádza [sprievodca modelmi](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "Metrika"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bWV0cmlj.short_desc": {
+          "source": "The distance metric used for similarity search",
+          "message": "Metrika vzdialenosti na vyhľadávanie podľa podobnosti"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bWV0cmlj.desc": {
+          "source": "The distance metric used for similarity search. Defaults to the model's default metric.\n\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
+          "message": "Metrika vzdialenosti pri vyhľadávaní podľa podobnosti. Použije sa predvolená metrika modelu.\n\nMožné hodnoty sú `cosine`, `dotproduct`, `euclidean`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bW9kZWw.display_name": {
+          "source": "Model",
+          "message": "Model"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bW9kZWw.short_desc": {
+          "source": "The name of a hosted dense embedding model",
+          "message": "Názov hosťovaného modelu pre husté vektory"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.bW9kZWw.desc": {
+          "source": "The name of a hosted dense embedding model. Defaults to `llama-text-embed-v2`.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models.",
+          "message": "Názov hosťovaného modelu pre husté vektory. Predvolený je `llama-text-embed-v2`.\n\nDostupné modely uvádza [sprievodca modelmi](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cHJvY2Vzc2luZ19sb2NhdGlvbg.display_name": {
+          "source": "Processing location",
+          "message": "Miesto spracovania"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cHJvY2Vzc2luZ19sb2NhdGlvbg.short_desc": {
+          "source": "Where the model processes your data",
+          "message": "Kde model spracúva údaje"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cHJvY2Vzc2luZ19sb2NhdGlvbg.desc": {
+          "source": "Where the model processes your data. Defaults to the model's default processing location.\n\nSupported processing locations depend on the model and your plan. See [Processing locations](https://docs.pinecone.io/guides/index-data/processing-locations).",
+          "message": "Kde model spracúva údaje. Použije sa predvolené miesto spracovania modelu.\n\nPodporované miesta závisia od modelu a programu služieb. Pozrite si [Miesta spracovania](https://docs.pinecone.io/guides/index-data/processing-locations)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cmVhZF9wYXJhbWV0ZXJz.display_name": {
+          "source": "Read parameters",
+          "message": "Parametre čítania"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as…",
+          "message": "Parametre modelu na vektorizáciu textu dopytu, napríklad…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.cmVhZF9wYXJhbWV0ZXJz.desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Parametre modelu na vektorizáciu textu dopytu, napríklad `truncate`. Pri vynechaných parametroch sa použijú predvolené hodnoty modelu."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.d3JpdGVfcGFyYW1ldGVycw.display_name": {
+          "source": "Write parameters",
+          "message": "Parametre zápisu"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as…",
+          "message": "Parametre modelu na vektorizáciu textu dokumentu, napríklad…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZUVtYmVkQ29uZmlnIzE1NzE3NmU3N2VmNWU0N2Q5NzEzMzIyNjEwYzJmYTRlNzIxZTlmODIzMTQ0ODBiYzVlMjk5Y2ZjOWYzNTc5Nzk.field.d3JpdGVfcGFyYW1ldGVycw.desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Parametre modelu na vektorizáciu textu dokumentu, napríklad `truncate`. Pri vynechaných parametroch sa použijú predvolené hodnoty modelu."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZnVsbF90ZXh0X3NlYXJjaA.display_name": {
           "source": "Full text search",
           "message": "Fulltextové vyhľadávanie"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZnVsbF90ZXh0X3NlYXJjaA.short_desc": {
           "source": "Full-text search configuration",
           "message": "Nastavenia fulltextového vyhľadávania"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.desc": {
-          "source": "Full-text search configuration. When present, the field is indexed for full-text search.\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`.",
-          "message": "Nastavenia fulltextového vyhľadávania. Ak je zadané, pole sa indexuje na fulltextové vyhľadávanie. `stop_words` vyžaduje `stemming: true`. `ngram` nemožno kombinovať s `stemming` ani `stop_words`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.ZnVsbF90ZXh0X3NlYXJjaA.desc": {
+          "source": "Full-text search configuration. When present, the field is indexed for full-text search.\n\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`.",
+          "message": "Nastavenie fulltextového vyhľadávania. Ak je uvedené, pole sa pre toto vyhľadávanie indexuje.\n\n`stop_words` vyžaduje `stemming: true`. `ngram` nemožno kombinovať so `stemming` ani so `stop_words`."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bGFuZ3VhZ2U.display_name": {
           "source": "Language",
           "message": "Jazyk"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bGFuZ3VhZ2U.short_desc": {
           "source": "The language for text analysis",
           "message": "Jazyk na analýzu textu"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.desc": {
-          "source": "The language for text analysis. Defaults to `en` if not specified.",
-          "message": "Jazyk na analýzu textu. Predvolená hodnota je `en`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bGFuZ3VhZ2U.desc": {
+          "source": "The language for text analysis.",
+          "message": "Jazyk analýzy textu."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bmdyYW0.display_name": {
           "source": "Ngram",
           "message": "N-gram"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bmdyYW0.short_desc": {
           "source": "Character n-gram tokenization for substring matching",
           "message": "Tokenizácia podľa znakových n-gramov na vyhľadávanie podreťazcov"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.bmdyYW0.desc": {
           "source": "Character n-gram tokenization for substring matching. When present, the field is tokenized into character n-grams instead of words. Cannot be combined with `stemming` or `stop_words`.",
           "message": "Tokenizácia podľa znakových n-gramov na vyhľadávanie podreťazcov. Rozdelí pole na znakové n-gramy namiesto slov. Nedá sa kombinovať s `stemming` ani `stop_words`."
         },
@@ -5083,8 +5167,8 @@
           "message": "Maximálna dĺžka n-gramu"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.desc": {
-          "source": "Maximum n-gram length. Must be no less than `min_gram` and at most 10.",
-          "message": "Maximálna dĺžka n-gramu. Musí byť aspoň `min_gram` a najviac 10."
+          "source": "Maximum n-gram length.",
+          "message": "Maximálna dĺžka n-gramu."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.display_name": {
           "source": "Min gram",
@@ -5095,8 +5179,8 @@
           "message": "Minimálna dĺžka n-gramu"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.desc": {
-          "source": "Minimum n-gram length. Must be at least 1 and no greater than `max_gram`.",
-          "message": "Minimálna dĺžka n-gramu. Musí byť aspoň 1 a najviac `max_gram`."
+          "source": "Minimum n-gram length. Must be no greater than `max_gram`.",
+          "message": "Minimálna dĺžka n-gramu. Nesmie prekročiť `max_gram`."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.display_name": {
           "source": "Prefix only",
@@ -5107,46 +5191,106 @@
           "message": "Pri hodnote 'true' sa vytvárajú iba prefixové n-gramy od začiatku tokenu…"
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.desc": {
-          "source": "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete). Defaults to `false`.",
-          "message": "Pri hodnote `true` sa vytvárajú iba prefixové n-gramy od začiatku tokenu (napr. na automatické dopĺňanie). Predvolená hodnota je `false`."
+          "source": "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete).",
+          "message": "Pri `true` sa vytvárajú len prefixové n-gramy od začiatku tokenu, napríklad na automatické dopĺňanie."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RlbW1pbmc.display_name": {
           "source": "Stemming",
           "message": "Redukcia na slovný kmeň"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RlbW1pbmc.short_desc": {
           "source": "Whether to apply stemming during text analysis",
           "message": "Či pri analýze textu redukovať slová na kmeň"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.desc": {
-          "source": "Whether to apply stemming during text analysis. Defaults to `false`.",
-          "message": "Či pri analýze textu redukovať slová na kmeň. Predvolená hodnota je `false`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RlbW1pbmc.desc": {
+          "source": "Whether to apply stemming during text analysis.",
+          "message": "Či pri analýze textu určovať slovné kmene."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RvcF93b3Jkcw.display_name": {
           "source": "Stop words",
           "message": "Stop slová"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RvcF93b3Jkcw.short_desc": {
           "source": "Whether to filter stop words during text analysis",
           "message": "Či pri analýze textu odfiltrovať stop slová"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.desc": {
-          "source": "Whether to filter stop words during text analysis. Requires `stemming: true`. Defaults to `false`.",
-          "message": "Či pri analýze textu odfiltrovať stop slová. Vyžaduje `stemming: true`. Predvolená hodnota je `false`."
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KmZ1bGxfdGV4dF9zZWFyY2gjZjVkYTgwODM3NTVlZjg0NjJhYmE0ZTdkYTM3YWQ1NDA1OWZmMDMwOTZiMjA4NzIyZGYzMzU3MzMzNGE5ZDQ1Zg.field.c3RvcF93b3Jkcw.desc": {
+          "source": "Whether to filter stop words during text analysis. Requires `stemming: true`.",
+          "message": "Či pri analýze textu filtrovať nevýznamové slová. Vyžaduje `stemming: true`."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3BhcnNlX2VtYmVk.display_name": {
+          "source": "Sparse embed",
+          "message": "Riedky vektor"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3BhcnNlX2VtYmVk.short_desc": {
+          "source": "Learned-sparse embedding configuration for a 'string' field",
+          "message": "Nastavenie naučených riedkych vektorov pre pole typu 'string'"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3BhcnNlX2VtYmVk.desc": {
+          "source": "Learned-sparse embedding configuration for a `string` field. Pinecone embeds the field's text when documents are upserted or updated, and the query text when a search scores the field with a `sparse_embed` scoring method.\n\nEvery key is optional; `{}` selects the default model. Fixed at creation.",
+          "message": "Nastavenie naučených riedkych vektorov pre pole typu `string`. Pinecone prevádza text poľa na vektor pri vložení alebo aktualizácii dokumentu a text dopytu pri vyhľadávaní, ktoré hodnotí pole metódou `sparse_embed`.\n\nVšetky kľúče sú voliteľné. `{}` vyberie predvolený model. Nastavenie sa určí pri vytvorení."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.bW9kZWw.display_name": {
+          "source": "Model",
+          "message": "Model"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.bW9kZWw.short_desc": {
+          "source": "The name of a hosted sparse embedding model",
+          "message": "Názov hosťovaného modelu pre riedke vektory"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.bW9kZWw.desc": {
+          "source": "The name of a hosted sparse embedding model. Defaults to `pinecone-sparse-english-v0`.\n\nRefer to the [model guide](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models) for available models.",
+          "message": "Názov hosťovaného modelu pre riedke vektory. Predvolený je `pinecone-sparse-english-v0`.\n\nDostupné modely uvádza [sprievodca modelmi](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.cmVhZF9wYXJhbWV0ZXJz.display_name": {
+          "source": "Read parameters",
+          "message": "Parametre čítania"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as…",
+          "message": "Parametre modelu na vektorizáciu textu dopytu, napríklad…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.cmVhZF9wYXJhbWV0ZXJz.desc": {
+          "source": "Model-specific parameters applied when embedding search query text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Parametre modelu na vektorizáciu textu dopytu, napríklad `truncate`. Pri vynechaných parametroch sa použijú predvolené hodnoty modelu."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.d3JpdGVfcGFyYW1ldGVycw.display_name": {
+          "source": "Write parameters",
+          "message": "Parametre zápisu"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as…",
+          "message": "Parametre modelu na vektorizáciu textu dokumentu, napríklad…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6KkNyZWF0ZVNwYXJzZUVtYmVkQ29uZmlnI2MxN2ViYTlkMjg4ZDJjZTAwZmI0YTNhYmI5NzFlNTY5NDRjZGJlNTEzNTM0NzIwMWUzY2VjNzg3MTc1OTg0Mzk.field.d3JpdGVfcGFyYW1ldGVycw.desc": {
+          "source": "Model-specific parameters applied when embedding document text, such as `truncate`. Omitted parameters take the model's defaults.",
+          "message": "Parametre modelu na vektorizáciu textu dokumentu, napríklad `truncate`. Pri vynechaných parametroch sa použijú predvolené hodnoty modelu."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3RvcmVfdGV4dA.display_name": {
+          "source": "Store text",
+          "message": "Uložiť text"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3RvcmVfdGV4dA.short_desc": {
+          "source": "Whether to store the field's text",
+          "message": "Či uložiť text poľa"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.c3RvcmVfdGV4dA.desc": {
+          "source": "Whether to store the field's text. A stored field is always indexed for full-text search, with default settings if `full_text_search` is omitted.\n\nSet to `false` to embed the text without storing it. The field must then declare `embed` or `sparse_embed`, can't declare `full_text_search`, can't be named in `include_fields`, and can't be searched by text. Fixed at creation.",
+          "message": "Či uložiť text poľa. Uložené pole sa vždy indexuje pre fulltextové vyhľadávanie. Ak chýba `full_text_search`, použije sa predvolené nastavenie.\n\nHodnota `false` prevedie text na vektor bez uloženia textu. Pole potom musí uvádzať `embed` alebo `sparse_embed`, nesmie uvádzať `full_text_search` ani byť v `include_fields` a nemožno v ňom vyhľadávať podľa textu. Nastavenie sa určí pri vytvorení."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "Typ"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.short_desc": {
           "source": "Identifies this as a string field",
           "message": "Označuje reťazcové pole"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.desc": {
           "source": "Identifies this as a string field. Must be `string`.",
           "message": "Označuje reťazcové pole. Hodnota musí byť `string`."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMDA2Nzg0Y2JlNWE3YmMxZGRmYjA0M2M5MDRkZWM2OTgzMGRjYWQ1YmExYTEyMzMxZmY3ZGJmYjZlZmRlMDAxZQ.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
           "source": "string",
           "message": "string"
         },
