@@ -60,7 +60,16 @@ class ListHandler inherits AbstractHttpRequestHandler {
         #! the lists
         const Lists = {
             "workspaces/w1/contacts": {"email_address": "one@example.com"},
-            "workspaces/w1/orders": {"order_number": "R1"},
+            "workspaces/w1/orders": {
+                "order_number": "R1",
+                "order_type": "one-time-order",
+                "service_status": "completed",
+            },
+            "workspaces/w2/orders": {
+                "order_number": "R1",
+                "order_type": "one-time-order",
+                "service_status": "completed",
+            },
             "workspaces/w1/fulfillments": {"status": "fulfilled"},
             "forms/3/submissions": {"form_id": 3},
             "courses/5/enrollments": {"course_id": 5},
@@ -83,6 +92,12 @@ class ListHandler inherits AbstractHttpRequestHandler {
         hash<string, date> updated = {};
         #! the IDs of the records that are changed, in this order, as soon as the next page was sent
         list<int> changes = ();
+        #! the fields of single orders, by ID
+        hash<string, hash<auto>> orders = {};
+        #! the invoices of the orders, by the ID of the order, or the HTTP status of the answer
+        hash<auto> invoices = {};
+        #! the IDs of the orders whose invoices were requested
+        list<string> invoice_requests = ();
         Mutex m();
     }
 
@@ -98,6 +113,26 @@ class ListHandler inherits AbstractHttpRequestHandler {
         self.created = created;
         self.updated = updated ?? {};
         self.changes = changes ?? ();
+        orders = {};
+        invoices = {};
+    }
+
+    #! Changes orders
+    /** @param orders the fields of the orders, by ID
+        @param invoices the invoices of the orders, by the ID of the order, or the HTTP status of the answer
+    */
+    setOrders(hash<auto> orders, *hash<auto> invoices) {
+        AutoLock al(m);
+        map self.orders{$1.key} = (self.orders{$1.key} ?? {}) + $1.value, orders.pairIterator();
+        map self.invoices{$1.key} = $1.value, invoices.pairIterator();
+    }
+
+    #! Returns the IDs of the orders whose invoices were requested since the last call
+    list<string> takeInvoiceRequests() {
+        AutoLock al(m);
+        list<string> rv = invoice_requests;
+        invoice_requests = ();
+        return rv;
     }
 
     #! Returns the requests received since the last call
@@ -121,6 +156,17 @@ class ListHandler inherits AbstractHttpRequestHandler {
                 "body": make_json(Courses),
             };
         }
+        if (*string order_id = (path =~ x/^orders\/([^\/]+)\/invoices$/)[0]) {
+            AutoLock al(m);
+            invoice_requests += order_id;
+            auto rv = invoices{order_id} ?? ();
+            bool error = rv.typeCode() == NT_INT;
+            return <HttpResponseInfo>{
+                "code": error ? rv : 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(error ? {"error": "No invoices"} : rv),
+            };
+        }
         if (!exists Lists{path}) {
             return <HttpResponseInfo>{
                 "code": 404,
@@ -132,10 +178,14 @@ class ListHandler inherits AbstractHttpRequestHandler {
         AutoLock al(m);
         requests += {"path": path, "params": params};
         list<int> ids = map $1, xrange(1, size + 1);
+        hash<string, date> changed = updated;
+        if (path =~ /orders$/) {
+            map changed{$1.key} = date($1.value.updated_at), orders.pairIterator(), $1.value.updated_at;
+        }
         # records that were changed at the same time keep the order of their IDs
         if (params.sort_property == "updated_at") {
             ids = sort(ids, int sub (int l, int r) {
-                return ((updated{l} ?? Past) <=> (updated{r} ?? Past)) ?: (l <=> r);
+                return ((changed{l} ?? Past) <=> (changed{r} ?? Past)) ?: (l <=> r);
             });
         }
         list<hash<auto>> all = map getRecord(path, $1), ids;
@@ -172,7 +222,7 @@ class ListHandler inherits AbstractHttpRequestHandler {
             "id": id,
             "created_at": (created{id} ?? Past).format("YYYY-MM-DDTHH:mm:SSZ"),
             "updated_at": (updated{id} ?? Past).format("YYYY-MM-DDTHH:mm:SSZ"),
-        } + Lists{path};
+        } + Lists{path} + (path =~ /orders$/ ? orders{id} : NOTHING);
     }
 }
 
@@ -184,6 +234,28 @@ class EventObserver inherits DataProvider::Observer {
 
     update(string event_id, hash<auto> data_) {
         events.push({"event_id": event_id, "id": data_.id});
+    }
+}
+
+#! The trigger for completed orders, with polls that a test makes
+class CompletedOrderWatch inherits ClickFunnelsDataProvider::ClickFunnelsWatchCompletedOrderDataProvider {
+    private {
+        EventObserver observer();
+    }
+
+    constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest, hash<auto> options)
+            : ClickFunnelsWatchCompletedOrderDataProvider(rest, options) {
+        registerObserver(observer);
+    }
+
+    #! Makes a poll and returns the IDs of the orders that it reported
+    list<int> poll() {
+        pollOnce();
+        list<int> rv = ();
+        while (observer.events.size()) {
+            rv += observer.events.get().id;
+        }
+        return rv;
     }
 }
 
@@ -218,13 +290,20 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
         #! How long to wait for an event that must not come
         const NoEventTimeout = 500ms;
 
+        #! The start date of the trigger in the tests for completed orders
+        const Start = 2001-06-01Z;
+
+        #! Times before and after it
+        const Before = "2001-05-01T10:00:00Z";
+        const After = "2001-06-10T10:00:00Z";
+
         #! The triggers, with the options of each one and the ID of the record that it reports
         const Triggers = {
             "contact-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
             "contact-updated": {"options": {"workspace_id": "w1"}, "id": 1},
             "order-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
             "order-updated": {"options": {"workspace_id": "w1"}, "id": 1},
-            "order-completed": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
+            "order-completed": {"options": {"workspace_id": "w1"}, "id": 1},
             "form-submission-created": {"options": {"workspace_id": "w1", "form_id": "3"}, "id": ListHandler::ListSize},
             "enrollment-created": {"options": {"workspace_id": "w1", "course_id": "5"}, "id": ListHandler::ListSize},
             "fulfillment-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
@@ -236,6 +315,15 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
         map addTestCase($1 + ": more new records than a poll reads", \manyTest(), $1), keys Triggers;
         map addTestCase($1 + ": a record that is changed between two pages", \changedTest(), $1),
             ("contact-updated", "order-updated");
+        addTestCase("order-completed: which orders are reported", \completedTest());
+        addTestCase("order-completed: each order is reported once", \onceTest());
+        addTestCase("order-completed: positions of older versions, and invalid ones", \positionTest());
+        addTestCase("order-completed: positions of another workspace or start date", \otherPositionTest());
+        addTestCase("order-completed: the start date of the action", \actionStartTest());
+        addTestCase("order-completed: more orders than the trigger remembers", \forgottenTest());
+        addTestCase("order-completed: orders that are completed in a pause", \pauseTest());
+        addTestCase("order-completed: invoices that cannot be read", \invoiceErrorTest());
+        addTestCase("order-completed: example data", \exampleTest());
         addTestCase("the courses in a form", \coursesTest());
         set_return_value(main());
     }
@@ -262,6 +350,8 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
         int id = Triggers{name}.id;
         if (isUpdated(name)) {
             handler.setRecords(ListHandler::ListSize, {}, {"" + id: ListHandler::Future});
+            # for the trigger for completed orders
+            handler.setOrders({}, {"" + id: ({"paid_at": "2099-01-01T00:00:00Z"},)});
         } else {
             # as many old records as a poll reads were changed after the new one
             handler.setRecords(ListHandler::ListSize, {"" + id: ListHandler::Future},
@@ -310,9 +400,399 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
         assertEq(ListHandler::Future + 1D + 2s, position);
     }
 
-    #! Returns True if a trigger reports changed records
+    #! Returns True if a trigger reads the records that were changed last
     private bool isUpdated(string name) {
-        return name =~ /-updated$/;
+        return name =~ /-(updated|completed)$/;
+    }
+
+    #! Returns the trigger for completed orders, which starts at @ref Start
+    private CompletedOrderWatch getWatch(*reference<MessageAppender> appender, *hash<auto> options) {
+        CompletedOrderWatch rv(provider.getRestClient(), {"workspace_id": "w1", "start_date": Start} + options);
+        appender = new MessageAppender();
+        Logger log("triggers", LoggerLevel::getLevelInfo());
+        log.addAppender(appender);
+        rv.setLogger(log);
+        handler.takeInvoiceRequests();
+        return rv;
+    }
+
+    #! Returns the time of a change after the start; a higher number is a later one
+    private static string changedAt(int n) {
+        return (2001-07-01Z + seconds(n)).format("YYYY-MM-DDTHH:mm:SSZ");
+    }
+
+    #! Only orders that were completed after the start are reported, whenever they were changed
+    private completedTest() {
+        hash<string, hash<auto>> cases = {
+            "created and completed after the start": {"order": {"created_at": After}, "event": True},
+            "created at the start": {"order": {"created_at": "2001-06-01T00:00:00Z"}, "event": True},
+            "created after the start, not completed": {
+                "order": {"created_at": After, "service_status": "pending"},
+            },
+            "created after the start, with a paid invoice, but not completed": {
+                "order": {"created_at": After, "service_status": "pending", "billing_status": "paid"},
+            },
+            "created before the start, paid after it": {
+                "invoices": ({"paid_at": NOTHING}, {"paid_at": After}),
+                "event": True,
+            },
+            "created before the start, paid after it, and refunded": {
+                "order": {"billing_status": "refunded"},
+                "invoices": ({"paid_at": After, "status": "refunded"},),
+                "event": True,
+            },
+            "created and paid before the start, whenever it was set to completed": {
+                "invoices": ({"paid_at": Before},),
+            },
+            "created and paid before the start, with another paid invoice after it": {
+                "invoices": ({"paid_at": After}, {"paid_at": Before}),
+            },
+            "created before the start, without a paid invoice": {"invoices": ({"paid_at": NOTHING},)},
+            "created before the start, with a time that is none": {"invoices": ({"paid_at": "n/a"},)},
+            "a subscription that is active": {
+                "order": {"order_type": "subscription-order", "service_status": "active", "created_at": After},
+            },
+            "a subscription that ran out after the start": {
+                "order": {"order_type": "subscription-order", "paid_until": After},
+                "event": True,
+                "read": False,
+            },
+            "a subscription that ran out before the start": {
+                "order": {"order_type": "subscription-order", "paid_until": Before},
+                "read": False,
+            },
+            "a subscription that is paid for a time to come, with a payment after the start": {
+                "order": {"order_type": "subscription-order", "paid_until": "2099-01-01T00:00:00Z"},
+                "invoices": ({"paid_at": Before}, {"paid_at": After}),
+                "event": True,
+            },
+            "a subscription that is paid for a time to come, without a payment after the start": {
+                "order": {"order_type": "subscription-order", "paid_until": "2099-01-01T00:00:00Z"},
+                "invoices": ({"paid_at": Before},),
+            },
+            "a subscription created after the start that is completed": {
+                "order": {"order_type": "subscription-order", "created_at": After},
+                "event": True,
+            },
+        };
+
+        foreach hash<auto> c in (cases.pairIterator()) {
+            handler.setRecords(3, {});
+            handler.setOrders({"2": {"updated_at": changedAt(1)} + c.value.order}, {"2": c.value.invoices ?? ()});
+            MessageAppender appender;
+            CompletedOrderWatch watch = getWatch(\appender);
+            assertEq(c.value.event ? (2,) : (), watch.poll(), c.key);
+            # the invoices are read only if they are needed
+            bool read = c.value.read ?? (exists c.value.invoices);
+            assertEq(read ? ("2",) : (), handler.takeInvoiceRequests(), c.key);
+            # a completed order that is not reported is in the log
+            bool completed = (c.value.order.service_status ?? "completed") == "completed";
+            assertEq(completed && !c.value.event ? 1 : 0, (select appender.messages,
+                $1 =~ /order "2" is completed, but .* does not show that this was after 2001-0/).size(), c.key);
+            # each change is looked at once
+            assertEq((), watch.poll(), c.key);
+            assertEq((), handler.takeInvoiceRequests(), c.key);
+        }
+    }
+
+    #! An order is reported when it is completed, and not again when it is changed later, also after a restart
+    private onceTest() {
+        handler.setRecords(4, {});
+        handler.setOrders({
+            "1": {"created_at": After, "updated_at": changedAt(1), "service_status": "pending"},
+            "2": {"created_at": After, "updated_at": changedAt(2)},
+            "3": {"updated_at": changedAt(3), "service_status": "pending"},
+        });
+        CompletedOrderWatch watch = getWatch();
+        *hash<auto> checkpoint;
+        bool fail = False;
+        code<nothing(hash<auto>)> saver = nothing sub (hash<auto> cp) {
+            if (fail) {
+                throw "SAVE-ERROR", "cannot store the position";
+            }
+            checkpoint = cp;
+        };
+        watch.setCheckpointPersistence(NOTHING, saver);
+        assertEq((2,), watch.poll());
+        # the first order is completed; the second one is only changed
+        handler.setOrders({
+            "1": {"updated_at": changedAt(4), "service_status": "completed"},
+            "2": {"updated_at": changedAt(5), "billing_status": "refunded"},
+        });
+        assertEq((1,), watch.poll());
+
+        # after a restart, too; the third order is paid now
+        watch = getWatch();
+        watch.setCheckpointPersistence(checkpoint, saver);
+        assertEq((), watch.poll());
+        handler.setOrders({
+            "1": {"updated_at": changedAt(6)},
+            "2": {"updated_at": changedAt(7)},
+            "3": {"updated_at": changedAt(8), "service_status": "completed"},
+        }, {"3": ({"paid_at": changedAt(8)},)});
+        assertEq((3,), watch.poll());
+
+        # an order is not reported again if only the position could not be stored
+        handler.setOrders({"4": {"created_at": After, "updated_at": changedAt(9)}});
+        fail = True;
+        assertEq((4,), watch.poll());
+        assertEq((), watch.poll());
+        fail = False;
+        assertEq((), watch.poll());
+        assertEq(date(changedAt(9)), checkpoint.last_check);
+        watch = getWatch();
+        watch.setCheckpointPersistence(checkpoint, saver);
+        handler.setOrders(map {"" + $1: {"updated_at": changedAt(10 + $1)}}, xrange(1, 5));
+        assertEq((), watch.poll());
+    }
+
+    #! A position of an older version is the time when the newest order was created that was reported
+    private positionTest() {
+        handler.setRecords(4, {});
+        handler.setOrders({
+            # created before the position, and completed before and after it
+            "1": {"created_at": After, "updated_at": changedAt(11)},
+            "2": {"created_at": After, "updated_at": changedAt(12)},
+            "3": {"created_at": changedAt(10), "updated_at": changedAt(13)},
+            "4": {"created_at": changedAt(14), "updated_at": changedAt(14)},
+        }, {"1": ({"paid_at": After},), "2": ({"paid_at": changedAt(12)},), "3": ({"paid_at": changedAt(10)},)});
+        CompletedOrderWatch watch = getWatch();
+        hash<auto> checkpoint = {"version": 1, "last_check": date(changedAt(10)), "last_ids": ("3",)};
+        code<nothing(hash<auto>)> saver = nothing sub (hash<auto> cp) {};
+        watch.setCheckpointPersistence(checkpoint, saver);
+        assertEq((2, 4), watch.poll());
+
+        checkpoint += {
+            "completed_after": Start,
+            "reported": ("1",),
+            "reported_before": (),
+            "reported_before_until": NOTHING,
+        };
+        foreach hash<auto> wrong in ((
+            {"completed_after": "yesterday"},
+            {"completed_after": 5D},
+            {"reported": "1"},
+            {"reported": (1,)},
+            {"reported_before": NOTHING},
+            {"reported_before_until": "yesterday"},
+            {"version": 2},
+            {"last_ids": NOTHING},
+        )) {
+            watch = getWatch();
+            assertThrows("WATCH-CHECKPOINT-ERROR", \watch.setCheckpointPersistence(), (checkpoint + wrong, saver));
+        }
+        watch = getWatch();
+        watch.setCheckpointPersistence(checkpoint, saver);
+        assertEq((2, 3, 4), watch.poll());
+    }
+
+    #! The orders that were reported are left out together with a position that is not used
+    private otherPositionTest() {
+        handler.setRecords(3, {});
+        handler.setOrders({
+            "1": {"created_at": After, "updated_at": changedAt(1)},
+            "2": {"created_at": After, "updated_at": changedAt(2)},
+            "3": {"created_at": Before, "updated_at": changedAt(30)},
+        }, {"3": ({"paid_at": changedAt(5)},)});
+        code<nothing(hash<auto>)> saver = nothing sub (hash<auto> cp) {};
+        date position = date(changedAt(20));
+        hash<auto> checkpoint = {
+            "version": 1,
+            "last_check": position,
+            "last_ids": ("9",),
+            "choice": {"workspace_id": "w1"},
+            "start_date": position,
+            "completed_after": date(changedAt(10)),
+            "reported": ("1",),
+            "reported_before": ("2",),
+            "reported_before_until": date(changedAt(10)),
+        };
+        # what version 1.5 stored
+        hash<auto> earlier = checkpoint - ("completed_after", "reported", "reported_before", "reported_before_until");
+
+        foreach hash<auto> cp in ((checkpoint, earlier)) {
+            string label = exists cp.completed_after ? "this version" : "version 1.5";
+            # the same workspace: the trigger goes on; the third order was completed before the position
+            CompletedOrderWatch watch = getWatch();
+            watch.setCheckpointPersistence(cp, saver);
+            assertEq((), watch.poll(), label);
+
+            # another workspace
+            watch = getWatch(NOTHING, {"workspace_id": "w2"});
+            watch.setCheckpointPersistence(cp, saver);
+            assertEq((1, 2, 3), watch.poll(), label);
+
+            # another workspace, and the start date is the time of the position
+            watch = getWatch(NOTHING, {"workspace_id": "w2", "start_date": position});
+            watch.setCheckpointPersistence(cp, saver);
+            handler.setOrders({"3": {"created_at": changedAt(20)}});
+            assertEq((3,), watch.poll(), label);
+            handler.setOrders({"3": {"created_at": Before}});
+
+            {
+                # an earlier start date of the action
+                DataProviderDataContextHelper dch({"start_date": Start});
+                watch = getWatch();
+                watch.setCheckpointPersistence(cp, saver);
+                assertEq((1, 2, 3), watch.poll(), label);
+            }
+            {
+                # the start date of the action is the stored one
+                DataProviderDataContextHelper dch({"start_date": position});
+                watch = getWatch(NOTHING, {"start_date": position});
+                watch.setCheckpointPersistence(cp, saver);
+                assertEq((), watch.poll(), label);
+            }
+        }
+
+        # a wrong value is an error also if the position is not used
+        CompletedOrderWatch watch = getWatch(NOTHING, {"workspace_id": "w2"});
+        assertThrows("WATCH-CHECKPOINT-ERROR", "completed orders", \watch.setCheckpointPersistence(),
+            (checkpoint + {"reported": "1"}, saver));
+    }
+
+    #! An order of exactly the start date is reported also if the date is a value of the action
+    private actionStartTest() {
+        handler.setRecords(2, {});
+        handler.setOrders({
+            "1": {"created_at": "2001-05-31T23:59:59Z", "updated_at": changedAt(1)},
+            "2": {"created_at": "2001-06-01T00:00:00Z", "updated_at": changedAt(2)},
+        });
+        DataProviderDataContextHelper dch({"start_date": Start});
+        CompletedOrderWatch watch = getWatch();
+        assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity());
+        assertEq((2,), watch.poll());
+    }
+
+    #! The trigger forgets the orders that it reported first, and does not report them again
+    private forgottenTest() {
+        # the first 1000 orders are in one list of IDs, the next 1000 in the other one
+        handler.setRecords(2100, {});
+        handler.setOrders(map {"" + $1: {"created_at": changedAt($1), "updated_at": changedAt($1)}}, xrange(1, 1001),
+            map {"" + $1: ({"paid_at": changedAt($1)},)}, xrange(1, 2101));
+        CompletedOrderWatch watch = getWatch();
+        *hash<auto> checkpoint;
+        code<nothing(hash<auto>)> saver = nothing sub (hash<auto> cp) {
+            checkpoint = cp;
+        };
+        watch.setCheckpointPersistence(NOTHING, saver);
+        assertEq((map $1, xrange(1, 1001)), watch.poll());
+        handler.setOrders(map {"" + $1: {"created_at": changedAt($1), "updated_at": changedAt($1)}},
+            xrange(1001, 2001));
+        assertEq((map $1, xrange(1001, 2001)), watch.poll());
+        assertEq(2000, checkpoint.reported.size() + checkpoint.reported_before.size());
+        assertEq(Start - 1us, checkpoint.completed_after);
+        # Qorus stores at most 64 KB; the IDs of the service are longer than the ones here
+        assertLt(64 * 1024, Serializable::serialize(checkpoint + {
+            "reported": (map sprintf("%015s", $1), checkpoint.reported),
+            "reported_before": (map sprintf("%015s", $1), checkpoint.reported_before),
+        }).size());
+
+        # with the next order, the trigger forgets the first 1000
+        handler.setOrders({"2001": {"created_at": changedAt(4001), "updated_at": changedAt(4001)}});
+        assertEq((2001,), watch.poll());
+        assertEq(1001, checkpoint.reported.size() + checkpoint.reported_before.size());
+        assertEq(date(changedAt(1001)), checkpoint.completed_after);
+        assertEq((), handler.takeInvoiceRequests());
+
+        # the first one is forgotten, the second one is not; the third one was completed long after it was created, and
+        # the payment of the fourth one was known late; the fifth one was paid long before it was set to completed
+        handler.setOrders({
+            "7": {"updated_at": changedAt(4002)},
+            "1700": {"updated_at": changedAt(4003)},
+            "2002": {"created_at": Before, "updated_at": changedAt(4004)},
+            "2003": {"created_at": Before, "updated_at": changedAt(4005)},
+            "2004": {"created_at": changedAt(5), "updated_at": changedAt(4006)},
+        }, {
+            "2002": ({"paid_at": changedAt(4004)},),
+            "2003": ({"paid_at": changedAt(3990)},),
+            "2004": ({"paid_at": changedAt(6)},),
+        });
+        MessageAppender appender;
+        watch = getWatch(\appender);
+        watch.setCheckpointPersistence(checkpoint, saver);
+        assertEq((2002, 2003), watch.poll());
+        assertEq(("7", "2002", "2003", "2004"), handler.takeInvoiceRequests());
+        list<string> messages = select appender.messages, $1 =~ /is completed, but/;
+        assertEq(2, messages.size());
+        assertRegex("order \"7\" is completed.* after 2001-07-01 00:16:41 ", messages[0]);
+        assertRegex("order \"2004\" is completed.* after 2001-07-01 00:16:41 ", messages[1]);
+    }
+
+    #! All orders that were completed in a pause are reported, whatever their number, up to the limit of a poll
+    private pauseTest() {
+        # how many orders were reported before the pause, and how many others were completed in it
+        foreach list<int> n in ((499, 400), (499, 502), (499, 999), (999, 1), (999, 502), (999, 999), (1999, 999)) {
+            string msg = sprintf("%d and %d orders", n[0], n[1]);
+            int first = n[0] + 1;
+            int last = n[0] + n[1];
+            # the order that was completed first and changed last
+            string id = "" + (last + 1);
+            foreach string created in ((Before, changedAt(3000))) {
+                handler.setRecords(last + 1, {});
+                CompletedOrderWatch watch = getWatch();
+                *hash<auto> checkpoint;
+                code<nothing(hash<auto>)> saver = nothing sub (hash<auto> cp) {
+                    checkpoint = cp;
+                };
+                watch.setCheckpointPersistence(NOTHING, saver);
+                # a poll reads up to 1000 orders
+                for (int i = 1; i < first; i += 1000) {
+                    list<int> ids = map $1, xrange(i, min(i + 1000, first));
+                    handler.setOrders(map {"" + $1: {
+                        "created_at": changedAt($1), "updated_at": changedAt($1),
+                    }}, ids);
+                    assertEq(ids, watch.poll(), msg);
+                }
+
+                handler.setOrders((map {"" + $1: {
+                    "created_at": changedAt(3000 + $1), "updated_at": changedAt(3000 + $1),
+                }}, xrange(first, last + 1)) + {
+                    id: {"created_at": created, "updated_at": changedAt(9000)},
+                }, {id: ({"paid_at": changedAt(3001)},)});
+                watch = getWatch();
+                watch.setCheckpointPersistence(checkpoint, saver);
+                assertEq((map $1, xrange(first, last + 2)), watch.poll(), msg);
+                # none of them is reported again
+                handler.setOrders(map {"" + $1: {"updated_at": changedAt(10000 + $1)}}, xrange(first, last + 2));
+                assertEq((), watch.poll(), msg);
+            }
+        }
+    }
+
+    #! If the invoices of an order cannot be read now, the next poll tries it again; if they cannot be read at all, the
+    #! order is not reported
+    private invoiceErrorTest() {
+        handler.setRecords(2, {});
+        handler.setOrders({"1": {"updated_at": changedAt(1)}, "2": {"created_at": After, "updated_at": changedAt(2)}},
+            {"1": 500});
+        MessageAppender appender;
+        CompletedOrderWatch watch = getWatch(\appender);
+        assertEq((), watch.poll());
+        assertEq(1, (select appender.messages, $1 =~ /^ERROR Error polling order.completed/).size());
+        handler.setOrders({}, {"1": ({"paid_at": After},)});
+        assertEq((1, 2), watch.poll());
+
+        foreach int status in (403, 404) {
+            handler.setOrders({}, {"1": status});
+            watch = getWatch(\appender);
+            assertEq((2,), watch.poll());
+            assertEq(1, (select appender.messages, $1 =~ /^WARN .*cannot read the invoices of the order "1"/).size());
+        }
+    }
+
+    #! The example is a completed order, if there is one
+    private exampleTest() {
+        handler.setRecords(3, {});
+        handler.setOrders({"2": {"updated_at": changedAt(1)}, "3": {
+            "updated_at": changedAt(2),
+            "service_status": "pending",
+        }});
+        CompletedOrderWatch watch = getWatch();
+        assertEq(2, watch.getExampleEventData("order.completed").id);
+        handler.setOrders(map {"" + $1: {"service_status": "pending"}}, xrange(1, 4));
+        hash<auto> example = watch.getExampleEventData("order.completed");
+        assertEq((12345, "completed", "paid"), (example.id, example.service_status, example.billing_status));
     }
 
     #! The list of the courses has their titles
