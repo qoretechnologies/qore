@@ -535,6 +535,7 @@ getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataPro
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfoImpl data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::listRegisteredTypeEntries data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lockAll data-provider-type-cache  # stores no object: a lock
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupBuiltinTypeFromPath data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromId data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromIdEx data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromPath data-provider-type-cache

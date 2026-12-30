@@ -228,12 +228,10 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
             }
         }
         # then the process-wide cache, but only a built-in-marked type: a host-owned, non-built-in type stays hidden
-        # from tenant-isolated code; the exact registered entry like the base, with no descent (qore#10127)
-        *DataProviderTypeEntry entry = proc.lookupTypeEntryFromPath(path);
-        if (entry && entry.isBuiltin()) {
-            return entry.getType();
-        }
-        return NOTHING;
+        # from tenant-isolated code; the exact registered entry like the base, with no descent.  The built-in mark
+        # and the type are read under one read lock inside lookupBuiltinTypeFromPath(), so a concurrent in-place type
+        # replacement cannot pair the old built-in mark with the new, not yet marked type (qore#10127)
+        return proc.lookupBuiltinTypeFromPath(path);
     }
 
     #! Returns a visible type entry from its epheremal ID, or @ref nothing (qore#10127)

@@ -1124,6 +1124,40 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     }
 
     # process-wide registry getter (qore#8245)
+    #! Returns a type from its path only if its registered entry is marked built-in, reading the mark and the type under one read lock (qore#10127)
+    /** Used by the tenant type view (DataProviderTypeReadView) for the process-wide branch of its
+        lookupTypeFromPath(): an exact registered-path lookup like lookupTypeFromPath(), but the type is returned
+        only when the registered entry is marked built-in, so a host-owned, non-built-in type stays hidden from
+        tenant-isolated code.
+
+        @param path the full path for the type
+
+        @return the type if the exact registered entry for the path is marked built-in, otherwise @ref NOTHING
+
+        @note the built-in mark and the type are read under a single read lock: registerOrReplaceType() replaces an
+        existing entry in place under the write lock, setting the entry's type before its built-in mark, so a reader
+        that read the mark and the type without the lock could pair the old mark (built-in) with the new, not yet
+        marked type and hand out a type the host has not marked built-in; holding the read lock across both reads
+        excludes that writer, so the mark and the type always belong to the same registration (qore#10127)
+    */
+    private *AbstractDataProviderType lookupBuiltinTypeFromPath(string path) {
+        if (path !~ /^\//) {
+            path = "/" + path;
+        }
+        bool needs_lock = !rwlock.lockOwner();
+        if (needs_lock) {
+            rwlock.readLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.readUnlock();
+        }
+        *DataProviderTypeEntry entry = trmap{path};
+        if (entry && entry.isBuiltin()) {
+            return entry.getType();
+        }
+    }
+
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its path
     /** @param path the full path for the type
 
