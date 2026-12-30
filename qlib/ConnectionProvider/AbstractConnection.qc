@@ -3254,7 +3254,7 @@ conn.checkSandboxAccess(True);
 
         @return a digest of the two values
 
-        @since %ConnectionProvider 3.37
+        @since %ConnectionProvider 3.39
     */
     static string getCaPathsId(*string ca_file, *string ca_path) {
         return sprintf("%y", (ca_file, ca_path)).toSHA256();
@@ -3272,7 +3272,7 @@ conn.checkSandboxAccess(True);
         the paths (see getCaPathsId()); the paths themselves are not returned, as the client can be for code that may
         not know them
 
-        @since %ConnectionProvider 3.37
+        @since %ConnectionProvider 3.39
     */
     final private *hash<string, string> getReadCaPaths() {
         AutoLock al(state_lock);
@@ -3283,7 +3283,7 @@ conn.checkSandboxAccess(True);
     /** The \c update_options callback in the clients of the connection is that of this code; see
         callerMayUpdateStoredOptions()
 
-        @since %ConnectionProvider 3.37
+        @since %ConnectionProvider 3.39
     */
     final private *int getCreatorProgramId() {
         return creator_program_id;
