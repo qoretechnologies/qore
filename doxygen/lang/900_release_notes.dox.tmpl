@@ -3955,7 +3955,7 @@
 
     @subsection qore_0813_new_features New Features in Qore
     - complex type support
-      - @ref hashdecl "type safe hashes" (@ref hash_hashdecl_type); ex: @code{.py} hash<MyInfo> = get_info(); @endcode
+      - @ref hashdecl "type safe hashes" (@ref hash_hashdecl_type); ex: @code{.py} hash<MyInfo> h = get_info(); @endcode
       - new system types:
         - @ref Qore::CallStackInfo "CallStackInfo"
         - @ref Qore::DateTimeInfo "DateTimeInfo"
@@ -5795,7 +5795,7 @@
     @par %%try-module Parse Directive to Handle Module Load Errors at Parse Time
     The new @ref try-module "%try-module" parse directive allows for module load errors to be handled at parse time; ex:
     @code{.py}
-%try-module($ex) some-module > 1.0
+%try-module (ex) some-module > 1.0
     printf("error loading module %y: %s: %s\n", ex.arg, ex.err, ex.desc);
     exit(1);
 %endtry
@@ -6114,7 +6114,7 @@ class MyAbstractInterface {
     For example:
     @code{.py}
 "string".strlen()
-&lt;abf05da3&gt;.size()
+<abf05da3>.size()
 500.typeCode()
     @endcode
     Are examples of pseudo-methods on literal values.\n\n
