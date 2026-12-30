@@ -569,7 +569,8 @@ mv.doRequest({"concurrent": True});
     - an error of the commit is raised by the read that ends the search, or by the deletion of its object; if another
       exception is active, it follows that exception in the \c next key of the exception hash
     - if the time limit of sandboxed code ends the search, \c SANDBOX-TIMEOUT is raised once, and the changes are stored
-      if the driver can commit them in the limited time that the module's code has for its cleanup after the limit
+      if the driver can commit them in the limited time that the module's code has for its cleanup after the limit;
+      if that time is not enough, the changes can be lost
     - if an operation fails, the transaction is rolled back at the end of the search, and if there were changes before
       it, the end of the search raises \c SEARCH-CHANGES-LOST; an operation that a savepoint undid, such as an update of
       a single record that matched more than one, does not affect the earlier changes.  An error of the database while

@@ -214,6 +214,7 @@ class SearchTransactionWritesTest inherits QUnit::Test {
                 "the end of the thread": \threadEndTest(),
                 "a cancelled thread": \cancelTest(),
                 "code whose time is over": \timeLimitTest(),
+                "code whose time is over in a change": \timeLimitInChangeTest(),
             };
             foreach hash<auto> i in (cases.pairIterator()) {
                 addTestCase(label + ": " + i.key, \forEach(), (label, i.value));
@@ -1043,6 +1044,36 @@ class SearchTransactionWritesTest inherits QUnit::Test {
         assertEq(("SANDBOX-TIMEOUT",), errors, dsname);
         assertFalse(ds.currentThreadInTransaction(), dsname);
         assertEq("LIMIT", stored(label, 1), dsname);
+        checkAfter(label, ds, dsname);
+    }
+
+    #! A search of sandboxed code that is over its time limit in its second change stores neither of the two
+    /** The second change waits for a row that another connection has locked, so the limit ends it before it is made
+    */
+    private timeLimitInChangeTest(string label, AbstractDatasource ds, string dsname) {
+        if (label != "pgsql") {
+            testSkip("another connection cannot lock a single row");
+        }
+        DbTableDataProvider prov = getProvider(ds);
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setWallTimeLimit(1000);
+        p.setSandboxManager(sm);
+        p.parse("our int changes; sub run(object prov) { object search = prov.searchRecords(); search.next(); "
+            "changes += prov.updateRecords({'st': 'LIMIT'}, {'id': 1}); "
+            "changes += prov.updateRecords({'st': 'LIMIT'}, {'id': 2}); } int sub get() { return changes; }", "run");
+        list<string> errors;
+        {
+            checkh{label}.exec("update " + TableName + " set num = 1 where id = 2");
+            on_exit checkh{label}.rollback();
+            errors = getErrors(sub () { p.callFunction("run", prov); });
+        }
+        assertEq("SANDBOX-TIMEOUT", errors[0], dsname);
+        sm.setWallTimeLimit(0);
+        assertEq(1, p.callFunction("get"), dsname + ": the limit ended the second change");
+        assertFalse(ds.currentThreadInTransaction(), dsname);
+        assertEq("NEW", stored(label, 1), dsname + ": the first change");
+        assertEq("NEW", stored(label, 2), dsname + ": the second change");
         checkAfter(label, ds, dsname);
     }
 
