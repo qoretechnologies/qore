@@ -539,9 +539,14 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - a data provider disconnects its client when it is deleted only if the code that created the provider owns the
       client, whichever code drops the last reference to the provider; the end of a copy of a data provider leaves the
       client connected; a copy whose connection is replaced has the new client for itself, and the original keeps its
-      client and the observers; a client that trusted code gives to a data provider of sandboxed code with
+      client and the observers; a client that trusted code gives to a data provider of sandboxed code, or of trusted
+      code that sandboxed code called, with
       @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
-      stays connected for the trusted code when the provider is deleted
+      stays connected for the trusted code when the provider is deleted, unless the same trusted code created the
+      provider
+    - fixed @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()": it could return @ref True without a
+      reconnect while a reconnect that @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" had stopped
+      was still ending
     - @ref WebSocketClient::WebSocketClient::isReconnecting() "isReconnecting()" returns @ref False after
       @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" and for a client that does not reconnect
       automatically, unless it serves a call of @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()"; it
@@ -8187,6 +8192,8 @@ ws.setEventQueue();
         on_error if (self && WebSocketClient::isTimeOver()) {
             reconnectTimeOver(token);
         }
+        # False when the in-flight latch was released: it can belong to another reconnect from then on
+        bool latched = True;
         string t = gettid().toString();
         {
             AutoLock al(m);
@@ -8226,10 +8233,14 @@ ws.setEventQueue();
             while (True) {
                 {
                     AutoLock al(m);
+                    # the latch is released with the decision: a call of reconnect() made from here on starts another
+                    # reconnect
                     if (isReconnectStopped()) {
+                        do_reconnect = latched = False;
                         break;
                     }
                     if (reconnectSupersededUnlocked()) {
+                        do_reconnect = latched = False;
                         logInfo("Reconnect %d: a connection was started meanwhile; no further attempt is made",
                             retries);
                         break;
@@ -8276,11 +8287,13 @@ ws.setEventQueue();
                     {
                         AutoLock al(m);
                         if (isReconnectStopped()) {
+                            do_reconnect = latched = False;
                             break;
                         }
                         # checked under the lock before waiting, so a connection published before the wait is not
                         # missed
                         if (reconnectSupersededUnlocked()) {
+                            do_reconnect = latched = False;
                             logInfo("Reconnect %d: a connection was started meanwhile; no further attempt is made",
                                 retries);
                             break;
@@ -8288,6 +8301,7 @@ ws.setEventQueue();
                         # the client's host closes the run of the reconnect
                         *ProducerClose::ProducerCloseRun crun = current_run.getRun();
                         if (crun && crun.isClosing()) {
+                            do_reconnect = latched = False;
                             logInfo("Reconnect %d: the client was closed by its host; no further attempt is made",
                                 retries);
                             break;
@@ -8305,7 +8319,7 @@ ws.setEventQueue();
 
             if (connected) {
                 reconnectPostamble();
-            } else {
+            } else if (latched) {
                 AutoLock al(m);
                 do_reconnect = False;
             }
@@ -8331,15 +8345,17 @@ ws.setEventQueue();
             # still 0 and do_reconnect would stay True forever — wedging
             # reconnect() in its "another caller already kicked off recovery"
             # short-circuit.
-            try {
-                # also in a cancelled thread, which gets no lock
-                defer_thread_cancel(sub () {
-                    AutoLock al(m);
-                    do_reconnect = False;
-                });
-            } catch (hash<ExceptionInfo> ex0) {
-                if (ex0.err != "OBJECT-ALREADY-DELETED") {
-                    rethrow;
+            if (latched) {
+                try {
+                    # also in a cancelled thread, which gets no lock
+                    defer_thread_cancel(sub () {
+                        AutoLock al(m);
+                        do_reconnect = False;
+                    });
+                } catch (hash<ExceptionInfo> ex0) {
+                    if (ex0.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
                 }
             }
         }
@@ -11108,7 +11124,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         the copy has no observers.
 
         A client that trusted code gives to a provider that sandboxed code created stays connected when the provider is
-        deleted; the trusted code disconnects it.
+        deleted; the trusted code disconnects it.  The same applies to a provider that other trusted code created when
+        sandboxed code called it.
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
