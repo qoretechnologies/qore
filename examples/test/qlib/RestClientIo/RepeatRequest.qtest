@@ -500,7 +500,7 @@ class RepeatRequestTest inherits QUnit::Test {
         hash<RestClient::RestResponseInfo> response = <RestClient::RestResponseInfo>{
             "status_code":429, "headers":{}, "body":"slow down",
             "redirects":(<HttpRedirectInfo>{"status_code":303, "location":"/result",
-                "request_url":"http://localhost/create", "target_url":"http://localhost/result"},),
+                "request_url":"http://rest.example/create", "target_url":"http://rest.example/result"},),
         };
         auto arg = HttpClientIo::HttpClientConnectionManager::afterSubmission("REST-RESPONSE-ERROR", response);
         assertEq(response.fullType(), arg.fullType());
