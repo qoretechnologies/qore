@@ -1295,9 +1295,10 @@ class DataProviderBatchState {
     - getAppAction() and getAppActionEx() resolve the one action by default, and getActions(), getActionsEx(),
       getActionHash(), getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions
       of the application they return.  If a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception
-      (its argument is the list of the failure records, whose arguments are plain data for every caller, the host
+      (its argument is the list of the failure records, whose arguments are plain data for all that get them, the host
       included) once every action they return has been attempted, and each call attempts a failed callback again (a
-      call by code that may publish what it builds; see below)
+      call by code that may publish what it builds; see below).  Code that a sandbox governs gets the exception and its
+      records with general errors, as from getInitializationFailures() (since %DataProvider 3.74)
     - getAllActions(), searchActionRegex() and searchActionSubstr() resolve the output types that have not been
       attempted yet and never throw for an output type that cannot be built: a callback that failed is not attempted
       again by them, and its action is returned with \c get_output_type and no \c output_type
@@ -1607,8 +1608,8 @@ public hashdecl DataProviderCatalogChangeListenerFailureInfo {
     int revision;
     #! When the listener failed
     date failed;
-    #! The exception the listener raised, with its error, description and argument as plain data for every caller, the
-    #! host included: code and objects are replaced by text that names them (see
+    #! The exception the listener raised, with its error, description and argument as plain data for all that get it,
+    #! the host included: code and objects are replaced by text that names them (see
     #! @ref DataProviderActionCatalog::getCatalogChangeListenerFailures())
     hash<ExceptionInfo> error;
 }
@@ -1907,7 +1908,11 @@ public class DataProviderActionCatalog {
         /** Every critical section holds it with a DataProviderCatalogLock, whose destructor releases it and then
             delivers the changes made while it was held to the catalog change listeners (deliverCatalogChanges()); a
             section entered only when the lock is not held already releases it with unlockCatalog(), which does the
-            same
+            same.
+
+            No code of a caller that a sandbox governs or restricts runs with this lock held.  A thread that holds it
+            starts no deferred registration and waits for none, as the thread that runs it needs the lock.  The mutex
+            of the module manager may be taken with this lock held, never the other way round.
         */
         static Mutex lck();
 
@@ -2025,6 +2030,16 @@ public class DataProviderActionCatalog {
         /** Used to detect a cycle of waits between threads initializing different applications
         */
         static hash<string, string> init_waits = {};
+
+        #! The threads that change a registry without the catalog lock: TID -> @ref True
+        /** While there is one, no qualified result is published (see checkQualifiedRevision()), as the registry can be
+            changed in part, and the revision advances only after the change.  An entry is added with the catalog lock
+            held, so that no publication that holds the lock runs then, and removed without a lock after the revision
+            has advanced, so that the end of a change cannot fail (see commitDiscoveryCatalogMutation())
+
+            @since %DataProvider 3.74
+        */
+        static hash<string, bool> unlocked_mutations = {};
 
         #! Serializes taking an initialization and the cycle check; never held while an initialization runs
         static Mutex init_lck();
@@ -2889,7 +2904,9 @@ class MyProvider {
         sandboxed caller reports its failure as on any other thread. If a module calls this method through a closure or
         call reference that was created for sandboxed code, the call has no effect, so that it does not replace the
         exception that is being handled: a module reports failures in its own methods, not in a closure that it
-        creates on the thread of its caller.
+        creates on the thread of its caller.  The code of a %Program with a sandbox manager that restricts nothing is
+        trusted and may report, but a sandbox governs it, so it reads failures without their details, as any such
+        code does (see getInitializationFailures()).
 
         @since %DataProvider 3.7
     */
@@ -3026,17 +3043,23 @@ class MyProvider {
         list<hash<DataProviderInitializationFailureInfo>> reduced = ();
         foreach hash<DataProviderInitializationFailureInfo> failure in (rv) {
             if (DataProviderActionCatalog::isSandboxAllowed(failure.app)) {
-                reduced += <DataProviderInitializationFailureInfo>{
-                    "kind": failure.kind,
-                    "app": failure.app,
-                    "action": failure.action,
-                    "error": GeneralFailureError,
-                    "description": DataProviderActionCatalog::getGeneralFailureText(failure.kind, failure.app,
-                        failure.action),
-                };
+                reduced += DataProviderActionCatalog::getGeneralFailure(failure);
             }
         }
         return reduced;
+    }
+
+    #! Returns a failure without its details; see readsFailureDetails()
+    private:internal static hash<DataProviderInitializationFailureInfo> getGeneralFailure(
+            hash<DataProviderInitializationFailureInfo> failure) {
+        return <DataProviderInitializationFailureInfo>{
+            "kind": failure.kind,
+            "app": failure.app,
+            "action": failure.action,
+            "error": GeneralFailureError,
+            "description": DataProviderActionCatalog::getGeneralFailureText(failure.kind, failure.app,
+                failure.action),
+        };
     }
 
     #! Returns True if the calling code may read the errors of the applications and actions of others
@@ -3101,6 +3124,8 @@ class MyProvider {
         @since %DataProvider 3.8
     */
     static int getCatalogRevision() {
+        # in the child of a fork(), a change that was running in the parent counts first
+        DataProviderActionCatalog::checkFork();
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         return catalog_revision;
     }
@@ -3187,7 +3212,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
 
     #! Returns the retained failures of catalog change listeners, oldest first
     /** A failure retains the error, the description and the argument of the exception that the listener raised as
-        plain data, for every caller, the host included (code and objects are replaced by strings that name them),
+        plain data, for all that get them, the host included (code and objects are replaced by strings that name them),
         with its location and call stack, and without a chained exception
 
         @param listener_id the handle of one listener; all listeners' failures when omitted
@@ -3588,37 +3613,62 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
 
     #! Runs a registry mutation in the same critical section as discovery sealing and publication
     /** Registry owners outside this class use this boundary when their state contributes to an authoritative
-        provider index. The mutation and revision increment are one linearizable operation, so a collector cannot
-        observe the new registry state with the old catalog revision (or vice versa).
+        provider index. For trusted code, the mutation and the revision increment are one linearizable operation, so a
+        collector cannot observe the new registry state with the old catalog revision (or vice versa).
 
         This API is for registry implementations whose state is serialized with the data-provider catalog. Ordinary
         action execution does not use it; application code should use the typed registration APIs instead.
 
         The lock is not held while the code of a sandboxed Program runs: a mutation that such code gives, or that runs
-        for a restricted or sandboxed caller, runs without it, and the revision advances after it.
+        for a restricted or sandboxed caller, runs without it, and the revision advances after it.  Another thread can
+        then observe the new registry state with the old revision, but it publishes nothing from it: from the beginning
+        of such a mutation to its end, also if it raises an exception, publishQualifiedDiscovery() refuses every token
+        with \c DATA-PROVIDER-DISCOVERY-STALE.
 
         @param mutation mutation callback returning whether registry state changed; the revision advances only after
             a successful callback returning @ref True
 
         @return the callback result
 
-        @throw PERMISSION-DENIED the calling code is the code of a sandboxed Program (since %DataProvider 3.74)
+        @throw PERMISSION-DENIED the calling code is the code of a sandboxed Program, or a module makes the call through
+            a closure or call reference that was created for such code; the mutation is not run then (since
+            %DataProvider 3.74)
+
+        @note A module that changes its registry for a sandboxed caller calls this method in its own methods, not in a
+        closure that it creates on the thread of its caller.
 
         @since %DataProvider 3.8
     */
     static bool commitDiscoveryCatalogMutation(
             code<bool()> mutation) {
-        if (!DataProviderSandboxState::mayRegisterShared()) {
-            # a call that a module makes in its own closure (the cleanup of a failed module load) is made
-            DataProviderActionCatalog::moduleCalls(SandboxManager::getImmediateCaller(), "change the revision");
+        if (!DataProviderSandboxState::mayRegisterShared()
+                && DataProviderActionCatalog::moduleCalls(SandboxManager::getImmediateCaller(),
+                    "change the revision")) {
+            # unlike a mark, the call cannot be ignored: its caller would take the mutation as done
+            DataProviderActionCatalog::refuseChange("change the revision");
         }
         if (!lck.lockOwner() && DataProviderActionCatalog::runUnlocked(mutation)) {
+            # a nested change of the same thread ends before the outer one
+            string tkey = gettid().toString();
+            bool nested = unlocked_mutations{tkey} ?? False;
+            on_exit if (!nested) {
+                remove unlocked_mutations{tkey};
+            }
+            if (!nested) {
+                DataProviderActionCatalog::beginUnlockedMutation(tkey);
+            }
             bool changed = mutation();
             if (changed) {
                 bool counted;
-                # a stopped thread gets no lock, but the registry has changed
+                # a stopped thread gets no lock, but the registry has changed, and the listeners are told
                 on_exit if (!counted) {
                     ++catalog_revision;
+                    try {
+                        DataProviderActionCatalog::deliverCatalogChanges();
+                    } catch (hash<ExceptionInfo> ex) {
+                        # only a thread that no sandbox governs takes a lock for the delivery: it is stopped by the
+                        # error that is being raised, and the next section of the catalog delivers the change
+                    }
                 }
                 DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
                 ++catalog_revision;
@@ -3638,6 +3688,20 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
             ++catalog_revision;
         }
         return changed;
+    }
+
+    #! Records that the current thread changes a registry without the catalog lock; see @ref unlocked_mutations
+    /** Waits for a publication that holds the lock
+
+        @param tkey the TID of the current thread
+    */
+    private:internal static beginUnlockedMutation(string tkey) {
+        # the entries of the parent's threads are removed in the child of a fork() only after this was called once
+        DataProviderActionCatalog::checkFork();
+        # nothing has changed yet, so there is nothing to deliver
+        lck.lock();
+        on_exit lck.unlock();
+        unlocked_mutations{tkey} = True;
     }
 
     #! Returns @ref True if a callback must run without the catalog lock
@@ -3667,6 +3731,11 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         if (caller.module) {
             return True;
         }
+        DataProviderActionCatalog::refuseChange(action);
+    }
+
+    #! Raises the exception for a change of the catalog that the code of a sandboxed Program makes
+    private:internal static nothing refuseChange(string action) {
         throw "PERMISSION-DENIED", sprintf("the code of a sandboxed Program cannot %s of the process-wide data provider "
             "catalog", action);
     }
@@ -3913,7 +3982,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         \c generation 0, \c kind \c "source", \c phase \c "inventory", the provider name in \c identity, and in
         \c module_context the path of the module that registered the provider while it was loaded, or @ref nothing
         if it was registered outside a module load; the exception's error, description and argument are kept as
-        plain data, for every caller, the host included (code and objects are replaced by strings that name them);
+        plain data, for all that get them, the host included (code and objects are replaced by strings that name them);
         code that a sandbox governs gets a general error and description instead, and no \c module_context (since
         %DataProvider 3.74)
 
@@ -4028,6 +4097,8 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
         *hash<string, bool> app_scope = apps
             ? map {$1: True}, apps.iterator() : NOTHING;
         hash<string, string> declared_keys = {};
+        # in the child of a fork(), a change that was running in the parent counts before the generation starts
+        DataProviderActionCatalog::checkFork();
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         hash<string, hash<auto>> modules = expected_initialization_map ? get_module_hash() : {};
         foreach string declared_app in (sort(keys
@@ -4322,6 +4393,11 @@ list<hash<DataProviderDiscoveryFailureInfo>> blocking = map $1, report.failures,
             argument is a @ref DataProviderDiscoveryReportInfo record
         @throw DATA-PROVIDER-DISCOVERY-SESSION-ERROR if the session is not open
 
+        @note For code that a sandbox governs, the report names every application, action and source in the
+        generation's scope that failed, also those that the code may not use, as an identity that is left out would make
+        the catalog look complete.  Their errors, descriptions and arguments are replaced by general ones (since
+        %DataProvider 3.74).
+
         @par Example
         @code{.py}
 # an index is published with the failed apps and actions recorded as unavailable
@@ -4507,7 +4583,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         without the catalog lock, so that it does not stop the other users of the catalog: the revision is checked
         before the publisher runs and again after it returns.  If the catalog changed in the meantime,
         \c DATA-PROVIDER-DISCOVERY-STALE is raised and the publisher's result is discarded; what the publisher did is
-        not undone.
+        not undone, so such a publisher must be safe to run again with a new token.
 
         @param qualification token returned by @ref sealDiscovery()
         @param publisher zero-argument publication callback
@@ -4515,8 +4591,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return the publisher's result
 
         @throw DATA-PROVIDER-DISCOVERY-TOKEN-ERROR if the token is forged, discarded, or already used
-        @throw DATA-PROVIDER-DISCOVERY-STALE if catalog or inventory state changed after sealing, or, for restricted or
-        sandboxed code, while the publisher ran
+        @throw DATA-PROVIDER-DISCOVERY-STALE if catalog or inventory state changed after sealing, or is being changed
+        for restricted or sandboxed code (see commitDiscoveryCatalogMutation()), or, for a publisher of such code, while
+        the publisher ran
 
         @since %DataProvider 3.8
     */
@@ -4555,10 +4632,18 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     }
 
     #! Raises an exception if the catalog is not at the revision of a qualification token; the lock must be held
-    /** @throw DATA-PROVIDER-DISCOVERY-STALE the catalog has another revision
+    /** @throw DATA-PROVIDER-DISCOVERY-STALE the catalog has another revision, or a registry is being changed without
+        the lock
     */
     private:internal static checkQualifiedRevision(DataProviderQualifiedDiscovery qualification) {
         @assert(lck.lockOwner());
+        DataProviderActionCatalog::checkFork();
+        if (unlocked_mutations) {
+            throw "DATA-PROVIDER-DISCOVERY-STALE", sprintf(
+                "qualified data provider discovery generation %d describes revision %d, but a registry of the catalog "
+                    "is being changed", qualification.getGeneration(), qualification.getRevision()),
+                qualification.getReport();
+        }
         if (qualification.getRevision() != catalog_revision) {
             throw "DATA-PROVIDER-DISCOVERY-STALE", sprintf(
                 "qualified data provider discovery generation %d describes revision %d, but the catalog is now at "
@@ -5022,10 +5107,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             remove pending_generic_api_call_apps;
         }
 
-        # drain the snapshot outside the lock.  An error that stops the thread does not leave this method: it would end
-        # the initialization of the module that sets its builder here, and such a module cannot be loaded again.  The
-        # app is marked instead, and the stop is not lost: it stays requested, and registerApp() registers the app that
-        # caused the load again when the module is initialized
+        # drain the snapshot outside the lock.  An error of the builder that stops the thread is not raised here: it
+        # would end the initialization of the module that sets its builder here, and such a module cannot be loaded
+        # again (a cancellation is held back meanwhile).  The app is marked instead, and the stop is not lost: it stays
+        # requested, and registerApp() registers the app that caused the load again when the module is initialized
         int done = 0;
         on_exit if (done < to_register.size()) {
             map DataProviderActionCatalog::markStoppedGenericApiCallApp($1.name), to_register[done..];
@@ -7137,7 +7222,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return a list of actions associated with the given scheme
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
     */
     static *list<hash<DataProviderActionInfo>> getActionsForScheme(string scheme) {
@@ -7164,7 +7249,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionHashEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7200,7 +7285,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionHash()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7292,7 +7377,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionsEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7347,7 +7432,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActions()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7380,7 +7465,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** @return all actions in the cache
         @note an output type whose callback failed is not attempted again, and its action is returned with
         \c get_output_type and no \c output_type; see @ref dataprovider_deferred_output_types; the failure is
-        retained (@ref getInitializationFailures()) with its argument as plain data for every caller, the host
+        retained (@ref getInitializationFailures()) with its argument as plain data for all that get them, the host
         included: code and objects are replaced by text that names them
     */
     static *list<hash<DataProviderActionInfo>> getAllActions() {
@@ -7404,7 +7489,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getAppActionEx()
         @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7444,7 +7529,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getAppAction()
         @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7721,7 +7806,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7757,7 +7842,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7799,7 +7884,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -7842,7 +7927,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
-        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
@@ -9118,7 +9203,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Throws the \c ACTION-OUTPUT-TYPE-ERROR exception for the failures of output-type callbacks
+    /** The callbacks belong to trusted code, and a failure can be one that another reader got: code that a sandbox
+        governs gets the failures as getInitializationFailures() returns them to it
+    */
     private:internal static throwOutputTypeFailures(list<hash<DataProviderInitializationFailureInfo>> failures) {
+        if (!DataProviderActionCatalog::readsFailureDetails()) {
+            failures = map DataProviderActionCatalog::getGeneralFailure($1), failures;
+        }
         hash<DataProviderInitializationFailureInfo> failure = failures[0];
         throw "ACTION-OUTPUT-TYPE-ERROR", sprintf("the output type of action %y of application %y cannot be "
             "built: %s: %s%s", failure.action, failure.app, failure.error, failure.description,
@@ -11724,6 +11815,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             init_owners = map {$1.key: $1.value}, init_owners.pairIterator(), $1.value.fork_gen == fork_gen;
             init_waits = {};
+            # a change of a registry that another thread was making in the parent does not end here: what it has done
+            # counts as a change
+            string tkey = gettid().toString();
+            if (map True, keys unlocked_mutations, $1 != tkey) {
+                unlocked_mutations = unlocked_mutations{tkey} ? {tkey: True} : {};
+                ++catalog_revision;
+            }
             # only this thread runs here
             value_reads = map {$1.key: $1.value}, value_reads.pairIterator(), $1.key == gettid().toString();
             # the parent's worker does not run here; the first sandboxed reader starts one (see startLazyWorker())
@@ -11935,8 +12033,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Returns @ref True if an exception stops the thread: it must reach the caller
+    /** The name alone proves no stop: a callback can raise any error code, and a call of it into another sandboxed
+        %Program raises the errors of that sandbox's limits, while this thread goes on.  Such an error ends no
+        registration: it is an error of this thread only (see isTransientFailure()), and what it left out is tried
+        again.  The name is still needed: a stop that came after the error is raised by the next cancellation point
+    */
     private:internal static bool isStopFailure(hash<ExceptionInfo> ex) {
-        return type(ex.err) == Qore::Type::String && (StopFailures{ex.err} ?? False);
+        return type(ex.err) == Qore::Type::String && (StopFailures{ex.err} ?? False)
+            && DataProviderActionCatalog::stopPending();
     }
 
     #! Restores lazy registrations that did not run to their end, so that the next reader runs them

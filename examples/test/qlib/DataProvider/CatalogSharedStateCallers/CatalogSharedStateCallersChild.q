@@ -53,6 +53,12 @@ public string sub commit_closure() {
     });
 }
 
+public string sub commit_reference() {
+    return attempt(auto sub () {
+        return SharedState::relay(\DataProviderActionCatalog::commitDiscoveryCatalogMutation(), \changed());
+    });
+}
+
 public string sub commit_thread() {
     Queue q();
     background sub () { q.push(commit_direct()); }();
@@ -155,6 +161,17 @@ public auto sub inventory_failures() {
 }
 ';
 
+#! Records the revisions that it is told of
+class RecordingListener inherits DataProviderCatalogChangeListener {
+    public {
+        Queue revisions();
+    }
+
+    catalogChanged(int revision) {
+        revisions.push(revision);
+    }
+}
+
 class FailingListener inherits DataProviderCatalogChangeListener {
     catalogChanged(int revision) {
         throw "LISTENER-ERROR", "listener text", {"arg": "listener"};
@@ -217,6 +234,43 @@ DataProviderQualifiedDiscovery sub qualify(string app) {
     return DataProviderActionCatalog::sealDiscovery(session, True);
 }
 
+#! returns the result of the code in a child made with fork()
+string sub in_child(code c) {
+    if (!Option::HAVE_FORK) {
+        return "no fork";
+    }
+    Socket listener();
+    listener.bind("127.0.0.1:0");
+    listener.listen();
+    int port = listener.getSocketInfo().port;
+    stdout.sync();
+    int pid = fork();
+    if (!pid) {
+        string result;
+        try {
+            result = c();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err + ": " + ex.desc;
+        }
+        Socket s();
+        s.connect("127.0.0.1:" + port);
+        s.send(result + "\n");
+        s.close();
+        exit(0);
+    }
+    # a child that does not report is ended
+    bool reported;
+    on_exit if (!reported) {
+        kill(pid, SIGKILL);
+    }
+    *Socket child = listener.accept(60s);
+    if (!child) {
+        return "no answer";
+    }
+    reported = True;
+    return trim(child.recv(-1, 60s));
+}
+
 string sub show(auto failures) {
     return (map sprintf("[%s: %s arg=%y ctx=%y]", $1.error, $1.description, $1.argument, $1.module_context),
         failures).join(" ");
@@ -240,7 +294,7 @@ sub main() {
         });
 
     # the caller's own code
-    foreach string f in ("commit_direct", "commit_by_name", "commit_closure", "commit_thread") {
+    foreach string f in ("commit_direct", "commit_by_name", "commit_closure", "commit_reference", "commit_thread") {
         counted(f, string sub () { return p.callFunction(f); });
     }
     foreach string f in ("mark_direct", "mark_by_name", "mark_closure", "mark_reference") {
@@ -256,6 +310,16 @@ sub main() {
             on_exit sm.clearInterrupt();
             return attempt(auto sub () { p.callFunction("module_change_stop", sub () { sm.requestInterrupt(); }); });
         });
+        # the catalog change listeners are told of such a change; no other section of the catalog runs meanwhile
+        RecordingListener listener();
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        int revision = DataProviderActionCatalog::getCatalogRevision();
+        string rv = attempt(auto sub () {
+            p.callFunction("module_change_stop", sub () { sm.requestInterrupt(); });
+        });
+        sm.clearInterrupt();
+        row("module_change_stop_told", sprintf("%s +%d", rv, listener.revisions.get(60s) - revision));
     }
     counted("module_change_closure", string sub () { return p.callFunction("module_change_closure"); });
     counted("module_mark", string sub () { return p.callFunction("module_mark", Source); });
@@ -313,6 +377,83 @@ sub main() {
             return host(started, used);
         });
     }));
+
+    # a change that the caller makes through a module, which runs without the lock: a host publishes meanwhile
+    code publish = string sub (DataProviderQualifiedDiscovery qualification) {
+        bool ran;
+        string rv = attempt(auto sub () {
+            return DataProviderActionCatalog::publishQualifiedDiscovery(qualification, auto sub () {
+                ran = True;
+                return "published";
+            });
+        });
+        return rv + (ran ? " ran" : " not run");
+    };
+    foreach string end in ("changed", "error", "stop") {
+        *SandboxManager sm = p.getSandboxManager();
+        if (end == "stop" && !sm) {
+            continue;
+        }
+        DataProviderQualifiedDiscovery qualification = qualify("m-none");
+        Queue started();
+        Queue go();
+        Queue ended();
+        background sub () {
+            ended.push(attempt(auto sub () {
+                p.callFunction("module_change_stop", sub () {
+                    started.push(True);
+                    go.get();
+                    if (end == "error") {
+                        throw "MUTATION-ERROR", "invented";
+                    }
+                    if (end == "stop") {
+                        sm.requestInterrupt();
+                    }
+                });
+            }));
+        }();
+        started.get();
+        int revision = DataProviderActionCatalog::getCatalogRevision();
+        string during = publish(qualification);
+        # the revision has not advanced yet, so a discovery that is sealed now has the same one
+        string sealed = publish(qualify("m-none"));
+        string child = end == "changed" ? in_child(string sub () {
+            # the thread that makes the change does not run here; the first call of the catalogue counts its change
+            int first = DataProviderActionCatalog::getCatalogRevision() - revision;
+            return sprintf("+%d +%d %s", first, DataProviderActionCatalog::getCatalogRevision() - revision,
+                publish(qualify("m-none")));
+        }) : "";
+        during += sprintf(" / %s +%d", sealed, DataProviderActionCatalog::getCatalogRevision() - revision);
+        go.push(True);
+        string rv = ended.get();
+        if (sm) {
+            sm.clearInterrupt();
+        }
+        row("publish-during-" + end, during);
+        row("publish-after-" + end, rv + " / " + publish(qualify("m-none")));
+        if (end == "changed") {
+            row("publish-in-child", child);
+        }
+    }
+    # the thread that makes the change publishes nothing in it, and can publish after a nested change has ended
+    counted("publish-own-change", string sub () {
+        string rv;
+        p.callFunction("module_change_stop", sub () {
+            SharedState::change(False);
+            rv = publish(qualify("m-none"));
+        });
+        return rv + " / " + publish(qualify("m-none"));
+    });
+    # a change of the host excludes a publication, which waits for it and is refused then
+    {
+        DataProviderQualifiedDiscovery qualification = qualify("m-none");
+        Queue results();
+        DataProviderActionCatalog::commitDiscoveryCatalogMutation(bool sub () {
+            background sub () { results.push(publish(qualification)); }();
+            return True;
+        });
+        row("publish-host-change", results.get());
+    }
 
     # reading
     fail = True;

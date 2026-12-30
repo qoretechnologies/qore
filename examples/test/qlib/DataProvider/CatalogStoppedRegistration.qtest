@@ -38,6 +38,7 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
 
         const Deadline = 60s;
 
+        #! the names of the errors of a stop; the name alone stops nothing
         const StopErrors = ("PROGRAM-INTERRUPTED", "THREAD-CANCELLED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT",
             "SANDBOX-ERROR", "STACK-LIMIT-EXCEEDED");
 
@@ -53,15 +54,17 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         addTestCase("a thread that ends in the builder", \endedThreadTest());
         addTestCase("a failure of the builder is retained and not repeated", \failureTest());
         addTestCase("an error of one thread only does not reach the caller, but is repeated", \otherErrorTest());
+        addTestCase("an error that only has the name of a stop", \stopNameTest());
+        addTestCase("a scheme lookup error that only has the name of a stop", \lookupNameTest());
+        addTestCase("an error with the name of a stop in a deferred registration", \deferredNameTest());
         addTestCase("an opt-out after the stop", \optOutTest());
         addTestCase("another definition after the stop", \otherDefinitionTest());
         addTestCase("the application is removed after the stop", \removedTest());
         addTestCase("a stop while a new builder processes the waiting applications", \backlogTest());
         addTestCase("a thread that ends while a new builder processes the waiting applications", \endedBacklogTest());
-        addTestCase("one stop while the module with the builder is loaded", \moduleLoadTest(), (1,));
-        addTestCase("the thread is still stopped after the module with the builder is loaded", \moduleLoadTest(), (2,));
-        addTestCase("a stop in the initialization of the module with the builder", \moduleErrorTest(),
-            ("THREAD-CANCELLED",));
+        addTestCase("a stop while the module with the builder is loaded", \moduleLoadTest());
+        addTestCase("an error with the name of a stop in the initialization of the module with the builder",
+            \moduleErrorTest(), ("THREAD-CANCELLED",));
         addTestCase("another error of the thread in the initialization of the module with the builder",
             \moduleErrorTest(), ("SHARED-INIT-CYCLE",));
         set_return_value(main());
@@ -118,6 +121,19 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         return sub () { throw err, "invented"; };
     }
 
+    #! Returns code that stops its thread: the thread is cancelled, and the next cancellation point raises the error
+    private static code stop() {
+        return sub () {
+            int tid = gettid();
+            Queue done();
+            background sub () { done.push(cancel_thread(tid, "test")); }();
+            done.get(Deadline);
+            Mutex m();
+            m.lock();
+            m.unlock();
+        };
+    }
+
     private static hash<DataProviderAppInfo> getApp(string name) {
         return <DataProviderAppInfo>{
             "name": name,
@@ -163,21 +179,24 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         assertEq(calls + 1, built.size(), label + ": one more registration does not call it");
     }
 
+    #! Registers an application in a thread that is stopped
+    private assertStopped(string name, *string label) {
+        assertEq("THREAD-CANCELLED", registerInThread(name).get(Deadline), label ?? name);
+    }
+
     builderTest() {
-        foreach string err in (StopErrors) {
-            string name = "StoppedBuilder" + $#;
-            on_exit drop(name);
-            on_build{name} = raise(err);
-            assertThrows(err, \DataProviderActionCatalog::registerApp(), getApp(name), err);
-            checkRepeated(name, err);
-        }
+        string name = "StoppedBuilder";
+        on_exit drop(name);
+        on_build{name} = stop();
+        assertStopped(name);
+        checkRepeated(name, "stopped");
     }
 
     firstLookupTest() {
         string name = "StoppedFirstLookup";
         on_exit drop(name);
-        on_lookup = raise("THREAD-CANCELLED");
-        assertThrows("THREAD-CANCELLED", \DataProviderActionCatalog::registerApp(), getApp(name));
+        on_lookup = stop();
+        assertStopped(name);
         assertFalse(exists DataProviderActionCatalog::getApp(name));
         remove on_lookup;
         DataProviderActionCatalog::registerApp(getApp(name));
@@ -188,12 +207,13 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
     secondLookupTest() {
         string name = "StoppedSecondLookup";
         on_exit drop(name);
+        code c = stop();
         on_lookup = sub () {
             if (lookups == 2) {
-                throw "THREAD-CANCELLED", "invented";
+                c();
             }
         };
-        assertThrows("THREAD-CANCELLED", \DataProviderActionCatalog::registerApp(), getApp(name));
+        assertStopped(name);
         assertEq(2, lookups);
         checkRepeated(name, "second lookup");
     }
@@ -201,9 +221,9 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
     stoppedTwiceTest() {
         string name = "StoppedTwice";
         on_exit drop(name);
-        on_build{name} = raise("THREAD-CANCELLED");
-        assertThrows("THREAD-CANCELLED", \DataProviderActionCatalog::registerApp(), getApp(name), "first");
-        assertThrows("THREAD-CANCELLED", \DataProviderActionCatalog::registerApp(), getApp(name), "second");
+        on_build{name} = stop();
+        assertStopped(name, "first");
+        assertStopped(name, "second");
         checkRepeated(name, "stopped twice");
     }
 
@@ -263,8 +283,52 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
     }
 
     otherErrorTest() {
-        foreach string err in (OtherErrors) {
-            string name = "OtherError" + $#;
+        checkErrors("OtherError", OtherErrors);
+    }
+
+    #! A call into another sandboxed Program can raise such an error, and the thread goes on
+    stopNameTest() {
+        checkErrors("StopName", StopErrors);
+    }
+
+    #! The application is registered; its scheme is not known to be of a REST connection
+    lookupNameTest() {
+        string name = "StopNameLookup";
+        on_exit drop(name);
+        on_lookup = raise("SANDBOX-TIMEOUT");
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertTrue(exists DataProviderActionCatalog::getApp(name));
+        assertFalse(hasAction(name));
+        assertEq((), built);
+    }
+
+    #! The registrations that follow in the initialization of the application are made
+    deferredNameTest() {
+        string name = "StopNameDeferred";
+        on_exit drop(name);
+        on_build{name} = raise("SANDBOX-TIMEOUT");
+        DataProviderActionCatalog::registerPendingApp(name, sub () {
+            DataProviderActionCatalog::registerApp(getApp(name));
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": name,
+                "action": "later",
+                "display_name": "Later",
+                "short_desc": "a later action",
+                "desc": "a later action",
+                "action_code": DPAT_API,
+                "path": "/later",
+            });
+        });
+        assertTrue(exists DataProviderActionCatalog::getAppAction(name, "later"), "the later action is registered");
+        assertTrue(exists DataProviderActionCatalog::getApp(name));
+        assertFalse(hasAction(name));
+        assertEq((), (map $1.kind, DataProviderActionCatalog::getInitializationFailures((name,)), $1.kind == "app"),
+            "the application has no failure");
+    }
+
+    private checkErrors(string prefix, list<string> errors) {
+        foreach string err in (errors) {
+            string name = prefix + $#;
             on_exit drop(name);
             on_build{name} = raise(err);
             DataProviderActionCatalog::registerApp(getApp(name));
@@ -279,8 +343,8 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
     optOutTest() {
         string name = "StoppedOptOut";
         on_exit drop(name);
-        on_build{name} = raise("THREAD-CANCELLED");
-        assertThrows("THREAD-CANCELLED", \DataProviderActionCatalog::registerApp(), getApp(name));
+        on_build{name} = stop();
+        assertStopped(name);
         remove on_build{name};
         DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(
             getApp(name) + {"disable_generic_api_call": True}));
@@ -293,8 +357,8 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
     otherDefinitionTest() {
         string name = "StoppedOther";
         on_exit drop(name);
-        on_build{name} = raise("THREAD-CANCELLED");
-        assertThrows("THREAD-CANCELLED", \DataProviderActionCatalog::registerApp(), getApp(name));
+        on_build{name} = stop();
+        assertStopped(name);
         remove on_build{name};
         assertThrows("APP-ERROR", \DataProviderActionCatalog::registerApp(),
             cast<hash<DataProviderAppInfo>>(getApp(name) + {"desc": "another invented application"}));
@@ -305,8 +369,8 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
     removedTest() {
         string name = "StoppedRemoved";
         on_exit drop(name);
-        on_build{name} = raise("THREAD-CANCELLED");
-        assertThrows("THREAD-CANCELLED", \DataProviderActionCatalog::registerApp(), getApp(name));
+        on_build{name} = stop();
+        assertStopped(name);
         drop(name);
         remove on_build{name};
         DataProviderActionCatalog::registerApp(getApp(name));
@@ -320,22 +384,33 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         DataProviderActionCatalog::clearGenericApiCallActionBuilder();
         map DataProviderActionCatalog::registerApp(getApp($1)), names;
         assertEq((), built);
-        on_build{names[1]} = raise("THREAD-CANCELLED");
-        on_build{names[2]} = raise("PROGRAM-INTERRUPTED");
-        assertTrue(DataProviderActionCatalog::setGenericApiCallActionBuilder(\build()),
-            "a stop does not end the initialization of the module that sets the builder");
+        on_build{names[1]} = stop();
+        on_build{names[2]} = stop();
+        Queue result();
+        background sub () {
+            string res = "ended";
+            on_exit result.push(res);
+            try {
+                res = sprintf("%y", DataProviderActionCatalog::setGenericApiCallActionBuilder(\build()));
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+        }();
+        # while a module is initialized, the stop is held back (see moduleLoadTest()); this thread gets it at the next
+        # cancellation point
+        assertEq("THREAD-CANCELLED", result.get(Deadline));
         assertTrue(DataProviderActionCatalog::hasGenericApiCallActionBuilder());
         assertEq((True, False, False), (map hasAction($1), names));
-        assertEq(names, built);
+        assertEq(names[0..1], built);
         remove on_build{names[1]};
         checkRepeatedAction(names[1]);
-        assertThrows("PROGRAM-INTERRUPTED", \DataProviderActionCatalog::registerApp(), getApp(names[2]));
+        assertStopped(names[2]);
         assertFalse(hasAction(names[2]));
         remove on_build{names[2]};
         checkRepeatedAction(names[2]);
         # nothing is left to do
         map DataProviderActionCatalog::registerApp(getApp($1)), names;
-        assertEq(names + (names[1], names[2], names[2]), built);
+        assertEq(names[0..1] + (names[1], names[2], names[2]), built);
     }
 
     endedBacklogTest() {
@@ -381,13 +456,11 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         return map trim($1), output.split("\n"), $1.val();
     }
 
-    moduleLoadTest(int stops) {
-        # with one stop, the registration goes on at once when the module is initialized
-        list<string> first = stops == 1
-            ? ("first: registered", "app: True action: True builder: True")
-            : ("first: THREAD-CANCELLED", "app: True action: False builder: True");
-        assertEq(("before: False",) + first + ("second: registered", "app: True action: True builder: True",
-            "other: True"), runChild("ModuleLoadChild.q", stops.toString()));
+    #! A stop is held back while the module is initialized; the caller gets it afterwards
+    moduleLoadTest() {
+        assertEq(("before: False", "first: THREAD-CANCELLED", "app: True action: True builder: True",
+            "second: registered", "app: True action: True builder: True", "other: True"),
+            runChild("ModuleLoadChild.q"));
     }
 
     #! A module whose initialization failed is not loaded again; the next registration tries it and says so
@@ -395,10 +468,9 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         string state = "app: True action: False builder: False";
         list<string> lines = runChild("ModuleErrorChild.q", "", "CATALOG_TEST_ERROR=" + err);
         list<string> warnings = select lines, $1.find("could not be loaded") >= 0;
-        bool stop = err == "THREAD-CANCELLED";
-        assertEq((stop ? "first: " + err : "first: registered", state, "second: registered", state),
+        assertEq(("first: registered", state, "second: registered", state),
             (select lines, $1.find("could not be loaded") < 0));
-        assertEq(stop ? 1 : 2, warnings.size(), "each registration without a stop reports the module");
+        assertEq(2, warnings.size(), "each registration reports the module");
         assertTrue(warnings.last().find("LOAD-MODULE-ERROR") > 0, warnings.last());
     }
 }

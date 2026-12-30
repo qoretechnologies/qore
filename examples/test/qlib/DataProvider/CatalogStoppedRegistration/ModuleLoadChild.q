@@ -38,19 +38,32 @@ class ModuleLoadChild {
         if (scheme != "invented-rest") {
             return;
         }
-        if (++lookups > 1 && lookups <= 1 + ARGV[0].toInt()) {
-            throw "THREAD-CANCELLED", "invented";
+        if (++lookups == 2) {
+            int tid = gettid();
+            Queue done();
+            background sub () { done.push(cancel_thread(tid, "test")); }();
+            done.get(60s);
+            Mutex m();
+            m.lock();
+            m.unlock();
         }
         return {"cls": Class::forName("RestClient::RestConnection")};
     }
 
     private register(string label, string name) {
-        try {
-            DataProviderActionCatalog::registerApp(getApp(name));
-            printf("%s: registered\n", label);
-        } catch (hash<ExceptionInfo> ex) {
-            printf("%s: %s\n", label, ex.err);
-        }
+        # in a thread of its own, which can be stopped
+        Queue q();
+        background sub () {
+            string rv = "ended";
+            on_exit q.push(rv);
+            try {
+                DataProviderActionCatalog::registerApp(getApp(name));
+                rv = "registered";
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+        }();
+        printf("%s: %s\n", label, q.get(60s));
     }
 
     private show(string name) {

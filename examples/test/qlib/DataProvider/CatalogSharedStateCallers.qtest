@@ -44,8 +44,13 @@ class CatalogSharedStateCallersTest inherits QUnit::Test {
                 addTestCase(name + "the caller's own changes", \ownChangeTest(), (load_mode, kind));
                 addTestCase(name + "a module's changes for the caller", \moduleChangeTest(), (load_mode, kind));
                 addTestCase(name + "the lock while a callback runs", \lockTest(), (load_mode, kind));
+                addTestCase(name + "a publication while a change runs without the lock", \publishDuringChangeTest(),
+                    (load_mode, kind));
                 addTestCase(name + "what the caller reads", \readTest(), (load_mode, kind));
             }
+        }
+        foreach string kind in (("host", "default", "uncontrolled")) {
+            addTestCase("caller " + kind + ": the load of a module fails", \failedLoadTest(), (kind,));
         }
         set_return_value(main());
     }
@@ -53,7 +58,7 @@ class CatalogSharedStateCallersTest inherits QUnit::Test {
     #! The code of a sandboxed Program does not change the revision
     ownChangeTest(string load_mode, string kind) {
         hash<string, string> r = getResults(load_mode, kind);
-        foreach string way in ("direct", "by_name", "closure", "thread") {
+        foreach string way in ("direct", "by_name", "closure", "reference", "thread") {
             # a closure called by a module returns nothing here
             assertEq(kind == "options" ? (way == "closure" ? "ok  +1" : "ok 1 +1") : "PERMISSION-DENIED +0",
                 r{"commit_" + way}, "a change: " + way);
@@ -74,7 +79,13 @@ class CatalogSharedStateCallersTest inherits QUnit::Test {
             assertEq("PROGRAM-INTERRUPTED +1", r."module_change_stop",
                 "a change whose caller is stopped before the catalog counts it");
         }
-        assertEq("ok  +1", r."module_change_closure", "a change in a closure that the module makes");
+        if (kind != "options") {
+            assertEq("PROGRAM-INTERRUPTED +1", r."module_change_stop_told", "the listeners are told of it");
+        }
+        # not known from a call that the caller's code makes; the cleanup of a module load is counted
+        # (see "failed-load")
+        assertEq(kind == "options" ? "ok  +1" : "PERMISSION-DENIED +0", r."module_change_closure",
+            "a change in a closure that the module makes on the caller's thread");
         assertEq("ok  +1", r."module_mark", "a mark");
         if (load_mode == "library") {
             if (kind != "options") {
@@ -102,6 +113,40 @@ class CatalogSharedStateCallersTest inherits QUnit::Test {
         assertEq("ok once DATA-PROVIDER-DISCOVERY-TOKEN-ERROR", r."own_publish_twice", "a token is used once");
         assertEq("held", r."lock-host-change", "a mutation of the host");
         assertEq("held", r."lock-host-publisher", "a publisher of the host");
+    }
+
+    #! No result is published from a registry that is changed in part
+    publishDuringChangeTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        string stale = "DATA-PROVIDER-DISCOVERY-STALE not run";
+        string published = "ok published ran";
+        hash<string, string> ends = {"changed": "ok ", "error": "MUTATION-ERROR"};
+        if (kind != "options") {
+            ends.stop = "PROGRAM-INTERRUPTED";
+        }
+        foreach hash<auto> i in (ends.pairIterator()) {
+            assertEq(sprintf("%s / %s +0", stale, stale), r{"publish-during-" + i.key},
+                i.key + ": a token of before and one of during the change");
+            assertEq(sprintf("%s / %s", i.value, published), r{"publish-after-" + i.key},
+                i.key + ": a new token after the change");
+        }
+        if (r."publish-in-child" != "no fork") {
+            assertEq("+1 +1 " + published, r."publish-in-child",
+                "the child of a fork() during the change counts it once, and publishes with a new token");
+        }
+        assertEq(sprintf("%s / %s +1", stale, published), r."publish-own-change", "the thread that makes the change");
+        assertEq(stale, r."publish-host-change", "a token of before a change of the host");
+    }
+
+    #! The registrations of a module that cannot be loaded are undone, also on the thread of a sandboxed caller
+    failedLoadTest(string kind) {
+        TmpDir tmp("qore-catalog-shared-state-");
+        # the module directory has a stand-in for RestClientDataProvider: it is before the directory of the real one
+        assertEq("app: True action: False factory: False",
+            runScript(tmp, "FailedBuilderLoadChild.q", (dir + "/module", qlib_dir), kind),
+            "the application is registered, the action and the factory of the module are not");
+        assertRegex("LOAD-FAILED: registered", ReadOnlyFile::readTextFile(tmp.path + "/err.txt") ?? "",
+            "the module registered its factory before its initialization failed");
     }
 
     #! The code that a sandbox governs reads no error of others
@@ -136,26 +181,28 @@ class CatalogSharedStateCallersTest inherits QUnit::Test {
 
     private hash<string, string> runChild(string load_mode, string kind) {
         TmpDir tmp("qore-catalog-shared-state-");
-        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"),
-            $1 && normalize_dir($1) != qlib_dir && normalize_dir($1) != dir;
-        unshift path, qlib_dir;
-        if (load_mode == "library") {
-            unshift path, dir;
-        }
-        string out_path = tmp.path + "/out.txt";
-        string err_path = tmp.path + "/err.txt";
-        int rc = system(sprintf("env QORE_MODULE_DIR=%s %s --enable-debug %s %s %s %s > %s 2> %s < /dev/null",
-            shellQuote(path.join(":")), shellQuote(TestInterpreter::qore_interpreter()), exec_mode_flag,
-            shellQuote(dir + "/CatalogSharedStateCallersChild.q"), kind, load_mode, shellQuote(out_path), shellQuote(err_path)));
-        string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
-        assertEq(0, rc, "the child ends normally: " + err);
+        string out = runScript(tmp, "CatalogSharedStateCallersChild.q",
+            load_mode == "library" ? (dir, qlib_dir) : (qlib_dir,), kind + " " + load_mode);
         hash<string, string> rv;
-        foreach string line in ((ReadOnlyFile::readTextFile(out_path) ?? "").split("\n")) {
+        foreach string line in (out.split("\n")) {
             if (*list<*string> l = (line =~ x/^([^|]+)\|(.*)$/)) {
                 rv{l[0]} = l[1];
             }
         }
         return rv;
+    }
+
+    #! Runs a script of the test's directory with the module directories given first; returns its output
+    private string runScript(TmpDir tmp, string script, list<string> first, string args) {
+        list<string> path = first + (select (ENV.QORE_MODULE_DIR ?? "").split(":"),
+            $1 && normalize_dir($1) != qlib_dir && normalize_dir($1) != dir);
+        string out_path = tmp.path + "/out.txt";
+        string err_path = tmp.path + "/err.txt";
+        int rc = system(sprintf("env QORE_MODULE_DIR=%s %s --enable-debug %s %s %s > %s 2> %s < /dev/null",
+            shellQuote(path.join(":")), shellQuote(TestInterpreter::qore_interpreter()), exec_mode_flag,
+            shellQuote(dir + "/" + script), args, shellQuote(out_path), shellQuote(err_path)));
+        assertEq(0, rc, "the child ends normally: " + trim(ReadOnlyFile::readTextFile(err_path) ?? ""));
+        return trim(ReadOnlyFile::readTextFile(out_path) ?? "");
     }
 
     private static string shellQuote(string str) {

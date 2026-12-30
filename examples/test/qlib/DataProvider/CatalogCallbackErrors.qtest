@@ -677,14 +677,19 @@ hash<auto> sub readListenerFailures(int id) {
         assertEq(PlainArg, r.arg);
     }
 
-    #! asserts that the error of an output type that a sandboxed caller got gives the callback's error as plain data
+    #! asserts that the error of an output type that a sandboxed caller got names the actions without the details
+    /** The callbacks are those of trusted code; the details are in the retained failures (see initFailures())
+    */
     private checkOutputTypeError(hash<auto> r, string what, list<string> actions) {
         checkPlain(r, what);
         assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
         assertEq(actions, sort(map $1.action, r.arg), what);
+        assertRegex("DATA-PROVIDER-INITIALIZATION-FAILED", r.desc, what);
+        assertFalse(r.desc.regex("TYPE-ERROR: |JOB-ERROR|output type failure|job failure"), what + ": no details");
         foreach hash<auto> failure in (r.arg) {
-            assertEq("OUTPUT-TYPE-ERROR", failure.error, what);
-            assertEq(PlainArg, failure.argument, what);
+            assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", failure.error, what);
+            assertNothing(failure.argument, what);
+            assertNothing(failure.module_context, what);
         }
     }
 
@@ -1222,12 +1227,11 @@ hash<auto> sub readListenerFailures(int id) {
         }));
         list<string> diag = diagnostics(sub () {
             foreach string what in (("first reader", "second reader", "third reader")) {
-                hash<auto> r = sb.callFunction("readOutputType", app, "out");
-                checkPlain(r, what);
-                assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
-                assertEq(("THROWER-TYPE-ERROR",), map $1.error, r.arg, what);
-                assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.argument, r.arg, what);
+                checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what, ("out",));
             }
+            list<auto> retained = initFailures(app).failures;
+            assertEq(("THROWER-TYPE-ERROR",), (map $1.error, retained), "retained");
+            assertEq((CatalogCallbackErrorsTest::raisingPlain(),), (map $1.argument, retained), "retained");
         });
 %ifdef QoreDebug
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
@@ -1537,8 +1541,8 @@ public class StopValue {
         assertEq(0, boundedWait(done2, rtid), "the next reader gets a result");
         # the failure of the callback is recorded, although the stop ended the round of the worker (qore#9682): the
         # next reader, on another worker, gets it, and the callback is not run again before its retry
-        assertEq("ACTION-OUTPUT-TYPE-ERROR", res2.err);
-        assertEq(("CANCELLED-JOB-ERROR",), map $1.error, res2.arg);
+        checkOutputTypeError(res2, "the next reader", ("out",));
+        assertEq(("CANCELLED-JOB-ERROR",), (map $1.error, initFailures(app).failures));
 %ifdef QoreDebug
         assertEq(1, runs);
 %endif
@@ -2775,11 +2779,7 @@ code sub make_inner_reader(string a) {
             },
         }));
         foreach string what in (("first reader", "second reader", "third reader")) {
-            hash<auto> r = sb.callFunction("readOutputType", app, "out");
-            checkPlain(r, what);
-            assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
-            assertEq(("DEAD-TYPE-ERROR",), map $1.error, r.arg, what);
-            assertEq((DeadPlain,), map $1.argument, r.arg, what);
+            checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what, ("out",));
         }
 %ifdef QoreDebug
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
@@ -2882,10 +2882,7 @@ code sub make_inner_reader(string a) {
             checkPlain(r, what + ": options");
             assertEq("DEAD-OPTIONS-ERROR", r.err, what);
             assertEq(DeadPlain, r.arg, what);
-            r = sb.callFunction("readOutputType", app, "out");
-            checkPlain(r, what + ": output type");
-            assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
-            assertEq((DeadPlain,), map $1.argument, r.arg, what);
+            checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what + ": output type", ("out",));
         }
         assertEq(1, type_runs, "the output-type callback is not run again for the sandboxed readers");
         assertEq(1, options_runs, "the options callback is not run again for the sandboxed readers");

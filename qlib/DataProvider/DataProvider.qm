@@ -2606,9 +2606,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
     @section dataprovider_v3_74 DataProvider v3.74
     - the list of applications and actions that could not be initialized is kept by the code of the host and of
-      modules; a sandboxed caller reads the names of those that it may use
-    - the catalog's lock is not held while code of a restricted or sandboxed caller publishes or changes state, and only
-      the code of the host and of modules changes the catalog's revision
+      modules: the code of a sandboxed %Program that calls
+      @ref DataProvider::DataProviderActionCatalog::reportInitializationFailure() "reportInitializationFailure()" gets
+      \c PERMISSION-DENIED
+    - code that a sandbox governs gets general errors, without the original texts, arguments and module paths, from
+      @ref DataProvider::DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" for the
+      applications that it may use, in an \c ACTION-OUTPUT-TYPE-ERROR exception, and in the report of a discovery that
+      it seals, which names every failure in its scope
+    - only the code of the host and of modules changes the catalog's revision:
+      @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
+      raises \c PERMISSION-DENIED for the code of a sandboxed %Program
+    - the catalog's lock is not held while code of a restricted or sandboxed caller publishes or changes state; no
+      qualified discovery is published while such a change is made, and
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery() "publishQualifiedDiscovery()" can run
+      such a publisher and then raise \c DATA-PROVIDER-DISCOVERY-STALE, so it must be safe to run again
     - a thread that is stopped while it registers a REST application gets its error, and the <tt>make-api-call</tt>
       action of the application is registered when the application is registered again
 
