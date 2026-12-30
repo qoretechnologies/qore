@@ -33375,6 +33375,16 @@ unsigned qore_get_cancel_raise_count() {
     return td ? td->cancel_raise_count : 0;
 }
 
+#ifdef DEBUG
+// documented in qore_thread_intern.h
+void qore_dbg_bump_cancel_raise_count() {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        ++td->cancel_raise_count;
+    }
+}
+#endif
+
 unsigned qore_get_cancel_found_count() {
     ThreadData* td = thread_data.get();
     return td ? td->cancel_found_count : 0;

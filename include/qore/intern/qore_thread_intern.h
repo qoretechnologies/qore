@@ -915,6 +915,12 @@ DLLLOCAL QoreParseOptions runtime_get_module_call_caller_restrictions(const Thre
 */
 DLLLOCAL unsigned qore_get_cancel_raise_count();
 
+#ifdef DEBUG
+//! Debug-only: bumps the current thread's cancel raise count, so a test can reproduce a cancellation point
+//! having raised a non-pending condition (ex: a sandbox memory limit no longer exceeded) without one firing
+DLLLOCAL void qore_dbg_bump_cancel_raise_count();
+#endif
+
 //! Returns the number of the checks of qore_check_cancel() in the current thread that found a request pending
 /** Counted with or without an exception sink: code whose cancellation checks only stop it (an IR lowering, which
     checks without an exception sink) compares the number before and after it to know whether a check stopped it; see

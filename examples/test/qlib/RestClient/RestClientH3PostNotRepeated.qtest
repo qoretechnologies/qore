@@ -72,6 +72,10 @@ class RestClientH3PostNotRepeatedTest inherits QUnit::Test {
             \submittedGetResentTest());
         addTestCase("a POST that never reached a stream is resent when the opportunistic HTTP/3 upgrade fails",
             \unsubmittedPostResentTest());
+        addTestCase("a POST whose submit ends with a non-pending limit is not resent",
+            \submittedPostLimitNotResentTest());
+        addTestCase("a POST whose submit ends with a non-pending limit and a closed connection is not resent",
+            \submittedPostLimitClosedNotResentTest());
         # no path MTU probe is sent once nothing is in flight (debug builds)
         setenv("QORE_QUIC_TEST_DISABLE_PMTUD", "1");
         set_return_value(main());
@@ -182,5 +186,53 @@ class RestClientH3PostNotRepeatedTest inherits QUnit::Test {
         assertGt(upgrades_before, upgradeCount(), "the POST attempted the opportunistic HTTP/3 upgrade");
         # the server received the POST exactly once: the HTTP/3 attempt never submitted it, only the resend reached it
         assertEq(1, handler.methodCount("POST"), "the POST reached the server once");
+    }
+
+    #! a POST whose submit's hand-off to the I/O thread ends with a non-pending sandbox limit (as a memory limit
+    #! that is no longer exceeded) must not be resent: it reached the stream, so the server may have processed it
+    submittedPostLimitNotResentTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the non-pending limit after submit is forced only with dbg_http_client_raise_after_submit()");
+        }
+        CountingHandler handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler);
+        on_exit server.stop();
+        RestClient rc = altSvcClient(port);
+
+        int upgrades_before = upgradeCount();
+        # the next request upgrades to HTTP/3 and reaches a stream; the knob then ends the submit's hand-off wait
+        # with a sandbox limit's error and the thread cancel-raise count bumped but nothing left pending (mode 1)
+        call_function("dbg_http_client_raise_after_submit", 1);
+        on_exit call_function("dbg_http_client_raise_after_submit", 0);
+
+        # the POST reached the stream: the first error is raised, not a resend (a resend would answer 200)
+        assertThrows("SANDBOX-LIMIT-TEST", \rc.post(), ("/", "payload"));
+        # the POST took the opportunistic upgrade exactly once and was not replayed (no resend, no second upgrade)
+        assertEq(upgrades_before + 1, upgradeCount(), "the POST attempted the opportunistic HTTP/3 upgrade once");
+    }
+
+    #! as submittedPostLimitNotResentTest(), but the submit's wait also finds the connection closed in the same
+    #! moment: request() must not treat it as "closed, never sent" and repeat the submitted POST (qore#7247 point 1)
+    submittedPostLimitClosedNotResentTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the non-pending limit after submit is forced only with dbg_http_client_raise_after_submit()");
+        }
+        CountingHandler handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler);
+        on_exit server.stop();
+        RestClient rc = altSvcClient(port);
+
+        int upgrades_before = upgradeCount();
+        # mode 2: the submit ends with a non-pending limit AND the connection is found closed; without the fix,
+        # request() repeats the submitted POST itself over the earlier HTTP version and masks the limit error
+        call_function("dbg_http_client_raise_after_submit", 2);
+        on_exit call_function("dbg_http_client_raise_after_submit", 0);
+
+        assertThrows("SANDBOX-LIMIT-TEST", \rc.post(), ("/", "payload"));
+        assertEq(upgrades_before + 1, upgradeCount(), "the POST attempted the opportunistic HTTP/3 upgrade once");
     }
 }
