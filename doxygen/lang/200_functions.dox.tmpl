@@ -247,8 +247,9 @@ class Reader {
         # ...
     }
 
-    string readLine(int max_chars = 4096, bool trim = True) {
+    string readLine(int max_chars = 4096, bool strip = True) {
         # ...
+        return "";
     }
 }
 
@@ -259,7 +260,7 @@ class CsvReader inherits Reader {
 }
 
 Reader r(path: "data.csv", encoding: "UTF-8");
-string line = r.readLine(trim: False);
+string line = r.readLine(strip: False);
     @endcode
 
     Builtin functions and methods can support named arguments as well. For example:

@@ -302,17 +302,17 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @par Example
     @code{.py}
         int n = (6,2,7,4)[2];
-        list l = (6,2,7,4)[3,1];
-        list l = (6,2,7,4)[2..0];
+        list l1 = (6,2,7,4)[3,1];
+        list l2 = (6,2,7,4)[2..0];
         int last = (6,2,7,4)[-1];
         list tail = (6,2,7,4)[-2..];
         char c = "asdf"[2];
-        string s = "asdf"[3,1];
-        string s = "asdf"[1..];
+        string s1 = "asdf"[3,1];
+        string s2 = "asdf"[1..];
         string suffix = "asdf"[-2..-1];
         int hex = <4e8a23fe>[2];
-        binary b = <4e8a23fe>[3,1];
-        binary b = <4e8a23fe>[..2];
+        binary b1 = <4e8a23fe>[3,1];
+        binary b2 = <4e8a23fe>[..2];
         binary last_bytes = <4e8a23fe>[-2..];
     @endcode
 
@@ -454,7 +454,7 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @par Examples
     @code{.py}
 # create an object
-Mutex obj = new Qore::Mutex();
+Mutex obj = new Qore::Thread::Mutex();
 
 # instantiate a new type-safe hash
 hash<MyHash> h1 = new hash<MyHash>();
@@ -2391,7 +2391,7 @@ if (x || y)
     @ref list_type "list"
 
     @par Example
-    @code{.py} a = 1, 2, "three";@endcode
+    @code{.py} a = (1, 2, "three");@endcode
 
     <b>Arguments Processed by ,</b>
     |!Argument|!Processing
