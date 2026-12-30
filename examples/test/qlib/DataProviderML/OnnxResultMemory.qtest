@@ -1,0 +1,167 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires FsUtil
+%requires ml
+%requires QoreModelRegistry
+%requires QoreOnnxExport
+%requires DataProviderML
+%requires dataframe
+
+%exec-class OnnxResultMemoryTest
+
+#! The results of the ONNX model processors keep the memory of their values
+class OnnxResultMemoryTest inherits QUnit::Test {
+    private {
+        FsUtil::TmpDir dir("qore-onnx-result-memory-");
+        string model_path;
+        string registry_path;
+
+        #! The values of the first call
+        const Values = (1.0, 2.0, 3.0, 4.0);
+    }
+
+    constructor() : Test("ONNX processor result memory", "1.0", \ARGV) {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            addTestCase("ONNX Runtime is not available", sub () { testSkip("no ONNX Runtime support"); });
+            set_return_value(main());
+            return;
+        }
+        # a model with the input X and the outputs X (the input itself) and Y (a copy of it made by a node)
+        binary model = QoreOnnxExport::OnnxGraphBuilder::serialize(
+            QoreOnnxExport::OnnxGraphBuilder::buildModel("qore-ml-pass",
+                (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("X",), ("Y",)),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeInput("X", 1),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeOutput("X", 1),
+                    QoreOnnxExport::OnnxGraphBuilder::makeOutput("Y", 1)),
+                ()));
+        string package = dir.path + DirSep + "package";
+        mkdir_ex(package, 0755, True);
+        model_path = package + DirSep + "model.onnx";
+        {
+            File f();
+            f.open2(model_path, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(model);
+        }
+        registry_path = dir.path + DirSep + "registry";
+        mkdir_ex(registry_path, 0755, True);
+        (new QoreModelRegistry::ModelRegistry({"path": registry_path})).registerPackage(package, {
+            "name": "pass",
+            "execution_config": <ML::OnnxSessionConfig>{"providers": ()},
+        });
+
+        addTestCase("onnx-model: tensor, two windows", \tensorTest(), ("onnx-model", 2));
+        addTestCase("onnx-model: tensor, one window", \tensorTest(), ("onnx-model", 4));
+        addTestCase("onnx-model: columns", \columnsTest(), ("onnx-model", "columns"));
+        addTestCase("onnx-model: dataframe", \columnsTest(), ("onnx-model", "dataframe"));
+        addTestCase("onnx-model: events", \eventsTest(), "onnx-model");
+        addTestCase("registry-model: tensor, two windows", \tensorTest(), ("registry-model", 2));
+        addTestCase("registry-model: tensor, one window", \tensorTest(), ("registry-model", 4));
+        addTestCase("registry-model: columns", \columnsTest(), ("registry-model", "columns"));
+        addTestCase("registry-model: dataframe", \columnsTest(), ("registry-model", "dataframe"));
+        addTestCase("registry-model: events", \eventsTest(), "registry-model");
+        set_return_value(main());
+    }
+
+    private AbstractDataProcessor makeProcessor(string type, string output_mode, int window_size) {
+        hash<auto> options = {
+            "fields": "x",
+            "window_size": window_size,
+            "output_mode": output_mode,
+        };
+        if (type == "onnx-model") {
+            return new DataProviderML::QoreOnnxModelProcessor(options + {
+                "model_path": model_path,
+                "execution_providers": "CPUExecutionProvider",
+            });
+        }
+        return new DataProviderML::QoreRegistryModelProcessor(options + {
+            "registry_path": registry_path,
+            "model_name": "pass",
+        });
+    }
+
+    #! The records as columns whose type is that of the model's input, or a type that is converted to it
+    private static DataFrame::DataFrame makeRecords(list<float> values, bool direct) {
+        return new DataFrame::DataFrame({
+            "x": direct ? new buffer<float32>(values) : new buffer<float64>(values),
+        });
+    }
+
+    #! Allocates and releases memory of the sizes that the test uses
+    private static churn() {
+        for (int i = 0; i < 64; ++i) {
+            ML::Tensor t(data: new buffer<float32>((90.0 + i, 91.0, 92.0, 93.0)), shape: (4, 1));
+            t.toList();
+        }
+    }
+
+    tensorTest(string type, int window_size) {
+        foreach bool direct in ((True, False)) {
+            string label = direct ? "direct input" : "converted input";
+            *AbstractDataProcessor proc = makeProcessor(type, "tensor", window_size);
+            hash<auto> result = proc.processRecordsShape(makeRecords(Values, direct),
+                DataProviderShape::DataFrameBlock);
+            list<hash<auto>> windows = cast<list<hash<auto>>>(result.windows ?? (result,));
+            assertEq(4 / window_size, windows.size(), label + ": windows");
+            # the processor is used again, then released
+            proc.processRecordsShape(makeRecords((21.0, 22.0, 23.0, 24.0), direct),
+                DataProviderShape::DataFrameBlock);
+            churn();
+            assertEq(Values, (map $1[0], getRows(windows, "X")), label + ": the output that is the input");
+            remove proc;
+            churn();
+            assertEq(Values, (map $1[0], getRows(windows, "X")), label + ": after the processor is released");
+            assertEq(Values, (map $1[0], getRows(windows, "Y")), label + ": the other output");
+        }
+    }
+
+    private static list<auto> getRows(list<hash<auto>> windows, string name) {
+        return foldl $1 + $2, (map $1{name}.toList(), windows);
+    }
+
+    columnsTest(string type, string output_mode) {
+        foreach bool direct in ((True, False)) {
+            string label = direct ? "direct input" : "converted input";
+            *AbstractDataProcessor proc = makeProcessor(type, output_mode, 4);
+            auto columns = proc.processRecordsShape(ColumnarResult::fromColumnHash({
+                "x": direct ? new buffer<float32>(Values) : new buffer<float64>(Values),
+            }), DataProviderShape::BufferColumns);
+            *DataFrame::DataFrame frame = proc.processRecordsShape(makeRecords(Values, direct),
+                DataProviderShape::DataFrameBlock);
+            *auto column = columns.getColumn("X");
+            DataFrame::DataFrame part = frame.slice(1, 3);
+            # the processor is used again, then released
+            proc.processRecordsShape(makeRecords((21.0, 22.0, 23.0, 24.0), direct),
+                DataProviderShape::DataFrameBlock);
+            churn();
+            assertEq(Values, frame.getColumn("X"), label + ": DataFrame");
+            remove proc;
+            churn();
+            assertEq(Values, frame.getColumn("X"), label + ": DataFrame after the processor is released");
+            assertEq(Values, frame.getColumn("Y"), label + ": the other output");
+            remove frame;
+            assertEq((2.0, 3.0), part.getColumn("X"), label + ": a part of the DataFrame");
+            assertEq(NT_BUFFER, column.typeCode(), label + ": a column is a buffer");
+            remove columns;
+            churn();
+            assertEq(Values, column.toList(), label + ": a column");
+        }
+    }
+
+    eventsTest(string type) {
+        *AbstractDataProcessor proc = makeProcessor(type, "events", 4);
+        *auto result = proc.processRecordsBulk({"x": Values});
+        remove proc;
+        churn();
+        string key = type == "onnx-model" ? "model_output" : "prediction";
+        assertEq(Values, (map $1.X, result{key}), "the output that is the input");
+        assertEq(Values, (map $1.Y, result{key}), "the other output");
+    }
+}
