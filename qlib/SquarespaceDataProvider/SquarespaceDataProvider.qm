@@ -41,7 +41,7 @@
 module SquarespaceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Squarespace Commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -647,6 +647,12 @@ module SquarespaceDataProvider {
       the data provider factory for Squarespace
 
     @section squarespacedataproviderrelnotes Release Notes
+
+    @subsection squarespacedataproviderv1_7 SquarespaceDataProvider v1.7
+    - the actions <tt>create-order</tt> and <tt>update-stock-quantities</tt> send the header
+      <tt>Idempotency-Key</tt>, which Squarespace requires for these requests; a request that is sent again after a
+      connection error has the same key, so that Squarespace performs it only once
+      (@ref SquarespaceDataProvider::SquarespaceDataProviderBase::doPostOnce() "doPostOnce()")
 
     @subsection squarespacedataproviderv1_6 SquarespaceDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

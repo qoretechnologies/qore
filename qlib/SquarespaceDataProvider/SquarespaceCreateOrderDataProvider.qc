@@ -180,7 +180,7 @@ public class SquarespaceCreateOrderDataProvider inherits SquarespaceDataProvider
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("1.0/commerce/orders", req);
+        return doPostOnce("1.0/commerce/orders", req);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

@@ -123,7 +123,7 @@ public class SquarespaceUpdateStockDataProvider inherits SquarespaceDataProvider
             ),
         };
 
-        return doPost("1.0/commerce/inventory/adjustments", body);
+        return doPostOnce("1.0/commerce/inventory/adjustments", body);
     }
 
     #! Returns static provider info

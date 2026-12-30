@@ -36,6 +36,11 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
             "DELETE": False,
         };
 
+        #! The request header with the idempotency key
+        /** @since SquarespaceDataProvider 1.7
+        */
+        const IdempotencyKeyHeader = "Idempotency-Key";
+
         #! Base constructor options for Squarespace data providers
         const BaseConstructorOptions = {
             "squarespacerestclient": <DataProviderOptionInfo>{
@@ -150,6 +155,25 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         return doRestRequest("POST", path, body);
     }
 
+    #! Makes a POST request with an idempotency key to the Squarespace API
+    /** The request has the header @ref IdempotencyKeyHeader with a new key.  Squarespace requires it to create an order
+        and to adjust stock quantities, and performs the requests with the same key only once: a request that is sent
+        again after a transport error or a rate limit error has the key of the first attempt.
+
+        @param path the API path
+        @param body the request body
+        @return the response body
+
+        @throw SQUARESPACE-API-ERROR if the response indicates an error
+
+        @see https://developers.squarespace.com/commerce-apis/idempotency-key
+
+        @since SquarespaceDataProvider 1.7
+    */
+    hash<auto> doPostOnce(string path, *hash<auto> body) {
+        return doRestRequest("POST", path, body, {IdempotencyKeyHeader: generateIdempotencyKey()});
+    }
+
     #! Makes a PUT request to the Squarespace API
     /** @param path the API path
         @param body the request body
@@ -230,12 +254,14 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         return results;
     }
 
-    #! Generates a UUID for use as an idempotency key
-    /** @return a UUID string
+    #! Generates a unique key for use as an idempotency key
+    /** @return a UUID string, or, without the \c uuid module, 32 random hexadecimal digits
+
+        @since SquarespaceDataProvider 1.7 the \c uuid module is not required
     */
     static string generateIdempotencyKey() {
 %ifdef NoUuid
-        throw "SQUARESPACE-DEPENDENCY-ERROR", "the uuid module is required to generate idempotency keys";
+        return get_random_bytes(16).toHex();
 %else
         return UUID::get();
 %endif
@@ -278,6 +304,7 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
     /** @param method the HTTP method
         @param path the API path
         @param body optional request body
+        @param hdr optional request headers, the same for each attempt
         @return the response body hash
 
         Squarespace API responses are JSON objects with the result data directly in the body.
@@ -288,7 +315,7 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
 
         @throw SQUARESPACE-API-ERROR if the response indicates an error
     */
-    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
+    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, *hash<auto> hdr) {
         int retries = 0;
         while (True) {
             try {
@@ -296,7 +323,7 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
                 if (!exists send_body) {
                     throw "SQUARESPACE-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING, hdr);
 
                 checkResponse(response);
                 return response.body ?? {};

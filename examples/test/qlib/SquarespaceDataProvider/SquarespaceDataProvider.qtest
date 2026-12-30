@@ -175,6 +175,7 @@ class FakeSquarespaceHandler inherits AbstractHttpRequestHandler {
             "method": hdr.method,
             "path": hdr.path,
             "authorization": hdr.authorization,
+            "key": hdr."idempotency-key",
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
         if (rate_limited > 0) {
@@ -206,6 +207,94 @@ class FakeSquarespaceHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A server that reads each request and closes the connection without an answer, until it has to answer
+class ClosingSquarespaceServer {
+    public {
+        #! the idempotency keys of the requests read, in their order
+        list<*string> received = ();
+        #! the number of requests that get no answer
+        int unanswered;
+        #! the URL of the server
+        string url;
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        bool stopping = False;
+    }
+
+    constructor(int unanswered) {
+        self.unanswered = unanswered;
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen(10);
+        url = "http://127.0.0.1:" + listener.getSocketInfo().port;
+        running.inc();
+        background run();
+    }
+
+    #! Stops the server and waits for its thread
+    stop() {
+        stopping = True;
+        running.waitForZero();
+        listener.close();
+    }
+
+    private run() {
+        on_exit running.dec();
+        while (!stopping) {
+            if (!listener.isDataAvailable(50ms)) {
+                continue;
+            }
+            Socket conn;
+            try {
+                conn = TestConnectionCount::acceptOwn(listener, 5s);
+            } catch () {
+                continue;
+            }
+            on_exit conn.close();
+            try {
+                hash<auto> hdr = conn.readHTTPHeader(10s);
+                if (int len = (hdr."content-length" ?? 0).toInt()) {
+                    conn.recv(len, 10s);
+                }
+                push received, hdr."idempotency-key";
+                if (received.size() > unanswered) {
+                    conn.sendHTTPResponse(200, "OK", "1.1", {
+                        "Content-Type": MimeTypeJson,
+                        "Connection": "close",
+                    }, make_json({"id": "o1"}));
+                }
+            } catch () {
+                # the client has closed the connection
+            }
+        }
+    }
+}
+
+#! A client whose first request fails before it is sent
+class UnsentSquarespaceClient inherits SquarespaceRestClient::SquarespaceRestClientIo {
+    public {
+        #! the headers of each attempt
+        list<*hash<auto>> attempts = ();
+    }
+
+    constructor() : SquarespaceRestClientIo({"url": "http://127.0.0.1:1", "token": "test-token"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        push attempts, hdr;
+        if (attempts.size() == 1) {
+            throw "SOCKET-CLOSED", "the connection was closed", {"request_sent": False};
+        }
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "headers": {},
+            "body": {"id": "o1"},
+        };
+    }
+}
+
 public class SquarespaceDataProviderTest inherits QUnit::Test {
     private {
         #! Squarespace REST client for integration tests
@@ -220,6 +309,25 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
             "client_secret": "s,client-secret=s",
             "token": "t,token=s",
             "conn": "c,connection=s",
+        };
+
+        #! The form of an idempotency key that Squarespace accepts
+        const IdempotencyKey = "^[-_0-9A-Za-z]{32,64}$";
+
+        #! A valid order
+        const Order = {
+            "channelName": "Shop",
+            "externalOrderReference": "A-1",
+            "createdOn": 2026-12-29T10:00:00Z,
+            "priceTaxInterpretation": "EXCLUSIVE",
+            "grandTotal": {"currency": "EUR", "value": "10.00"},
+            "lineItems": (
+                {
+                    "lineItemType": "PHYSICAL_PRODUCT",
+                    "quantity": 1,
+                    "unitPricePaid": {"currency": "EUR", "value": "10.00"},
+                },
+            ),
         };
 
         #! Test product ID (created during integration tests)
@@ -241,6 +349,8 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
         addTestCase("ranges of time in requests", \testRequestRanges());
+        addTestCase("the idempotency key of an order and of a stock adjustment", \idempotencyKeyTests());
+        addTestCase("a repeated request has the same idempotency key", \repeatedIdempotencyKeyTests());
 
         # Integration tests (require Squarespace credentials)
         addTestCase("integration tests", \integrationTests());
@@ -1162,6 +1272,146 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
                     service.requests, name);
             }
             assertEq(121, (map $1.id, search.searchRecords()).size(), name);
+        }
+    }
+
+    #! Squarespace requires the header for two requests; each request has a key of its own, and the others have none
+    idempotencyKeyTests() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeSquarespaceHandler handler();
+        server.setHandler("squarespace", "", NOTHING, handler);
+        server.setDefaultHandler("squarespace", handler);
+        SquarespaceDataProvider::SquarespaceDataProvider provider({
+            "squarespacerestclient_options": {
+                "url": "http://127.0.0.1:" + port,
+                "token": "test-token",
+            },
+        });
+
+        # found by the paths of the actions
+        AbstractDataProvider order = provider.getChildProviderEx("orders").getChildProviderEx("create");
+        AbstractDataProvider stock = provider.getChildProviderEx("inventory").getChildProviderEx("update-stock");
+        order.doRequest(Order);
+        order.doRequest(Order);
+        stock.doRequest({"variant_id": "v1", "quantity": 2, "operation": "DECREMENT"});
+        stock.doRequest({"variant_id": "v1", "quantity": 2, "operation": "DECREMENT"});
+        assertEq(("1.0/commerce/orders", "1.0/commerce/orders", "1.0/commerce/inventory/adjustments",
+            "1.0/commerce/inventory/adjustments"), (map $1.path, handler.requests));
+        map assertRegex(IdempotencyKey, $1.key ?? "", $1.path), handler.requests;
+        assertEq(4, (map {$1.key: True}, handler.requests).size(), "each request has a key of its own");
+        # the bodies are sent as before
+        assertEq("A-1", handler.requests[0].body.externalOrderReference);
+        assertEq({"decrementQuantity": ({"variantId": "v1", "quantity": 2},)}, handler.requests[2].body);
+        map assertEq("Bearer test-token", $1.authorization), handler.requests;
+
+        # the other requests have no such header
+        handler.requests = ();
+        SquarespaceRestClient::SquarespaceRestClientIo rest = provider.getRestClient();
+        list<hash<auto>> others = (
+            {"prov": new SquarespaceFulfillOrderDataProvider(rest),
+                "req": {"order_id": "o1", "shouldSendNotification": False}},
+            {"prov": new SquarespaceCreateProductVariantDataProvider(rest),
+                "req": {"product_id": "p1", "sku": "S-1",
+                    "pricing": {"basePrice": {"currency": "EUR", "value": "10.00"}}}},
+            {"prov": new SquarespaceUpdateProductDataProvider(rest), "req": {"product_id": "p1", "name": "New"}},
+            {"prov": new SquarespaceUpdateProductVariantDataProvider(rest),
+                "req": {"product_id": "p1", "variant_id": "v1", "sku": "S-2"}},
+            {"prov": new SquarespaceUpdateProductImageDataProvider(rest),
+                "req": {"product_id": "p1", "image_id": "i1", "altText": "a cup"}},
+            {"prov": new SquarespaceAssignProductImageDataProvider(rest),
+                "req": {"product_id": "p1", "image_id": "i1", "variant_id": "v1"}},
+            {"prov": new SquarespaceUploadProductImageDataProvider(rest),
+                "req": {"product_id": "p1", "fileName": "cup.png"}},
+            {"prov": new SquarespaceCreateProductDataProvider(rest),
+                "req": {"type": "PHYSICAL", "storePageId": "s1",
+                    "variants": ({"sku": "S-1", "pricing": {"basePrice": {"currency": "EUR", "value": "10.00"}}},)}},
+            {"prov": new SquarespaceDeleteProductDataProvider(rest), "req": {"product_id": "p1"}},
+        );
+        foreach hash<auto> other in (others) {
+            other.prov.doRequest(other.req);
+            assertEq($# + 1, handler.requests.size(), other.prov.className());
+            assertNothing(handler.requests[$#].key, other.prov.className());
+        }
+        assertEq(8, (select handler.requests, $1.method == "POST").size());
+        map $1, provider.getChildProviderEx("transactions").searchRecords();
+        assertEq("GET", handler.requests.last().method);
+        assertNothing(handler.requests.last().key);
+
+        # without the uuid module the key has the same form
+        assertRegex(IdempotencyKey, SquarespaceDataProviderBase::generateIdempotencyKey());
+        assertTrue(SquarespaceDataProviderBase::generateIdempotencyKey()
+            != SquarespaceDataProviderBase::generateIdempotencyKey());
+    }
+
+    #! A request that is sent again is the same request: Squarespace performs it once
+    repeatedIdempotencyKeyTests() {
+        date unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
+        DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
+        on_exit DataProviderRetryUtil::setTransportRetryDelayUnit(unit);
+
+        list<hash<auto>> steps = (
+            {"cls": "SquarespaceCreateOrderDataProvider", "req": Order},
+            {"cls": "SquarespaceUpdateStockDataProvider", "req": {"variant_id": "v1", "quantity": 2}},
+        );
+        foreach hash<auto> step in (steps) {
+            code get = AbstractDataProvider sub (SquarespaceRestClient::SquarespaceRestClientIo rest) {
+                return step.cls == "SquarespaceCreateOrderDataProvider"
+                    ? new SquarespaceCreateOrderDataProvider(rest)
+                    : new SquarespaceUpdateStockDataProvider(rest);
+            };
+
+            # the connection fails before the request is sent
+            {
+                UnsentSquarespaceClient rest();
+                assertEq("o1", get(rest).doRequest(step.req).id, step.cls);
+                assertEq(2, rest.attempts.size(), step.cls);
+                assertRegex(IdempotencyKey, rest.attempts[0]."Idempotency-Key" ?? "", step.cls);
+                assertEq(rest.attempts[0], rest.attempts[1], step.cls);
+            }
+
+            # the server closes the connection after it has read the request
+            {
+                ClosingSquarespaceServer server(1);
+                on_exit server.stop();
+                SquarespaceRestClient::SquarespaceRestClientIo rest({"url": server.url, "token": "test-token"});
+                try {
+                    get(rest).doRequest(step.req);
+                } catch (hash<ExceptionInfo> ex) {
+                    # also a request that is not sent again is right
+                    assertEq(1, server.received.size(), ex.err);
+                }
+                assertRegex(IdempotencyKey, server.received[0] ?? "", step.cls);
+                map assertEq(server.received[0], $1, step.cls), server.received;
+                if (m_options.verbose) {
+                    printf("%s: %d request(s) read\n", step.cls, server.received.size());
+                }
+            }
+
+            # the server refuses the first request for its rate limit
+            {
+                HttpServer server(<HttpServerOptionInfo>{
+                    "logger": new Logger("server", LoggerLevel::getLevelError()),
+                });
+                on_exit server.stop();
+                int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+                FakeSquarespaceHandler handler();
+                handler.rate_limited = 1;
+                server.setHandler("squarespace", "", NOTHING, handler);
+                server.setDefaultHandler("squarespace", handler);
+                SquarespaceRestClient::SquarespaceRestClientIo rest({
+                    "url": "http://127.0.0.1:" + port,
+                    "token": "test-token",
+                });
+                get(rest).doRequest(step.req);
+                assertEq(2, handler.requests.size(), step.cls);
+                assertRegex(IdempotencyKey, handler.requests[0].key ?? "", step.cls);
+                assertEq(handler.requests[0].key, handler.requests[1].key, step.cls);
+                assertEq(handler.requests[0].body, handler.requests[1].body, step.cls);
+            }
         }
     }
 }
