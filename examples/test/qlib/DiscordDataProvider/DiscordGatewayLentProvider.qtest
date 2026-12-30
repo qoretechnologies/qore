@@ -110,6 +110,39 @@ class ClientObserver inherits Observer {
     }
 }
 
+#! Tells when it is deleted
+class EndSignal {
+    private {
+        Queue ended;
+    }
+
+    constructor(Queue ended) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.push(True);
+    }
+}
+
+#! A provider that tells when it is gone
+/** The thread that delivered an event can hold the provider for a moment after the observer got the event, so the
+    provider does not always end where the last other reference to it is dropped.  The members of an object are deleted
+    after its destructors have run, so the client has been told to stop when the signal arrives
+*/
+class SignalingProvider inherits DiscordGatewayDataProvider {
+    public {
+        Queue ended();
+    }
+
+    private {
+        EndSignal signal(ended);
+    }
+
+    constructor(DiscordWebSocketClient client) : DiscordGatewayDataProvider(client) {
+    }
+}
+
 #! A forwarding observer that cannot say if it is needed
 class FailingObserver inherits ForwardingObserver {
     public {
@@ -358,16 +391,18 @@ object sub make_own_provider(hash<auto> opts) {
                 return WebSocketClient::WSC_Process;
             },
         });
-        *DiscordGatewayDataProvider provider = new DiscordGatewayDataProvider(client);
+        *SignalingProvider provider = new SignalingProvider(client);
         Program p = getBorrower();
         Queue messages();
         p.callFunction("register", provider, messages, False);
         p.callFunction("start", provider);
         GatewayConnection conn = checkDelivery(messages, "the borrower gets the events");
         if (last_reference) {
+            Queue ended = provider.ended;
             p.callFunction("keep", provider);
             remove provider;
             p.callFunction("release");
+            assertTrue(ended.get(30s), "the provider is gone");
         } else {
             p.callFunction("stop", provider);
         }
@@ -645,7 +680,7 @@ object sub make_own_provider(hash<auto> opts) {
 
     lastReferenceTest(bool observed) {
         DiscordWebSocketClient client = getClient("HTTP/1.1");
-        *DiscordGatewayDataProvider provider = new DiscordGatewayDataProvider(client);
+        *SignalingProvider provider = new SignalingProvider(client);
         ClientObserver observer();
         if (observed) {
             client.registerObserver(observer);
@@ -655,10 +690,12 @@ object sub make_own_provider(hash<auto> opts) {
         p.callFunction("register", provider, messages, False);
         p.callFunction("start", provider);
         checkDelivery(messages, "the borrower gets the events");
+        Queue ended = provider.ended;
         p.callFunction("keep", provider);
         remove provider;
         assertTrue(client.isOpen());
         p.callFunction("release");
+        assertTrue(ended.get(30s), "the provider is gone");
         if (observed) {
             assertTrue(client.isOpen(), "the connection stays");
             client.stopEvents();
