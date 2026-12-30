@@ -40,6 +40,8 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/LocalVar.h"
 
+#include <optional>
+
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreSquareBracketsOperatorNode_op_str_storage("[] operator expression");
 QoreString& QoreSquareBracketsOperatorNode::op_str = QoreSquareBracketsOperatorNode_op_str_storage.value;
@@ -484,12 +486,17 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
                     return QoreValue();
                 bool is_range = (vl[i].getType() == NT_OPERATOR
                     && dynamic_cast<const QoreRangeOperatorNode*>(vl[i].getInternalNode()));
+                // a range is read at one time: another thread can change the list through a weak reference between the
+                // reads of its size and of its elements (qore#9670)
+                QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(is_range ? l.get<const QoreListNode>()
+                    : nullptr, xsink);
+                const QoreValue seq = is_range ? QoreValue(const_cast<QoreListNode*>(*snapshot)) : l;
 
                 int64 start;
                 int64 stop;
                 bool empty;
-                if (is_range && qore_get_effective_selector_range(l, *rh, negative_offsets, broken_list_range, start, stop, empty,
-                        xsink)) {
+                if (is_range && qore_get_effective_selector_range(seq, *rh, negative_offsets, broken_list_range, start,
+                        stop, empty, xsink)) {
                     if (*xsink) {
                         return QoreValue();
                     }
@@ -505,7 +512,7 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
                         }
 
                         QoreValue index_value(j);
-                        ValueHolder entry(doSquareBrackets(l, index_value, false, string_index_char,
+                        ValueHolder entry(doSquareBrackets(seq, index_value, false, string_index_char,
                             negative_offsets, xsink), xsink);
                         if (*xsink) {
                             return QoreValue();
@@ -527,7 +534,7 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
                     continue;
                 }
 
-                ValueHolder entry(doSquareBrackets(l, *rh, is_range, string_index_char, negative_offsets, xsink),
+                ValueHolder entry(doSquareBrackets(seq, *rh, is_range, string_index_char, negative_offsets, xsink),
                     xsink);
                 if (*xsink)
                     return QoreValue();
@@ -708,7 +715,8 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
     qore_type_t right_type = r.getType();
 
     if (right_type == NT_LIST && list_ok) {
-        ConstListIterator it(r.get<const QoreListNode>());
+        QoreWeakReadSnapshot<QoreListNode, qore_list_private> offsets(r.get<const QoreListNode>(), xsink);
+        ConstListIterator it(*offsets);
         switch (left_type) {
             case NT_LIST: {
                 // calculate the runtime element type if possible
@@ -716,6 +724,9 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
                 // try to find a common value type, if any
                 bool vcommon = false;
                 ReferenceHolder<QoreListNode> ret(new QoreListNode(autoTypeInfo), xsink);
+                // the elements are read at one time (qore#9670): no Qore code runs in the loop
+                std::optional<QoreWeakReadGuard> guard(std::in_place,
+                    qore_list_private::get(*l.get<const QoreListNode>())->weak_holders);
                 while (it.next()) {
                     ValueHolder entry(doSquareBrackets(l, it.getValue(), false, string_index_char, negative_offsets,
                         xsink), xsink);
@@ -738,6 +749,7 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
                         QoreTypeInfo::getName(entry->getTypeInfo()));
                 }
 
+                guard.reset();
                 ValueHolder rv(ret.release(), xsink);
 
                 // issue #2791: when performing type folding, do not set to type "any" but rather use "auto"
@@ -790,10 +802,10 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
     switch (left_type) {
         case NT_LIST: {
             const QoreListNode* list = l.get<const QoreListNode>();
-            if (!normalizeIndex(offset, static_cast<int64>(list->size()), negative_offsets)) {
-                return QoreValue();
-            }
-            return list->getReferencedEntry(static_cast<size_t>(offset));
+            int64 size;
+            QoreValue rv;
+            qore_list_private::get(*list)->getReferencedEntryAt(offset, negative_offsets, size, rv);
+            return rv;
         }
 
         case NT_STRING: {
@@ -849,6 +861,7 @@ FunctionalOperatorInterface* QoreSquareBracketsOperatorNode::getFunctionalIterat
 
     // do not evaluate the RHS if the RHS is a list with ranges
     if (rhs_list_range) {
+        qore_weak_loop_sequence(lhs);
         if (lhs->getType() == NT_LIST) {
             value_type = list;
             return new QoreFunctionalSquareBracketsComplexOperator(lhs, right.get<const QoreParseListNode>(),
@@ -866,6 +879,7 @@ FunctionalOperatorInterface* QoreSquareBracketsOperatorNode::getFunctionalIterat
                 value = QoreValue();
             }
             lhs.setValue(value.release(), true);
+            qore_weak_loop_sequence(lhs);
             if (lhs->getType() == NT_LIST) {
                 value_type = list;
                 return new QoreFunctionalSquareBracketsComplexOperator(lhs, right.get<const QoreParseListNode>(),
@@ -892,6 +906,8 @@ FunctionalOperatorInterface* QoreSquareBracketsOperatorNode::getIndexesIterator(
     // we only support functional iteration when the lhd is a list and the rhs is a list; the rhs is evaluated
     // once (qore#5684)
     if (lhs->getType() == NT_LIST && rhs->getType() == NT_LIST) {
+        qore_weak_loop_sequence(lhs);
+        qore_weak_loop_sequence(rhs);
         value_type = list;
         return new QoreFunctionalSquareBracketsOperator(lhs, rhs, string_index_char, negative_offsets, xsink);
     }

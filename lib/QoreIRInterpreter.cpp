@@ -8,6 +8,7 @@
 */
 
 #include "qore/intern/QoreRuntimeDiagnostic.h"
+#include "qore/intern/QoreWeakContainer.h"
 #include "qore/intern/AssertStatement.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QoreJITIncludes.h"
@@ -3604,6 +3605,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_exec_hash_key_access_int(IRValueSlots& 
     if (base.getType() == NT_HASH) {
         const QoreHashNode* h = base.get<const QoreHashNode>();
         bool exists = false;
+        QoreWeakReadGuard guard(qore_hash_private::get(*h)->weak_holders);
         QoreValue v = h->getKeyValueExistence(hka_inst->key_name.c_str(), exists);
         // a key with no value gives no value, as a missing key does and as the AST interpreter reads it
         if (exists && !v.isNothing()) {
@@ -11418,8 +11420,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                                 rhs_val.get<const QoreListNode>(), xsink);
                         }
                         QoreStringNodeValueHelper key(rhs_val);
-                        QoreValue v = h->getKeyValue(**key, xsink);
-                        return (xsink && *xsink) ? QoreValue() : v.refSelf();
+                        return qore_hash_private::get(*h)->getReferencedKeyValue(**key, xsink);
                     }
                     if (lt == NT_OBJECT) {
                         QoreObject* o = const_cast<QoreObject*>(lhs_val.get<const QoreObject>());
@@ -17473,6 +17474,7 @@ dispatch_folded_step_host:
                 QoreValue result(static_cast<int64_t>(0));
                 if (list_val.getType() == NT_LIST) {
                     const QoreListNode* l = list_val.get<const QoreListNode>();
+                    QoreWeakReadGuard guard(qore_list_private::get(*l)->weak_holders);
                     if (index >= 0 && static_cast<size_t>(index) < l->size()) {
                         QoreValue entry = l->retrieveEntry(index);
                         result = entry.isNothing()
@@ -17492,6 +17494,7 @@ dispatch_folded_step_host:
                 QoreValue result(0.0);
                 if (list_val.getType() == NT_LIST) {
                     const QoreListNode* l = list_val.get<const QoreListNode>();
+                    QoreWeakReadGuard guard(qore_list_private::get(*l)->weak_holders);
                     if (index >= 0 && static_cast<size_t>(index) < l->size()) {
                         QoreValue entry = l->retrieveEntry(index);
                         result = entry.isNothing()
@@ -18041,7 +18044,8 @@ dispatch_folded_step_host:
             }
             case QoreIROpcode::CopyCallArg: {
                 QoreValue arg = getIRValue(values, inst->operands.front()).refSelf();
-                if (qore_weak_shared(arg)) {
+                // the list of a loop (a second operand) must not change while the loop runs; an argument is shared
+                if (inst->operands.size() > 1 ? qore_stable_view_needs_copy(arg) : qore_weak_shared(arg)) {
                     arg = qore_weak_share_copy(arg, xsink);
                 }
                 setOwnedValueSlot(values, cleanup, inst->result.id, arg, xsink);
@@ -19291,7 +19295,8 @@ load_local_done:
                     // the member is read from the hash held with a reference of its own (qore#7198)
                     ReferenceHolder<QoreHashNode> h(base.get<const WeakHashReferenceNode>()->lock(), xsink);
                     if (h) {
-                        out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
+                        // the value is returned as it is stored, as the AST interpreter returns it
+                        out = qore_hash_private::get(**h)->getReferencedKeyValue(hka_inst->key_name.c_str(), xsink);
                         if (xsink && *xsink) {
                             if (int rc = raiseInFrame(inst)) {
                                 if (rc == 2) {
@@ -19303,12 +19308,11 @@ load_local_done:
                             cleanupLocalCaches();
                             return exitAfterUnwind();
                         }
-                        // the value is returned as it is stored, as the AST interpreter returns it
-                        out.refSelf();
                     }
                 } else if (base.getType() == NT_HASH) {
                     const QoreHashNode* h = base.get<const QoreHashNode>();
-                    out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
+                    // the value is returned as it is stored, as the AST interpreter returns it
+                    out = qore_hash_private::get(*h)->getReferencedKeyValue(hka_inst->key_name.c_str(), xsink);
                     if (xsink && *xsink) {
                         if (int rc = raiseInFrame(inst)) {
                             if (rc == 2) {
@@ -19320,8 +19324,6 @@ load_local_done:
                         cleanupLocalCaches();
                         return exitAfterUnwind();
                     }
-                    // the value is returned as it is stored, as the AST interpreter returns it
-                    out.refSelf();
                 } else if (base.getType() == NT_OBJECT) {
                     QoreObject* o = const_cast<QoreObject*>(base.get<const QoreObject>());
                     out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
@@ -20457,6 +20459,7 @@ load_local_done:
                 QoreValue out = fromBits(qore_rt_map_hash_key_offset_any(toBits(list_val),
                     mhk->key1.c_str(), offset, xsink));
                 if (*xsink) {
+                    out.discard(xsink);
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -24100,6 +24103,8 @@ load_local_done:
                     ? QoreValue(static_cast<bool>(qore_rt_is_collection_slice(toBits(val))))
                     : QoreIRInterpreter::evalUnary(inst->opcode, val, xsink);
                 if (xsink && *xsink) {
+                    // a result that is ready when the release of what the operation read raises is not used
+                    res.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -24222,6 +24227,10 @@ load_local_done:
                         toBits(left), toBits(right), xsink))
                     : QoreIRInterpreter::evalBinary(inst->opcode, left, right, xsink);
                 if (xsink && *xsink) {
+                    // a result that is ready when the release of what the operation read raises is not used
+                    if (!in_place) {
+                        result.discard(xsink);
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -24675,6 +24684,8 @@ load_local_done:
                     evaluateOwnedListElement(res, xsink);
                 }
                 if (xsink && *xsink) {
+                    // a result that is ready when the release of what the operation read raises is not used
+                    res.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -24717,6 +24728,8 @@ load_local_done:
                     res = QoreIRInterpreter::evalTernary(inst->opcode, first, second, third, xsink);
                 }
                 if (xsink && *xsink) {
+                    // a result that is ready when the release of what the operation read raises is not used
+                    res.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -24744,6 +24757,8 @@ load_local_done:
                 QoreValue res = fromBits(qore_rt_list_int_sprintf_join(
                     toBits(separator), toBits(list), toBits(literal), metadata.getAsBigInt(), xsink));
                 if (xsink && *xsink) {
+                    // a result that is ready when the release of what the operation read raises is not used
+                    res.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -24778,6 +24793,8 @@ load_local_done:
                     res = QoreIRInterpreter::evalQuaternary(inst->opcode, first, second, third, fourth, xsink);
                 }
                 if (xsink && *xsink) {
+                    // a result that is ready when the release of what the operation read raises is not used
+                    res.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -26637,10 +26654,7 @@ load_local_done:
                                     rhs_val.get<const QoreListNode>(), xsink);
                             } else {
                                 QoreStringNodeValueHelper key(rhs_val);
-                                res = h->getKeyValue(**key, xsink);
-                                if (!(xsink && *xsink)) {
-                                    res = res.refSelf();
-                                }
+                                res = qore_hash_private::get(*h)->getReferencedKeyValue(**key, xsink);
                             }
                         } else if (lt == NT_OBJECT) {
                             QoreObject* o = const_cast<QoreObject*>(lhs_val.get<const QoreObject>());
@@ -27592,6 +27606,7 @@ load_local_done:
                         expr_inst->expr);
                 }
                 if (xsink && *xsink) {
+                    res.discard(xsink);
                     unwindForException();
                     return exitAfterUnwind();
                 }
@@ -27642,6 +27657,8 @@ load_local_done:
                         expr_inst->expr);
                 }
                 if (xsink && *xsink) {
+                    // an exception of a destructor in the evaluation leaves an owned result
+                    res.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -27680,6 +27697,8 @@ load_local_done:
                         expr_inst->expr);
                 }
                 if (xsink && *xsink) {
+                    // an exception of a destructor in the evaluation leaves an owned result
+                    res.discard(xsink);
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -28680,7 +28699,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             const qore_list_private* lp = qore_list_private::get(*l);
             size_t start_idx = 0;
@@ -28706,7 +28726,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             const qore_list_private* lp = qore_list_private::get(*l);
             size_t start_idx = 0;
@@ -28732,7 +28753,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             const qore_list_private* lp = qore_list_private::get(*l);
             size_t start_idx = 0;
@@ -28758,7 +28780,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             const qore_list_private* lp = qore_list_private::get(*l);
             size_t start_idx = 0;
@@ -28784,7 +28807,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             const qore_list_private* lp = qore_list_private::get(*l);
             size_t start_idx = 0;
@@ -28810,7 +28834,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             const qore_list_private* lp = qore_list_private::get(*l);
             size_t start_idx = 0;
@@ -28836,7 +28861,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
@@ -28865,7 +28891,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
@@ -28894,7 +28921,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
@@ -28923,7 +28951,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
@@ -28953,7 +28982,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
@@ -28971,7 +29001,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
@@ -28989,7 +29020,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
@@ -29007,7 +29039,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
@@ -29026,7 +29059,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
@@ -29047,7 +29081,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
@@ -29067,7 +29102,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
@@ -29088,7 +29124,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
@@ -29109,7 +29146,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsBigInt());
@@ -29130,7 +29168,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return right.isNothing() ? QoreValue() : QoreValue(right.getAsFloat());
@@ -29195,7 +29234,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 int64_t scale = right.getAsBigInt();
                 return qore_int_mul(val, scale);
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             int64_t scale = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
@@ -29238,7 +29278,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 double scale = right.getAsFloat();
                 return val * scale;
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             double scale = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
@@ -29282,7 +29323,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 int64_t offset = right.getAsBigInt();
                 return qore_int_add(val, offset);
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             int64_t offset = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
@@ -29325,7 +29367,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 double offset = right.getAsFloat();
                 return val + offset;
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             double offset = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
@@ -29368,7 +29411,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 int64_t val = left.getAsBigInt();
                 return qore_int_mul(val, val);
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
@@ -29410,7 +29454,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 double val = left.getAsFloat();
                 return val * val;
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
@@ -29434,7 +29479,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
@@ -29451,7 +29497,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
@@ -29469,7 +29516,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
@@ -29486,7 +29534,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
@@ -29506,7 +29555,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             int64_t scale = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
@@ -29524,7 +29574,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             double scale = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
@@ -29544,7 +29595,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             int64_t offset = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
@@ -29562,7 +29614,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             double offset = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
@@ -29582,7 +29635,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
@@ -29599,7 +29653,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
             if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
@@ -29619,7 +29674,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29637,7 +29693,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29657,7 +29714,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29676,7 +29734,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29697,7 +29756,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29715,7 +29775,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29733,7 +29794,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29751,7 +29813,8 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             if (left.getType() != NT_LIST) {
                 return QoreValue();
             }
-            const QoreListNode* l = left.get<const QoreListNode>();
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(left.get<const QoreListNode>(), xsink);
+            const QoreListNode* l = *snapshot;
             size_t sz = l->size();
             if (sz == 0) {
                 return QoreValue();
@@ -29838,11 +29901,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 if (*xsink) {
                     return QoreValue();
                 }
-                QoreValue v = h->getKeyValue(key.c_str(), xsink);
+                QoreValue out = qore_hash_private::get(*h)->getReferencedKeyValue(key.c_str(), xsink);
                 if (xsink && *xsink) {
                     return QoreValue();
                 }
-                QoreValue out = v.refSelf();
                 evaluateOwnedWeakReferenceResult(out, xsink);
                 return out;
             }
@@ -30503,11 +30565,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             const QoreListNode* rl = right.get<const QoreListNode>();
             // the list that a weak reference designates, added to itself, is merged from a copy, as the merge reads
             // the operand while it grows the list (an lvalue's own list is made unique first, so it is never the
-            // operand; qore#7297)
-            ReferenceHolder<QoreListNode> self_copy(xsink);
-            if (rl == l) [[unlikely]] {
-                self_copy = rl->copy();
-                rl = *self_copy;
+            // operand; qore#7297), and so is a list that another thread can change through a weak reference meanwhile
+            // (qore#9670); the copy is released after the locks
+            if (rl == l || qore_weak_shared(right)) [[unlikely]] {
+                v.reserveTemp();
+                rl = rl->copy();
+                v.saveTemp(const_cast<QoreListNode*>(rl));
             }
             if constexpr (Lexical) {
                 qore_list_private::get(*l)->merge(rl, xsink, policy);
@@ -30781,8 +30844,14 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_plus_equals_on(LValueHelper& v, Qor
         }
         v.enableBindRetry();
         may_bind = true;
-        if (qore_container_store_probe(v, *right_holder, true, nullptr, probe)) {
+        QoreValue operand = *right_holder;
+        if (qore_container_store_probe(v, operand, true, nullptr, probe)) {
             return -1;
+        }
+        // the values converted with no lock held take the place of the operand (qore#9670)
+        if (operand.rawBits() != right_holder->rawBits()) {
+            v.saveTemp(right_holder.release());
+            right_holder = operand.refSelf();
         }
     } else if (right_holder->getType() == NT_OBJECT) [[unlikely]] {
         // the members of an object can have to be copied before they are added (qore#9641)
@@ -30839,7 +30908,7 @@ static QORE_INTERN_ALWAYS_INLINE void removeObjectMembers(LValueHelper& v, QoreO
     };
 
     const QoreListNode* nrl = (right.getType() == NT_LIST)
-        ? right.get<const QoreListNode>()
+        ? v.getOperandForRead<qore_list_private>(right.get<const QoreListNode>())
         : nullptr;
     if (nrl && nrl->size()) {
         ConstListIterator li(nrl);
@@ -30994,7 +31063,8 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
                 // kept until the lvalue's scan has finished, as for the lvalue's own hash below
                 v.saveTemp(removed);
             };
-            const QoreListNode* nrl = right.getType() == NT_LIST ? right.get<const QoreListNode>() : nullptr;
+            const QoreListNode* nrl = right.getType() == NT_LIST
+                ? v.getOperandForRead<qore_list_private>(right.get<const QoreListNode>()) : nullptr;
             if (nrl && nrl->size()) {
                 ConstListIterator li(nrl);
                 while (li.next()) {
@@ -31068,7 +31138,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             };
 
             const QoreListNode* nrl = (right.getType() == NT_LIST)
-                ? right.get<const QoreListNode>()
+                ? v.getOperandForRead<qore_list_private>(right.get<const QoreListNode>())
                 : nullptr;
             if (nrl && nrl->size()) {
                 ConstListIterator li(nrl);
@@ -31210,17 +31280,17 @@ static QoreValue evalDivideEquals(const QoreValue& lvalue, const QoreValue& righ
     return v.getReferencedValue();
 }
 
-//! inserts \a operand at the start of the list of the lvalue that \a val holds for evalUnshift(); \a converted is the
+//! inserts \a given at the start of the list of the lvalue that \a val holds for evalUnshift(); \a converted is the
 //! operand with the values that the last round of a retry converted, which \a converted_holder keeps (qore#9672)
 /** @return 0 if the operation was made (\a result holds the value of the expression then), -1 if not
 */
 static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreValue converted,
-        const QoreValue& operand, ValueHolder& converted_holder, QoreValue& result, ExceptionSink* xsink) {
+        const QoreValue& given, ValueHolder& converted_holder, QoreValue& result, ExceptionSink* xsink) {
     if (!converted.isNothing()) [[unlikely]] {
         val.saveTemp(converted_holder.release());
         converted_holder = converted;
     }
-    const QoreValue right = converted_holder->isNothing() ? operand : *converted_holder;
+    const QoreValue right = converted_holder->isNothing() ? given : *converted_holder;
 
     // a weak reference to a list: its list is changed (qore#7297); the helper designates that list before the probe
     // of qore#7391 looks at it
@@ -31230,13 +31300,16 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
     // an element type that can bind a reference: the value is checked with a probe before anything is changed,
     // also before an lvalue with no value is assigned the list that the operation makes for it
     std::optional<QoreReferenceBindProbe> probe;
+    // the value, or the one that it was converted to with no lock held (qore#9670)
+    QoreValue operand = right;
     {
         qore_type_t vt = val.getType();
         if ((vt == NT_LIST && qore_list_private::get(*val.getValue().get<const QoreListNode>())
                     ->elementStoreNeedsProbe(right, false))
-                || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(val, right))) [[unlikely]] {
+                || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(val, right))
+                || val.operandMayRunCode()) [[unlikely]] {
             val.enableBindRetry();
-            if (qore_container_store_probe(val, right, false, nullptr, probe)) {
+            if (qore_container_store_probe(val, operand, false, nullptr, probe)) {
                 return -1;
             }
         }
@@ -31267,9 +31340,9 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
 
     val.ensureUnique();
     QoreListNode* l = val.getValue().get<QoreListNode>();
-    val.changedScannedValue(right);
+    val.changedScannedValue(operand);
     // a value added to a registered graph holds no container that a weak reference designates (qore#8936)
-    QoreValue added = right.refSelf();
+    QoreValue added = operand.refSelf();
     if (val.needsRegisteredDetach() && val.detachRegisteredStore(added)) [[unlikely]] {
         // released after the locks: it can be the last reference of a container that holds an object
         val.saveTemp(added);

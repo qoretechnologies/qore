@@ -786,7 +786,7 @@ the class writes them. The function does nothing while no weak reference to a li
   store stores it
 
 A list or a hash that a weak reference designates is copied, and marked, with the lock of the changes through weak
-references held (`qore_weak_write_lock_to_read()`): a change that has the lock first is in the copy, a later one sees
+references held (`QoreWeakReadGuard`): a change that has the lock first is in the copy, a later one sees
 the mark. A value that is stored in a registered object is copied in the same way (`qore_weak_target_detach()`); in
 both cases what the copy gives up is released after the locks, as the copy can hold the last reference to a value that
 another thread replaced meanwhile. A change of a container of a registered graph, which is made in a copy, takes the

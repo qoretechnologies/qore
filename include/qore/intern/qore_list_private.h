@@ -118,7 +118,8 @@ struct qore_list_private {
     //! reference)
     //! the marks of the designation of the list through a variable (QoreWeakSourceWord) are in the top bits; they are
     //! set only while the count is not zero and cleared with the release of the last one, so that the value is zero
-    //! exactly when the count is (the inline test of JIT and AOT code reads it as such; qore#9615)
+    //! exactly when the count is, but for the mark of a pinned container (QoreWeakSourceWord::Pinned), which the inline
+    //! test of JIT and AOT code leaves out (qore#9615, qore#9670)
     std::atomic<unsigned> weak_holders{0};
     //! the type of the container; holds a reference to a mortal derived type (issue #6419)
     QoreTypeRefSlot complexTypeInfo;
@@ -283,6 +284,7 @@ struct qore_list_private {
     //! returns a copy of the list converted to another type: a new list, which can be changed also when this list was
     //! freed under a weak reference, as the copy of a hash converted to another type (qore#7199; see copyFreedState())
     DLLLOCAL QoreListNode* copy(const QoreTypeInfo* newComplexTypeInfo) const {
+        QoreWeakReadGuard guard(weak_holders);
         QoreListNode* l = new QoreListNode;
         l->priv->complexTypeInfo = newComplexTypeInfo;
         return fillCopy(l);
@@ -332,6 +334,7 @@ struct qore_list_private {
 
     // strip = copy without type information
     DLLLOCAL QoreListNode* copy(bool strip = false) const {
+        QoreWeakReadGuard guard(weak_holders);
         // issue #2791 perform type stripping at the source
         if (!strip || !complexTypeInfo) {
             QoreListNode* l = fillCopy(getCopy());
@@ -356,9 +359,59 @@ struct qore_list_private {
         return l;
     }
 
+    //! gives the element at \a index with a reference of its own; returns false if the list has no such element
+    /** The size of the list and the element are read at one time: another thread can add and remove elements through a
+        weak reference between two reads (qore#9670).
+
+        @param index the index; replaced with the index from the start of the list, which can be out of range
+        @param from_end true if a negative index counts from the end of the list
+        @param size the size of the list
+        @param value the element as the list holds it, which can be a weak reference; not set if false is returned
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool getReferencedEntryAt(int64& index, bool from_end, int64& size,
+            QoreValue& value) const {
+        QoreWeakReadGuard guard(weak_holders);
+        size = static_cast<int64>(length);
+        // no overflow: the size is never negative
+        if (from_end && index < 0) {
+            index += size;
+        }
+        if (index < 0 || index >= size) {
+            return false;
+        }
+        value = entry[index].refSelf();
+        return true;
+    }
+
+    //! returns a copy of the list if a weak reference designates it, otherwise nullptr: for an operation that reads the
+    //! list while it can run other code, so that it cannot hold the lock of the changes through weak references
+    //! (QoreWeakReadGuard, qore#9670)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreListNode* copyIfDesignated() const {
+        if (weak_holders.load(std::memory_order_seq_cst)) [[unlikely]] {
+            return copy();
+        }
+        return nullptr;
+    }
+
+    //! gives \a l, which weak references designate and which its only holder converts to another type, the contents and
+    //! the type of \a converted, the converted copy of it, which gets the ones of \a l
+    /** A container is converted in place when it has one holder, and the weak references to it designate the converted
+        value (qore#5756).  Other threads can read and change a designated container meanwhile, so that a copy is
+        converted, which nobody else knows, and the contents are exchanged at once, with the lock of the changes through
+        weak references (qore#9670).  A change that another thread makes between the copy and the exchange is lost, as
+        with an assignment of a value computed from the old one.
+
+        A list or a hash in the container that has no other holder is converted the same way: the converted container
+        holds it, and not its copy.
+
+        Releases nothing: the caller releases \a converted, with the old contents, without the lock.
+    */
+    DLLLOCAL static void takeConverted(QoreListNode& l, QoreListNode& converted) noexcept;
+
     //! Returns a copy of the list to compute a new value from (ex: to sort), which can be changed also when the list
     //! was freed (see copyFreedState())
     DLLLOCAL QoreListNode* copyValue() const {
+        QoreWeakReadGuard guard(weak_holders);
         return fillCopy(getCopy());
     }
 
@@ -810,6 +863,11 @@ struct qore_list_private {
         if (checkValid(xsink)) {
             return -1;
         }
+        // the values are converted meanwhile, which can run code
+        ReferenceHolder<QoreListNode> list_copy(list->priv->copyIfDesignated(), xsink);
+        if (list_copy) [[unlikely]] {
+            list = *list_copy;
+        }
         const size_t n = list->size();
         if (!n) {
             return 0;
@@ -893,6 +951,7 @@ struct qore_list_private {
 
     // fast merge without type conversion; performs type stripping if necessary
     DLLLOCAL static QoreListNode* mergeWithoutTypeConversion(ReferenceHolder<QoreListNode>& rv, const qore_list_private& list) {
+        QoreWeakReadGuard guard(list.weak_holders);
         // the storage is grown before the values are referenced: a std::bad_alloc leaves no value owned by nobody
         // (qore#8468)
         if (list.length) {
@@ -1282,6 +1341,11 @@ struct qore_list_private {
         if (l.getType() == NT_LIST) {
             // create a new temporary list and check types first
             const qore_list_private* sl = l.get<QoreListNode>()->priv;
+            // the checks can run code
+            ReferenceHolder<QoreListNode> sl_copy(sl->copyIfDesignated(), xsink);
+            if (sl_copy) [[unlikely]] {
+                sl = sl_copy->priv;
+            }
             QoreListNode* tmp;
             holder = tmp = sl->getCopy();
             tmp->priv->reserve(sl->length);
@@ -1317,7 +1381,8 @@ struct qore_list_private {
             end = offset + len;
 
         // get number of entries to insert
-        size_t n = l.getType() == NT_LIST ? l.get<const QoreListNode>()->size() : 1;
+        // from the temporary list: another thread can have changed the length of the source meanwhile (qore#9670)
+        size_t n = l.getType() == NT_LIST ? holder->get<const QoreListNode>()->size() : 1;
 
         // the storage of this list for the new entries and the list of the removed entries are allocated before the
         // entries are moved: a std::bad_alloc then leaves this list unchanged and releases the new values and the new
@@ -1901,7 +1966,7 @@ public:
     //! returns true if a share of the list gives the new holder a copy (see weak_holders); sequentially consistent
     //! (see qore_weak_container_holders)
     DLLLOCAL static bool weakShared(const QoreListNode& c) {
-        return c.priv->weak_holders.load(std::memory_order_seq_cst);
+        return QoreWeakSourceWord::counted(c.priv->weak_holders);
     }
 
     //! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the list
@@ -1930,6 +1995,8 @@ public:
     //! pins the list (see weak_pinned)
     DLLLOCAL static void pin(const QoreListNode& l) {
         l.priv->weak_pinned.store(true, std::memory_order_relaxed);
+        // and in the word that the readers test (qore#9670)
+        QoreWeakSourceWord::pin(l.priv->weak_holders);
     }
 
     //! returns true if the list is pinned (see weak_pinned)

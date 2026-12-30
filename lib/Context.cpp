@@ -143,11 +143,17 @@ Context::Context(char* nme, ExceptionSink* xsink, QoreValue exp, QoreValue cond,
         if (rv->getType() != NT_HASH) {
             return;
         }
-        value = rv->get<QoreHashNode>();
+        // the context reads the hash and its lists while the code of its statements runs (qore#9670)
+        ValueHolder held(rv.takeReferencedValue(), xsink);
+        if (qore_weak_read_value(*held, xsink)) {
+            return;
+        }
+        // released by deref()
+        value = held.release().get<QoreHashNode>();
 
-        QoreValue fkv = qore_hash_private::getFirstKeyValue(value);
+        ValueHolder fkv(qore_hash_private::get(*value)->getReferencedEndValue(true), xsink);
 
-        QoreListNode* l = fkv.getType() == NT_LIST ? fkv.get<QoreListNode>() : nullptr;
+        const QoreListNode* l = fkv->getType() == NT_LIST ? fkv->get<const QoreListNode>() : nullptr;
         if (l) {
             max_pos = l->size();
             row_list = (int*)malloc(sizeof(int) * max_pos);
@@ -162,8 +168,6 @@ Context::Context(char* nme, ExceptionSink* xsink, QoreValue exp, QoreValue cond,
         }
         else
             max_pos = 0;
-
-        rv.takeReferencedValue();
     }
 
     printd(5, "Context::Context() %s max_pos: %d row_list: %p\n",

@@ -3432,6 +3432,9 @@ private:
         if (!n) {
             return false;
         }
+        // no other thread changes a list or hash of the value through a weak reference during the walk, which borrows
+        // the values in them, runs no code and takes no lock (qore#9670)
+        QoreWeakReadGuard guard(!depth && qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         switch (n->getType()) {
             case NT_OBJECT: {
                 const QoreObject* o = static_cast<const QoreObject*>(n);

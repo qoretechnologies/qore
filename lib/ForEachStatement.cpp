@@ -297,7 +297,11 @@ int ForEachStatement::execRef(QoreValue& return_value, ExceptionSink* xsink) {
         return 0;
     }
 
-    QoreListNode* l_tlist = tlist->getType() == NT_LIST ? tlist->get<QoreListNode>() : nullptr;
+    QoreListNode* l_tlist = nullptr;
+    if (tlist->getType() == NT_LIST) {
+        l_tlist = qore_weak_loop_list(tlist.release().get<QoreListNode>(), xsink);
+        tlist = l_tlist;
+    }
     if (l_tlist && l_tlist->empty()) {
         return 0;
     }
@@ -427,7 +431,11 @@ int ForEachStatement::execRef(RuntimeConfig& rc, QoreValue& return_value, Except
         return 0;
     }
 
-    QoreListNode* l_tlist = tlist->getType() == NT_LIST ? tlist->get<QoreListNode>() : nullptr;
+    QoreListNode* l_tlist = nullptr;
+    if (tlist->getType() == NT_LIST) {
+        l_tlist = qore_weak_loop_list(tlist.takeReferencedValue().get<QoreListNode>(), xsink);
+        tlist.setValue(l_tlist, true);
+    }
     if (l_tlist && l_tlist->empty()) {
         return 0;
     }

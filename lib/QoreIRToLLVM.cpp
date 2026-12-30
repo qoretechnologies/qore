@@ -4005,7 +4005,8 @@ llvm::Value* QoreIRToLLVM::emitNodeTypeInline(llvm::Module& module, llvm::Value*
     return builder->CreateAnd(builder->CreateLShr(word, shift), llvm::ConstantInt::get(i32_type, 0x7ff));
 }
 
-llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value) {
+llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value,
+        bool view) {
     llvm::Type* i1 = llvm::Type::getInt1Ty(ctx);
     return emitWithValueLayout(module, func, i1, [&](const QoreValueLayout& l) -> llvm::Value* {
         llvm::Type* i8 = llvm::Type::getInt8Ty(ctx);
@@ -4044,7 +4045,11 @@ llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Functi
             pick(offsetof(QoreValueLayout, hash_holders_offset), l.hash_holders_offset,
                 offsetof(QoreValueLayout, list_holders_offset), l.list_holders_offset)), llvm::MaybeAlign(4));
         holders->setAtomic(llvm::AtomicOrdering::SequentiallyConsistent);
-        llvm::Value* shared = builder->CreateICmpNE(holders, llvm::ConstantInt::get(i32_type, 0));
+        // a container that was ever pinned has a mark in the word, which only a reader that needs a container that does
+        // not change tests (qore#9670)
+        llvm::Value* word = view ? static_cast<llvm::Value*>(holders)
+            : builder->CreateAnd(holders, llvm::ConstantInt::get(i32_type, ~QoreWeakSourceWord::Pinned));
+        llvm::Value* shared = builder->CreateICmpNE(word, llvm::ConstantInt::get(i32_type, 0));
         builder->CreateBr(done_bb);
 
         builder->SetInsertPoint(done_bb);
@@ -4054,7 +4059,8 @@ llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Functi
         phi->addIncoming(shared, cont_bb);
         return phi;
     }, [&]() -> llvm::Value* {
-        auto helper = module.getOrInsertFunction("qore_rt_value_is_weak_shared",
+        auto helper = module.getOrInsertFunction(view ? "qore_rt_value_needs_view_copy"
+            : "qore_rt_value_is_weak_shared",
             llvm::FunctionType::get(i32_type, {i64_type}, false));
         if (auto* helper_fn = llvm::dyn_cast<llvm::Function>(helper.getCallee())) {
             // it only reads the value
@@ -4165,9 +4171,9 @@ llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Funct
 }
 
 llvm::Value* QoreIRToLLVM::emitWeakShareCheck(llvm::Module& module, llvm::Function* func, llvm::Value* owned,
-        llvm::Value* xsink, llvm::Value* current) {
+        llvm::Value* xsink, llvm::Value* current, bool view) {
     llvm::LLVMContext& ctx = module.getContext();
-    llvm::Value* shared = emitWeakSharedTest(module, func, owned);
+    llvm::Value* shared = emitWeakSharedTest(module, func, owned, view);
     llvm::BasicBlock* tested = builder->GetInsertBlock();
     llvm::BasicBlock* copy_bb = llvm::BasicBlock::Create(ctx, "ws_copy", func);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "ws_done", func);
@@ -4193,6 +4199,75 @@ llvm::Value* QoreIRToLLVM::emitWeakShareCheck(llvm::Module& module, llvm::Functi
     llvm::PHINode* phi = builder->CreatePHI(i64_type, 2);
     phi->addIncoming(owned, tested);
     phi->addIncoming(copied, copy_bb);
+    return phi;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::loopSourceStaysHeld(uint32_t id) const {
+    auto def_it = value_definitions.find(id);
+    if (def_it == value_definitions.end() || !def_it->second || !nanboxed_values.count(id)
+            || weak_load_result_ids.count(id) || iterator_element_allocas.count(id)) {
+        return false;
+    }
+    const QoreIRInstruction* def = def_it->second;
+    if (def->opcode == QoreIROpcode::LoadLocal) {
+        // the variable holds the list for the whole loop: nothing in the function assigns it before the loop ends, and
+        // no weak assignment takes it as its source, which would designate the list itself while only the variable
+        // holds it
+        const auto* load = static_cast<const QoreIRLocalInstruction*>(def);
+        const void* key = reinterpret_cast<const void*>(load->local);
+        return current_ir_func && !current_ir_func->has_opaque_ast_local_access && qore_ir_is_plain_local_read(*load)
+            && !load->local->isWeakAssigned() && !load->local->isWeakSource() && !overwritten_local_reads.count(id)
+            && !reference_read_slots.count(id) && !weak_assigned_locals.count(key)
+            && !ir_only_element_locals.count(key);
+    }
+    // the value of a call has a reference of its own, which the statement or the frame holds
+    return qore_ir_call_arg_start(def) >= 0 && invoke_alloca_map.count(id);
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::captureHeldLoopList(llvm::Value* source, uint32_t result_id, llvm::Module& module,
+        llvm::Function* func, llvm::Value* xsink) {
+    llvm::AllocaInst* slot = nullptr;
+    values[result_id] = captureListForRead(source, module, func, xsink, slot);
+    nanboxed_values.insert(result_id);
+    setInvokeAlloca(result_id, slot);
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::captureListForRead(llvm::Value* source, llvm::Module& module, llvm::Function* func,
+        llvm::Value* xsink, llvm::AllocaInst*& slot) {
+    llvm::LLVMContext& ctx = module.getContext();
+    // the slot of the copy, which only a list that weak references designate needs
+    slot = createRarelyHeldSlot(func, "loop_list");
+
+    llvm::Value* shared = emitWeakSharedTest(module, func, source, true);
+    llvm::BasicBlock* tested = builder->GetInsertBlock();
+    llvm::BasicBlock* copy_bb = llvm::BasicBlock::Create(ctx, "loop_list_copy", func);
+    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "loop_list_done", func);
+    builder->CreateCondBr(shared, copy_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+
+    builder->SetInsertPoint(copy_bb);
+    auto refself_fn = module.getOrInsertFunction("qore_rt_refself",
+        llvm::FunctionType::get(i64_type, {i64_type}, false));
+    auto copy_fn = module.getOrInsertFunction("qore_rt_weak_share_copy",
+        llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+    auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
+        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    llvm::Value* copied = builder->CreateCall(copy_fn, {builder->CreateCall(refself_fn, {source}), xsink});
+    // the copy of the loop's previous execution
+    llvm::Value* old = builder->CreateLoad(i64_type, slot);
+    builder->CreateStore(copied, slot);
+    // the end of the statement releases the slot only if the flag is set
+    builder->CreateStore(llvm::ConstantInt::get(builder->getInt8Ty(), 1), element_read_held_flag);
+    builder->CreateCall(decref_fn, {old, xsink});
+    llvm::BasicBlock* copied_bb = builder->GetInsertBlock();
+    builder->CreateBr(done_bb);
+
+    builder->SetInsertPoint(done_bb);
+    llvm::PHINode* phi = builder->CreatePHI(i64_type, 2);
+    phi->addIncoming(source, tested);
+    phi->addIncoming(copied, copied_bb);
     return phi;
 }
 
@@ -26980,8 +27055,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 error = "cancelled during LLVM typed foreach snapshot analysis";
                 return false;
             }
-            if (definition->opcode != QoreIROpcode::RefSelf
-                    || definition->operands.size() != 1) {
+            // the capture of the list of a loop has two operands, the list each time
+            if (definition->opcode != QoreIROpcode::CopyCallArg || definition->operands.size() != 2) {
                 continue;
             }
             auto source = value_definitions.find(definition->operands[0].id);
@@ -33017,8 +33092,26 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!value) {
                 return false;
             }
+            // the list of a typed foreach statement whose variable keeps it (see elided_typed_foreach_refself_values)
+            auto foreach_list = aot_mode ? elided_typed_foreach_refself_values.find(inst->result.id)
+                : elided_typed_foreach_refself_values.end();
+            bool borrow = inst->operands.size() == 2;
+            assert(borrow || foreach_list == elided_typed_foreach_refself_values.end());
+            if (borrow && !loopSourceStaysHeld(id)) {
+                borrow = false;
+                if (foreach_list != elided_typed_foreach_refself_values.end()) {
+                    // the statement has a reference of its own, which it releases when the loop has ended
+                    elided_typed_foreach_refself_values.erase(foreach_list);
+                }
+            }
+            if (borrow) {
+                captureHeldLoopList(boxValue(value, id), inst->result.id, module, llvm_func, xsink_arg);
+                return true;
+            }
             llvm::Value* owned = emitHelperRef(module, boxValue(value, id));
-            llvm::Value* arg = emitWeakShareCheck(module, llvm_func, owned, xsink_arg);
+            // the list of a loop must not change while the loop runs; an argument is shared
+            llvm::Value* arg = emitWeakShareCheck(module, llvm_func, owned, xsink_arg, nullptr,
+                inst->operands.size() == 2);
             values[inst->result.id] = arg;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(arg, inst->result.id, llvm_func);
@@ -33040,11 +33133,6 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
             llvm::Value* boxed = boxValue(val, inst->operands[0].id);
-            if (aot_mode && elided_typed_foreach_refself_values.count(inst->result.id)) {
-                values[inst->result.id] = boxed;
-                nanboxed_values.insert(inst->result.id);
-                return true;
-            }
             const uint32_t id = inst->operands.front().id;
             auto slot = invoke_alloca_map.find(id);
             llvm::Value* retained = boxed;
@@ -45917,17 +46005,20 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const char* helper_throwing_name = hashdecl_base_assigned
                     ? "qore_rt_hashdecl_member_peek_slot_throwing"
                     : "qore_rt_hashdecl_member_peek_slot_guarded_throwing";
-                auto ft = llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i32_type, i32_type, ptr_type},
-                    false);
+                // keeps the value of a hash that a weak reference designates (qore#9670)
+                llvm::AllocaInst* holder = createRarelyHeldSlot(llvm_func, "hash_member_read");
+                auto ft = llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i32_type, i32_type, ptr_type,
+                    ptr_type, ptr_type}, false);
                 auto helper = module.getOrInsertFunction(helper_name, ft);
                 auto helper_throwing = module.getOrInsertFunction(helper_throwing_name, ft);
                 values[inst->result.id] = emitMaybeInvoke(helper, helper_throwing,
                     {base_boxed, key_const,
                         llvm::ConstantInt::get(i32_type, static_cast<uint32_t>(hka_inst->key_name.size())),
-                        llvm::ConstantInt::get(i32_type, hashdecl_member_slot), xsink_arg},
+                        llvm::ConstantInt::get(i32_type, hashdecl_member_slot), holder, element_read_held_flag,
+                        xsink_arg},
                     module, llvm_func, inst);
-                // borrowed from the hash that the local holds until the comparison (see findComparedMemberReads()):
-                // no cleanup
+                // borrowed from the hash that the local holds until the comparison (see findComparedMemberReads()), or
+                // from the holder: no cleanup
                 nanboxed_values.insert(inst->result.id);
                 emitExceptionCheck(module, llvm_func, inst);
                 return true;
@@ -51257,6 +51348,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     return true;
                 }
                 slot = alloca_it->second;
+                if (inst->operands.size() == 1 && !inst->element_type && element_read_held_flag
+                        && rarely_held_cleanup_allocas.count(slot)) {
+                    // the slot has a value only if the flag is set (the copy of the list of a loop, see
+                    // captureHeldLoopList()): one test for all other lists
+                    llvm::BasicBlock* held_bb = llvm::BasicBlock::Create(ctx, "release_rarely_held", llvm_func);
+                    llvm::BasicBlock* released_bb = llvm::BasicBlock::Create(ctx, "released_rarely_held", llvm_func);
+                    llvm::Value* flag = builder->CreateLoad(builder->getInt8Ty(), element_read_held_flag);
+                    builder->CreateCondBr(builder->CreateICmpNE(flag, builder->getInt8(0)), held_bb, released_bb,
+                        llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+                    builder->SetInsertPoint(held_bb);
+                    emitCleanupSlotRelease(slot, module.getOrInsertFunction("qore_rt_decref",
+                        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false)));
+                    builder->CreateBr(released_bb);
+                    builder->SetInsertPoint(released_bb);
+                    return true;
+                }
                 auto def = value_definitions.find(value_id);
                 if (inst->operands.size() == 1 && def != value_definitions.end()
                         && (def->second->opcode == QoreIROpcode::NewObject
@@ -51659,17 +51766,23 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 llvm::Value* flags_int = ensureIntTypeInline(flags, inst->operands[0].id);
                 llvm::Value* count_int = ensureIntTypeInline(count, inst->operands[1].id);
-                auto ft = llvm::FunctionType::get(ptr_type, {i64_type, i64_type, i64_type, ptr_type}, false);
-                auto helper = module.getOrInsertFunction("qore_rt_iterator_create_selectors", ft);
-                result = builder->CreateCall(helper, {iterable_boxed, flags_int, count_int, xsink_arg});
-                lowered_selector_iterators.insert(inst->result.id);
                 // the selector-segment loop of a list whose values hold no reference: the cursor lives in the frame,
                 // and the iterator only keeps the sequence (qore#5711)
                 auto* flags_const = llvm::dyn_cast<llvm::ConstantInt>(flags_int);
                 auto* count_const = llvm::dyn_cast<llvm::ConstantInt>(count_int);
-                if (flags_const && count_const
-                        && (flags_const->getSExtValue() & static_cast<int64_t>(QoreIRListSelectorFlag::Segment))
-                        && !QORE_ENV_IS_SET("QORE_DISABLE_LLVM_SELECTOR_SEGMENT_LOOP")) {
+                const bool segment_loop = flags_const && count_const
+                    && (flags_const->getSExtValue() & static_cast<int64_t>(QoreIRListSelectorFlag::Segment))
+                    && !QORE_ENV_IS_SET("QORE_DISABLE_LLVM_SELECTOR_SEGMENT_LOOP");
+                if (segment_loop) {
+                    // the loop reads the storage of the list inline; the iterator holds what the loop reads
+                    llvm::AllocaInst* list_slot = nullptr;
+                    iterable_boxed = captureListForRead(iterable_boxed, module, llvm_func, xsink_arg, list_slot);
+                }
+                auto ft = llvm::FunctionType::get(ptr_type, {i64_type, i64_type, i64_type, ptr_type}, false);
+                auto helper = module.getOrInsertFunction("qore_rt_iterator_create_selectors", ft);
+                result = builder->CreateCall(helper, {iterable_boxed, flags_int, count_int, xsink_arg});
+                lowered_selector_iterators.insert(inst->result.id);
+                if (segment_loop) {
                     llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
                     SelectorSegmentState state;
                     state.cursor = ab.CreateAlloca(i64_type,
@@ -54311,7 +54424,9 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
     if (!list) {
         return false;
     }
-    llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
+    llvm::AllocaInst* list_slot = nullptr;
+    llvm::Value* list_boxed = captureListForRead(boxValue(list, inst->operands[0].id), module, llvm_func, xsink_arg,
+        list_slot);
 
     // Get list size
     auto size_helper = module.getOrInsertFunction("qore_rt_list_size",
@@ -54376,7 +54491,9 @@ bool QoreIRToLLVM::emitFusedMapFoldLoop(const QoreIRInstruction* inst, llvm::Mod
     if (!list) {
         return false;
     }
-    llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
+    llvm::AllocaInst* list_slot = nullptr;
+    llvm::Value* list_boxed = captureListForRead(boxValue(list, inst->operands[0].id), module, llvm_func, xsink_arg,
+        list_slot);
     llvm::Value* map_constant = nullptr;
     if (map_mode != FusedMapMode::Square) {
         map_constant = getVal(inst->operands[1].id, error);

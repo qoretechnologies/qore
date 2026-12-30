@@ -1,0 +1,10 @@
+converted values: {a: 12, b: 3, c: 4} hash<string, softint>
+converted elements: [12, 3, 4] list<softint>
+hash<auto!>: {a: 1, b: "two"} hash<auto>
+list<auto!>: [1, 2, "three"] list<auto>
+both: {in: {a: 1, c: 3}, l: {b: 2}, x: {d: 4}} {a: 1, c: 3} {in: {a: 1, c: 3}, l: {b: 2}, x: {d: 4}}
+both lists: [[1, 2, 5], [3], [6]] [1, 2, 5] [[1, 2, 5], [3], [6]]
+two levels: {m: {in: [1, 2, 3]}} [1, 2, 3] {m: {in: [1, 2, 3]}}
+object: ["a"] ["a"]
+destroyed
+after: {} {}

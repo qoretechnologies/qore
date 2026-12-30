@@ -1063,6 +1063,10 @@ public:
 
 class BuiltinMethodVariant : public MethodVariant, public BuiltinFunctionVariantBase {
 public:
+    //! true for a method that must be given the caller's own lists and hashes: see QoreBuiltinArgs and
+    //! qore_set_method_args_by_identity() (qore#9670)
+    bool args_by_identity = false;
+
    DLLLOCAL BuiltinMethodVariant(ClassAccess n_access, bool n_final, int64 n_flags, int64 n_functionality,
         const QoreTypeInfo* n_returnTypeInfo, const type_vec_t &n_typeList = type_vec_t(),
         const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t(),
@@ -1073,6 +1077,12 @@ public:
    // the following defines the pure virtual functions that are common to all builtin variants
    COMMON_BUILTIN_VARIANT_FUNCTIONS
 };
+
+//! Has each variant of a builtin method given the caller's own lists and hashes, not copies of those that weak
+//! references designate (see QoreBuiltinArgs); called once when the class is made (qore#9670)
+/** Only for a method that does not read their contents, or that reads them as QoreWeakReadGuard describes
+*/
+DLLLOCAL void qore_set_method_args_by_identity(const QoreMethod* m);
 
 class BuiltinAbstractMethodVariant : public BuiltinMethodVariant {
 public:
@@ -1174,7 +1184,11 @@ public:
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
 
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-            return static_method(ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            QoreBuiltinArgs args(ceh.getArgs(), xsink, args_by_identity);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return static_method(*args, ceh.getRuntimeConfig(), xsink);
         });
     }
 };
@@ -1196,7 +1210,11 @@ public:
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
 
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-            return static_method(*qmethod, ptr, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            QoreBuiltinArgs args(ceh.getArgs(), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return static_method(*qmethod, ptr, *args, ceh.getRuntimeConfig(), xsink);
         });
     }
 };

@@ -86,9 +86,9 @@ enum QoreForkLockRank : int {
     QFLR_MODULE_MANAGER = 50,
     //! module locks held while user code runs or while a thread waits for input (QFR_MODULE_RESET): reset only
     QFLR_MODULE_RESET = 60,
-    //! the stripes of the locks that serialize the writes through weak references to one list or hash (see
+    //! the lock that serializes the writes through weak references to lists and hashes and the copies of these (see
     //! qore_weak_write_lock()): held by a lvalue helper while it changes the container, with the lock of the lvalue
-    //! that holds the weak reference held, and while code of the change runs; reset only (never acquired)
+    //! that holds the weak reference held; no Qore code runs meanwhile; reset only (never acquired)
     QFLR_WEAK_WRITE = 70,
     //! the lock that serializes the deferred initialization of closures: held while a closure is initialized, which can
     //! take any lock; reset only (never acquired)
@@ -275,23 +275,41 @@ DLLLOCAL std::mutex& qore_cache_stripe_lock(const void* obj);
 DLLLOCAL std::mutex* qore_cache_stripe_dbg_lock(size_t i);
 #endif
 
-//! returns the lock that serializes the changes of the list or hash \a container that are made through weak references
-//! to it (qore#9641), one of a striped array that the fork handlers only re-initialize in the child
+//! the type of the lock of the changes through weak references (qore_weak_write_lock()): a recursive mutex whose lock()
+//! tries a bounded number of times before the thread sleeps
+/** The lock is held for a change or a copy of one container, mostly for less time than it takes to put a thread to
+    sleep and to wake it.
+*/
+class QoreWeakWriteLock {
+public:
+    DLLLOCAL void lock();
+
+    DLLLOCAL bool try_lock() {
+        return m.try_lock();
+    }
+
+    DLLLOCAL void unlock() {
+        m.unlock();
+    }
+
+private:
+    std::recursive_mutex m;
+};
+
+//! returns the lock that serializes the changes of lists and hashes that are made through weak references to them
+//! (qore#9641) and the copies of such containers (QoreWeakReadGuard, qore#9670); the fork handlers only re-initialize
+//! it in the child
 /** The container has no lock of its own, and the locks of the lvalues that hold the weak references differ, so two
-    threads changing the container through two weak references would otherwise change it at once.  A container uses the
-    stripe its address selects.  The lock is recursive: a thread that changes a container through a weak reference can
-    change it again through another one while it does (the code of a conversion).  See LValueHelper::lockWeakWrite().
+    threads changing the container through two weak references would otherwise change it at once.  There is one lock for
+    all containers: a change can store a copy of another container that a weak reference designates, or go on to one,
+    while it holds the lock, so that two threads could wait for each other with a lock for each container.  The lock is
+    recursive for the same reason.  Containers that no weak reference designates never use it.  See
+    LValueHelper::lockWeakWrite().
 
     A change of a container of a registered graph is made in a copy, without the lock, which is only held while the
     copy is made and while the change is applied to the container (qore#9670, qore#9701).
 */
-DLLLOCAL std::recursive_mutex& qore_weak_write_lock(const void* container);
-
-//! takes the lock of \a container (qore_weak_write_lock()) in \a l for a short read (qore#9701)
-/** No thread waits for such a lock while it holds one (see LValueHelper::lockWeakWrite()): returns false, without the
-    lock, if a lvalue helper of the thread holds one and another thread holds this one
-*/
-DLLLOCAL bool qore_weak_write_lock_to_read(const void* container, std::unique_lock<std::recursive_mutex>& l);
+DLLLOCAL QoreWeakWriteLock& qore_weak_write_lock();
 
 #ifdef DEBUG
 //! true if the calling thread holds the lock of the changes through weak references of a lvalue helper

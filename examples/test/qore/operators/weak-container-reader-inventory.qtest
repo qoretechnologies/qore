@@ -1,0 +1,631 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+# the deprecated functions are in the inventory as well
+%disable-warning deprecated
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires reflection
+
+%exec-class WeakContainerReaderInventoryTest
+
+# the containers that a weak writer changes in place while the calls of the inventory read them; without a type, so that
+# every operator accepts them
+our auto gh;
+our auto gl;
+our auto gstrings;
+our auto ghashes;
+our auto gcolumns;
+
+#! the values of the containers
+const HashValue = {"i": 1, "s": "a stored string value", "l": (10, 11, 12), "n": {"a": "the nested value", "b": 2}};
+const ListValue = (1, "a stored string value", (10, 11, 12), {"a": "the nested value", "b": 2});
+const StringsValue = ("b stored string", "a stored string", "d stored string", "c stored string");
+const HashesValue = ({"k": 2, "s": "second string"}, {"k": 1, "s": "first string"}, {"k": 3, "s": "third string"});
+const ColumnsValue = {"a": ("the first text", "the second text"), "b": (1, 2)};
+
+string sub vararg_text() {
+    return sprintf("%y", argv);
+}
+
+string sub code_function(auto v) {
+    return sprintf("%y", v);
+}
+
+#! the target of the calls that call a method
+class InventoryTarget {
+    string text(auto a, auto b, auto c, auto d) {
+        return sprintf("%y", (a, b, c, d));
+    }
+
+    static string staticText(auto a, auto b, auto c, auto d) {
+        return sprintf("%y", (a, b, c, d));
+    }
+}
+
+#! holds the argument of its constructor
+class InventoryHolder {
+    public {
+        auto value;
+    }
+
+    constructor(auto value) {
+        self.value = value;
+    }
+}
+
+#! Every builtin function, pseudo-method and operator that can read a list or a hash has a decision here (qore#9670)
+/** The lists come from the running system (reflection) and from the operator classes of the sources, so that a new one
+    without a decision fails the test.  A decision is a call, which is made while another thread stores equal values in
+    the same containers through weak references and which must return the same value at any time, a list of such calls,
+    or the reason why there is no call.  A call reads each container once: the writer also changes their sizes, so that
+    two reads can get different ones.
+*/
+public class WeakContainerReaderInventoryTest inherits QUnit::Test {
+    private {
+        #! the calls that each reading thread makes for each entry
+        const Rounds = 300;
+
+        const Printed = "writes the text that vsprintf() returns to a stream";
+        const Stored = "keeps its argument, which the call was given as a copy, and reads no element";
+        const Scalars = "takes options with scalar values only; its argument is a copy as for each builtin";
+        const Changes = "changes the container that it designates; what a strong writer does is not the subject of "
+            "this test";
+        const Local = "changes a variable; it reads its operand like the operator without the assignment";
+        const Numbers = "calculates with numbers and buffers and gives NOTHING for a list or a hash, which it does not "
+            "read";
+        const Base = "a base class or a part of another operator, with no syntax of its own";
+
+        #! the functions, by signature
+        hash<string, auto> functions = {
+            "auto_cast(auto)": auto sub () { return auto_cast(gh); },
+            "boolean(auto)": auto sub () { return boolean(gl); },
+            "callObjectMethodArgs(object, string, *softlist<auto>)":
+                auto sub () { return callObjectMethodArgs(new InventoryTarget(), "text", gl); },
+            "call_builtin_function_args(string, *softlist<auto>)":
+                auto sub () { return call_builtin_function_args("sprintf", ("%y", gl)); },
+            "call_function_args(code, *softlist<auto>)": auto sub () { return call_function_args(\vararg_text(), gl); },
+            "call_function_args(string, *softlist<auto>)":
+                auto sub () { return call_function_args("vararg_text", gl); },
+            "call_object_method_args(object, string, *softlist<auto>)":
+                auto sub () { return call_object_method_args(new InventoryTarget(), "text", gl); },
+            "call_pseudo(auto, string)": auto sub () { return call_pseudo(gh, "values"); },
+            "call_pseudo_args(auto, string, *softlist<auto>)":
+                auto sub () { return call_pseudo_args(gstrings, "join", (",",)); },
+            "call_static_method_args(string, string, *softlist<auto>)":
+                auto sub () { return call_static_method_args("InventoryTarget", "staticText", gl); },
+            "channel_select(list<auto>, timeout)": "takes a list of operations on channels and waits for one; its "
+                "argument is a copy as for each builtin",
+            "chr(auto)": auto sub () { return chr(gl); },
+            "create_object_args(string, *softlist<auto>)":
+                auto sub () { return create_object_args("InventoryHolder", (gl,)).value; },
+            "delete_thread_data(list<softstring>)": auto sub () { return delete_thread_data(gstrings); },
+            "f_vprintf(string, auto)": Printed,
+            "f_vsprintf(string, auto)": auto sub () { return f_vsprintf("%2y %3y %y %y", gl); },
+            "format_bounded(auto, *hash<FormatBounds>)": auto sub () { return format_bounded(gh); },
+            "get_ex_pos(hash<auto>)": auto sub () { return get_ex_pos({"file": "f", "line": 1, "endline": 1} + gh); },
+            "get_value_byte_size(auto)": auto sub () { return get_value_byte_size(gh); },
+            "has_key(hash<auto>, string)": auto sub () { return has_key(gh, "s"); },
+            "hash(hash)": auto sub () { return hash(gh); },
+            "hash(list<auto>)": auto sub () { return hash(gstrings); },
+            "hash(list<softstring>, list<auto>)": auto sub () { return hash(gstrings, gl); },
+            "hash_values(hash<auto>)": auto sub () { return hash_values(gh); },
+            "inlist(auto, nothing)": auto sub () { return inlist(gh, NOTHING); },
+            "inlist(auto, softlist<auto>)": auto sub () { return inlist("c stored string", gstrings); },
+            "inlist_hard(auto, nothing)": auto sub () { return inlist_hard(gh, NOTHING); },
+            "inlist_hard(auto, softlist<auto>)": auto sub () { return inlist_hard("c stored string", gstrings); },
+            "join(string, list<auto>)": auto sub () { return join(",", gstrings); },
+            "length(auto)": auto sub () { return length(gl); },
+            "make_datasource_string(hash<auto>)":
+                auto sub () { return make_datasource_string({"type": "x", "user": "u", "options": gh}); },
+            "mask_datasource(hash<auto>, *hash<auto>)": auto sub () { return mask_datasource(gh); },
+            "mask_datasource(string, *hash<auto>)": Scalars,
+            "mask_datasource_hash(hash<auto>, *hash<auto>)": auto sub () { return mask_datasource_hash(gh); },
+            "mask_datasource_hash(string, *hash<auto>)": Scalars,
+            "mask_datasource_options(string, *hash<auto>)": auto sub () { return mask_datasource_options("x", gh); },
+            "max(list<auto>)": auto sub () { return max(gstrings); },
+            "max(list<auto>, code)": auto sub () { return max(gstrings, "compare_strings"); },
+            "max(list<auto>, code<int(auto, auto)>)": auto sub () { return max(gstrings, \compare_strings()); },
+            "max(list<auto>, string)": auto sub () { return max(gstrings, "compare_strings"); },
+            "min(list<auto>)": auto sub () { return min(gstrings); },
+            "min(list<auto>, code)": auto sub () { return min(gstrings, "compare_strings"); },
+            "min(list<auto>, code<int(auto, auto)>)": auto sub () { return min(gstrings, \compare_strings()); },
+            "min(list<auto>, string)": auto sub () { return min(gstrings, "compare_strings"); },
+            "parallel_foreach(code, list<auto>, int)": "calls code in threads as parallel_map() does",
+            "parallel_map(code, list<auto>, int)": auto sub () { return parallel_map(\code_function(), gstrings, 2); },
+            "parse_boolean(auto)": auto sub () { return parse_boolean(gl); },
+            "password_hash(data, enum<PasswordHashAlgorithm>, *hash<PasswordHashOptions>)": Scalars,
+            "password_needs_rehash(string, enum<PasswordHashAlgorithm>, *hash<PasswordHashOptions>)": Scalars,
+            "regex_subst(string, string, code<string(hash<RegexMatchInfo>)>, int)": "gives the code a new hash",
+            "remove_thread_data(list<softstring>)": auto sub () { return remove_thread_data(gstrings); },
+            "reverse(list<auto>)": auto sub () { return reverse(gl); },
+            "save_thread_data(hash<auto>)":
+                auto sub () { save_thread_data(gh); on_exit { remove_thread_data(keys HashValue); }
+                    return get_thread_data("n"); },
+            "save_thread_data(string, auto)":
+                auto sub () { save_thread_data("x", gl); on_exit { remove_thread_data("x"); }
+                    return get_thread_data("x"); },
+            "set_app_registry(string, auto)": Stored,
+            "set_exception_chain(*hash<ExceptionInfo>)": "takes the hash of an exception; its argument is a copy as "
+                "for each builtin",
+            "set_exception_chain(hash<auto>)": "takes the hash of an exception; its argument is a copy as for each "
+                "builtin",
+            "set_global_var_value(string, auto)": Stored,
+            "set_local_var_value(int, string, auto)": Stored,
+            "set_module_option(string, string, auto)": Stored,
+            "set_return_value(auto)": "converts its argument to an integer and reads no element",
+            "set_thread_resource(code, auto)": Stored,
+            "set_thread_var_value(string, auto)": Stored,
+            "setgroups(softlist<softint>)": "changes the process; its argument is a copy as for each builtin",
+            "splice(list<auto>, softint)": auto sub () { return splice(gl, 1); },
+            "splice(list<auto>, softint, softint)": auto sub () { return splice(gl, 1, 2); },
+            "splice(list<auto>, softint, softint, softlist<auto>)":
+                auto sub () { return splice(gl, 1, 2, gstrings); },
+            "strlen(auto)": auto sub () { return strlen(gl); },
+            "try_decimal_buffer_op(auto, auto, string)": Numbers,
+            "try_decimal_float_op(auto, auto, string)": Numbers,
+            "type(auto)": auto sub () { return type(gl); },
+            "typename(auto)": auto sub () { return typename(gl); },
+            "vprintf(string, auto)": Printed,
+            "vsprintf(string, auto)": auto sub () { return vsprintf("%y %y %y %y", gl); },
+            "vsprintf_bounded(string, softlist<auto>, *hash<FormatBounds>)":
+                auto sub () { return vsprintf_bounded("%y %y %y %y", gl); },
+            "xrange(int, int, int, auto)": Stored,
+        };
+
+        #! the pseudo-methods, by type and name
+        hash<string, auto> pseudo_methods = {
+            "hash.at": auto sub () { return gh.at("n"); },
+            "hash.compareKeys": auto sub () { return gh.compareKeys(HashValue); },
+            "hash.complexType": auto sub () { return gh.complexType(); },
+            "hash.contextIterator": auto sub () { return map $1, gcolumns.contextIterator(); },
+            "hash.empty": auto sub () { return gh.empty(); },
+            "hash.firstKey": auto sub () { return gh.firstKey(); },
+            "hash.firstValue": auto sub () { return gh.firstValue(); },
+            "hash.get": auto sub () { return gh.get("s", 1); },
+            "hash.hasKey": auto sub () { return gh.hasKey("s"); },
+            "hash.hasKeyValue": auto sub () { return gh.hasKeyValue("s"); },
+            "hash.isSame": (
+                auto sub () { return gh.isSame(HashValue); },
+                auto sub () { return gh.isSame(gh); },
+            ),
+            "hash.iterator": auto sub () { return map $1, gh.iterator(); },
+            "hash.keyIterator": auto sub () { return map $1, gh.keyIterator(); },
+            "hash.keys": auto sub () { return gh.keys(); },
+            "hash.lastKey": auto sub () { return gh.lastKey(); },
+            "hash.lastValue": auto sub () { return gh.lastValue(); },
+            "hash.pairIterator": auto sub () { return map $1, gh.pairIterator(); },
+            "hash.size": auto sub () { return gh.size(); },
+            "hash.sizep": auto sub () { return gh.sizep(); },
+            "hash.typeCode": auto sub () { return gh.typeCode(); },
+            "hash.val": auto sub () { return gh.val(); },
+            "hash.values": auto sub () { return gh.values(); },
+            "list.at": auto sub () { return gl.at(2); },
+            "list.complexType": auto sub () { return gl.complexType(); },
+            "list.contains": auto sub () { return gstrings.contains("c stored string"); },
+            "list.empty": auto sub () { return gl.empty(); },
+            "list.first": auto sub () { return gstrings.first(); },
+            "list.get": auto sub () { return gl.get(2, 1); },
+            "list.iterator": auto sub () { return map $1, gl.iterator(); },
+            "list.join": auto sub () { return gstrings.join(","); },
+            "list.last": auto sub () { return gl.last(); },
+            "list.lsize": auto sub () { return gl.lsize(); },
+            "list.rangeIterator": auto sub () { return map $1, gl.rangeIterator(); },
+            "list.size": auto sub () { return gl.size(); },
+            "list.sizep": auto sub () { return gl.sizep(); },
+            "list.typeCode": auto sub () { return gl.typeCode(); },
+            "list.val": auto sub () { return gl.val(); },
+        };
+
+        #! the operators, by the name of their class in the sources
+        hash<string, auto> operators = {
+            "Qore": Base,
+            "QoreAndEquals": Local,
+            "QoreAssignment": auto sub () { auto v = gh; return v; },
+            "QoreBackground": "starts a thread with the arguments of a call",
+            "QoreBinaryAnd": auto sub () { return gl & 1; },
+            "QoreBinaryLValue": Base,
+            "QoreBinaryNot": auto sub () { return ~gl; },
+            "QoreBinaryOr": auto sub () { return gl | 1; },
+            "QoreBinaryXor": auto sub () { return gl ^ 1; },
+            "QoreCast": auto sub () { return cast<hash>(gh); },
+            "QoreChomp": Changes,
+            "QoreDelete": Changes,
+            "QoreDivideEquals": Local,
+            "QoreDivision": auto sub () { return gl / 2; },
+            "QoreDotEval": auto sub () { return gh.values().size(); },
+            "QoreElements": auto sub () { return elements gl; },
+            "QoreExists": auto sub () { return exists gh.n; },
+            "QoreExtract": Changes,
+            "QoreFoldl": auto sub () { return foldl $1 + $2, gstrings; },
+            "QoreHashMap": auto sub () { return map {$1.s: $1.k}, ghashes; },
+            "QoreHashMapSelect": auto sub () { return map {$1.s: $1.k}, ghashes, $1.k > 1; },
+            "QoreHashObjectDereference": (
+                auto sub () { return gh.n.a; },
+                auto sub () { return gh{"s"}; },
+                auto sub () { return gh.("s", "i", "n"); },
+            ),
+            "QoreInstanceOf": auto sub () { return gh instanceof hash<string, auto>; },
+            "QoreIntMinusEquals": Local,
+            "QoreIntPlusEquals": Local,
+            "QoreIntPostDecrement": Changes,
+            "QoreIntPostIncrement": Changes,
+            "QoreIntPreDecrement": Changes,
+            "QoreIntPreIncrement": Changes,
+            "QoreIterate": Base,
+            "QoreKeys": auto sub () { return keys gh; },
+            "QoreListAssignment": auto sub () { (auto a, auto b) = gl; return (a, b); },
+            "QoreLogicalAbsoluteEquals": auto sub () { return gh === HashValue; },
+            "QoreLogicalAbsoluteNotEquals": auto sub () { return gl !== ListValue; },
+            "QoreLogicalAnd": auto sub () { return gl && gh; },
+            "QoreLogicalComparison": auto sub () { return gstrings <=> StringsValue; },
+            "QoreLogicalEquals": auto sub () { return gh == HashValue && gl == ListValue; },
+            "QoreLogicalGreaterThan": auto sub () { return gl > 1; },
+            "QoreLogicalGreaterThanOrEquals": auto sub () { return gl >= 1; },
+            "QoreLogicalLessThan": auto sub () { return gl < 1; },
+            "QoreLogicalLessThanOrEquals": auto sub () { return gl <= 1; },
+            "QoreLogicalNotEquals": auto sub () { return gh != HashValue || gl != ListValue; },
+            "QoreLogicalNot": auto sub () { return !gh; },
+            "QoreLogicalOr": auto sub () { return gl || gh; },
+            "QoreMap": auto sub () { return map $1.s, ghashes; },
+            "QoreMapSelect": auto sub () { return map $1.s, ghashes, $1.k > 1; },
+            "QoreMinusEquals": auto sub () {
+                auto v = {"a stored string": 1, "x": 2};
+                v -= gstrings;
+                return v;
+            },
+            "QoreMinus": auto sub () { return gh - "n" - ("l", "i"); },
+            "QoreModuloEquals": Local,
+            "QoreModulo": auto sub () { return gl % 2; },
+            "QoreMultiplication": auto sub () { return gl * 2; },
+            "QoreMultiplyEquals": Local,
+            "QoreNullCoalescing": auto sub () { return gh ?? 1; },
+            "QoreOrEquals": Local,
+            "QorePlusEquals": auto sub () {
+                hash<auto!> h = {"x": 1};
+                h += gh;
+                list<auto!> l = (1,);
+                l += gl;
+                return (h, l);
+            },
+            "QorePlus": (
+                auto sub () { return gh + {"x": 1}; },
+                auto sub () { return {"x": 1} + gh; },
+                auto sub () { return gl + 1; },
+                auto sub () { return (1,) + gl; },
+                auto sub () { return gl + gstrings; },
+            ),
+            "QorePop": Changes,
+            "QorePostDecrement": Changes,
+            "QorePostIncrement": Changes,
+            "QorePreDecrement": Changes,
+            "QorePreIncrement": Changes,
+            "QorePush": auto sub () { list<auto!> l = (1,); push l, gl; return l; },
+            "QoreQuestionMark": auto sub () { return gh ? gl : gstrings; },
+            "QoreRange": auto sub () { return 0..gl.size(); },
+            "QoreReadReference": Base,
+            "QoreRegexExtract": auto sub () { return gstrings[0] =~ x/(stored)/; },
+            "QoreRegexMatch": auto sub () { return gstrings[0] =~ /stored/; },
+            "QoreRegexNMatch": auto sub () { return gstrings[0] !~ /stored/; },
+            "QoreRegexSubst": Changes,
+            "QoreRemove": Changes,
+            "QoreSelect": auto sub () { return select ghashes, $1.k > 1; },
+            "QoreShiftLeftEquals": Local,
+            "QoreShiftLeft": auto sub () { return gl << 1; },
+            "QoreShift": Changes,
+            "QoreShiftRightEquals": Local,
+            "QoreShiftRight": auto sub () { return gl >> 1; },
+            "QoreSplice": auto sub () { list<auto!> l = (1, 2); splice l, 0, 1, gl; return l; },
+            "QoreSquareBrackets": (
+                auto sub () { return gl[2]; },
+                auto sub () { return gl[1, 3]; },
+                auto sub () { return gl[-1]; },
+                auto sub () { return gl[(0, 2)]; },
+            ),
+            "QoreSquareBracketsRange": (
+                auto sub () { return gl[1..2]; },
+                auto sub () { return gl[..1]; },
+                auto sub () { return gl[2..]; },
+                auto sub () { return gl[3..0]; },
+            ),
+            "QoreStreaming": Base,
+            "QoreTransliteration": Changes,
+            "QoreTrim": Changes,
+            "QoreUnaryMinus": auto sub () { return -gl; },
+            "QoreUnaryPlus": auto sub () { return +gl; },
+            "QoreUnshift": auto sub () { list<auto!> l = (1,); unshift l, gl; return l; },
+            "QoreValueCoalescing": auto sub () { return gh ?* 1; },
+            "QoreXorEquals": Local,
+        };
+
+        #! calls of builtin classes that walk a list or a hash; each argument of a builtin method is a copy
+        hash<string, code> class_calls = {
+            "HashIterator": auto sub () { return map $1, new HashIterator(gh); },
+            "HashReverseIterator": auto sub () { return map $1, new HashReverseIterator(gh); },
+            "HashKeyIterator": auto sub () { return map $1, new HashKeyIterator(gh); },
+            "HashKeyReverseIterator": auto sub () { return map $1, new HashKeyReverseIterator(gh); },
+            "HashPairIterator": auto sub () { return map $1, new HashPairIterator(gh); },
+            "HashPairReverseIterator": auto sub () { return map $1, new HashPairReverseIterator(gh); },
+            "HashListIterator": auto sub () { return map $1, new HashListIterator(gcolumns); },
+            "HashListReverseIterator": auto sub () { return map $1, new HashListReverseIterator(gcolumns); },
+            "ListIterator": auto sub () { return map $1, new ListIterator(gl); },
+            "ListReverseIterator": auto sub () { return map $1, new ListReverseIterator(gl); },
+            "ListHashIterator": auto sub () { return map $1, new ListHashIterator(ghashes); },
+            "ListHashReverseIterator": auto sub () { return map $1, new ListHashReverseIterator(ghashes); },
+            "Queue": auto sub () { Queue q(); q.push(gh); return q.get(); },
+            "Serializable, list": auto sub () { return Serializable::deserialize(Serializable::serialize(gl)); },
+            "Serializable, hash": auto sub () { return Serializable::deserialize(Serializable::serialize(gh)); },
+            "Serializable, data": auto sub () {
+                return Serializable::deserialize(Serializable::serializeToData(ghashes));
+            },
+        };
+    }
+
+    constructor() : Test("WeakContainerReaderInventoryTest", "1.0", \ARGV) {
+        # the sort functions have the same variants
+        foreach string f in ("sort", "sortStable", "sortDescending", "sortDescendingStable", "sort_stable",
+            "sort_descending", "sort_descending_stable") {
+            string name = f;
+            functions += {
+                name + "(auto)": "returns an argument that is not a list as it is",
+                name + "(list<auto>)": auto sub () { return call_function(name, gstrings); },
+                name + "(list<auto>, string)": auto sub () { return call_function(name, gstrings, "compare_strings"); },
+                name + "(list<auto>, code)":
+                    auto sub () { return call_function(name, gstrings, \compare_strings()); },
+            };
+            if (name !~ /[a-z][A-Z]/) {
+                functions{name + "(list<auto>, code<int(auto, auto)>)"} =
+                    auto sub () { return call_function(name, ghashes, int sub (auto l, auto r) {
+                        return l.k <=> r.k;
+                    }); };
+            }
+        }
+        addTestCase("functions", \functionTest());
+        addTestCase("pseudo-methods", \pseudoMethodTest());
+        addTestCase("operators", \operatorTest());
+        addTestCase("builtin classes", \classTest());
+
+        set_return_value(main());
+    }
+
+    functionTest() {
+        hash<string, bool> found;
+        addFunctions(Namespace::forName("::"), \found);
+        check(found, functions);
+    }
+
+    #! adds the signatures of all builtin functions that can take a list or a hash
+    private addFunctions(Namespace ns, reference<hash<string, bool>> found) {
+        foreach Function f in (ns.getFunctions()) {
+            # the hooks that only a debug build of the library has
+            if (f.getName() =~ /^dbg_/) {
+                continue;
+            }
+            foreach auto v in (f.getVariants()) {
+                if (!v.isBuiltin()) {
+                    continue;
+                }
+                list<string> types = cast<list<string>>(map $1.getName(), (v.getParamTypes() ?? ()));
+                if (types && types.join(", ") =~ /\b(auto|any|list|hash|softlist|softauto)\b/) {
+                    found{sprintf("%s(%s)", f.getName(), types.join(", "))} = True;
+                }
+            }
+        }
+        foreach Namespace child in (ns.getNamespaces()) {
+            addFunctions(child, \found);
+        }
+    }
+
+    pseudoMethodTest() {
+        hash<string, bool> found;
+        foreach auto value in ((ListValue, HashValue)) {
+            map found{value.type() + "." + $1.getName()} = True, PseudoClass::forValue(value).getMethods();
+        }
+        check(found, pseudo_methods);
+    }
+
+    operatorTest() {
+        Dir d();
+        assertTrue(d.chdir(normalize_dir(get_script_dir() + "/../../../../include/qore/intern")), "the sources");
+        hash<string, bool> found = map {$1.substr(0, -14): True}, d.listFiles("OperatorNode\\.h$");
+        check(found, operators);
+    }
+
+    classTest() {
+        foreach hash<auto> i in (class_calls.pairIterator()) {
+            checkCall(i.key, i.value);
+        }
+    }
+
+    #! checks that there is a decision for each entry found and for no other, and makes the calls
+    private check(hash<string, bool> found, hash<string, auto> decisions) {
+        assertGt(30, found.size(), "entries found");
+        assertEq((), (select keys found, !decisions.hasKey($1)) ?? (), "entries without a decision");
+        assertEq((), (select keys decisions, !found.hasKey($1)) ?? (), "decisions for entries that do not exist");
+        foreach hash<auto> i in (decisions.pairIterator()) {
+            if (i.value.callp()) {
+                checkCall(i.key, i.value);
+            } else if (i.value.typeCode() == NT_LIST) {
+                foreach code call in (i.value) {
+                    checkCall(sprintf("%s, %d", i.key, $#), call);
+                }
+            } else {
+                assertEq("string", i.value.type(), i.key + ": the reason");
+            }
+        }
+    }
+
+    #! returns the outcome of a call, also when it raises an exception
+    private static string outcome(code call) {
+        try {
+            return sprintf("%y", call());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! new containers, each designated by a weak reference
+    private static setContainers() {
+        gh = HashValue + {};
+        gl = map $1, ListValue;
+        gstrings = map $1, StringsValue;
+        ghashes = map $1, HashesValue;
+        gcolumns = ColumnsValue + {};
+    }
+
+    #! stores a new value that is equal to the old one in each place
+    private static writeAll(reference<auto> h, reference<auto> l, reference<auto> strings, reference<auto> hashes,
+            reference<auto> columns) {
+        h.s = "a stored " + "string value";
+        h.l = map $1, (10, 11, 12);
+        h.n = {"a": "the nested " + "value"} + {"b": 2};
+        l[1] = "a stored " + "string value";
+        l[2] = map $1, (10, 11, 12);
+        l[3] = {"a": "the nested " + "value"} + {"b": 2};
+        for (int i = 0; i < 4; ++i) {
+            strings[i] = StringsValue[i].substr(0, 9) + "string";
+        }
+        for (int i = 0; i < 3; ++i) {
+            hashes[i] = HashesValue[i] + {"k": HashesValue[i].k};
+        }
+        columns.a = ("the first " + "text", "the second " + "text");
+        columns.b = map $1, (1, 2);
+    }
+
+    #! adds a key or an element at the end of each container
+    private static addAll(reference<auto> h, reference<auto> l, reference<auto> strings, reference<auto> hashes,
+            reference<auto> columns) {
+        h.zz = 5;
+        push l, 5;
+        push strings, "e stored " + "string";
+        push hashes, {"k": 4, "s": "fourth " + "string"};
+        columns.c = ("the first " + "word", "the second " + "word");
+    }
+
+    #! adds or removes a key or an element at the end of the containers whose bits are set in \a which
+    private static resizeSome(int which, bool add) {
+        if (which & 1) {
+            if (add) {
+                gh.zz = 5;
+            } else {
+                remove gh.zz;
+            }
+        }
+        if (which & 2) {
+            if (add) {
+                push gl, 5;
+            } else {
+                pop gl;
+            }
+        }
+        if (which & 4) {
+            if (add) {
+                push gstrings, "e stored string";
+            } else {
+                pop gstrings;
+            }
+        }
+        if (which & 8) {
+            if (add) {
+                push ghashes, {"k": 4, "s": "fourth string"};
+            } else {
+                pop ghashes;
+            }
+        }
+        if (which & 16) {
+            if (add) {
+                gcolumns.c = ("the first word", "the second word");
+            } else {
+                remove gcolumns.c;
+            }
+        }
+    }
+
+    #! removes what addAll() added
+    private static removeAll(reference<auto> h, reference<auto> l, reference<auto> strings, reference<auto> hashes,
+            reference<auto> columns) {
+        remove h.zz;
+        pop l;
+        pop strings;
+        pop hashes;
+        remove columns.c;
+    }
+
+    private checkCall(string name, code call) {
+        checkCall(name, call, False);
+        checkCall(name, call, True);
+    }
+
+    #! \a resize: the writer also adds and removes a key or an element at the end of each container
+    private checkCall(string name, code call, bool resize) {
+        setContainers();
+        auto wh := gh;
+        auto wl := gl;
+        auto wstrings := gstrings;
+        auto whashes := ghashes;
+        auto wcolumns := gcolumns;
+        string expected = outcome(call);
+        # a call reads each container either with or without what the writer adds
+        hash<string, bool> accepted = {expected: True};
+        if (resize) {
+            foreach int i in (xrange(1, 32)) {
+                resizeSome(i, True);
+                accepted{outcome(call)} = True;
+                resizeSome(i, False);
+            }
+            assertEq(expected, outcome(call), name + ": the containers are as before");
+        }
+        Counter started(1);
+        Counter reading(2);
+        Counter writing(1);
+        bool stop = False;
+        Queue errors();
+        background sub () {
+            on_exit writing.dec();
+            try {
+                {
+                    on_exit started.dec();
+                    writeAll(\wh, \wl, \wstrings, \whashes, \wcolumns);
+                }
+                while (!stop) {
+                    if (resize) {
+                        addAll(\wh, \wl, \wstrings, \whashes, \wcolumns);
+                    }
+                    writeAll(\wh, \wl, \wstrings, \whashes, \wcolumns);
+                    if (resize) {
+                        removeAll(\wh, \wl, \wstrings, \whashes, \wcolumns);
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("writer: %s: %s", ex.err, ex.desc));
+            }
+        }();
+        started.waitForZero();
+        for (int t = 0; t < 2; ++t) {
+            background sub () {
+                on_exit reading.dec();
+                for (int i = 0; i < Rounds; ++i) {
+                    string r = outcome(call);
+                    if (!accepted.hasKey(r)) {
+                        errors.push(r);
+                        return;
+                    }
+                }
+            }();
+        }
+        reading.waitForZero();
+        stop = True;
+        writing.waitForZero();
+        assertEq(expected, errors.empty() ? expected : errors.get(), name + (resize ? " (other sizes)" : ""));
+    }
+}
+
+int sub compare_strings(auto l, auto r) {
+    return l <=> r;
+}

@@ -4784,7 +4784,10 @@ static bool qore_arg_has_object(const QoreValue& v) {
         return true;
     }
     if (t == NT_LIST) {
-        ConstListIterator i(v.get<const QoreListNode>());
+        const QoreListNode* l = v.get<const QoreListNode>();
+        // another thread can change the list through a weak reference (qore#9670)
+        QoreWeakReadGuard guard(qore_list_private::get(*l)->weak_holders);
+        ConstListIterator i(l);
         while (i.next()) {
             qore_type_t et = i.getValue().getType();
             if (et == NT_OBJECT || et == NT_WEAKREF) {

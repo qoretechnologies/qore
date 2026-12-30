@@ -1387,12 +1387,13 @@ bool QoreFormatBoundsContext::scanEnter(const QoreValue val, unsigned depth, uns
 }
 
 namespace {
-// releases the copy of the data of an object that the scan expands; as in the recursive scan, an exception raised
-// by the release is reported when the sink is destroyed
+// releases the copy of the data of an object, or of a list or hash, that the scan expands; as in the recursive scan,
+// an exception raised by the release is reported when the sink is destroyed
 struct FormatScanDataDeref {
-    void operator()(QoreHashNode* h) const {
+    template <typename T>
+    void operator()(T* c) const {
         ExceptionSink xs;
-        h->deref(&xs);
+        c->deref(&xs);
     }
 };
 
@@ -1402,10 +1403,13 @@ public:
     FormatScanFrame(const QoreValue val, unsigned depth) : depth(depth) {
         switch (val.getType()) {
             case NT_HASH:
-                hash_iter.reset(new ConstHashIterator(val.get<const QoreHashNode>()));
+                // the contents that the container has now: they can change through a weak reference (qore#9670)
+                data.reset(qore_hash_private::get(*val.get<const QoreHashNode>())->copyIfDesignated());
+                hash_iter.reset(new ConstHashIterator(data ? data.get() : val.get<const QoreHashNode>()));
                 break;
             case NT_LIST:
-                list = val.get<const QoreListNode>();
+                list_data.reset(qore_list_private::get(*val.get<const QoreListNode>())->copyIfDesignated());
+                list = list_data ? list_data.get() : val.get<const QoreListNode>();
                 break;
             case NT_OBJECT: {
                 // any exception here is ignored; the format pass reports it
@@ -1445,6 +1449,7 @@ private:
     const QoreListNode* list = nullptr;
     size_t list_pos = 0;
     std::unique_ptr<QoreHashNode, FormatScanDataDeref> data;
+    std::unique_ptr<QoreListNode, FormatScanDataDeref> list_data;
     std::unique_ptr<ConstHashIterator> hash_iter;
 };
 }
@@ -1481,14 +1486,16 @@ void QoreFormatBoundsContext::scanIntern(const QoreValue val, unsigned depth, un
 
     switch (val.getType()) {
         case NT_HASH: {
-            ConstHashIterator hi(val.get<const QoreHashNode>());
+            QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(val.get<const QoreHashNode>(), nullptr);
+            ConstHashIterator hi(*snapshot);
             while (hi.next()) {
                 scanIntern(hi.get(), depth + 1, nodes);
             }
             break;
         }
         case NT_LIST: {
-            ConstListIterator li(val.get<const QoreListNode>());
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(val.get<const QoreListNode>(), nullptr);
+            ConstListIterator li(*snapshot);
             while (li.next()) {
                 scanIntern(li.getValue(), depth + 1, nodes);
             }
@@ -5440,7 +5447,13 @@ QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* copy) {
         // depend on whether the change copied the container, and a change made by another Program's code would
         // otherwise give the copy to a Program whose teardown never reaches the cycle
         if (owner) {
-            qore_program_private::setOpaqueTargetProgram(copy, owner);
+            try {
+                qore_program_private::setOpaqueTargetProgram(copy, owner);
+            } catch (...) {
+                // not the last reference: the caller holds the copy
+                rv.discard(nullptr);
+                throw;
+            }
         }
         // the opaque value took a reference of its own; the copy is not shared, so this does not release it
         copy->deref(nullptr);
@@ -5479,7 +5492,9 @@ QoreValue qore_value_copy_on_write(QoreValue& v) {
         return QoreValue();
     }
     QoreValue old = v;
-    v = qore_value_with_copy(old, n->realCopy());
+    ReferenceHolder<AbstractQoreNode> copy(n->realCopy(), nullptr);
+    v = qore_value_with_copy(old, *copy);
+    copy.release();
     return old;
 }
 

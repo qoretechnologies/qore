@@ -40,6 +40,7 @@
 #include "qore/intern/SocketPollEventsOps.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreLibIntern.h"
 
 #include <atomic>
 #include <limits>
@@ -379,7 +380,8 @@ public:
         }
         // inner op is Qore — only called from a worker thread (needsWorkerDispatch() == true)
         ValueHolder rv(inner_obj->evalMethod("continuePoll", nullptr, xsink), xsink);
-        if (*xsink) {
+        // a hash that weak references designate is read as a copy (qore#9670)
+        if (*xsink || qore_weak_read_value(*rv, xsink)) {
             return nullptr;
         }
         if (rv->getType() == NT_HASH) {
