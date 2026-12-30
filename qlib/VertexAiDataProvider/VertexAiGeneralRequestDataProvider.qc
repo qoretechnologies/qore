@@ -33,10 +33,12 @@ public namespace VertexAiDataProvider {
     @since VertexAiDataProvider 1.2
 */
 public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCommon {
-    private {
-        #! Makes the requests
+    private:internal {
+        #! Makes the requests; it gets them with a login, so a derived class cannot replace that of another object
         DataProvider::AbstractDataProvider provider;
+    }
 
+    private {
         #! The description of the general data provider
         hash<DataProviderInfo> info;
 
@@ -93,7 +95,8 @@ public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCom
     }
 
     #! Makes the request with the access token and the quota project
-    /** The general data provider checks the request
+    /** The general data provider checks the request.  The login is that of the connection: getAuthHeader() of a derived
+        class is not called
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (req.typeCode() != NT_HASH || (req.hdr && req.hdr.typeCode() != NT_HASH)) {
@@ -106,7 +109,7 @@ public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCom
         }
 
         hash<auto> hdr = {};
-        foreach hash<auto> i in (getAuthHeader().pairIterator()) {
+        foreach hash<auto> i in (getRequestAuthHeader(VertexAiModuleAccess::get()).pairIterator()) {
             if (!given{i.key.lwr()}) {
                 hdr{i.key} = i.value;
             }
@@ -128,6 +131,7 @@ public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCom
         the key of a service account is given.
     */
     private bool hasOwnLogin() {
+        RestClientIo::RestClientIo rest = getRestClient();
         hash<auto> login = rest.getOAuth2Options();
         if (login.token.val() || login.username.val() || (login.oauth2_grant_type ?? "none") != "none") {
             return True;

@@ -71,7 +71,7 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
         if (isConfined()) {
-            checkPath(\req.path);
+            checkPath(\req.path, new FileProviderKey());
         }
         checkReadOnly("create");
 

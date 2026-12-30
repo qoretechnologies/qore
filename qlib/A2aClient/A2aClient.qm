@@ -30,14 +30,14 @@
 %requires Logger >= 1.12
 %requires DataProvider
 %requires ServerSentEventClient
-%requires HttpClientIo >= 1.29
+%requires HttpClientIo >= 1.48
 %requires HttpClientStreamingIo >= 1.6
-%requires(reexport) ConnectionProvider >= 3.2
+%requires(reexport) ConnectionProvider >= 3.37
 
 %modern
 
 module A2aClient {
-    version = "1.11";
+    version = "1.12";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,12 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_12 A2aClient v1.12
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection A2aClient_1_11 A2aClient v1.11
     - if an agent does not know the method of a call or answers it with the HTTP status 404, 405, or 501, and its agent

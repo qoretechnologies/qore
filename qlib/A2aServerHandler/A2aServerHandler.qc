@@ -1419,7 +1419,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification (\c ssl_verify_cert
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER), which wins over the process-wide TLS
         verification mode; other keys are ignored, also \c ssl_pinned_cert and an opt-out given with it, as for
-        @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls
+        @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls.  References to environment
+        variables are not replaced in these locations
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler

@@ -198,11 +198,19 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
     }
 
     private {
-        #! The REST client object for API calls (async-capable)
-        *GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rest;
-
         #! The GCP credential context
         hash<GcsAuthContext> auth;
+    }
+
+    private:internal {
+        #! The REST client object for API calls (async-capable)
+        /** A derived class gets it with getRestClient(), but cannot replace the one of another object, which gets the
+            requests with a login
+        */
+        *GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rest;
+
+        #! the permission to replace the references in the credential location, if there is one
+        transient *EnvReferenceProof env_proof;
     }
 
     #! Creates the object from a REST client and a credential context
@@ -210,6 +218,8 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             hash<GcsAuthContext> auth) {
         self.rest = rest;
         self.auth = auth;
+        # the code that creates the object may hand on the permission to replace the references in the location
+        env_proof = EnvReferenceProof::takeGranted(auth.sa_json_path);
         # the token and IAM exchanges are verified as the client is, and with the context's own settings; the
         # client's options are taken with the pin of its connection manager, also of a shared one, which turns
         # verification on (qore#8723)
@@ -244,6 +254,12 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (!copts.gcp_project_id.val()) {
             throw "CONSTRUCTOR-ERROR", "missing required 'gcp_project_id' option for Google Cloud Storage";
+        }
+        # the code that creates the object may hand on the permission to replace the references in the location
+        env_proof = EnvReferenceProof::takeGranted(copts.gcp_sa_json_path);
+        # a reference to an environment variable is refused for the code that creates the object
+        if (copts.gcp_sa_json_path.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(copts.gcp_sa_json_path);
         }
         auth = <GcsAuthContext>{
             "project_id": copts.gcp_project_id,
@@ -380,8 +396,39 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         if (auth.access_token.val()) {
             return auth.access_token;
         }
-        return GcpAuth::getAccessToken(auth.sa_json_path,
-            GoogleCloudStorageRestClient::gcsScopes(auth.access), NOTHING, auth.tls_trust);
+        return getCredentialToken(GoogleCloudStorageRestClient::gcsScopes(auth.access));
+    }
+
+    #! Returns an access token of the configured credential for the given scopes
+    /** The host's permission for the credential location is not used for a derived class of code that a sandbox governs
+    */
+    private string getCredentialToken(list<string> scopes) {
+        *hash<ImmediateCallerInfo> caller = env_proof ? SandboxManager::getImmediateCaller() : NOTHING;
+        return caller && !caller.restricted
+            ? env_proof.readWith(auth.sa_json_path, string sub (string location) {
+                return GcpAuth::getAccessToken(location, scopes, NOTHING, auth.tls_trust);
+            })
+            : GcpAuth::getAccessToken(auth.sa_json_path, scopes, NOTHING, auth.tls_trust);
+    }
+
+    #! Returns the text of the configured credential file
+    /** The host's permission for the credential location is not used for a derived class of code that a sandbox governs
+    */
+    private string getCredentialText() {
+        *hash<ImmediateCallerInfo> caller = env_proof ? SandboxManager::getImmediateCaller() : NOTHING;
+        return caller && !caller.restricted
+            ? env_proof.readWith(auth.sa_json_path, string sub (string location) {
+                return FileLocationHandler::getTextFileFromLocation(location);
+            })
+            : FileLocationHandler::getTextFileFromLocation(auth.sa_json_path);
+    }
+
+    #! Hands the permission for the credential location on to a child provider that the calling code creates
+    /** @return an object to keep in a local variable until the child was created, or nothing
+    */
+    private *EnvReferenceGrant grantEnvReferences() {
+        *hash<ImmediateCallerInfo> caller = env_proof ? SandboxManager::getImmediateCaller() : NOTHING;
+        return caller && !caller.restricted ? env_proof.grant() : NOTHING;
     }
 
     #! Returns the request headers for a Google Cloud Storage call: a fresh bearer token plus the quota project

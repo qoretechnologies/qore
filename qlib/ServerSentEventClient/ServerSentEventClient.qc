@@ -1616,7 +1616,7 @@ sse.setEventQueue();
             http_opts.headers = hdr;
         }
 
-        hc = new HTTPClient(http_opts);
+        hc = new HTTPClient(HttpConnection::getTlsFileOptions(http_opts));
         if (sensitive_headers) {
             hc.addSensitiveHeaders(keys sensitive_headers);
         }
@@ -1736,7 +1736,9 @@ sse.setEventQueue();
             asyncapi_channel = opts.asyncapi_channel;
         }
         if (!asyncapi_validator && asyncapi_url) {
-            asyncapi_validator = AsyncApi::AsyncApi3Loader::fromUrl(asyncapi_url);
+            asyncapi_validator = EnvReferenceProof::readGranted(asyncapi_url, auto sub (string location) {
+                return AsyncApi::AsyncApi3Loader::fromUrl(location);
+            });
         }
         if (asyncapi_validator && !asyncapi_channel) {
             raiseError("ServerSentEventClient::constructor() option 'asyncapi_channel' is required when 'asyncapi' "

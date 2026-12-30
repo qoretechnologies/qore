@@ -170,12 +170,17 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
     private hash<auto> getConnectionOptions() {
         return {
             "url": url,
-        } + opts;
+        } + bindEnvReferences(opts);
     }
 
     #! Returns the ConnectionSchemeInfo hash
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 }

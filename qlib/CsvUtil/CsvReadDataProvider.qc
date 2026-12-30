@@ -474,6 +474,19 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         const list<string> CsvIterationOptionList = keys (ConstructorOptions - ("path", "data", "stream"));
     }
 
+    private:internal {
+        #! the permission to replace the references in the location, if there is one
+        transient *EnvReferenceProof env_proof;
+
+        #! the location that the permission is for
+        transient *string env_location;
+
+        #! makes a new iterator over the input of a provider made from a path or data; no value for a stream
+        /** Not available to a derived class, as it is called with the location with the values of the variables
+        */
+        *code new_iterator;
+    }
+
     private {
         #! the iterator of the only search of a provider made from a stream
         /** A provider made from a path or data has none: each of its searches makes an iterator of its own, which
@@ -481,9 +494,6 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
             constructor, so that no input stays open (qoretechnologies/qore#9422)
         */
         *AbstractCsvIterator i;
-
-        #! makes a new iterator over the input of a provider made from a path or data; no value for a stream
-        *code new_iterator;
 
         #! the iterator info (getAdditionalInfo()), read when the object is created
         hash<auto> iterator_info;
@@ -571,14 +581,17 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
             # each search reads the location in the stricter of the creator's URL parse mode and that of the code that
             # searches
             UrlParseMode creator_url_mode = get_url_parse_mode();
-            new_iterator = AbstractCsvIterator sub () {
+            # the code that creates the object may hand on the permission to replace the references in the location
+            env_proof = EnvReferenceProof::takeGranted(location);
+            env_location = location;
+            new_iterator = AbstractCsvIterator sub (*string resolved) {
                 # the location is read again for each search (qore#9422)
                 Qore::InputStream is = call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
-                    return FileLocationHandler::getBinaryStreamFromLocation(location);
+                    return FileLocationHandler::getBinaryStreamFromLocation(resolved ?? location);
                 });
                 return new CsvIterator(is, encoding, iopts);
             };
-            setInputInfo(new_iterator());
+            setInputInfo(makeIterator());
             return;
         }
         if (copts."data") {
@@ -660,6 +673,11 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         iterator_info = ci.getInfo();
     }
 
+    #! Returns a new iterator over a repeatable input
+    private:internal AbstractCsvIterator makeIterator() {
+        return env_proof ? env_proof.readWith(env_location, new_iterator) : new_iterator();
+    }
+
     #! Returns the record iterator of a search
     /** A provider made from a path or data reads its input with an iterator of its own, made in the thread that
         searches, and gives the search the record type of the input that it reads; the stream of a provider made from
@@ -669,7 +687,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     */
     private DefaultRecordIterator<hash<auto>> getSearchRecordIterator(auto where_cond, *hash<auto> search_options) {
         if (new_iterator) {
-            AbstractCsvIterator si = new_iterator();
+            AbstractCsvIterator si = makeIterator();
             return new DefaultRecordIterator<hash<auto>>(si, where_cond, search_options,
                 keepRecordType(readRecordType(si)));
         }
@@ -700,7 +718,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         if (new_iterator) {
             # read with an iterator of its own, in this thread, which is released when this returns
-            return keepRecordType(readRecordType(new_iterator()));
+            return keepRecordType(readRecordType(makeIterator()));
         }
         return getStreamRecordType();
     }

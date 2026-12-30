@@ -2365,6 +2365,12 @@
     nor delete their objects, also ones that other code gave it (see
     @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
 
+    @par Environment Variables in Locations Used by Sandboxed Code
+    Environment variables in a file location or connection option are no longer replaced for code that a restricting
+    sandbox governs, also when the host made the object; a host that wants this calls
+    @ref ConnectionProvider::AbstractConnection::allowEnvReferences() "AbstractConnection::allowEnvReferences()" or
+    creates the object under a grant (see @ref util_env_subst_grants "EnvReferenceProof").
+
     @par Name Resolution Requires the NETWORK Functional Domain
     @ref Qore::gethostbyname() "gethostbyname()", @ref Qore::getaddrinfo() "getaddrinfo()" and the other name-resolution
     functions are in the \c NETWORK as well as the \c EXTERNAL_INFO @ref function_domains "functional domain", so

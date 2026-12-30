@@ -33,10 +33,10 @@
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4
 %requires Mime
-%requires Util >= 3.10
+%requires Util >= 3.18
 
 module HttpClientIo {
-    version = "1.46";
+    version = "1.48";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_48 Version 1.48
+    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
+      is used only when the file is read (see @ref util_env_subst_grants "the permission")
+    - with a reference in \c ssl_ca_file or \c ssl_ca_path, http_client_ca_trust_options() returns the certificates of
+      both options in one trust store
 
     @subsection httpclientio_v1_46 Version 1.46
     - after an idle close of an HTTP/3 connection, only idempotent requests are repeated on another one
@@ -1986,7 +1992,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         if (opts.hasKey("ssl_ca_cert_data")) {
             rv.ssl_ca_cert_data = opts{"ssl_ca_cert_data"};
         }
-        rv = http_client_ca_trust_options(rv, err);
+        rv = ca_trust_options(rv, err, True, opts.hasKey("url") ? opts."url" : NOTHING);
         if (!allow_verify_opt_out) {
             *string opt_out;
             if (exists rv.ssl_verify_cert && !rv.ssl_verify_cert) {
@@ -2078,6 +2084,91 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         return v.typeCode() == NT_STRING && v =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//;
     }
 
+    #! Returns @ref True if the value of a file or directory option has a reference to an environment variable
+    bool sub location_has_reference(auto v) {
+        return v.typeCode() == NT_STRING && has_env_reference(v);
+    }
+
+    #! Returns what the code reads from the directory of an \c ssl_ca_path option with a reference
+    /** The module's own code reads the directory, so the calling code is checked here, as a client that reads the
+        directory itself is: code restricted from the file system can only use a directory that the host permitted (see
+        @ref Util::EnvReferenceProof "EnvReferenceProof")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system
+        @throw an error of the read; its description names the option and the cause, but not the directory
+    */
+    auto sub read_ca_directory(string location, code reader) {
+        if (!EnvReferenceProof::takeGranted(location)) {
+            check_caller_file_access("the directory of the \"ssl_ca_path\" option");
+        }
+        try {
+            return EnvReferenceProof::readLocation(location, reader);
+        } catch (hash<ExceptionInfo> ex) {
+            throw ex.err, sprintf("the directory of the \"ssl_ca_path\" option cannot be read: %s",
+                ex.arg.typeCode() == NT_INT ? strerror(ex.arg) : ex.err);
+        }
+    }
+
+    #! Returns the certificates of the files in a directory, as SSLTrustStore::fromDirectory() reads them
+    /** A directory or a file that cannot be read, or that has no certificate, is ignored, as by OpenSSL for a client
+        that also has a file of CA certificates; an access that the policy of a sandbox denies is an error
+    */
+    list<SSLCertificate> sub ca_directory_certificates(string dir) {
+        list<SSLCertificate> rv = ();
+        Dir d("UTF-8");
+        if (!d.chdir(dir)) {
+            return rv;
+        }
+        # also links to files, as in a directory with hashed names
+        foreach string name in (sort(d.list())) {
+            if (name[0] == ".") {
+                continue;
+            }
+            string path = d.path() + DirSep + name;
+            *string pem;
+            try {
+                *hash<StatInfo> info = hstat(path);
+                if (info.type == "REGULAR" && info.size <= MaxCaTrustSize) {
+                    pem = ReadOnlyFile::readBinaryFile(path).toString("ISO-8859-1");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # only an error of the system on the file is ignored; an interruption is not, for example
+                if (ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.arg.typeCode() != NT_INT) {
+                    rethrow;
+                }
+            }
+            *list<*string> blocks = pem.val()
+                ? (pem =~ x/-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([^-]*)-----END \1-----/gs)
+                : NOTHING;
+            for (int i = 1; i < elements blocks; i += 2) {
+                try {
+                    rv += new SSLCertificate(parse_base64_string(blocks[i]));
+                } catch (hash<ExceptionInfo> ex) {
+                    # OpenSSL reads no further in this file
+                    break;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a trust store with the CA certificates of an \c ssl_ca_file and an \c ssl_ca_path option with a reference
+    /** At least one of them is given.  With both, the trust store has the certificates of both, as a client that gets
+        both paths uses both, and a directory without a certificate is no error, as there
+    */
+    SSLTrustStore sub read_ca_file_and_directory(*string file, *string dir, string err) {
+        if (!file) {
+            return cast<SSLTrustStore>(read_ca_directory(cast<string>(dir), SSLTrustStore sub (string l) {
+                return SSLTrustStore::fromDirectory(l);
+            }));
+        }
+        list<SSLCertificate> certs = ca_certificates("ssl_ca_file", read_ca_location(file), err);
+        if (dir) {
+            certs += read_ca_directory(dir, \ca_directory_certificates());
+        }
+        return new SSLTrustStore(certs);
+    }
+
     #! Reads the content of the location of an \c ssl_ca_file option with the FileLocationHandler module
     /** The module is loaded dynamically, as it requires the ConnectionProvider module, which requires this one.  The
         calling code reads the location, so the sandbox restrictions of the calling code apply to it.
@@ -2094,7 +2185,9 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
     string sub read_ca_location(string location) {
         load_module("FileLocationHandler");
         try {
-            binary content = call_static_method("FileLocationHandler", "getBinaryFileFromLocation", location);
+            binary content = EnvReferenceProof::readLocation(location, binary sub (string l) {
+                return call_static_method("FileLocationHandler", "getBinaryFileFromLocation", l);
+            });
             return content.toString("ISO-8859-1");
         } catch (hash<ExceptionInfo> ex) {
             # the cause is given by the error number of a system error, and by the error code otherwise
@@ -2670,36 +2763,125 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         the certificates of both (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()");
         an \c ssl_ca_file that is a path (with no scheme) is returned as it is, as clients read it themselves when
         they connect, as they always did: such a path is not read or checked here, it implies server verification as
-        well, and it can be combined with \c ssl_ca_path and \c ssl_trust_store as before.  An empty value counts as
-        not set and is removed.  The trust store replaces \c ssl_ca_path and the default CA certificates, as an
-        \c ssl_trust_store option does, and it implies server verification as such an option does (unless
-        \c ssl_verify_cert is @ref False "False"); so \c ssl_ca_cert_data and an \c ssl_ca_file location with a scheme
-        cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store.
+        well, and it can be combined with \c ssl_ca_path and \c ssl_trust_store as before.
+
+        If one of these two paths has a reference to an environment variable, code that gets environment variables
+        (see @ref Util::env_vars_allowed() "env_vars_allowed()") gets the paths with the values in place of the
+        references.  Other code that uses a connection with the permission for the references (see
+        @ref util_env_subst_grants) gets no option with the value of a variable: both paths are read now, and a trust
+        store with their certificates replaces them, so its client verifies the server also with
+        @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" as the process-wide TLS verification mode; an
+        \c ssl_trust_store that is given takes precedence over them, as it does in a client that gets the paths.  Paths
+        that cannot be read are an error, but:
+        - if the \c url option has no TLS (for code in a sandbox only with \a only_tls), or if code that is not in a
+          sandbox pins a certificate or does not verify the server, the client gets a trust store without
+          certificates, with which it refuses every TLS server that it verifies
+        - code that is restricted from the file system gets the paths as they are, which a client refuses to it
+
+        An empty value counts as not set and is removed.  The trust store replaces \c ssl_ca_path and the default CA
+        certificates, as an \c ssl_trust_store option does, and it implies server verification as such an option does
+        (unless \c ssl_verify_cert is @ref False "False"); so \c ssl_ca_cert_data and an \c ssl_ca_file location with a
+        scheme cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store.
 
         @param opts the options of a client
         @param err the code of the exceptions raised
+        @param only_tls if the client needs the certificates only for a TLS connection, as the clients of this module
+        do; any other client, such as an @ref Qore::HTTPClient "HTTPClient", reads them when it is created (since
+        %HttpClientIo 1.48)
 
         @return the options without \c ssl_ca_cert_data, with \c ssl_trust_store given the CA certificates if they
         are options that a client cannot read
 
         @throw err \c ssl_ca_cert_data or an \c ssl_ca_file location with a scheme is given with a non-empty
         \c ssl_ca_path or \c ssl_trust_store; see also http_client_ca_trust_store()
+        @throw ENV-SUBSTITUTION-ERROR a path has a reference to an environment variable, and the calling code gets no
+        environment variables
+        @throw PERMISSION-DENIED \c ssl_ca_path has a reference to an environment variable, and the calling code is
+        restricted from the file system
 
         @since HttpClientIo 1.1
     */
-    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
+    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR",
+            bool only_tls = False) {
+        return ca_trust_options(opts, err, only_tls, opts.hasKey("url") ? opts."url" : NOTHING);
+    }
+
+    #! Returns client options with the CA certificate options converted into a trust store
+    /** @param opts the options of a client
+        @param err the code of the exceptions raised
+        @param only_tls see http_client_ca_trust_options()
+        @param url the URL of the client, if known
+
+        @return the options; see http_client_ca_trust_options()
+    */
+    hash<auto> sub ca_trust_options(hash<auto> opts, string err, bool only_tls, auto url) {
         *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
         *string file = ca_file_value(opts.ssl_ca_file, err);
-        if (!exists pem && !file) {
+        if (!file && !opts.ssl_ca_path && !exists pem) {
             # an empty ssl_ca_file counts as not set
+            return opts - ("ssl_ca_cert_data", "ssl_ca_file");
+        }
+        bool file_ref = location_has_reference(file);
+        bool path_ref = location_has_reference(opts.ssl_ca_path);
+        if ((file_ref || path_ref) && env_vars_allowed()) {
+            # code that gets the values gets a client that reads the paths itself when it connects, as for paths without
+            # a reference: with a changed file, and with the names of the files in a directory
+            opts = ca_options_with_values(opts);
+            file = ca_file_value(opts.ssl_ca_file, err);
+            file_ref = path_ref = False;
+        }
+        bool has_path = opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "";
+        bool has_store = exists opts.ssl_trust_store && opts.ssl_trust_store !== "";
+        if ((file_ref || path_ref) && !exists pem && !ca_file_is_location(file)) {
+            if (SandboxManager::isLentToRestricted(DOM_FILESYSTEM)
+                && (!only_tls || !SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+                # the permission for a reference gives no access to files: the client refuses such code the paths as
+                # they were written, as it refuses paths without a reference
+                return opts;
+            }
+            # the paths are read now; a trust store that is given takes precedence over them, as in a client, but paths
+            # that cannot be read are an error for code in a sandbox also then
+            # options that are all strings must take a trust store
+            hash<auto!> rv = opts - ("ssl_ca_cert_data", "ssl_ca_file", "ssl_ca_path");
+            bool sandboxed = SandboxManager::isSandboxed();
+            if (has_store && !sandboxed) {
+                return rv;
+            }
+            try {
+                SSLTrustStore store = read_ca_file_and_directory(file, has_path ? opts.ssl_ca_path : NOTHING, err);
+                if (!has_store) {
+                    rv.ssl_trust_store = store;
+                }
+                return rv;
+            } catch (hash<ExceptionInfo> ex) {
+                if (inlist(ex.err, InterruptionErrors)) {
+                    rethrow;
+                }
+                if (inlist(ex.err, ("ENV-SUBSTITUTION-ERROR", "PERMISSION-DENIED")) || (sandboxed && !only_tls)
+                    || (!is_plain_url(url) && (sandboxed || !ca_certificates_unused(opts)))) {
+                    rethrow;
+                }
+                # a client without TLS needs no certificates, unless it is redirected or uses a TLS proxy: it then
+                # refuses that server, as its trust store has no certificate.  A client in a sandbox pins no
+                # certificate then and verifies the server, as one that cannot read the certificates itself fails
+                # there; another client does not read them if it pins a certificate or does not verify the server
+                if (sandboxed) {
+                    remove rv.ssl_pinned_cert;
+                    if (exists rv.ssl_verify_cert) {
+                        rv.ssl_verify_cert = True;
+                    }
+                }
+                rv.ssl_trust_store = SSLTrustStore::getEmpty();
+                return rv;
+            }
+        }
+        if (!exists pem && !file) {
             return opts - ("ssl_ca_cert_data", "ssl_ca_file");
         }
         if (!exists pem && !ca_file_is_location(file)) {
             # a path that a client reads itself when it connects (as it always did); its errors are the client's
             return opts - "ssl_ca_cert_data";
         }
-        bool has_path = opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "";
-        bool has_store = exists opts.ssl_trust_store && opts.ssl_trust_store !== "";
         if (has_path || has_store) {
             throw err, sprintf("option %y cannot be combined with option %y, which the CA certificates would "
                 "replace; give the CA certificates with \"ssl_ca_file\" and \"ssl_ca_cert_data\" only",
@@ -2707,6 +2889,38 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         }
         SSLTrustStore store = cast<SSLTrustStore>(http_client_ca_trust_store(opts, err));
         return (opts - ("ssl_ca_cert_data", "ssl_ca_file")) + {"ssl_trust_store": store};
+    }
+
+    #! Returns @ref True if a client with the given options uses no CA certificates for its server
+    /** A pinned certificate replaces the verification with CA certificates
+    */
+    bool sub ca_certificates_unused(hash<auto> opts) {
+        if (exists opts.ssl_pinned_cert) {
+            return True;
+        }
+        return exists opts.ssl_verify_mode
+            ? opts.ssl_verify_mode.typeCode() == NT_INT && !(opts.ssl_verify_mode & SSL_VERIFY_PEER)
+            : exists opts.ssl_verify_cert && !http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+    }
+
+    #! Returns @ref True if a client with the given URL connects without TLS
+    bool sub is_plain_url(auto url) {
+        return url.typeCode() == NT_STRING && url =~ /^(http|ws|rest|sse|jsonrpc|yamlrpc)(\+[a-z0-9.\-]+)?:\/\//i;
+    }
+
+    #! The errors of code that is stopped, which are never an error of a file
+    const InterruptionErrors = ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT");
+
+    #! Returns client options with the values of environment variables in the locations of CA certificates
+    /** Only for code that gets environment variables (see @ref Util::env_vars_allowed() "env_vars_allowed()")
+    */
+    hash<auto> sub ca_options_with_values(hash<auto> opts) {
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path")) {
+            if (location_has_reference(opts{opt})) {
+                opts{opt} = substitute_env_vars(opts{opt});
+            }
+        }
+        return opts;
     }
 
     #! Returns the given request target (a path with an optional query) with the characters percent-encoded that it may not contain

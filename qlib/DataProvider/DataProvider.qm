@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.70.2";
+    version = "3.72";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2562,6 +2562,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_72 DataProvider v3.72
+    - added @ref DataProvider::ConnectionOptionInfo::keep_env_refs "ConnectionOptionInfo.keep_env_refs" for options
+      whose references to environment variables are replaced only when the connection uses the option
 
     @section dataprovider_v3_70_2 DataProvider v3.70.2
     - the error for a start date of a trigger that is no absolute date names the kind of the value instead of the value

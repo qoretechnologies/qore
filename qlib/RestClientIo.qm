@@ -27,10 +27,11 @@
 %allow-weak-references
 
 %requires Logger >= 1.12
+%requires Util >= 3.18
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.51
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.42
+%requires(reexport) HttpClientIo >= 1.48
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +49,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.34";
+    version = "1.36";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +251,14 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_36 Version 1.36
+    - a reference to an environment variable in the \c swagger or \c openapi3 option raises
+      \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs (see @ref util_env_subst_callers
+      "the rules"), except in a connection for which the host permitted it
+      (see @ref util_env_subst_grants "the permission")
+    - references to environment variables in the Kerberos keytab and credential cache locations stay in the options; the
+      values are used only when the files are read
 
     @subsection restclientio_v1_34 Version 1.34
     - added @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()", which
@@ -662,6 +671,22 @@ thread_local *hash<auto> rest_io_validator_copy;
     it has (qore#9124)
 */
 thread_local *hash<auto> rest_io_copy_mgr;
+
+#! The loaded schema that the constructor of a copy takes instead of reading its location again
+/** For a location with a reference to an environment variable, which the code that makes the copy may not be able to
+    read: \c option and \c location: the option and its text; \c validator: the schema of the original
+*/
+thread_local *hash<auto> rest_io_copy_schema;
+
+#! Returns the schema of the original to the constructor of a copy with the same schema location
+/** Code that may read environment variables gets nothing: its copy reads the location again and has a schema of its own
+*/
+*RestSchemaValidator::AbstractRestSchemaValidator sub take_rest_io_copy_schema(string option, string location) {
+    if (rest_io_copy_schema && rest_io_copy_schema.option == option && rest_io_copy_schema.location == location
+        && !env_vars_allowed()) {
+        return rest_io_copy_schema.validator;
+    }
+}
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
@@ -1412,6 +1437,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             /** @since RestClientIo 1.0
             */
             transient *code<string(string)> url_path_mask;
+
+            #! The permission for the references to environment variables in the keytab and credential cache locations
+            transient *EnvReferenceProof negotiate_env_proof;
+
+            #! The schema loaded from a location with a reference to an environment variable, which a copy takes over
+            /** \c option, \c location, \c validator; see \c rest_io_copy_schema
+            */
+            transient *hash<auto> env_schema;
 
             #! The registration of the URL path mask with the connection manager (see @ref setUrlPathMask())
             /** The manager masks what it logs with the masks that its clients registered.
@@ -2206,9 +2239,17 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                         "options 'openapi3' and 'swagger' are mutually exclusive";
                 }
                 if (opts.openapi3) {
-                    validator = OpenApi3Loader::fromUrl(opts.openapi3, NOTHING, loader_opts);
+                    validator = take_rest_io_copy_schema("openapi3", opts.openapi3)
+                        ?? EnvReferenceProof::readGranted(opts.openapi3, auto sub (string loc) {
+                            return OpenApi3Loader::fromUrl(loc, NOTHING, loader_opts);
+                        });
+                    keepEnvSchema("openapi3", opts.openapi3);
                 } else if (opts.swagger) {
-                    validator = SwaggerLoader::fromUrl(opts.swagger, NOTHING, loader_opts);
+                    validator = take_rest_io_copy_schema("swagger", opts.swagger)
+                        ?? EnvReferenceProof::readGranted(opts.swagger, auto sub (string loc) {
+                            return SwaggerLoader::fromUrl(loc, NOTHING, loader_opts);
+                        });
+                    keepEnvSchema("swagger", opts.swagger);
                 } else {
                     validator = new RestSchemaValidator::NullRestSchemaValidator();
                 }
@@ -2750,6 +2791,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             copy is made by sandboxed code that may not receive the logger itself, or by library code that such code
             calls, the copy has it in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger"
 
+            @note The copy reads the location of its REST schema again.  If the location has a reference to an
+            environment variable, and the calling code may not read environment variables of the host, the copy has the
+            same schema object as this client (since %RestClientIo 1.36)
+
             @note The copy of a @ref RestClientIo::RestClientIoPool "RestClientIoPool" is a pool of the same class with
             the same pool options, which shares this pool's connection manager (qore#8876)
 
@@ -2894,6 +2939,14 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         #! Returns a new RestClientIo pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
         private:internal RestClient::AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin,
                 *RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
+            # the copy keeps the permission for the locations of the Kerberos credentials of this client
+            *EnvReferenceGrant env_grant = negotiate_env_proof ? negotiate_env_proof.grant() : NOTHING;
+            # and takes over a schema whose location has a reference to an environment variable, if the code that makes
+            # the copy cannot read that location; the schema is not there for other code that runs during a copy of the
+            # host
+            *hash<auto> old_schema = rest_io_copy_schema;
+            rest_io_copy_schema = env_vars_allowed() ? NOTHING : env_schema;
+            on_exit rest_io_copy_schema = old_schema;
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -2980,6 +3033,8 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             # Verify copySelf() returned a newly constructed copy before propagating owner state (prevents a tenant
             # copySelf() override from passing off an existing client as the copy, qore#8630)
             copy.claimFreshCopy(min_copy_seq, self);
+            # a grant has no effect for a client that restricted code made: the copy gets the permission itself
+            copy.inheritNegotiateProof(self);
             if (other_mgr) {
                 # the copy for another origin uses the copy of the manager, which its owner closes (qore#9124)
                 copy.useOtherOriginManager(other_mgr, other_mgr_owner, mgr);
@@ -3006,6 +3061,32 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             copyTokenSigner(copy);
             copy.token_tls_credentials = token_tls_credentials;
             return copy;
+        }
+
+        #! Keeps the schema for copies of this client if its location has a reference to an environment variable
+        private:internal nothing keepEnvSchema(string option, string location) {
+            if (has_env_reference(location)) {
+                env_schema = {"option": option, "location": location, "validator": validator};
+            }
+        }
+
+        #! Gives a new copy the permission of the original for the same locations of the Kerberos credentials
+        private:internal nothing inheritNegotiateProof(RestClientIo original) {
+            *EnvReferenceProof proof;
+            *string keytab;
+            *string cache;
+            {
+                AutoReadLock al(original.config_lock);
+                proof = original.negotiate_env_proof;
+                keytab = original.negotiate_keytab;
+                cache = original.negotiate_credential_cache;
+            }
+            if (proof) {
+                AutoWriteLock al(config_lock);
+                if (!negotiate_env_proof && negotiate_keytab === keytab && negotiate_credential_cache === cache) {
+                    negotiate_env_proof = proof;
+                }
+            }
         }
 
         #! Gives a new copy the state that the methods of the original changed after its creation (qore#9686)
@@ -5399,6 +5480,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             negotiate_service_principal = opts.negotiate_service_principal;
             negotiate_keytab = opts.negotiate_keytab;
             negotiate_credential_cache = opts.negotiate_credential_cache;
+            negotiate_env_proof = EnvReferenceProof::takeForHolder((negotiate_keytab, negotiate_credential_cache));
             negotiate_preemptive = opts.negotiate_preemptive ?? False;
             negotiate_delegation_mode = delegation_mode;
         }
@@ -5446,21 +5528,27 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! Loads Krb5Util and builds the next Negotiate client Authorization value
         private hash<auto> buildNegotiateClientAuthorization(*string www_authenticate_header,
                 *auto gss_context) {
-            *string cache;
-            *string keytab;
+            *string cache_location;
+            *string keytab_location;
+            *EnvReferenceProof env_proof;
             *LoggerInterface req_logger;
             {
                 AutoReadLock al(config_lock);
-                cache = negotiate_credential_cache;
-                keytab = negotiate_keytab;
+                cache_location = negotiate_credential_cache;
+                keytab_location = negotiate_keytab;
+                env_proof = negotiate_env_proof;
                 req_logger = log_masker ?? logger;
             }
             load_module("Krb5Util");
             hash<auto> target = getNegotiateTargetInfo();
             try {
-                return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
-                    (target.service, www_authenticate_header, gss_context, cache, keytab,
-                        target.opts, req_logger));
+                # the values of references to environment variables are used only for the call
+                return EnvReferenceProof::useWith(env_proof, (cache_location, keytab_location),
+                    hash<auto> sub (list<auto> l) {
+                        return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
+                            (target.service, www_authenticate_header, gss_context, l[0], l[1],
+                                target.opts, req_logger));
+                    });
             } catch (hash<ExceptionInfo> ex) {
                 throwPathError(ex);
                 rethrow;
@@ -9689,6 +9777,9 @@ RestClientIo client(opts, mgr);
             *data cert_data;
             if (opts.ssl_cert_path) {
                 cert_data = RestClientIo::readSslFile("ssl_cert_path", opts.ssl_cert_path, opts.ssl_cert_der);
+                if (!exists cert_data) {
+                    return;
+                }
             } else if (exists opts.ssl_cert_data) {
                 cert_data = opts.ssl_cert_data;
             } else {
@@ -9713,6 +9804,9 @@ RestClientIo client(opts, mgr);
             *data key_data;
             if (opts.ssl_key_path) {
                 key_data = RestClientIo::readSslFile("ssl_key_path", opts.ssl_key_path, opts.ssl_key_der);
+                if (!exists key_data) {
+                    return;
+                }
             } else if (exists opts.ssl_key_data) {
                 key_data = opts.ssl_key_data;
             } else {
@@ -9726,16 +9820,22 @@ RestClientIo client(opts, mgr);
             @param location the location
             @param binary @ref True to read binary data
 
-            @return the data read
+            @return the data read, or nothing if the location is empty with the values of its references to
+            environment variables, as the option counts as not set then
 
             @throw an error of the read: its code is that of the read, and its message names the option and the
             cause, but not the location, which is a path of the system that runs the client (qore#9124)
         */
-        private:internal static data readSslFile(string opt, string location, *bool binary) {
+        private:internal static *data readSslFile(string opt, string location, *bool binary) {
             try {
-                return binary
-                    ? FileLocationHandler::getBinaryFileFromLocation(location)
-                    : FileLocationHandler::getTextFileFromLocation(location);
+                return EnvReferenceProof::readLocation(location, *data sub (string l) {
+                    if (!l.val()) {
+                        return;
+                    }
+                    return binary
+                        ? FileLocationHandler::getBinaryFileFromLocation(l)
+                        : FileLocationHandler::getTextFileFromLocation(l);
+                });
             } catch (hash<ExceptionInfo> ex) {
                 # the cause is given by the error number of a system error, which is kept as the argument, as by
                 # HTTPClient, and by the error code otherwise
@@ -12530,9 +12630,13 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             *hash<auto> loader_opts = RestClient::rest_schema_loader_options(ping_opts.swagger_lax_parsing,
                 "RESTCLIENTIO-OPTION-ERROR");
             if (ping_opts.openapi3) {
-                schema_validator = OpenApi3Loader::fromUrl(ping_opts.openapi3, NOTHING, loader_opts);
+                schema_validator = EnvReferenceProof::readGranted(ping_opts.openapi3, auto sub (string loc) {
+                    return OpenApi3Loader::fromUrl(loc, NOTHING, loader_opts);
+                });
             } else if (ping_opts.swagger) {
-                schema_validator = SwaggerLoader::fromUrl(ping_opts.swagger, NOTHING, loader_opts);
+                schema_validator = EnvReferenceProof::readGranted(ping_opts.swagger, auto sub (string loc) {
+                    return SwaggerLoader::fromUrl(loc, NOTHING, loader_opts);
+                });
             }
             if (schema_validator) {
                 *string base_path = ping_opts.swagger_base_path ?? ping_opts.validator_base_path;

@@ -24,6 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
+%requires Util >= 3.18
 %requires Logger >= 1.12
 
 # don't use "$" for vars, members, and methods, assume local variable scope
@@ -34,14 +35,14 @@
 %requires GoogleCloudStorageRestClient
 %requires GcpAuth
 %requires RestClientIo >= 1.25
-%requires FileLocationHandler
+%requires FileLocationHandler >= 3.26
 
 %requires json
 
 module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.8";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -489,6 +490,14 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     and until now nothing could put a file in a bucket or read one back.
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
+
+    @subsection googlecloudstoragedataproviderv1_8 GoogleCloudStorageDataProvider v1.8
+    - a reference to an environment variable in the \c gcp_sa_json_path option
+      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs,
+      unless the host permitted the replacement
+      (see @ref util_env_subst_callers "the rules")
+    - the REST client is a member for internal use only; derived classes get it with
+      \c getRestClient()
 
     @subsection googlecloudstoragedataproviderv1_5 GoogleCloudStorageDataProvider v1.5
     - an object of more than one chunk is uploaded with a resumable upload: a \c 308 answer to a chunk is not taken for

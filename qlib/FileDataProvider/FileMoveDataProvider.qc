@@ -76,8 +76,8 @@ public class FileMoveDataProvider inherits FileDataProviderBase {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
         if (isConfined()) {
-            checkPath(\req.source);
-            checkPath(\req.target);
+            checkPath(\req.source, new FileProviderKey());
+            checkPath(\req.target, new FileProviderKey());
         }
         checkReadOnly("move");
 

@@ -26,16 +26,17 @@
 
 %requires qore >= 2.3
 %requires(reexport) DataProvider >= 3.8
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.37
 %requires HttpClientIo >= 1.35
 %requires Connect >= 1.14
 %requires Mime >= 1.7
+%requires Util >= 3.18
 
 module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -237,6 +238,12 @@ ConnectConnection conn("orders", "order service", "connects://orders.example.com
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_6 ConnectDataProvider Module Version 1.6
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection connectdataprovider_v1_5 ConnectDataProvider Module Version 1.5
     - the event data provider for datagrams passes over empty messages, such as JSON \c null

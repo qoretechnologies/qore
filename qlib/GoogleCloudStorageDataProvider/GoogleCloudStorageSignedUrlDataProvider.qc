@@ -277,7 +277,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
     private *string readServiceAccountEmail(string location) {
         string text;
         try {
-            text = FileLocationHandler::getTextFileFromLocation(location);
+            text = getCredentialText();
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("cannot read the service-account key at %y to "
                 "determine the signing service account: %s: %s",
@@ -306,8 +306,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         # used as supplied, which is why it has to carry cloud-platform when URLs are signed
         string token = auth.access_token.val()
             ? auth.access_token
-            : GcpAuth::getAccessToken(auth.sa_json_path,
-                (GoogleCloudStorageRestClient::ScopeCloudPlatform,), NOTHING, auth.tls_trust);
+            : getCredentialToken((GoogleCloudStorageRestClient::ScopeCloudPlatform,));
         string path = sprintf("/v1/projects/-/serviceAccounts/%s:signBlob", encode_url(signer, True));
 
         hash<auto> resp;

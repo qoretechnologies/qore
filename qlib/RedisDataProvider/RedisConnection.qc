@@ -309,7 +309,7 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
             client_opts.ssl_verify_cert = opts.ssl_verify_cert;
         }
         # the CA certificates that verify the server (qore#8969)
-        client_opts += opts{ConnectionProvider::HttpConnection::ProtocolTrustOptionNames};
+        client_opts += bindEnvReferences(opts){ConnectionProvider::HttpConnection::ProtocolTrustOptionNames};
 
         # Timeouts from options
         if (opts.connect_timeout) {
@@ -334,6 +334,11 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 }

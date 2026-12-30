@@ -257,6 +257,7 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new ImapPingPollOperation(cast<ImapConnection>(getLentTargetSource()).getImpl(False));
     }
 
@@ -277,7 +278,7 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         @return an @ref ImapClient::ImapClient "ImapClient" object
     */
     private ImapClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        ImapClient client(url, opts + {"logger": logger});
+        ImapClient client(url, bindEnvReferences(opts) + {"logger": logger});
         if (connect) {
             client.connect();
         }
@@ -326,6 +327,11 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 }

@@ -209,6 +209,11 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
         transient UrlParseMode creator_url_mode = get_url_parse_mode();
     }
 
+    private:internal {
+        #! the permission to replace the references in the location of the tokenizer, if there is one
+        transient *EnvReferenceProof env_proof;
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }
@@ -220,6 +225,12 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
         text_field = copts.text_field;
         if (!text_field.val()) {
             throw "CONSTRUCTOR-ERROR", "text_field option is required";
+        }
+        # the code that creates the object may hand on the permission to replace the references in the location
+        env_proof = EnvReferenceProof::takeGranted(copts.tokenizer_config_path);
+        # a reference to an environment variable is refused for the code that creates the object
+        if (copts.tokenizer_config_path.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(copts.tokenizer_config_path);
         }
         tokenizer_config_path = copts.tokenizer_config_path;
         tokenizer_model_name = copts.tokenizer_model_name;
@@ -374,12 +385,30 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
     #! Ensures that the object is initialized, reading its locations in at least the URL parse mode of its creator
     private ensureChunker() {
         if (!chunker) {
-            call_with_url_parse_mode_floor(creator_url_mode, \ensureChunkerIntern());
+            *string config_text = readPermittedConfig();
+            call_with_url_parse_mode_floor(creator_url_mode, sub () {
+                ensureChunkerIntern(config_text);
+            });
         }
     }
 
+    #! Returns the tokenizer configuration, if the host permitted the references in its location
+    /** The permission is used here, and not by a closure of the call that initializes the object: the closure would be
+        one of the code that uses the object
+    */
+    private:internal *string readPermittedConfig() {
+        if (!env_proof || tokenizer_model_name.val()) {
+            return;
+        }
+        return env_proof.readWith(tokenizer_config_path, string sub (string location) {
+            return call_with_url_parse_mode_floor(creator_url_mode, string sub () {
+                return FileLocationHandler::getTextFileFromLocation(location);
+            });
+        });
+    }
+
     #! Ensures the DocumentChunker is initialized (lazy creation to avoid file I/O in constructor)
-    private:internal ensureChunkerIntern() {
+    private:internal ensureChunkerIntern(*string config_text) {
         if (!chunker) {
             hash<auto> tokenizer_config;
             *hash<auto> tokenizer_runtime_config;
@@ -390,8 +419,8 @@ public class QoreChunkTextProcessor inherits AbstractDataProviderMLProcessor {
                 tokenizer_config = tokenizer_package.tokenizer_json;
                 tokenizer_runtime_config = tokenizer_package.tokenizer_config;
             } else {
-                tokenizer_config =
-                    parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));
+                tokenizer_config = parse_json(config_text
+                        ?? FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));
             }
             chunker = new QoreTokenizerUtils::DocumentChunker(tokenizer_config, {
                 "chunk_size": chunk_size,

@@ -116,7 +116,7 @@ public namespace MllpUtil {
 
         #! returns an @ref MllpUtil::MllpClient "MllpClient" object
         private MllpClient getImpl(bool connect = True, *hash<auto> rtopts) {
-            hash<auto> client_opts = opts + (rtopts ?? {}) + {
+            hash<auto> client_opts = bindEnvReferences(opts) + (rtopts ?? {}) + {
                 "url": url,
                 "no_connect": !connect,
             };
@@ -126,6 +126,11 @@ public namespace MllpUtil {
         #! Returns the ConnectionSchemeInfo hash for this object
         private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
             return ConnectionScheme;
+        }
+
+        #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+        private bool keepsEnvReferences() {
+            return True;
         }
     }
 }

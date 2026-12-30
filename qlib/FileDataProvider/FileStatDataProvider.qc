@@ -80,9 +80,9 @@ public class FileStatDataProvider inherits FileDataProviderBase {
         string path = req.path;
         if (isConfined()) {
             # normalizes the path; an error names the path as the caller gave it (qore#7927)
-            checkPath(\path);
+            checkPath(\path, new FileProviderKey());
         } else {
-            path = normalize_dir(path, getRootDir());
+            path = normalize_dir(path, getRootDir(new FileProviderKey()));
         }
         # += to ensure that "rv" stays "hash<auto>"; the path must be under the root directory, also if it changes
         # after it was checked (qore#7821)

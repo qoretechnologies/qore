@@ -65,11 +65,13 @@ public class VertexAiDataProvider inherits VertexAiDataProviderCommon {
         if (!cls) {
             # the paths of the generic data provider for REST connections, ex: "get", which a connection had before
             load_module("RestClientDataProvider");
-            return getSignedProvider(create_object("RestClientDataProvider::RestClientDataProvider", rest)
+            return getSignedProvider(create_object("RestClientDataProvider::RestClientDataProvider",
+                getRestClient())
                 .getChildProvider(name));
         }
         # forward state via a fresh constructor call
-        return cls.newObject(rest, project_id, region, sa_json_path, scopes, sa_json, model_locations,
+        *EnvReferenceGrant env_grant = grantEnvReferences();
+        return cls.newObject(getRestClient(), project_id, region, sa_json_path, scopes, sa_json, model_locations,
             quota_project_id);
     }
 
@@ -79,10 +81,13 @@ public class VertexAiDataProvider inherits VertexAiDataProviderCommon {
     }
 
     #! Returns a data provider that makes the requests of the given one with the access token
+    /** The data provider returned has the permission for the credential location if grantEnvReferences() hands it on
+    */
     private *AbstractDataProvider getSignedProvider(*AbstractDataProvider provider) {
+        *EnvReferenceGrant env_grant = grantEnvReferences();
         return provider
-            ? new VertexAiGeneralRequestDataProvider(provider, rest, project_id, region, sa_json_path, scopes, sa_json,
-                model_locations, quota_project_id)
+            ? new VertexAiGeneralRequestDataProvider(provider, getRestClient(), project_id, region, sa_json_path,
+                scopes, sa_json, model_locations, quota_project_id)
             : NOTHING;
     }
 

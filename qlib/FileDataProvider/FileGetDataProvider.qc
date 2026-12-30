@@ -71,7 +71,7 @@ public class FileGetDataProvider inherits FileDataProviderBase {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
         if (isConfined()) {
-            checkPath(\req.path);
+            checkPath(\req.path, new FileProviderKey());
         }
         # the file read must be under the root directory, also if the path changes after it was checked (qore#7821)
         return runConfined(hash<auto> sub () {
