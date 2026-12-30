@@ -200,44 +200,23 @@ class KeptData {
     }
 
     # reads the stream to its end; asks for each MiB before it is added to the data before it, and for the rest,
-    # however little the stream gives for each call
+    # however little the stream gives for each call; read with a StreamReader, as the data are without a limit: a stream
+    # made in another thread can be read, and a stream written in Qore that gives too much or nothing raises the same
+    # errors
     binary readAll(Qore::InputStream is) {
         binary rv = binary();
+        StreamReader reader(is);
         while (True) {
-            *binary part = readPart(is);
-            if (!part) {
+            *binary part = reader.readBinary(PartSize);
+            if (part) {
+                add(part.size());
+                rv += part;
+            }
+            # less is read only at the end of the stream
+            if (part.size() < PartSize) {
                 return rv;
             }
-            add(part.size());
-            rv += part;
         }
-    }
-
-    # returns the next MiB, less at the end of the stream, and then no value
-    private:internal static *binary readPart(Qore::InputStream is) {
-        *binary rv;
-        while (rv.size() < PartSize) {
-            int max_size = PartSize - rv.size();
-            *binary block = is.read(max_size);
-            if (!exists block) {
-                break;
-            }
-            # the errors of the library for a stream written in Qore: the end of the data is no value
-            if (!block.size()) {
-                throw "INPUT-STREAM-ERROR", sprintf("%s::read() returned an empty binary; NOTHING should be used to "
-                    "indicate the end of the stream", is.className());
-            }
-            if (block.size() > max_size) {
-                throw "INPUT-STREAM-ERROR", sprintf("%s::read() returned %d bytes which is more than the specified "
-                    "limit of %d", is.className(), block.size(), max_size);
-            }
-            if (rv) {
-                rv += block;
-            } else {
-                rv = block;
-            }
-        }
-        return rv;
     }
 }
 

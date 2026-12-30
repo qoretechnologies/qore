@@ -284,6 +284,7 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
         addTestCase("EDIFACT data in blocks", \edifactBlocksTest());
         addTestCase("errors while EDIFACT data are read", \edifactErrorsTest());
         addTestCase("EDIFACT iterators", \edifactIteratorTest());
+        addTestCase("streams made in another thread", \streamThreadTest());
         addTestCase("counting object", \counterTest());
         addTestCase("sandboxed code", \sandboxTest());
         set_return_value(main());
@@ -591,7 +592,7 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
             "returned an empty binary; NOTHING should be used": (binary("[1]"), binary(), binary("x")),
             "returned an empty binary; NOTHING": (binary(), binary("[1]")),
             "bytes which is more than the specified limit": (binary(strmul(" ", 2 * MiB)), binary("[1]")),
-            "returned 1048576 bytes which is more than the specified limit of 1048575": (binary("["),
+            "returned 1048576 bytes which is more than the specified limit": (binary("["),
                 binary(strmul(" ", MiB)), binary("]")),
         };
         foreach hash<auto> c in (cases.pairIterator()) {
@@ -1016,6 +1017,59 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
         # a location that cannot be read is an error of the constructor
         assertThrows("FILE-OPEN2-ERROR", sub () { new EdifactReadDataProvider(dir.path + "/missing.edi"); });
         assertThrows("EDIFACT-READ-ERROR", sub () { new EdifactReadDataProvider({}); });
+    }
+
+    # what is read does not depend on the thread that made the stream, with and without a limit
+    streamThreadTest() {
+        string segs = edifact(10);
+        string json = "[{\"a\": 1}, {\"a\": 2}]";
+        string path = dir.path + DirSep + "thread.data";
+        hash<string, hash<string, code>> cases = {
+            "EDIFACT": {
+                "make": auto sub (InputStream is) { return new EdifactReadDataProvider({"stream": is}); },
+                "get": auto sub (AbstractDataProviderRecordIterator i) { return (map $1.tag, i); },
+            },
+            "JSON": {
+                "make": auto sub (InputStream is) { return new JsonFileReadDataProvider({"stream": is}); },
+                "get": auto sub (AbstractDataProviderRecordIterator i) { return (map $1.a, i); },
+            },
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            string text = c.key == "JSON" ? json : segs;
+            list<auto> expected = c.key == "JSON" ? (1, 2) : ("BGM", "FTX", "DTM");
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(text);
+            f.close();
+            hash<string, code> streams = {
+                "string": InputStream sub () { return new StringInputStream(text); },
+                "binary": InputStream sub () { return new BinaryInputStream(binary(text)); },
+                "file": InputStream sub () { return new FileInputStream(path); },
+                "written in Qore": InputStream sub () { return new TestInputStream(binary(text)); },
+            };
+            foreach hash<auto> s in (streams.pairIterator()) {
+                foreach bool limited in (False, True) {
+                    string label = sprintf("%s, %s stream, limit %y", c.key, s.key, limited);
+                    CountingLimit limit();
+                    AbstractDataProvider p = c.value.make(s.value());
+                    if (limited) {
+                        p.setKeepLimit(limit);
+                    }
+                    Queue q();
+                    code get = c.value.get;
+                    background sub () {
+                        try {
+                            q.push(get(p.searchRecords()));
+                        } catch (hash<ExceptionInfo> ex) {
+                            q.push(ex.err + ": " + ex.desc);
+                        }
+                    }();
+                    assertEq(expected, q.get(30s), label);
+                    assertEq(limited ? (text.size(),) : (), limit.values, label);
+                    delete p;
+                }
+            }
+        }
     }
 
     edifactIteratorTest() {
