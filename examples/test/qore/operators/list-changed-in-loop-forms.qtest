@@ -192,8 +192,13 @@ class ListChangedInLoopFormsTest inherits QUnit::Test {
             assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
         }
         assertKept("op_native", label + ": op_native keeps the size (control)");
-        foreach string f in (("op_elem_add", "op_float_elem", "op_string_eq", "op_bool_eq", "op_unary_opt",
-                "op_opt_lt")) {
+        # the size of a list parameter is taken in front of a loop that keeps its state, also when the body has a
+        # general operation (qore#10272): in op_float_elem no step changes l (the element read of a list<int>, the float
+        # += of an int or NOTHING into a local that no closure or reference reaches, ++i), so it keeps the size; in
+        # op_elem_add (the general + of two elements) and size_changing (a method call) the loop does not keep its
+        # state and reads the size at each step
+        assertKept("op_float_elem", label + ": op_float_elem keeps the size");
+        foreach string f in (("op_elem_add", "op_string_eq", "op_bool_eq", "op_unary_opt", "op_opt_lt")) {
             assertReadsSize(f, sprintf("%s: %s reads the size at each step", label, f));
         }
         # assignment operators: only the fused changes of an int local and += of an int or float local that is assigned,
@@ -201,13 +206,14 @@ class ListChangedInLoopFormsTest inherits QUnit::Test {
         # loop only of a type that holds no node; an element read in a try block loses the state (try_elem); a division
         # in a try block keeps it, but its exception path out of the loop leaves the size in the loop's condition
         # (try_div: no check of the size, the Debug build checks its opcodes); a conditional operator only with branches
-        # that give no node; unary plus never; % with a float operand is the general operation; += of a float local with
-        # an or-nothing operand keeps the loop's state, but its general operation (lvalue.path.compound) leaves the size
-        # in the loop's condition (pe_opt_locals); the operand of += of a float local that keeps the state can be a
-        # native division (fadd_div) or an int local (fadd_int)
+        # that give no node; unary plus never; % with a float operand is the general operation; += of an int or float
+        # local with an or-nothing operand keeps the loop's state, and the size of the list parameter is taken in front
+        # of the loop also with the general operation in the body (pe_opt_locals, qore#10272: no step changes l, as the
+        # operands and targets are plain scalar locals); the operand of += of a float local that keeps the state can be
+        # a native division (fadd_div) or an int local (fadd_int)
         foreach string f in (("fadd_local", "fadd_expr", "fadd_try", "int_change_forms", "int_dec_forms",
                 "int_body_local", "dec_index", "add_elem", "add_expr", "add_query", "pe_int_elem", "pe_float_elem",
-                "pe_float_int_elem", "fadd_div", "fadd_int")) {
+                "pe_float_int_elem", "fadd_div", "fadd_int", "pe_opt_locals")) {
             assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
             assertKept(f, sprintf("%s: %s keeps the size", label, f));
         }
@@ -217,7 +223,7 @@ class ListChangedInLoopFormsTest inherits QUnit::Test {
                 "int_mul_assign", "string_body_local", "mixed_cond", "plus_unary", "mod_float", "int_add_auto",
                 "int_add_auto_for", "enum_fadd", "enum_assign", "enum_key", "bit_not_deleted", "bit_and_deleted",
                 "add_auto_elem", "add_unassigned", "pe_try", "pe_call_changes", "pe_captured", "pe_ref_add",
-                "pe_unassigned", "pe_opt_locals")) {
+                "pe_unassigned")) {
             assertTrue(exists stats{f}, sprintf("%s: counts of %s", label, f));
             assertReadsSize(f, sprintf("%s: %s reads the size at each step", label, f));
         }
