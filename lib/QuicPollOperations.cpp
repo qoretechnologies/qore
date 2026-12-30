@@ -3792,7 +3792,8 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
                 body_ = tmp.release();
             }
         } else if (body_type == NT_STRING) {
-            // note: safe; body is a node: qpp or materializeDataBodyNode() makes a node of an inline short string
+            // note: safe; body is a node: qpp or qore_socket_get_data_body_node() makes a node of an inline short
+            // string
             const QoreStringNode* str = static_cast<const QoreStringNode*>(body);
             if (str->size()) {
                 SimpleRefHolder<BinaryNode> tmp(new BinaryNode);

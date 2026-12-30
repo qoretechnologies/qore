@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.21";
+    version = "1.22";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -574,8 +574,10 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
-    @section openapi3_1_21 OpenApi3 v1.21
+    @section openapi3_1_22 OpenApi3 v1.22
     - a scalar or array declared with a \c not constraint keeps its declared type in data provider fields
+
+    @section openapi3_1_21 OpenApi3 v1.21
     - object values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
     - OpenAPI 3.1 lists of types accept each listed type and publish their union. Parameter text is tried in
       declaration order using JSON spellings for numbers and booleans (issue #10388).
