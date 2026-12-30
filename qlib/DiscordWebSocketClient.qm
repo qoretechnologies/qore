@@ -50,7 +50,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.10";
+    version = "1.11";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,10 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_11 DiscordWebSocketClient v1.11
+    - the discovery of the gateway URL uses the \c proxy option and the TLS trust options (\c ssl_ca_file,
+      \c ssl_ca_path, and \c ssl_trust_store) of the client
 
     @subsection discordwebsocketclientv1_10 DiscordWebSocketClient v1.10
     - the client also recovers from a gateway that sends no HELLO if the connection was opened by sandboxed code to
@@ -886,7 +890,7 @@ hash<auto> h = ws.getInfo();
     #! Processes options for the DiscordWebSocketClient constructor
     static hash<auto> getOptions(*hash<auto> opts) {
         if (!opts.url) {
-            opts.url = DiscordWebSocketConnection::discoverUrl();
+            opts.url = DiscordWebSocketConnection::discoverUrl(NOTHING, opts);
         }
         # only for options that the caller did not give (qore#10226); the values have different types, so the hash
         # must not take the type of the given ones
@@ -2001,7 +2005,7 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
     */
     private setRealUrl(*string url) {
         if (!url) {
-            real_url = discoverUrl();
+            real_url = discoverUrl(NOTHING, opts);
         } else {
             string scheme = (url =~ x/^([^:]+)/)[0];
             real_url = regex_subst(url, "^" + scheme, "wss");
@@ -2009,7 +2013,12 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
     }
 
     #! Discover the Discord gateway URL
-    /** @param discovery_url the URL of the gateway discovery endpoint; redirects are followed
+    /** @param discovery_url the URL of the gateway discovery endpoint; redirects are followed; the default is
+        @ref GatewayDiscoveryUrl
+        @param opts the options of the client or connection that the URL is for: the request takes the \c proxy option
+        and the options that verify the server's TLS certificate (\c ssl_trust_store, \c ssl_ca_file, and
+        \c ssl_ca_path) from them; all others are ignored, also those that turn the verification off, which are for
+        the gateway
 
         @return the gateway URL
 
@@ -2022,15 +2031,23 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
         connection and transport errors (ex: \c HTTPCLIENT-CONNECT-ERROR, \c HTTPCLIENT-TIMEOUT)
 
         @since DiscordWebSocketClient 1.2 the \a discovery_url argument
+        @since DiscordWebSocketClient 1.11 the \a opts argument
     */
-    static string discoverUrl(string discovery_url = GatewayDiscoveryUrl) {
+    static string discoverUrl(*string discovery_url, *hash<auto> opts) {
+        discovery_url = discovery_url ?? GatewayDiscoveryUrl;
         # lookup gateway address
-        # tls-options: none - the gateway discovery endpoint, verified with the system's CAs
-        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+        auto mgr_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{
             "connect_timeout": GatewayDiscoveryConnectTimeout,
             "request_timeout": GatewayDiscoveryTimeout,
             "enable_cookies": False,
-        });
+        };
+        # the discovery endpoint is another server than the gateway: it gets only the trust options of the client
+        mgr_opts += HttpClientIo::http_client_tls_manager_options(
+            (opts ?? {}){("ssl_trust_store", "ssl_ca_file", "ssl_ca_path")});
+        if (opts.proxy.val()) {
+            mgr_opts.proxy_url = opts.proxy;
+        }
+        HttpClientIo::HttpClientConnectionManager mgr(mgr_opts);
         on_exit mgr.closeAll();
         hash<auto> resp = mgr.request(discovery_url, "GET", get_http_request_target(discovery_url), {
             "Accept": MimeTypeJson,

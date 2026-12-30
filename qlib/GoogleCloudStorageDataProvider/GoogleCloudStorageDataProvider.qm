@@ -31,8 +31,8 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.67
-%requires GoogleCloudStorageRestClient >= 1.3
-%requires GcpAuth
+%requires GoogleCloudStorageRestClient >= 1.4
+%requires GcpAuth >= 1.7
 %requires RestClientIo >= 1.36
 %requires FileLocationHandler
 
@@ -41,7 +41,7 @@
 module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -489,6 +489,10 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     and until now nothing could put a file in a bucket or read one back.
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
+
+    @subsection googlecloudstoragedataproviderv1_8 GoogleCloudStorageDataProvider v1.8
+    - the token request for a credential file and the request that signs a URL use the \c proxy option of the REST
+      client
 
     @subsection googlecloudstoragedataproviderv1_7 GoogleCloudStorageDataProvider v1.7
     - Requests to sign a URL stop at the first redirect.

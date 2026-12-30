@@ -212,10 +212,11 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     private hash<auto> getAuthHeader() {
         VertexAiRestClient::checkTokenUrl(rest.getUrl());
         # the token exchange carries credentials to another server: it takes the credential TLS options of the REST
-        # client, also of a client object given by the caller (qore#8724)
+        # client, also of a client object given by the caller (qore#8724), and its proxy
+        *hash<auto> proxy = rest.getConstructorOptions(){("proxy",)};
         string token = sa_json.val()
-            ? GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_json, scopes, NOTHING, token_tls).access_token
-            : GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, token_tls);
+            ? GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_json, scopes, proxy, token_tls).access_token
+            : GcpAuth::getAccessToken(sa_json_path, scopes, proxy, token_tls);
         return VertexAiRestClient::vertexAuthHeaders(token, quota_project_id);
     }
 

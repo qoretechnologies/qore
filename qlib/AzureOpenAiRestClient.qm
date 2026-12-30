@@ -31,11 +31,11 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires OpenAiRestClient >= 1.11
 %requires HttpClientIo >= 1.30
-%requires AzureAuth >= 1.2
+%requires AzureAuth >= 1.4
 %requires QoreLlmTypes >= 1.5
 
 module AzureOpenAiRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "Authenticated synchronous and asynchronous Azure OpenAI REST clients and LLM provider "
         "with API key, Entra client credentials, and managed identity authentication";
     author = "Qore Technologies, s.r.o.";
@@ -151,6 +151,9 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
 
     @section azureopenairestclientrelnotes Release Notes
 
+    @subsection azureopenairestclient_v1_5 AzureOpenAiRestClient v1.5
+    - the Entra token request of the clients uses their \c proxy option
+
     @subsection azureopenairestclient_v1_4 AzureOpenAiRestClient v1.4
     - @ref AzureOpenAiRestClient::AzureOpenAiLlmProvider accepts explicit v1 roots and forwards \c prompt_cache_key
       on Azure v1 chat requests, including streams
@@ -218,6 +221,9 @@ public class AzureOpenAiRestClientBase {
         */
         *hash<auto> tls_trust;
 
+        #! The \c proxy option of the client, if any, which the Entra token exchange uses too
+        *hash<auto> token_proxy;
+
         #! Default audience for this client's endpoint; recalculated when a client is copied to another URL
         string default_entra_scope;
     }
@@ -229,6 +235,7 @@ public class AzureOpenAiRestClientBase {
         # the Entra token exchange carries the client secret to another server: it takes the trust options and a
         # setting that turns verification on, never an opt-out, the pin or the client certificate (qore#8724)
         tls_trust = RestClient::rest_credential_tls_options(options);
+        token_proxy = options{("proxy",)};
         default_entra_scope = options.url.val() && AzureOpenAiRestClientBase::getProjectPath(options.url).val()
             ? DefaultFoundryEntraScope : DefaultEntraScope;
     }
@@ -301,7 +308,7 @@ public class AzureOpenAiRestClientBase {
         string token;
         if (mode == AuthModeEntraClientCredentials) {
             token = AzureAuth::getEntraTokenClientCredentials(azure_options.azure_tenant_id,
-                azure_options.azure_client_id, azure_options.azure_client_secret, scope, NOTHING, tls_trust);
+                azure_options.azure_client_id, azure_options.azure_client_secret, scope, token_proxy, tls_trust);
         } else {
             string resource = scope;
             resource =~ s/\/\.default$//;

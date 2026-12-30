@@ -1677,39 +1677,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         # Parse proxy URL if provided
         if (self.opts.proxy_url.val()) {
-            hash<auto> purl;
-            try {
-                purl = parse_url(self.opts.proxy_url);
-            } catch (hash<ExceptionInfo> ex) {
-                # the URL is not given in the error, since it can contain the password for the proxy
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
-            }
-            # a host that starts with a '#' or a '?' is the fragment or the query that the compatibility reading takes
-            # for the host after an empty authority (ex: "http://#x"): it is no host, as for HTTPClient (qore#9707)
-            if (!purl.host || !trim(purl.host).val() || purl.host =~ /^[#?]/) {
-                # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
-                # (qore#9707)
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
-            }
-            # a proxy host with a raw '\' or ASCII control character is refused, also when parse_url() keeps it (a
-            # string without a scheme, a port or user information)
-            if (purl.host =~ /[\\\x00-\x1f\x7f]/) {
-                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid character in the host: '\\' and "
-                    "control characters are not allowed";
-            }
-            # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
-            # since a malformed or undecrypted value can contain secrets (qore#9707)
-            if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
-                throw "HTTPCLIENT-OPTION-ERROR",
-                    "the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"";
-            }
-            bool proxy_ssl = (purl.protocol == "https");
-            proxy_info = {
-                "host": purl.host,
-                "port": purl.port ?? (proxy_ssl ? 443 : 80),
-                "protocol": purl.protocol ?? "http",
-                "ssl": proxy_ssl,
-            };
+            hash<auto> purl = HttpClientConnectionManager::parseProxyUrl(self.opts.proxy_url);
+            proxy_info = purl{("host", "port", "protocol", "ssl")};
             # credentials in the proxy URL are sent to the proxy with Basic authentication (RFC 7617), or with
             # Digest authentication (RFC 7616) after a Digest challenge; a user name and password in a URL are
             # percent-encoded and decoded with the rules of HTTPClient (qore#9200)
@@ -5831,6 +5800,63 @@ printf("%d connection(s) migrated\n", migrated);
             return url_info.protocol;
         }
         return isUnixSocketTarget(url_info) ? "http" : "https";
+    }
+
+    #! Parses the URL of an HTTP proxy as the \c proxy_url option of a connection manager
+    /** For code that has to know where the connections of a manager with this proxy go before it creates one, for
+        example to check the access of a caller
+
+        @param proxy_url the URL of the proxy; one without a scheme is reached with plain HTTP
+
+        @return a hash with the following keys:
+        - \c host (\c string): the host of the proxy
+        - \c port (\c int): the port of the proxy; if the URL has none, 443 for an \c https URL and 80 otherwise
+        - \c protocol (\c string): \c "http" or \c "https"
+        - \c ssl (\c bool): @ref True "True" if the proxy is reached with TLS
+        - \c username (\c *string): the user name in the URL as it is written, percent-encoded
+        - \c password (\c *string): the password in the URL as it is written, percent-encoded
+
+        @throw HTTPCLIENT-OPTION-ERROR the URL cannot be parsed, has no host or another scheme than \c http or \c https;
+        the URL is not shown in the error, as it can have credentials
+
+        @since %HttpClientIo 1.49
+    */
+    static hash<auto> parseProxyUrl(string proxy_url) {
+        hash<auto> purl;
+        try {
+            purl = parse_url(proxy_url);
+        } catch (hash<ExceptionInfo> ex) {
+            # the URL is not given in the error, since it can contain the password for the proxy
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
+        }
+        # a host that starts with a '#' or a '?' is the fragment or the query that the compatibility reading takes
+        # for the host after an empty authority (ex: "http://#x"): it is no host, as for HTTPClient (qore#9707)
+        if (!purl.host || !trim(purl.host).val() || purl.host =~ /^[#?]/) {
+            # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
+            # (qore#9707)
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
+        }
+        # a proxy host with a raw '\' or ASCII control character is refused, also when parse_url() keeps it (a
+        # string without a scheme, a port or user information)
+        if (purl.host =~ /[\\\x00-\x1f\x7f]/) {
+            throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid character in the host: '\\' and "
+                "control characters are not allowed";
+        }
+        # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
+        # since a malformed or undecrypted value can contain secrets (qore#9707)
+        if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
+            throw "HTTPCLIENT-OPTION-ERROR",
+                "the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"";
+        }
+        bool proxy_ssl = (purl.protocol == "https");
+        return {
+            "host": purl.host,
+            "port": purl.port ?? (proxy_ssl ? 443 : 80),
+            "protocol": purl.protocol ?? "http",
+            "ssl": proxy_ssl,
+            "username": purl.username,
+            "password": purl.password,
+        };
     }
 
     # Include the scheme for UNIX socket origins too.

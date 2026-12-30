@@ -318,7 +318,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         string token = auth.access_token.val()
             ? auth.access_token
             : GcpAuth::getAccessToken(auth.sa_json_path,
-                (GoogleCloudStorageRestClient::ScopeCloudPlatform,), NOTHING, auth.tls_trust);
+                (GoogleCloudStorageRestClient::ScopeCloudPlatform,), getProxyOption(), auth.tls_trust);
         string path = sprintf("/v1/projects/-/serviceAccounts/%s:signBlob", encode_url(signer, True));
 
         hash<auto> resp;
@@ -363,7 +363,10 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
             # the context may have been given by the caller (the (rest, auth) constructor): only the options of a
             # credential exchange are taken from it, never an opt-out, a pin or a client certificate
             opts += RestClient::rest_credential_tls_options(auth.tls_trust);
-            iam = new GcsIamClient(RestClient::rest_service_tls_options(opts));
+            opts += getProxyOption();
+            # errors are masked as those of the client whose proxy is used
+            iam = new GcsIamClient(RestClient::rest_service_tls_options(opts)
+                + {"url_path_mask_source": rest});
         }
         return iam;
     }

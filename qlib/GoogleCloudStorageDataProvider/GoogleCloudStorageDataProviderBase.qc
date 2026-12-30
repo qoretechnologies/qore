@@ -381,7 +381,14 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             return auth.access_token;
         }
         return GcpAuth::getAccessToken(auth.sa_json_path,
-            GoogleCloudStorageRestClient::gcsScopes(auth.access), NOTHING, auth.tls_trust);
+            GoogleCloudStorageRestClient::gcsScopes(auth.access), getProxyOption(), auth.tls_trust);
+    }
+
+    #! Returns a hash with the \c proxy option of the REST client, if any, for the requests to other Google servers
+    /** It is not a part of the credential context, which is readable, as the URL can have a password
+    */
+    private *hash<auto> getProxyOption() {
+        return rest ? rest.getConstructorOptions(){("proxy",)} : NOTHING;
     }
 
     #! Returns the request headers for a Google Cloud Storage call: a fresh bearer token plus the quota project

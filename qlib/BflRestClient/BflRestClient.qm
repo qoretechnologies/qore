@@ -37,7 +37,7 @@
 %requires(reexport) RestSchemaActions
 
 module BflRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Black Forest Labs (FLUX) REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -109,6 +109,10 @@ binary image = job.media.data;
     variables.
 
     @section BflRestClientRelnotes Release Notes
+
+    @subsection BflRestClientv1_6 BflRestClient v1.6
+    - the assets of a job are downloaded with the \c proxy option and the TLS trust options (\c ssl_ca_file,
+      \c ssl_ca_path, and \c ssl_trust_store) of the client
 
     @subsection BflRestClientv1_5 BflRestClient v1.5
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

@@ -29,11 +29,11 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.36
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) GcpAuth
+%requires(reexport) GcpAuth >= 1.7
 %requires json
 
 module GoogleDocumentAiRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Google Document AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -119,6 +119,9 @@ printf("Text: %s\n", resp.body.document.text);
 
     @section GoogleDocumentAiRestClientRelnotes Release Notes
 
+    @subsection GoogleDocumentAiRestClientv1_6 GoogleDocumentAiRestClient v1.6
+    - the token request for a credential file uses the \c proxy option of the client
+
     @subsection GoogleDocumentAiRestClientv1_5 GoogleDocumentAiRestClient v1.5
     - The asynchronous client refuses redirects on writes to avoid repeating an operation.
 
@@ -179,6 +182,8 @@ public class GoogleDocumentAiRestClientBase {
         # the TLS options of the token exchange (see RestClient::rest_credential_tls_options()), if any: the trust options
         # of the client and a setting that turns verification on, which a pinned client always has
         *hash<auto> tls_trust;
+        # the proxy option of the client, if any, which the token exchange uses too
+        *hash<auto> token_proxy;
     }
 
     constructor(hash<auto> opts) {
@@ -188,6 +193,7 @@ public class GoogleDocumentAiRestClientBase {
         # the token exchange carries credentials to another server: it takes the trust options and a setting that
         # turns verification on, never an opt-out, the pin or the client certificate (qore#8724)
         tls_trust = RestClient::rest_credential_tls_options(opts);
+        token_proxy = opts{("proxy",)};
     }
 
     #! Builds the per-region Document AI URL
@@ -278,7 +284,7 @@ public class GoogleDocumentAiRestClientBase {
         validateTarget(endpoint, path);
         # Resolve once so token and quota project come from the same credential selection.
         *string location = GcpAuth::resolveCredentialLocation(credential_location);
-        string token = GcpAuth::getAccessToken(location, DefaultScopes, NOTHING, tls_trust);
+        string token = GcpAuth::getAccessToken(location, DefaultScopes, token_proxy, tls_trust);
         *string project = GcpAuth::getQuotaProject(location, quota_project);
         headers = map {$1.key: $1.value}, headers.pairIterator(),
             $1.key.lwr() != "authorization" && $1.key.lwr() != "x-goog-user-project";

@@ -106,7 +106,7 @@ public class BflApi {
         if (remaining <= 0) { BflJobs::timedOut(done); }
         try {
             done.media = downloadMedia(done.result.sample, remaining, req.max_bytes ?? 104857600,
-                client.getUrl() =~ /^http:/ ? client.getUrl() : NOTHING);
+                client.getUrl() =~ /^http:/ ? client.getUrl() : NOTHING, False, getDownloadOptions(client));
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err =~ /TIMEOUT/) { BflJobs::timedOut(done, done); }
             throw "BFL-DOWNLOAD-ERROR", "the completed job's media could not be downloaded", BflJobs::safeIdentity(done, done);

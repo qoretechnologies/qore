@@ -27,6 +27,9 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../ServiceTlsTestPki.qm
+# removes the ambient credentials of the cloud clients from the environment unless live calls are enabled; the
+# test talks only to its own local servers
+%requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires FsUtil
 %requires json
@@ -41,11 +44,28 @@
 %requires CustomerIoDataProvider
 %requires HuggingFaceRestClient
 %requires HuggingFaceDataProvider
+%requires AwsRestClient
+%requires GcpAuth
+%requires AzureAuth
+%requires AzureOpenAiRestClient
+%requires GoogleDocumentAiRestClient
+%requires VertexAiDataProvider
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+%requires DiscordWebSocketClient
+%requires BflRestClient
+%requires BflDataProvider
 
 %exec-class SecondClientProxyTest
 
 #! The names of the services whose addresses are fixed
-const FixedHosts = ("track.customer.io", "track-eu.customer.io", "router.huggingface.co");
+const FixedHosts = ("track.customer.io", "track-eu.customer.io", "router.huggingface.co", "discord.com",
+    "iamcredentials.googleapis.com", "sts.us-east-1.amazonaws.com", "delivery.test.bfl.ai",
+    "api.bfl.ai");
+
+#! A PNG image with one pixel
+const Png = parse_base64_string("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5E"
+    "rkJggg==");
 
 #! The PKI of the test with a certificate for 127.0.0.1 and one for the names of the fixed services
 class Pki inherits ServiceTlsPki {
@@ -75,6 +95,8 @@ class Endpoint {
         bool is_proxy;
         #! the proxy answers a CONNECT request with this code
         int connect_code = 200;
+        #! the answer to a request to sign a URL is a redirect to this location
+        *string sign_location;
         Socket listener();
         Counter stopped(1);
         Counter connections();
@@ -115,9 +137,10 @@ class Endpoint {
     }
 
     #! Removes what was recorded
-    reset(int code = 200) {
+    reset(int code = 200, *string sign_location) {
         AutoLock al(m);
         connect_code = code;
+        self.sign_location = sign_location;
         connects = ();
         requests = ();
     }
@@ -185,21 +208,59 @@ class Endpoint {
             s.setPrivateKey(new SSLPrivateKey(fixed ? pki.services_key : pki.localhost_key));
             s.upgradeServerToSSL(IoTimeout);
             hash<auto> h = s.readHTTPHeader(IoTimeout);
+            *string location;
             {
                 AutoLock al(m);
                 push requests, h;
+                location = sign_location;
             }
             if (*int len = h."content-length".toInt()) {
                 s.recv(len, IoTimeout);
             }
-            s.sendHTTPResponse(200, "OK", "1.1", {"Connection": "close", "Content-Type": "application/json"},
-                make_json(getAnswer(h.path)));
+            if (location && h.path =~ /:signBlob/) {
+                s.sendHTTPResponse(307, "Temporary Redirect", "1.1", {"Connection": "close", "Location": location});
+                return;
+            }
+            hash<auto> answer = getAnswer(h);
+            s.sendHTTPResponse(200, "OK", "1.1", {"Connection": "close", "Content-Type": answer.type}, answer.body);
         } catch (hash<ExceptionInfo> ex) {
             # the client refused the certificate, or ended the connection
         }
     }
 
-    private static auto getAnswer(string path) {
+    #! Returns the content type and the body of the answer to a request
+    private static hash<auto> getAnswer(hash<auto> h) {
+        if (h.authorization =~ /^AWS4-HMAC-SHA256 .*\/sts\//) {
+            return {
+                "type": "text/xml",
+                "body": "<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>found</AccessKeyId>"
+                    "<SecretAccessKey>test</SecretAccessKey><SessionToken>test</SessionToken>"
+                    "<Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult>"
+                    "</AssumeRoleResponse>",
+            };
+        }
+        if (h.path =~ /\.png/) {
+            return {"type": "image/png", "body": Png};
+        }
+        return {"type": "application/json", "body": make_json(getDocument(h.path))};
+    }
+
+    private static auto getDocument(string path) {
+        if (path =~ /\/token(\?|$)/) {
+            return {"access_token": "found", "token_type": "Bearer", "expires_in": 3600};
+        }
+        if (path =~ /:signBlob/) {
+            return {"signedBlob": make_base64_string("found")};
+        }
+        if (path =~ /\/api\/gateway/) {
+            return {"url": "wss://gateway.example.invalid"};
+        }
+        if (path =~ /get_result/) {
+            return {"id": "job", "status": "Ready", "result": {"sample": "https://delivery.test.bfl.ai/x.png"}};
+        }
+        if (path =~ /\/v1\/flux-dev/) {
+            return {"id": "job", "polling_url": "https://api.bfl.ai/v1/get_result?id=job"};
+        }
         if (path =~ /accessible-resources/) {
             return ({"id": "found", "url": "https://site.example.invalid", "name": "test", "scopes": ()},);
         }
@@ -303,6 +364,30 @@ class TestCustomerIoProvider inherits CustomerIoDataProvider::CustomerIoDataProv
     RestClientIo::RestClientIo v2Client() { return getTrackV2RestClient(); }
 }
 
+class TestVertexProvider inherits VertexAiDataProvider::VertexAiDataProviderCommon {
+    constructor(RestClientIo::RestClientIo rest, *string sa_json_path, *string sa_json)
+            : VertexAiDataProviderCommon(rest, "test", NOTHING, sa_json_path, NOTHING, sa_json) {}
+    hash<auto> login() { return getAuthHeader(); }
+    string getName() { return "test"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "test", "desc": "test", "type": "test"};
+    }
+}
+
+class TestSignedUrlProvider inherits
+        GoogleCloudStorageDataProvider::GoogleCloudStorageCreateSignedUrlDataProvider {
+    constructor(hash<auto> options) : GoogleCloudStorageCreateSignedUrlDataProvider(options) {}
+    string sign() { return signBlob("test@example.invalid", "text"); }
+}
+
+class TestDiscordConnection inherits DiscordWebSocketClient::DiscordWebSocketConnection {
+    constructor(hash<auto> config) : DiscordWebSocketConnection(config) {}
+    *string discoverGateway() {
+        setRealUrl(NOTHING);
+        return real_url;
+    }
+}
+
 #! The clients that a client, connection or data provider creates for another address use its proxy option
 class SecondClientProxyTest inherits QUnit::Test {
     private {
@@ -325,6 +410,15 @@ class SecondClientProxyTest inherits QUnit::Test {
         addTestCase("lookups after a login", \lookupTest());
         addTestCase("SendCloud", \sendCloudTest());
         addTestCase("services with a fixed address", \fixedTest());
+        addTestCase("AWS STS", \stsTest());
+        addTestCase("Google credentials", \googleTest());
+        addTestCase("Microsoft Entra credentials", \entraTest());
+        addTestCase("a token belongs to its proxy", \tokenCacheTest());
+        addTestCase("a plain-HTTP endpoint on this host and a proxy on another", \plainEndpointTest());
+        addTestCase("a cached token needs access to the proxy", \proxyAccessTest());
+        addTestCase("the metadata servers are reached directly", \metadataTest());
+        addTestCase("Discord gateway discovery", \discordTest());
+        addTestCase("BFL downloads", \bflTest());
         addTestCase("URL path mask", \maskTest());
         set_return_value(main());
     }
@@ -351,21 +445,24 @@ class SecondClientProxyTest inherits QUnit::Test {
 
     #! Checks a client with a proxy, a proxy that needs a login, a proxy that refuses, and without a proxy
     /** @param label the client
-        @param target the host and port of the service
-        @param login the \c Authorization header that the service gets
+        @param target the hosts and ports of the services, in the order of the requests
+        @param login the \c Authorization header of each request that the services get
         @param call makes one request with the given options and logger; it returns True if the request was answered,
         and False or an exception if not
         @param local True if the service is the local one, which can also be reached without the proxy
+        @param failure the pattern that an error or the log has if the proxy refuses the request
     */
-    private check(string label, string target, string login, code call, bool local = True) {
+    private check(string label, softlist<string> target, softlist<auto> login, code call, bool local = True,
+            string failure = "(?i)proxy|403") {
         hash<auto> tls = {"ssl_ca_file": pki.ca_file};
 
         # the request goes through the proxy; nothing reaches the service directly
         reset();
-        assertTrue(run(label, call, tls + {"proxy": sprintf("http://127.0.0.1:%d", proxy.port)}), label + ": proxy");
+        assertTrue(run(label, call, tls + {"proxy": sprintf("http://127.0.0.1:%d", proxy.port)}, failure),
+            label + ": proxy");
         # HTTP/2 is tried first, so there can be a second tunnel for HTTP/1.1
-        assertEq((target,), keys (map {$1.path: True}, proxy.getConnects()), label + ": proxy: CONNECT");
-        assertEq((login,), (map $1.authorization, proxy.getRequests()), label + ": proxy: login");
+        assertEq(target, keys (map {$1.path: True}, proxy.getConnects()), label + ": proxy: CONNECT");
+        assertEq(login, getLogins(proxy), label + ": proxy: login");
         assertEq((), service.getRequests(), label + ": proxy: nothing directly");
 
         # the login of the proxy is sent to the proxy only
@@ -373,27 +470,37 @@ class SecondClientProxyTest inherits QUnit::Test {
             "proxy": sprintf("http://%s:%s@127.0.0.1:%d", ProxyUser, ProxyWord, proxy.port),
         };
         reset();
-        assertTrue(run(label, call, with_login), label + ": proxy login");
+        assertTrue(run(label, call, with_login, failure), label + ": proxy login");
         assertEq(("Basic " + ProxyBasic,), keys (map {$1."proxy-authorization": True}, proxy.getConnects()),
             label + ": proxy login: CONNECT");
-        assertEq((login,), (map $1.authorization, proxy.getRequests()), label + ": proxy login: login");
+        assertEq(login, getLogins(proxy), label + ": proxy login: login");
         assertEq((), (map $1, proxy.getRequests(), $1.hasKey("proxy-authorization")),
             label + ": proxy login: not sent to the service");
         assertEq((), service.getRequests(), label + ": proxy login: nothing directly");
 
         # a proxy that refuses the request: there is no direct attempt
         reset(403);
-        assertFalse(run(label, call, with_login), label + ": refused by the proxy");
+        assertFalse(run(label, call, with_login, failure), label + ": refused by the proxy");
         assertGt(0, proxy.getConnects().size(), label + ": refused by the proxy: CONNECT");
         assertEq((), service.getRequests(), label + ": refused by the proxy: nothing directly");
 
         if (local) {
             # without a proxy the service is reached directly
             reset();
-            assertTrue(run(label, call, tls), label + ": no proxy");
-            assertEq((login,), (map $1.authorization, service.getRequests()), label + ": no proxy: login");
+            assertTrue(run(label, call, tls, failure), label + ": no proxy");
+            assertEq(login, getLogins(service), label + ": no proxy: login");
             assertEq((), proxy.getConnects(), label + ": no proxy: nothing at the proxy");
         }
+    }
+
+    #! Returns the logins of the requests that a server got; of a signed AWS request, only the name of the method
+    private static list<auto> getLogins(Endpoint server) {
+        list<auto> rv = ();
+        foreach hash<auto> h in (server.getRequests()) {
+            *string login = h.authorization;
+            push rv, login =~ /^AWS4/ ? "AWS4" : login;
+        }
+        return rv;
     }
 
     private reset(int code = 200) {
@@ -402,7 +509,7 @@ class SecondClientProxyTest inherits QUnit::Test {
     }
 
     #! Makes a request; neither the log nor an error has the login of the proxy
-    private bool run(string label, code call, hash<auto> opts) {
+    private bool run(string label, code call, hash<auto> opts, string failure) {
         TextAppender text();
         Logger logger("test", LoggerLevel::getLevelAll());
         logger.addAppender(text);
@@ -414,7 +521,7 @@ class SecondClientProxyTest inherits QUnit::Test {
             err = sprintf("%y", ex);
         }
         if (!rv) {
-            assertRegex("(?i)proxy|403", err + text.get(), label + ": the failure is reported");
+            assertRegex(failure, err + text.get(), label + ": the failure is reported");
         }
         foreach string part in (ProxyWord, ProxyBasic) {
             assertEq(-1, err.find(part), label + ": error without the proxy login");
@@ -522,6 +629,368 @@ class SecondClientProxyTest inherits QUnit::Test {
             return dp.getChildProvider("chat-completions").doRequest({"model": "test",
                 "messages": ({"role": "user", "content": "hello"},)}).ok;
         }, False);
+    }
+
+    #! The STS request for the credentials of a role
+    stsTest() {
+        checkPki();
+        hash<auto> role = {"url": "https://test.us-east-1.amazonaws.com", "aws_keyid": "test", "aws_secret": "test",
+            "aws_region": "us-east-1", "aws_service": "test", "aws_role_arn": "arn:aws:iam::1:role/test"};
+        hash<auto> local = {"aws_sts_endpoint": LookupUrl};
+        foreach hash<auto> i in ({
+            "AWS client": bool sub (hash<auto> opts, Logger logger) {
+                AwsRestClient::AwsRestClient c(role + opts, True);
+                return True;
+            },
+            "AWS async client": bool sub (hash<auto> opts, Logger logger) {
+                AwsRestClient::AwsRestClientIo c(role + opts);
+                c.close();
+                return True;
+            },
+        }.pairIterator()) {
+            check(i.key, "sts.us-east-1.amazonaws.com:443", "AWS4", i.value, False);
+            code call = i.value;
+            check(i.key + ", own endpoint", sprintf("127.0.0.1:%d", service.port), "AWS4",
+                    bool sub (hash<auto> opts, Logger logger) {
+                return call(local + opts, logger);
+            });
+        }
+    }
+
+    #! Writes a credential file for the local token endpoint and returns its path
+    private string writeKey(string name, hash<auto> key, string url = LookupUrl) {
+        string path = tmp.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write(make_json(key + {"token_uri": url + "/token"}));
+        return path;
+    }
+
+    private string serviceAccount() {
+        return writeKey("service-account.json", {"type": "service_account", "private_key": pki.rsa_key,
+            "client_email": "test@example.invalid"});
+    }
+
+    #! The token requests for Google credentials, and the request that signs a URL
+    googleTest() {
+        checkPki();
+        string target = sprintf("127.0.0.1:%d", service.port);
+        string sa = serviceAccount();
+        string sa_text = ReadOnlyFile::readTextFile(sa);
+        string user = writeKey("user.json", {"type": "authorized_user", "client_id": "test", "client_secret": "test",
+            "refresh_token": "test"});
+        list<string> scopes = ("test",);
+        string failure = "token (exchange|refresh) failed";
+
+        foreach hash<auto> i in ({
+            "service account file": string sub (*hash<auto> proxy, hash<auto> tls) {
+                return GcpAuth::getAccessTokenFromServiceAccountFile(sa, scopes, proxy, tls);
+            },
+            "service account key": string sub (*hash<auto> proxy, hash<auto> tls) {
+                return GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_text, scopes, proxy, tls).access_token;
+            },
+            "user file": string sub (*hash<auto> proxy, hash<auto> tls) {
+                return GcpAuth::getAccessTokenFromAuthorizedUserFile(user, proxy, tls);
+            },
+            "credential file": string sub (*hash<auto> proxy, hash<auto> tls) {
+                return GcpAuth::getAccessToken(user, scopes, proxy, tls);
+            },
+        }.pairIterator()) {
+            code call = i.value;
+            check(i.key, target, (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+                GcpAuth::clearTokenCache();
+                return call(opts{("proxy",)}, opts - "proxy") == "found";
+            }, True, failure);
+        }
+
+        foreach hash<auto> i in ({"file": (sa, NOTHING), "key": (NOTHING, sa_text)}.pairIterator()) {
+            check("Vertex AI, " + i.key, target, (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+                GcpAuth::clearTokenCache();
+                RestClientIo::RestClientIo c({"url": "https://test.example.invalid"} + opts);
+                on_exit c.close();
+                TestVertexProvider p(c, i.value[0], i.value[1]);
+                return p.login().Authorization == "Bearer found";
+            }, True, failure);
+        }
+
+        hash<auto> doc_ai = {"url": LookupUrl, "gcp_sa_json_path": sa};
+        check("Document AI client", target, (NOTHING, "Bearer found"), bool sub (hash<auto> opts, Logger logger) {
+            GcpAuth::clearTokenCache();
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClient c(doc_ai + opts, True);
+            return c.get("test").body.ok;
+        }, True, failure);
+        check("Document AI async client", target, (NOTHING, "Bearer found"),
+                bool sub (hash<auto> opts, Logger logger) {
+            GcpAuth::clearTokenCache();
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo c(doc_ai + opts);
+            on_exit c.close();
+            return c.restGet("test").body.ok;
+        }, True, failure);
+
+        check("Cloud Storage connection", target, (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+            GcpAuth::clearTokenCache();
+            GoogleCloudStorageRestClient::GoogleCloudStorageRestConnection c({"name": "g", "desc": "g",
+                "url": "gcs://storage.googleapis.com", "opts": {"gcp_project_id": "test", "gcp_sa_json_path": sa}
+                    + opts});
+            return c.getAccessToken() == "found";
+        }, True, failure);
+        check("Cloud Storage signed URL", (target, "iamcredentials.googleapis.com:443"), (NOTHING, "Bearer found"),
+                bool sub (hash<auto> opts, Logger logger) {
+            GcpAuth::clearTokenCache();
+            TestSignedUrlProvider p({"gcp_project_id": "test", "gcp_sa_json_path": sa, "restclient_options": opts});
+            return p.sign() == binary("found").toHex();
+        }, False, failure);
+
+        # a redirect of the request that signs a URL is refused also through the proxy: the token goes nowhere else
+        service.reset();
+        proxy.reset(200, sprintf("https://127.0.0.1:%d/elsewhere:signBlob", service.port));
+        GcpAuth::clearTokenCache();
+        TestSignedUrlProvider p({"gcp_project_id": "test", "gcp_sa_json_path": sa, "restclient_options": {
+            "ssl_ca_file": pki.ca_file,
+            "proxy": sprintf("http://127.0.0.1:%d", proxy.port),
+        }});
+        assertThrows("REST-RESPONSE-ERROR", "HTTP 307 redirect refused", \p.sign());
+        assertEq((target, "iamcredentials.googleapis.com:443"), keys (map {$1.path: True}, proxy.getConnects()),
+            "redirected signed URL: CONNECT");
+        assertEq((NOTHING, "Bearer found"), getLogins(proxy), "redirected signed URL: login");
+        assertEq((), (map $1.path, proxy.getRequests(), $1.path =~ /elsewhere/), "redirected signed URL: not followed");
+        assertEq((), service.getRequests(), "redirected signed URL: nothing directly");
+    }
+
+    #! The token requests for Microsoft Entra client credentials
+    entraTest() {
+        checkPki();
+        string target = sprintf("127.0.0.1:%d", service.port);
+        check("Entra client credentials", target, (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+            AzureAuth::clearTokenCache();
+            return AzureAuth::getEntraTokenClientCredentials("test", "test", "test", "test/.default",
+                {"base_url": LookupUrl} + opts{("proxy",)}, opts - "proxy") == "found";
+        });
+
+        # the token endpoint of a client is fixed: the proxy gets the request for it, and refuses it
+        hash<auto> client = {"url": LookupUrl, "azure_auth_mode": "entra_client_credentials", "azure_tenant_id": "test",
+            "azure_client_id": "test", "azure_client_secret": "test"};
+        foreach hash<auto> i in ({
+            "client": sub (hash<auto> opts) {
+                AzureOpenAiRestClient::AzureOpenAiRestClient c(client + opts, True);
+                c.get("test");
+            },
+            "async client": sub (hash<auto> opts) {
+                AzureOpenAiRestClient::AzureOpenAiRestClientIo c(client + opts);
+                on_exit c.close();
+                c.restGet("test");
+            },
+        }.pairIterator()) {
+            AzureAuth::clearTokenCache();
+            reset(403);
+            code call = i.value;
+            assertThrows("AZURE-AUTH-ERROR", sub () {
+                call({"ssl_ca_file": pki.ca_file, "proxy": sprintf("http://127.0.0.1:%d", proxy.port)});
+            });
+            assertEq(("login.microsoftonline.com:443",), keys (map {$1.path: True}, proxy.getConnects()), i.key);
+            assertEq((), service.getRequests(), i.key + ": nothing directly");
+        }
+    }
+
+    #! A token that was fetched through a proxy is served only to a caller with the same proxy
+    tokenCacheTest() {
+        checkPki();
+        string sa = serviceAccount();
+        hash<auto> tls = {"ssl_ca_file": pki.ca_file};
+        hash<auto> with_proxy = {"proxy": sprintf("http://127.0.0.1:%d", proxy.port)};
+        foreach hash<auto> i in ({
+            "GcpAuth": string sub (*hash<auto> opts) {
+                return GcpAuth::getAccessTokenFromServiceAccountFile(sa, ("cache",), opts, tls);
+            },
+            "AzureAuth": string sub (*hash<auto> opts) {
+                return AzureAuth::getEntraTokenClientCredentials("cache", "test", "test", "test/.default",
+                    {"base_url": LookupUrl} + opts, tls);
+            },
+        }.pairIterator()) {
+            GcpAuth::clearTokenCache();
+            AzureAuth::clearTokenCache();
+            code call = i.value;
+            reset();
+            assertEq("found", call(with_proxy), i.key);
+            assertEq("found", call(with_proxy), i.key);
+            assertEq(1, proxy.getRequests().size(), i.key + ": the token of the proxy is cached");
+            assertEq("found", call(), i.key);
+            assertEq("found", call({"proxy": ""}), i.key);
+            assertEq(1, service.getRequests().size(), i.key + ": the token without a proxy is cached");
+            assertEq(1, proxy.getRequests().size(), i.key + ": no other request to the proxy");
+        }
+    }
+
+    #! A token request without TLS to an address on this host does not go through a proxy on another host
+    /** The local proxy with an address that does not count as this host stands for the other host: it would get the
+        request
+    */
+    plainEndpointTest() {
+        checkPki();
+        string url = sprintf("http://127.0.0.1:%d", service.port);
+        string sa = writeKey("plain-service-account.json", {"type": "service_account", "private_key": pki.rsa_key,
+            "client_email": "test@example.invalid"}, url);
+        string user = writeKey("plain-user.json", {"type": "authorized_user", "client_id": "test",
+            "client_secret": "test", "refresh_token": "test"}, url);
+        foreach hash<auto> i in ({
+            "service account": {"err": "GCP-AUTH-ERROR", "call": sub (*hash<auto> opts) {
+                GcpAuth::getAccessTokenFromServiceAccountFile(sa, ("plain",), opts);
+            }},
+            "authorized user": {"err": "GCP-AUTH-ERROR", "call": sub (*hash<auto> opts) {
+                GcpAuth::getAccessTokenFromAuthorizedUserFile(user, opts);
+            }},
+            "Entra": {"err": "OAUTH2-TOKEN-URL-NOT-ENCRYPTED", "call": sub (*hash<auto> opts) {
+                AzureAuth::getEntraTokenClientCredentials("plain", "test", "test", "test/.default",
+                    {"base_url": url} + opts);
+            }},
+            "STS": {"err": "AWSRESTCLIENT-STS-ERROR", "call": sub (*hash<auto> opts) {
+                AwsRestClient::AwsRestClientBase::assumeRole({"aws_keyid": "test", "aws_secret": "test",
+                    "aws_token": "test", "aws_role_arn": "arn:aws:iam::1:role/test", "aws_sts_endpoint": url} + opts);
+            }},
+        }.pairIterator()) {
+            code call = i.value.call;
+            reset(403);
+            string err = getError(call, {"proxy": sprintf("http://0.0.0.0:%d", proxy.port)});
+            assertEq((), proxy.getConnects(), i.key + ": nothing at the proxy on the other host");
+            assertEq((), service.getRequests(), i.key + ": nothing directly");
+            assertEq(i.value.err, err, i.key);
+            # a proxy on this host gets the request
+            reset(403);
+            getError(call, {"proxy": sprintf("http://127.0.0.1:%d", proxy.port)});
+            assertGt(0, proxy.getConnects().size(), i.key + ": the proxy on this host");
+        }
+    }
+
+    private static string getError(code call, hash<auto> opts) {
+        try {
+            call(opts);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "no error";
+    }
+
+    #! A cached token that was fetched through a proxy is served only to code that may connect to the proxy
+    proxyAccessTest() {
+        checkPki();
+        string sa = serviceAccount();
+        hash<auto> tls = {"ssl_ca_file": pki.ca_file};
+        hash<auto> with_proxy = {"proxy": sprintf("http://127.0.0.1:%d", proxy.port)};
+        GcpAuth::clearTokenCache();
+        AzureAuth::clearTokenCache();
+        reset();
+        foreach hash<auto> i in ({
+            "GcpAuth": string sub (hash<auto> opts) {
+                return GcpAuth::getAccessTokenFromServiceAccountFile(sa, ("access",), opts, tls);
+            },
+            "AzureAuth": string sub (hash<auto> opts) {
+                return AzureAuth::getEntraTokenClientCredentials("access", "test", "test", "test/.default",
+                    {"base_url": LookupUrl} + opts, tls);
+            },
+        }.pairIterator()) {
+            code call = i.value;
+            assertEq("found", call(with_proxy), i.key);
+            foreach bool allowed in (True, False) {
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+                p.parse("auto sub run(code c, hash<auto> opts) { return c(opts); }", "proxy-access");
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedHost("127.0.0.1");
+                sm.addNetworkAllowedPort(service.port);
+                if (allowed) {
+                    sm.addNetworkAllowedPort(proxy.port);
+                }
+                p.setSandboxManager(sm);
+                if (allowed) {
+                    assertEq("found", p.callFunction("run", call, with_proxy), i.key + ": both allowed");
+                } else {
+                    assertThrows("NETWORK-ACCESS-DENIED", sprintf("port %d ", proxy.port), \p.callFunction(),
+                        ("run", call, with_proxy));
+                    # the ports of a proxy without one, also without a scheme
+                    foreach hash<auto> url in ({
+                        "127.0.0.1": 80,
+                        "127.0.0.1:81": 81,
+                        "http://127.0.0.1": 80,
+                        "https://127.0.0.1": 443,
+                    }.pairIterator()) {
+                        assertThrows("NETWORK-ACCESS-DENIED", sprintf("port %d ", url.value), \p.callFunction(),
+                            ("run", call, {"proxy": url.key}));
+                    }
+                }
+            }
+        }
+    }
+
+    #! The metadata servers are local to the host, so a proxy is not used for them
+    metadataTest() {
+        checkPki();
+        hash<auto> tls = {"ssl_ca_file": pki.ca_file};
+        hash<auto> opts = {"proxy": sprintf("http://127.0.0.1:%d", proxy.port), "force_refresh": True};
+        reset(403);
+        assertEq("found", GcpAuth::getAccessTokenFromMetadataServer(("test",),
+            opts + {"metadata_endpoint": LookupUrl}, tls));
+        assertEq("found", AzureAuth::getEntraTokenManagedIdentity("test", NOTHING,
+            opts + {"imds_endpoint": LookupUrl}, tls));
+        assertEq(2, service.getRequests().size());
+        assertEq((), proxy.getConnects());
+    }
+
+    #! The lookup of the gateway for a client or connection without a URL
+    discordTest() {
+        checkPki();
+        check("Discord", sprintf("127.0.0.1:%d", service.port), (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+            return DiscordWebSocketClient::DiscordWebSocketConnection::discoverUrl(LookupUrl + "/api/gateway", opts)
+                == "wss://gateway.example.invalid";
+        });
+        check("Discord client", "discord.com:443", (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+            return DiscordWebSocketClient::DiscordWebSocketClient::getOptions(opts).url
+                == "wss://gateway.example.invalid";
+        }, False);
+        check("Discord connection", "discord.com:443", (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+            TestDiscordConnection c({"name": "d", "desc": "d", "url": "discordwss://gateway.discord.gg/",
+                "opts": {"token": "test"} + opts});
+            return c.discoverGateway() == "wss://gateway.example.invalid";
+        }, False);
+
+        # an option that turns the verification off is not for the discovery endpoint
+        reset();
+        foreach hash<auto> opts in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            assertThrows("SOCKET-SSL-ERROR", "certificate verify failed", \DiscordWebSocketClient::DiscordWebSocketConnection::discoverUrl(),
+                (LookupUrl + "/api/gateway", opts));
+        }
+        assertEq((), service.getRequests());
+    }
+
+    #! The download of the image of a job
+    bflTest() {
+        checkPki();
+        hash<auto> client = {"apikey": "test"};
+        string failure = "(?i)proxy|download|submission|403";
+        check("BFL download", "delivery.test.bfl.ai:443", (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+            return BflRestClient::downloadMedia("https://delivery.test.bfl.ai/x.png", 20s, 10000, NOTHING, False, opts)
+                .data == Png;
+        }, False, failure);
+        check("BFL image", ("api.bfl.ai:443", "delivery.test.bfl.ai:443"), (NOTHING, NOTHING, NOTHING),
+                bool sub (hash<auto> opts, Logger logger) {
+            BflRestClient::BflRestClientIo c(client + opts);
+            on_exit c.close();
+            return BflRestClient::BflApi::generateMedia(c, "flux-dev", {"prompt": "test"}).media.data == Png;
+        }, False, failure);
+        check("BFL data provider", ("api.bfl.ai:443", "delivery.test.bfl.ai:443"), (NOTHING, NOTHING),
+                bool sub (hash<auto> opts, Logger logger) {
+            BflRestClient::BflRestClientIo c(client + opts);
+            on_exit c.close();
+            BflDataProvider::BflJobDataProvider p("download-result", c);
+            return p.doRequest({"id": "job", "polling_url": "https://api.bfl.ai/v1/get_result?id=job"}).data == Png;
+        }, False, failure);
+        # the server is verified also if the client does not verify its own server
+        reset();
+        assertThrows("BFL-DOWNLOAD-ERROR", \BflRestClient::downloadMedia(), ("https://delivery.test.bfl.ai/x.png", 20s,
+            10000, NOTHING, False, {"proxy": sprintf("http://127.0.0.1:%d", proxy.port), "ssl_verify_cert": False,
+                "accept_all_certs": True, "ssl_verify_mode": SSL_VERIFY_NONE}));
+        assertEq((), proxy.getRequests());
     }
 
     #! the second clients of the data providers get the URL path mask of the first client
