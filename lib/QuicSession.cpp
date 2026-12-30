@@ -3398,6 +3398,7 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
     int iterations = 0;
     const size_t burst = std::min(QUIC_MAX_WRITE_BURST_BYTES, ngtcp2_conn_get_send_quantum2(conn_));
     const size_t max_packet = ngtcp2_conn_get_path_max_tx_udp_payload_size2(conn_);
+    restoreLargeDatagramsLocked();
 
     for (;;) {
         // the streams whose streamed response broke its declared length are reset before more is written
@@ -3545,7 +3546,11 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
         accountBodyWriteLocked(stream_id, ndatalen, vec, sveccnt);
 
         if (nwrite == 0) {
-            // No stream data to write — try sending queued datagrams (RFC 9221)
+            // No stream data to write — try sending queued datagrams (RFC 9221).  ngtcp2 also returns 0 for a datagram
+            // that does not fit into a packet, so those are taken out first; otherwise the first of them would stop all
+            // others.  A 0 below then means that nothing can be sent now (congestion, pacing or the amplification
+            // limit), and the datagram waits
+            setLargeDatagramsAsideLocked();
             if (!pending_datagrams_.empty()) {
                 auto& [dgram_id, dgram_data] = pending_datagrams_.front();
                 ngtcp2_vec datav;
@@ -7137,8 +7142,10 @@ void QuicSession::endDatagrams() {
     // checks for the close with mtx_ held, so no datagram is added after this
     {
         decltype(pending_datagrams_) unsent;
+        decltype(large_datagrams_) unsent_large;
         std::lock_guard<QuicSessionMutex> lock(mtx_);
         unsent.swap(pending_datagrams_);
+        unsent_large.swap(large_datagrams_);
         pending_datagram_bytes_ = 0;
     }
 
@@ -7617,7 +7624,8 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
     set("streaming_body_data", streaming_body_data_.size());
     set("stream_input_streams", stream_input_streams_.size());
     set("bound_bodies", bound_bodies_.size());
-    set("pending_datagrams", pending_datagrams_.size());
+    set("pending_datagrams", pending_datagrams_.size() + large_datagrams_.size());
+    set("large_datagrams", large_datagrams_.size());
     set("pending_datagram_bytes", pending_datagram_bytes_);
     {
         std::lock_guard<std::mutex> lg(datagram_mutex_);
@@ -11181,23 +11189,25 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
     uint64_t quarter_stream_id = static_cast<uint64_t>(stream_id) / 4;
     size_t qsid_len = varIntLen(quarter_stream_id);
 
-    // Check size
+    // Check size: a datagram is not fragmented, so one that is larger than a packet can be is never sent
     size_t total_len = qsid_len + len;
-    if (total_len > remote_params->max_datagram_frame_size) {
+    size_t max_len = getMaxDatagramSizeLocked(*remote_params);
+    if (total_len > max_len) {
         xsink->raiseException("QUIC-DATAGRAM-SIZE-ERROR",
-            "datagram payload (%zu bytes + %zu header = %zu total) exceeds remote "
-            "max_datagram_frame_size (%" PRIu64 ")",
-            len, qsid_len, total_len, remote_params->max_datagram_frame_size);
+            "datagram payload (%zu bytes + %zu header = %zu total) exceeds the maximum of %zu bytes for a packet of this "
+            "connection and the remote max_datagram_frame_size (%" PRIu64 ")",
+            len, qsid_len, total_len, max_len, remote_params->max_datagram_frame_size);
         return -1;
     }
 
     // datagrams have no flow control: those that cannot be sent yet are limited
-    if (pending_datagrams_.size() >= QUIC_MAX_PENDING_DATAGRAMS
+    size_t pending = pending_datagrams_.size() + large_datagrams_.size();
+    if (pending >= QUIC_MAX_PENDING_DATAGRAMS
             || pending_datagram_bytes_ + total_len > QUIC_MAX_PENDING_DATAGRAM_BYTES) {
         xsink->raiseException("QUIC-DATAGRAM-BUFFER-FULL",
             "cannot send a datagram of %zu bytes on stream " QLLD ": %zu datagrams with %zu bytes wait to be sent on the "
             "connection (the limits are %zu datagrams and %zu bytes); the datagram was not sent",
-            total_len, (int64)stream_id, pending_datagrams_.size(), pending_datagram_bytes_,
+            total_len, (int64)stream_id, pending, pending_datagram_bytes_,
             QUIC_MAX_PENDING_DATAGRAMS, QUIC_MAX_PENDING_DATAGRAM_BYTES);
         return -1;
     }
@@ -11249,6 +11259,51 @@ BinaryNode* QuicSession::takeDatagram(int64_t stream_id, ExceptionSink* xsink) {
     return new BinaryNode(buf, data.size());
 }
 
+size_t QuicSession::getMaxDatagramSizeLocked(const ngtcp2_transport_params& remote_params) const {
+    // no packet of the connection is larger; path MTU discovery probes only some sizes, so it can end below this
+    size_t max_udp = static_cast<size_t>(std::min<uint64_t>(ngtcp2_conn_get_max_tx_udp_payload_size2(conn_),
+        remote_params.max_udp_payload_size));
+    size_t max_in_packet = max_udp > QUIC_DATAGRAM_PACKET_OVERHEAD ? max_udp - QUIC_DATAGRAM_PACKET_OVERHEAD : 0;
+    // the peer's limit is for the frame with its type and length
+    uint64_t max_frame = remote_params.max_datagram_frame_size;
+    size_t max_in_frame = 0;
+    if (max_frame > 1) {
+        size_t header = 1 + varIntLen(max_frame);
+        max_in_frame = max_frame > header ? static_cast<size_t>(max_frame - header) : 0;
+    }
+    return std::min(max_in_packet, max_in_frame);
+}
+
+bool QuicSession::datagramFitsPathLocked(size_t size) const {
+    size_t max_udp = ngtcp2_conn_get_path_max_tx_udp_payload_size2(conn_);
+    // the largest header of a 1-RTT packet, the frame's type and length, and the AEAD tag; ngtcp2 can use a shorter packet
+    // number, but not for each packet
+    size_t overhead = 1 + ngtcp2_conn_get_dcid2(conn_)->datalen + 4 + 1 + varIntLen(size) + 16;
+    return size + overhead <= max_udp;
+}
+
+void QuicSession::setLargeDatagramsAsideLocked() {
+    while (!pending_datagrams_.empty() && !datagramFitsPathLocked(pending_datagrams_.front().second.size())) {
+        large_datagrams_.push_back(std::move(pending_datagrams_.front()));
+        pending_datagrams_.pop_front();
+        if (large_datagrams_.size() > QUIC_MAX_LARGE_DATAGRAMS) {
+            assert(pending_datagram_bytes_ >= large_datagrams_.front().second.size());
+            pending_datagram_bytes_ -= large_datagrams_.front().second.size();
+            large_datagrams_.pop_front();
+        }
+    }
+}
+
+void QuicSession::restoreLargeDatagramsLocked() {
+    // from the last one, so that the first one that waited is the first one again
+    for (size_t i = large_datagrams_.size(); i; --i) {
+        if (datagramFitsPathLocked(large_datagrams_[i - 1].second.size())) {
+            pending_datagrams_.push_front(std::move(large_datagrams_[i - 1]));
+            large_datagrams_.erase(large_datagrams_.begin() + (i - 1));
+        }
+    }
+}
+
 size_t QuicSession::getMaxDatagramPayloadSize(int64_t stream_id) const {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
@@ -11264,15 +11319,7 @@ size_t QuicSession::getMaxDatagramPayloadSize(int64_t stream_id) const {
     // Subtract quarter-stream-ID encoding overhead
     uint64_t quarter_stream_id = static_cast<uint64_t>(stream_id) / 4;
     size_t qsid_len = varIntLen(quarter_stream_id);
-
-    // Also consider the path MTU limit
-    size_t max_udp = ngtcp2_conn_get_max_tx_udp_payload_size(conn_);
-    // QUIC packet overhead: ~40 bytes (header + encryption), conservative estimate
-    size_t max_datagram_in_packet = max_udp > 60 ? max_udp - 60 : 0;
-
-    size_t max_frame = remote_params->max_datagram_frame_size;
-    size_t effective_max = std::min(max_frame, max_datagram_in_packet);
-
+    size_t effective_max = getMaxDatagramSizeLocked(*remote_params);
     return effective_max > qsid_len ? effective_max - qsid_len : 0;
 }
 

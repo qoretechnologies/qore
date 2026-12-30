@@ -441,7 +441,8 @@ ConnectClient client("https://example.com:8080", NOTHING,
     Use <b>datagram</b> RPCs when:
     - Message loss is acceptable (the next message supersedes the previous one)
     - Low latency matters more than guaranteed delivery
-    - Messages are small (bounded by the QUIC MTU, typically ~1200 bytes)
+    - Messages are small (bounded by the QUIC MTU, typically ~1200 bytes; a larger one is only sent if the network path
+      carries it, see @ref Qore::Socket::getQuicMaxDatagramSize() "Socket::getQuicMaxDatagramSize()")
 
     Use <b>stream</b> RPCs (@ref Connect::ConnectClient::serverStream() "serverStream()",
     @ref Connect::ConnectClient::clientStream() "clientStream()",
@@ -577,6 +578,7 @@ hash<string, hash<auto>> all = refl.discoverAll();
     @section connect_v1_27 Connect Module Version 1.27
     - sending a datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
       \c QUIC-STREAM-CLOSED if the connection is closed (see @ref connecttransport_datagram)
+    - @ref Connect::ConnectServerDatagramStream::sendError() shortens the message of an error to what fits into a datagram
 
     @section connect_v1_26 Connect Module Version 1.26
     - @ref Connect::ConnectHandler now returns HTTP 415 for requests with an unsupported or missing

@@ -91,6 +91,35 @@ class CheckingHandler inherits Connect::ConnectHandler {
     }
 }
 
+#! The socket of a connection whose peer takes only small datagrams
+class SmallPeerSocket inherits Socket {
+    public {
+        #! the size of the largest datagram
+        int max_size;
+        #! the datagrams that were sent
+        list<binary> sent();
+    }
+
+    constructor(int max_size) {
+        self.max_size = max_size;
+    }
+
+    bool isQuicDatagramSupported(int session_id) {
+        return True;
+    }
+
+    int getQuicMaxDatagramSize(int session_id, int stream_id) {
+        return max_size;
+    }
+
+    nothing submitQuicDatagram(int session_id, int stream_id, binary data) {
+        push sent, data;
+    }
+}
+
+#! a hang guard only
+const HandlerGuard = 120s;
+
 class ConnectDatagramTest inherits QUnit::Test {
     private {
         *Logger m_logger;
@@ -112,6 +141,8 @@ class ConnectDatagramTest inherits QUnit::Test {
         # Bidi handler error test
         Counter m_bidi_error_counter(1);
         bool m_bidi_error_handler_called = False;
+        #! the description of the exception that the method FailText throws
+        string m_error_desc;
 
         # Self-signed test certificate (localhost, RSA 2048)
         const CertPem = "-----BEGIN CERTIFICATE-----
@@ -196,6 +227,16 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("H3 datagram: a message that the handler refuses", \testH3Refused());
         addTestCase("H3 datagram bidi multiple messages", \testH3DatagramBidiMultiple());
         addTestCase("H3 datagram bidi handler error", \testH3DatagramBidiHandlerError());
+        foreach hash<auto> row in (
+            {"name": "short", "desc": "x", "whole": True},
+            {"name": "long", "desc": strmul("x", 3000)},
+            {"name": "long, with characters of three bytes", "desc": strmul("€", 1500)},
+            {"name": "long, with characters that JSON escapes", "desc": strmul("\n\"", 1500)},
+        ) {
+            addTestCase("H3 datagram bidi handler error, " + row.name, \testH3HandlerErrorText(), (row,));
+        }
+        addTestCase("datagram error for a peer that takes only small datagrams", \testErrorForSmallPeer());
+        addTestCase("H3 datagram error whose code does not fit", \testH3ErrorCodeTooLong());
         addTestCase("H2 datagram not supported", \testH2DatagramNotSupported());
         addTestCase("datagram method data provider children", \testMethodDataProviderChildren());
         addTestCase("negative: datagram bidi doRequest error", \testBidiDoRequestError());
@@ -278,6 +319,28 @@ l50Xb2GWQesIt9k5jF5IOw==
                 *auto msg = stream.read(5s);
                 m_bidi_error_counter.dec();
                 throw "TEST-ERROR", "deliberate handler error";
+            });
+
+        # Bidi error handler: throws with the description that the test sets
+        handler.registerDatagramBidi("Error", "FailText",
+            sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
+                stream.read(HandlerGuard);
+                throw "TEST-ERROR", m_error_desc;
+            });
+        # answers one message
+        handler.registerDatagramBidi("Error", "Echo",
+            sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
+                stream.send({"echo": stream.read(HandlerGuard)});
+            });
+        # sends an error whose code is too long, and then a message with the exception
+        handler.registerDatagramBidi("Error", "LongCode",
+            sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
+                stream.read(HandlerGuard);
+                try {
+                    stream.sendError(<Connect::ConnectErrorInfo>{"code": strmul("c", 1200), "message": "text"});
+                } catch (hash<ExceptionInfo> ex) {
+                    stream.send({"err": ex.err});
+                }
             });
 
         # Unary handler for protocol mismatch testing
@@ -936,6 +999,91 @@ l50Xb2GWQesIt9k5jF5IOw==
         # the server sends an error datagram before it ends the stream; it is there also if the end arrives before the
         # first read
         assertThrows("CONNECT-DATAGRAM-ERROR", sub () { dg.read(10s); });
+    }
+
+    private Connect::ConnectClient getH3Client() {
+        return new Connect::ConnectClient(url(), NOTHING, <Connect::ConnectClientOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+        });
+    }
+
+    #! The client gets the error of a handler whatever its length, and other channels of the connection go on
+    testH3HandlerErrorText(hash<auto> row) {
+        if (!m_h3_available) {
+            testSkip("HTTP/3 not available");
+        }
+        m_error_desc = row.desc;
+        Connect::ConnectClient client = getH3Client();
+        on_exit client.shutdown();
+        Connect::ConnectDatagramStream other = client.datagramBidi("Error", "Echo");
+        on_exit other.close();
+        Connect::ConnectDatagramStream dg = client.datagramBidi("Error", "FailText");
+        on_exit dg.close();
+        dg.send({"trigger": True});
+        *hash<ExceptionInfo> ex;
+        try {
+            dg.read(HandlerGuard);
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq("CONNECT-DATAGRAM-ERROR", ex.err, "the client gets the error");
+        assertEq(Connect::CONNECT_ERROR_INTERNAL, ex.arg.code, "with its code");
+        string whole = "TEST-ERROR: " + row.desc;
+        if (row.whole) {
+            assertEq(whole, ex.desc, "the text is complete");
+        } else {
+            assertEq("...", ex.desc.substr(-3), "the text says that it is not complete");
+            string start = ex.desc.substr(0, -3);
+            assertGt(100, start.length(), "the text has as much as fits");
+            assertEq(whole.substr(0, start.length()), start, "it is the start of the text, with whole characters");
+        }
+        other.send({"n": 2});
+        assertEq({"echo": {"n": 2}}, other.read(HandlerGuard), "another channel of the connection still gets its answer");
+    }
+
+    #! An error has as much of its text as the peer takes
+    testErrorForSmallPeer() {
+        hash<Connect::ConnectErrorInfo> err = <Connect::ConnectErrorInfo>{
+            "code": Connect::CONNECT_ERROR_INTERNAL,
+            "message": strmul("x", 3000),
+        };
+        foreach hash<auto> row in (
+            {"max": 300, "text": True},
+            # room for the code, but not for any text
+            {"max": 24},
+        ) {
+            SmallPeerSocket sock(row.max);
+            Connect::ConnectServerDatagramStream stream(sock, new Connect::YamlConnectCodec(), 0, 1);
+            stream.sendError(err);
+            assertEq(1, sock.sent.size(), "the error is sent");
+            assertGe(sock.sent[0].size(), row.max, "it is not larger than the peer allows");
+            hash<Connect::ConnectDatagramFrameInfo> frame = Connect::ConnectHelper::unframeDatagramMessage(sock.sent[0]);
+            hash<Connect::ConnectErrorInfo> got = Connect::ConnectError::parseError(frame.data.toString("utf-8"));
+            assertEq(err.code, got.code, "it has the code");
+            if (row.text) {
+                assertEq(row.max, sock.sent[0].size(), "the text uses all of the room");
+                assertRegex("^x+\\.\\.\\.$", got.message, "the start of the text");
+            } else {
+                assertEq(NOTHING, got.message, "the text is left out");
+            }
+        }
+        SmallPeerSocket sock(10);
+        Connect::ConnectServerDatagramStream stream(sock, new Connect::YamlConnectCodec(), 0, 1);
+        assertThrows("CONNECT-DATAGRAM-SIZE-ERROR", \stream.sendError(), err);
+        assertEq((), sock.sent, "nothing is sent without room for the code");
+    }
+
+    testH3ErrorCodeTooLong() {
+        if (!m_h3_available) {
+            testSkip("HTTP/3 not available");
+        }
+        Connect::ConnectClient client = getH3Client();
+        on_exit client.shutdown();
+        Connect::ConnectDatagramStream dg = client.datagramBidi("Error", "LongCode");
+        on_exit dg.close();
+        dg.send({"trigger": True});
+        assertEq({"err": "CONNECT-DATAGRAM-SIZE-ERROR"}, dg.read(HandlerGuard), "the error is refused");
     }
 
     # ---- HTTP/2 fallback: datagrams rejected ----

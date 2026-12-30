@@ -2995,6 +2995,7 @@ while (exists (auto item = q.get())) {
 
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support QUIC datagrams
         (e.g., HTTP/2)
+        @throw QUIC-DATAGRAM-SIZE-ERROR if the datagram is larger than getMaxDatagramSize()
         @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection (see
         @ref Qore::Socket::submitQuicDatagram() "Socket::submitQuicDatagram()"); the datagram is not sent, and
         the sender leaves it out, as a datagram can be lost anyway

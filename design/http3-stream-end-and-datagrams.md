@@ -93,6 +93,19 @@ Datagrams that wait to be sent, because the congestion window is closed, are lim
 as a datagram that waits is late. On a closed connection the error is `QUIC-STREAM-CLOSED`, as for the data of a stream,
 and `endDatagrams()` releases the ones that wait, as the session stays while a handler uses it.
 
+A datagram is not fragmented, and `ngtcp2_conn_writev_datagram()` returns 0 without an error both for one that does not
+fit into a packet and when nothing can be sent now (congestion, pacing, the amplification limit). The two are told apart
+by the size, before the call:
+
+- `submitDatagram()` refuses what no packet of the connection can take (`QUIC-DATAGRAM-SIZE-ERROR`,
+  `getMaxDatagramSizeLocked()`): the limit comes from the largest packet that both sides allow, not from the present
+  one. Path MTU discovery probes only some sizes and can end below it, so a datagram that is accepted may never be sent.
+- `writePacketsLocked()` moves a datagram that does not fit on the present path (`datagramFitsPathLocked()`) from the
+  start of the list to `large_datagrams_`, so that it does not stop the others. When the path has a larger packet size,
+  the next write puts it back in front. At most 16 wait there, and the oldest is dropped for another one, as the path
+  can also keep its size; they count for the limits above.
+- What is left in `pending_datagrams_` fits, so a 0 means that it waits.
+
 A Queue that is registered late takes the datagrams kept for its stream as far as it has room; the rest is dropped.
 
 A datagram for a stream that the peer cannot have, or that has ended or been released, is dropped at once

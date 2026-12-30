@@ -12699,7 +12699,7 @@ nothing Socket::setQuicStreamSendLimit(int session_id, int stream_id, int limit)
 
     @throw QUIC-ERROR if no QUIC session with the given ID is active or parameters are invalid
     @throw QUIC-DATAGRAM-NOT-SUPPORTED if the remote peer does not support QUIC datagrams
-    @throw QUIC-DATAGRAM-SIZE-ERROR if the payload exceeds the maximum datagram size
+    @throw QUIC-DATAGRAM-SIZE-ERROR if the payload is larger than @ref getQuicMaxDatagramSize()
     @throw QUIC-DATAGRAM-BUFFER-FULL if 4096 datagrams or 4 MiB already wait to be sent on the connection, as when the
     peer acknowledges nothing; the datagram is not sent, and the others and the connection are not affected. The sender
     leaves it out, as a datagram can be lost anyway, and goes on with a later one
@@ -12863,7 +12863,13 @@ nothing Socket::unregisterQuicDatagramQueue(int session_id, int stream_id) [flag
 
 //! Get the maximum datagram payload size for a QUIC session (RFC 9221)
 /** Returns the maximum payload that can be sent in a single QUIC DATAGRAM frame,
-    accounting for quarter-stream-ID encoding overhead and path MTU.
+    accounting for quarter-stream-ID encoding overhead and the largest packet that the connection can use.
+
+    A connection starts with packets of 1200 bytes and finds out if the network path carries larger ones.  A datagram that
+    is larger than the packets of the path at the moment waits until larger ones are found, without delaying others; it
+    is dropped if more than 16 such datagrams wait or the connection ends, so a datagram of the maximum size is accepted,
+    but not sent on every path.  A datagram of up to 1100 bytes fits on every
+    path.
 
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID (for overhead calculation)

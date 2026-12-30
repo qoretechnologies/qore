@@ -339,7 +339,8 @@ if (state == HttpClientConnectionState::Draining) {
 
     @subsection httpclientio_v1_54 Version 1.54
     - sending a QUIC datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
-      \c QUIC-STREAM-CLOSED if the connection is closed
+      \c QUIC-STREAM-CLOSED if the connection is closed; \c QUIC-DATAGRAM-SIZE-ERROR is raised for each datagram that is
+      larger than a packet of the connection can be
 
     @subsection httpclientio_v1_50 Version 1.50
     - the cancellation of a request resets its HTTP/2 or HTTP/3 stream also if the calling thread is cancelled or a

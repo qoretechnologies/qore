@@ -640,6 +640,13 @@ public:
     static constexpr size_t QUIC_MAX_PENDING_DATAGRAMS = 4096;
     //! The bytes of the datagrams of @ref QUIC_MAX_PENDING_DATAGRAMS, with the stream ID in front of each payload
     static constexpr size_t QUIC_MAX_PENDING_DATAGRAM_BYTES = 4 * 1024 * 1024;
+    //! The most datagrams that are kept because they do not fit into a packet for the present path
+    /** Path MTU discovery can find a larger packet size soon after the handshake; each is sent then.  The oldest one is
+        dropped for another one, as the path can also keep its size
+    */
+    static constexpr size_t QUIC_MAX_LARGE_DATAGRAMS = 16;
+    //! What a packet needs for a datagram besides its bytes, rounded up: headers, frame type, length and AEAD tag
+    static constexpr size_t QUIC_DATAGRAM_PACKET_OVERHEAD = 60;
 
     //! The limits of a session for the received datagrams that have not been read
     /** Always the constants above, except in a test of a debug build (dbgSetDatagramLimits())
@@ -2192,7 +2199,8 @@ public:
 
         The datagram waits until it is written.  If @ref QUIC_MAX_PENDING_DATAGRAMS or
         @ref QUIC_MAX_PENDING_DATAGRAM_BYTES would be exceeded, \c QUIC-DATAGRAM-BUFFER-FULL is raised; the datagrams
-        that wait and the connection are not changed.  On a closed connection \c QUIC-STREAM-CLOSED is raised, as
+        that wait and the connection are not changed.  A datagram that can fit into no packet of the connection is refused
+        with \c QUIC-DATAGRAM-SIZE-ERROR (see getMaxDatagramPayloadSize()).  On a closed connection \c QUIC-STREAM-CLOSED is raised, as
         nothing more is sent (see sendOnClosedConnection()).
 
         @param stream_id the HTTP/3 stream ID (anchor stream for the datagram channel)
@@ -3920,7 +3928,7 @@ private:
         empty once the close of the connection was seen (endDatagrams())
     */
     std::deque<std::pair<uint64_t, std::vector<uint8_t>>> pending_datagrams_;
-    //! the sum of the sizes of the entries of @ref pending_datagrams_; protected by mtx_
+    //! the sum of the sizes of the entries of @ref pending_datagrams_ and @ref large_datagrams_; protected by mtx_
     size_t pending_datagram_bytes_ = 0;
 
     //! Removes the first outgoing datagram; the caller holds mtx_
@@ -3930,6 +3938,20 @@ private:
         pending_datagram_bytes_ -= pending_datagrams_.front().second.size();
         pending_datagrams_.pop_front();
     }
+
+    //! Datagrams that are too large for a packet on the present path; protected by mtx_
+    /** At most @ref QUIC_MAX_LARGE_DATAGRAMS; they count for the limits of @ref pending_datagrams_
+    */
+    std::deque<std::pair<uint64_t, std::vector<uint8_t>>> large_datagrams_;
+
+    //! Returns the largest size of a datagram with its quarter-stream-ID on any path; the caller holds mtx_
+    DLLLOCAL size_t getMaxDatagramSizeLocked(const ngtcp2_transport_params& remote_params) const;
+    //! Returns true if a datagram of the size, with its quarter-stream-ID, fits into a packet on the present path
+    DLLLOCAL bool datagramFitsPathLocked(size_t size) const;
+    //! Moves the datagrams that do not fit from the start of @ref pending_datagrams_ to @ref large_datagrams_
+    DLLLOCAL void setLargeDatagramsAsideLocked();
+    //! Moves the datagrams of @ref large_datagrams_ that fit now back to the start of @ref pending_datagrams_
+    DLLLOCAL void restoreLargeDatagramsLocked();
 
     //! Remote peer settings for extended CONNECT (RFC 9220)
     std::atomic<bool> remote_enable_connect_protocol_{false};
