@@ -34283,14 +34283,13 @@ uint64_t qore_get_thread_interrupt_serial() {
 */
 static void qore_report_time_limit(ThreadData* td, const QoreSandboxCallBudget* budget, ExceptionSink* xsink,
         const char* operation) {
-    QoreSandboxRest* rest = budget->getTimeRest();
+    const bool cleanup = qore_thread_in_cleanup(td);
     {
-        QoreLimitReportHelper report(rest && !rest->isReported());
+        QoreLimitReportHelper report(budget->getTimeRest() && !td->sandbox_budgets.timeRestsReported(cleanup));
         td->sandbox_budgets.raise(budget, xsink, operation);
     }
-    if (rest) {
-        rest->start();
-    }
+    // the code ends because of each of them: the calls that are left are those of its cleanup
+    td->sandbox_budgets.startTimeRests(cleanup);
 }
 
 //! Raises the exception of an exceeded memory limit; its first report starts the rests of the calls that exceed one
@@ -34689,7 +34688,7 @@ static int check_user_call_limits_pending(ThreadData* td, ExceptionSink* xsink) 
     // with the first one; none of them decides alone
     const QoreSandboxCallBudget* budget = nullptr;
     QoreSandboxMemoryAccount* account = nullptr;
-    QoreSandboxRest* time_rest = nullptr;
+    const bool cleanup = qore_thread_in_cleanup(td);
     int64 limit_deadline_us = INT64_MAX;
     int64 deadline_us = INT64_MAX;
     bool left_out = false;
@@ -34705,11 +34704,7 @@ static int check_user_call_limits_pending(ThreadData* td, ExceptionSink* xsink) 
         if (pending) {
             deadline_us = limit_deadline_us = td->noteLimitPending();
             if (budget) {
-                time_rest = budget->getTimeRest();
-                if (time_rest) {
-                    time_rest->find();
-                    deadline_us = std::min(deadline_us, time_rest->getDeadline());
-                }
+                deadline_us = std::min(deadline_us, td->sandbox_budgets.findTimeRests(cleanup));
             }
             if (account) {
                 td->sandbox_budgets.findMemoryRests();
@@ -34753,7 +34748,9 @@ static int check_user_call_limits_pending(ThreadData* td, ExceptionSink* xsink) 
     }
     enum class Refused { None, Time, Memory, Interrupt } refused = Refused::None;
     if (take_rest_call(td, deadline_us, [&]() {
-                if (budget && !(time_rest ? time_rest->takeCall() : td->takeLostRestCall(limit_deadline_us))) {
+                // a call whose limits cannot be enforced has no rest of its own: the thread has one for it
+                if (budget && !(td->sandbox_budgets.takeTimeRestCall(cleanup)
+                            && (budget->getTimeRest() || td->takeLostRestCall(limit_deadline_us)))) {
                     refused = Refused::Time;
                 } else if (account && !td->sandbox_budgets.takeMemoryRestCall()) {
                     refused = Refused::Memory;

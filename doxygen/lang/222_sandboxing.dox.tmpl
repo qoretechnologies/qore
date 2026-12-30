@@ -6151,7 +6151,9 @@ try {
     Cleanup code (@ref on_exit "on_exit", @ref on_error "on_error" and \c catch blocks) still runs once after the
     exception is raised, and can make up to 1000 such calls within one second, in total for the call into the
     sandbox; after that each further call raises the exception again.  So sandboxed code makes at most 2000 calls in
-    two seconds after a limit: 1000 calls in one second before the exception, and as many after it.  When the second
+    two seconds after a limit: 1000 calls in one second before the exception, and as many after it.  When the time of
+    more than one call into a sandbox has ended, as when one is made in the other, each of them needs calls left, so
+    that a new call gives no more calls to code whose own are used up.  When the second
     budget that a sandbox with uncontrolled APIs has for its cleanup is used up as well (see
     @ref sandbox_program_deletion_limit), its cleanups have as many calls again: once for all of them together, not for
     each destructor or exit block, and a loop or a wait in such a call raises the exception at once.

@@ -991,6 +991,27 @@ public:
     */
     DLLLOCAL bool memoryRestsReported(bool no_rest) const;
 
+    //! Returns true if each of the exceeded time limits was reported
+    DLLLOCAL bool timeRestsReported(bool cleanup) const;
+
+    //! Starts the rests of the calls whose time has ended; a call has found the limits
+    /** @param cleanup true in the cleanup of trusted code: leaves out the calls that findExpiredInCleanup() leaves out
+
+        @return the monotonic time at which the first of the rests ends, or INT64_MAX if the time of no call has ended
+    */
+    DLLLOCAL int64 findTimeRests(bool cleanup) const;
+
+    //! Starts the rests of the calls whose time has ended anew: the limits are reported
+    DLLLOCAL void startTimeRests(bool cleanup) const;
+
+    //! Takes a call of user code from the rest of each call whose time has ended
+    /** Each of them must have calls left: a rest that is new gives no call that another one refuses.  The thread that
+        runs a continuation can have a call of its own around it, whose time ends later than that of the continuation
+
+        @return false if one of them has nothing left
+    */
+    DLLLOCAL bool takeTimeRestCall(bool cleanup) const;
+
     //! Returns the monotonic time at which the first of the rests of the exceeded memory limits ends
     /** @return INT64_MAX if none has started
     */
@@ -1028,6 +1049,10 @@ private:
 
     //! Ends the rest of the memory limit of a call unless the limit is exceeded
     DLLLOCAL static void resetMemoryRest(const QoreSandboxCallBudget* budget);
+
+    //! Calls \a f with the rest of each call whose time has ended, until it returns false
+    template <typename F>
+    DLLLOCAL void visitTimeRests(bool cleanup, F f) const;
 
     //! Calls \a f with the rest of each call whose memory limit is exceeded, until it returns false
     template <typename F>

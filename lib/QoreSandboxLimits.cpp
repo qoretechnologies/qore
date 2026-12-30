@@ -2486,6 +2486,58 @@ QoreSandboxRest* QoreSandboxBudgetStack::findMemoryRest(const QoreSandboxMemoryA
 }
 
 template <typename F>
+void QoreSandboxBudgetStack::visitTimeRests(bool cleanup, F f) const {
+    bool superseded = false;
+    for (auto i = frames.begin(), e = frames.end(); i != e; ++i) {
+        QoreSandboxCallBudget* budget = findEnding(i->budget, superseded);
+        // by call, as in visitMemoryRests(): the budget for the cleanup after a call stands for that call as well
+        if (!budget || std::any_of(frames.begin(), i, [this, budget, &superseded](const Frame& f) {
+                    return findEnding(f.budget, superseded) == budget;
+                })
+                || (cleanup && !qore_cleanup_is_governed(budget->manager) && budget->cleanupTimeLeft())) {
+            continue;
+        }
+        QoreSandboxRest* rest = budget->getTimeRest();
+        if (rest && !f(rest)) {
+            return;
+        }
+    }
+}
+
+bool QoreSandboxBudgetStack::timeRestsReported(bool cleanup) const {
+    bool rv = true;
+    visitTimeRests(cleanup, [&rv](QoreSandboxRest* rest) {
+        return rv = rest->isReported();
+    });
+    return rv;
+}
+
+int64 QoreSandboxBudgetStack::findTimeRests(bool cleanup) const {
+    int64 rv = INT64_MAX;
+    visitTimeRests(cleanup, [&rv](QoreSandboxRest* rest) {
+        rest->find();
+        rv = std::min(rv, rest->getDeadline());
+        return true;
+    });
+    return rv;
+}
+
+void QoreSandboxBudgetStack::startTimeRests(bool cleanup) const {
+    visitTimeRests(cleanup, [](QoreSandboxRest* rest) {
+        rest->start();
+        return true;
+    });
+}
+
+bool QoreSandboxBudgetStack::takeTimeRestCall(bool cleanup) const {
+    bool rv = true;
+    visitTimeRests(cleanup, [&rv](QoreSandboxRest* rest) {
+        return rv = rest->takeCall();
+    });
+    return rv;
+}
+
+template <typename F>
 void QoreSandboxBudgetStack::visitMemoryRests(F f) const {
     const QoreSandboxCharge* charge = qore_sb_mem.charge;
     if (!charge) {

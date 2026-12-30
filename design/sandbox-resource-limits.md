@@ -226,11 +226,13 @@ pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancella
 - There is one rest for the whole sandbox call. Catching the exception, another cleanup block, or another thread of the
   call starts no new one. When it is used up, every call raises the exception.
 - For the time limits, the budget of the call holds the rest (`QoreSandboxCallBudget::getTimeRest()`).
-- A call must be granted by everything that is pending: by the rest of each call whose memory limit is exceeded
-  (`QoreSandboxBudgetStack::takeMemoryRestCall()`), and by the rest of each interrupted manager
+- A call must be granted by everything that is pending: by the rest of each call whose time has ended
+  (`QoreSandboxBudgetStack::takeTimeRestCall()`), by the rest of each call whose memory limit is exceeded
+  (`takeMemoryRestCall()`), and by the rest of each interrupted manager
   (`qore_sandbox_manager_ops::withInterruptRest()`). A limit or an interrupt that ends or starts anew gives no call that
-  another one refuses. For the time limits, the rest of the outermost call whose time has expired counts. The report
-  names what refused the call.
+  another one refuses: the worker of a pool has a call of its own around the task that it runs, whose time can end
+  after that of the task. The report names what refused the call, and the outermost call whose time has ended for a
+  time limit; it starts the rests of all of them anew (`startTimeRests()`).
 - For a memory limit, the outermost budget that charges the exceeded account holds a rest of its own
   (`QoreSandboxBudgetStack::findMemoryRest()`), so that a call that goes on after a memory limit still has the rest of
   its time limit. A call takes from it only while the use exceeds the limit by no more than an eighth of it, or 1 MB

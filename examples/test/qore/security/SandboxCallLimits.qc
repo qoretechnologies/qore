@@ -49,6 +49,8 @@ class HostLock {
         int works = 0;
         #! the numbers of calls that the calls of countEndless() made
         Queue endless_calls();
+        #! when the numbers in endless_calls were read last, or the lock was created
+        date since = now_us();
         #! the exceptions of the callbacks of useInterrupted()
         list<string> errs();
     }
@@ -379,7 +381,17 @@ class HostLock {
         while (!endless_calls.empty()) {
             rv += endless_calls.get();
         }
+        since = now_us();
         return rv;
+    }
+
+    #! returns True if less than a second has passed since the last call of getEndlessCalls(), without \a before_ms
+    /** The time of the host's code after a limit cannot have ended then
+
+        @param before_ms the time that passed before the limit in any case
+    */
+    bool inTime(int before_ms) {
+        return (now_us() - since).durationMilliseconds() - before_ms < 1000;
     }
 
     #! the number of calls of countEndless() that went on for more calls than those that each one has
@@ -859,12 +871,14 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         p.callFunction("t", 1);
         p.callFunction("start");
         sm.setWallTimeLimit(WallMs);
+        date start = now_us();
         assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("t", 300));
+        # the rest ends after 1000 calls or after a second, which cannot have passed if the whole call took less
+        bool in_time = now_us() - start < 1s;
         assertEq(0, p.callFunction("get_left"));
         assertEq(0, p.callFunction("readers"));
-        # the rest ends after 1000 calls, or after a second on a slow machine
         int calls = p.callFunction("get_calls");
-        assertGt(100, calls);
+        assertGt(in_time ? 100 : -1, calls);
         assertLe(1000, calls);
     }
 
@@ -891,6 +905,25 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         assertEq("SANDBOX-TIMEOUT", q.get(Guard), "the other thread of the call");
         # this thread runs code of the host as before
         assertEq(610, fib(15));
+    }
+
+    #! the host's code made these numbers of calls, more than the 1000 that do not depend on the time
+    /** On a machine so slow that its time can have ended first, at least about 1000 of them
+
+        @param before_ms the time that passed before the limit in any case
+    */
+    private assertHostCalls(list<int> expected, HostLock h, string label, int before_ms = 0) {
+        bool in_time = h.inTime(before_ms);
+        list<int> calls = h.getEndlessCalls();
+        if (in_time) {
+            assertEq(expected, calls, label);
+            return;
+        }
+        assertEq(expected.size(), calls.size(), label + ": slow");
+        foreach int n in (calls) {
+            assertGe(900, n, label + ": slow");
+            assertLe(expected[$#], n, label + ": slow");
+        }
     }
 
     #! Returns the exceptions of a call, first to last
@@ -1720,12 +1753,10 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             # the threads end before the Program is deleted
             delete p1;
             sm1.clearInterrupt();
-            int long_calls = h1.longCalls();
-            if (h1.isSlow()) {
-                assertLe(1, long_calls, limit + ": the time of the host's code: slow");
-            } else {
-                assertEq(1, long_calls, limit + ": the time of the host's code");
-            }
+            # how many calls the time is enough for depends on the machine and on the other threads
+            list<int> calls = h1.getEndlessCalls();
+            assertGt(0, calls[0], limit + ": the code of the host made calls");
+            assertLe(1, (select calls, $1 > 2000).size(), limit + ": the time of the host's code");
             assertEq(0, h1.held(), limit + ": all threads");
         }
         # a thread that ran before the limit and meets it later, also without an allocation of its own: the time after a
@@ -1967,8 +1998,12 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
     /** They have calls of their own, also when the task got none, and also longer after a time limit than the time that
         the code of the host has; those of the sandboxed code have none.  An endless one ends: at once after its 1000
         calls if that time is over, otherwise with it; for an interrupt the time starts when the thread finds it
+
+        @param slow_start with a time limit: the worker needs longer than the limit before it calls the task, so that
+        the time of the worker's own call of the Program has ended as well; this gives the task no calls
     */
-    private poolCallbackTest(ExecMode mode, string limit, bool cancel, bool endless = False) {
+    private poolCallbackTest(ExecMode mode, string limit, bool cancel, bool endless = False,
+            bool slow_start = False) {
         HostLock h();
         SandboxManager sm();
         code pass = sub () { sm.requestInterrupt(); };
@@ -1979,6 +2014,9 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         Program p = tenant(mode, "our int calls = 0; sub f() { ++calls; } sub t(ThreadPool pool, code pass) {"
             " pass(); try { while (True) { } } catch () { } pool.submit(sub () { f(); }, sub () { f(); }); }",
             sm);
+        if (slow_start) {
+            p.setThreadInit(sub () { defer_thread_cancel(sub () { usleep(WallMs * 2000); }); });
+        }
         ThreadPool pool(1);
         Queue errors();
         Queue canceled();
@@ -2029,7 +2067,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         }
         assertEq(0, errors.size(), limit);
         sm.clearInterrupt();
-        assertEq(0, p.getGlobalVariable("calls"), limit);
+        assertEq(0, p.getGlobalVariable("calls"), sprintf("%s, slow start: %y", limit, slow_start));
     }
 
     #! a task that was submitted before an interrupt runs until it is reported; tasks do not get more calls by tasks
@@ -2086,7 +2124,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             Queue q();
             assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("t2", pool, h, q));
             q.get(Guard);
-            assertEq((1100,), h.getEndlessCalls(), "the first sandbox");
+            assertHostCalls((1100,), h, "the first sandbox", WallMs);
             # longer than the time of the host's code
             usleep(1100ms);
             SandboxManager sm2();
@@ -2094,7 +2132,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             Program p2 = tenant(mode, src, sm2);
             assertThrows("SANDBOX-TIMEOUT", \p2.callFunction(), ("t", pool, sub () { h.countCalls(1100); }));
             pool.stopWait();
-            assertEq((1100,), h.getEndlessCalls(), "the second sandbox");
+            assertHostCalls((1100,), h, "the second sandbox", 1100 + WallMs);
         }
         foreach string err in ("PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-ERROR") {
             SandboxManager sm();
@@ -2137,6 +2175,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             # they end as well
             map poolCallbackTest(mode, $1, cancel, True), ("interrupt", "time");
         }
+        poolCallbackTest(mode, "time", False, False, True);
         # each task that is code of the host is a call that the sandboxed code pays for, as when it calls it itself
         foreach string limit in ("time", "stack", "memory", "interrupt") {
             SandboxManager sm();
@@ -2557,11 +2596,11 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             p.callFunction("capture");
             if (second == "the thread's own code") {
                 p.callFunction("own", h);
-                assertEq((1100, 1100), h.getEndlessCalls(), second);
+                assertHostCalls((1100, 1100), h, second, 1100);
                 continue;
             }
             p.callFunction("run", h);
-            assertEq((1100,), h.getEndlessCalls(), second + ": first run");
+            assertHostCalls((1100,), h, second + ": first run");
             # longer than the time of the host's code
             usleep(1100ms);
             if (second == "another thread") {
@@ -2574,7 +2613,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             } else {
                 p.callFunction("run", h);
             }
-            assertEq((1100,), h.getEndlessCalls(), second + ": second run");
+            assertHostCalls((1100,), h, second + ": second run", 1100);
         }
     }
 
@@ -2736,7 +2775,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 " h.callAndCount(sub () { try { while (True) { } } catch () { } }, 1100); }", sm);
             HostLock h();
             exceptions(p, "t", (h, timed));
-            assertEq((1100,), h.getEndlessCalls(), "a limit of the build");
+            assertHostCalls((1100,), h, "a limit of the build", 2000);
         }
     }
 
@@ -2768,14 +2807,14 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         HostLock h();
         p.callFunction("capture");
         exceptions(p, "run", (h,));
-        assertEq((1100,), h.getEndlessCalls(), "first run");
+        assertHostCalls((1100,), h, "first run");
         p.setGlobalVarValue("l", ());
         # longer than the time of the host's code
         usleep(1100ms);
         exceptions(p, "run", (h,));
-        assertEq((1100,), h.getEndlessCalls(), "second run");
+        assertHostCalls((1100,), h, "second run", 1100);
         exceptions(p, "again", (h,));
-        assertEq((1100,), h.getEndlessCalls(), "a run that starts with the limit exceeded");
+        assertHostCalls((1100,), h, "a run that starts with the limit exceeded");
         p.setGlobalVarValue("l", ());
     }
 
@@ -2796,7 +2835,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         assertEq("SANDBOX-MEMORY-LIMIT", l[0].err);
         assertTrue(exists l[0].callstack[0], "the first report of the second time");
         assertEq(0, h.held());
-        assertEq((1100,), h.getEndlessCalls());
+        assertHostCalls((1100,), h, "the cleanup after the second time", 1100);
     }
 
     #! an asynchronous operation that sandboxed code starts shares the calls that are left
