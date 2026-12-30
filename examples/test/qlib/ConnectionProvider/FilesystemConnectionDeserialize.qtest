@@ -48,7 +48,10 @@ class FilesystemConnectionDeserializeTest inherits QUnit::Test {
     }
 
     private testEnvVarPathDeserialize() {
-        string expected = normalize_dir(ENV.HOME + "/child");
+        # only the path is compared: nothing in the directory is read
+        string expected = normalize_dir(substitute_env_vars("/$HOME/child"));
+        assertEq(-1, expected.find("$"), "the variable is replaced");
+        assertNeq("/child", expected, "the variable has a value");
         FilesystemConnection fc("e1", "test", "file:///$HOME/child");
         assertEq(expected, fc.getInfo().url_hash.path);
 
