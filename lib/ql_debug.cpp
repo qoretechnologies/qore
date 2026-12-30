@@ -4483,7 +4483,7 @@ struct ForkHoldTest {
     std::mutex m;
     std::condition_variable cv;
     const char* target = nullptr;
-    const std::mutex* target_lock = nullptr;
+    const void* target_lock = nullptr;
     bool held = false;
     bool release = false;
     bool hook_saw_held = false;
@@ -4508,7 +4508,7 @@ void fork_hold_hook(const char* name) {
 }
 
 //! called by qore_fork_acquire_mutex() when try_lock() finds the target mutex contended in prepare()
-void fork_contended_hook(const std::mutex* m) noexcept {
+void fork_contended_hook(const void* m) noexcept {
     ForkHoldTest* t = fork_hold_test.load();
     if (t && t->target_lock == m) {
         std::lock_guard<std::mutex> lg(t->m);
@@ -42528,6 +42528,149 @@ static QoreValue f_dbg_fork_while_once_running(const QoreListNode* params, Runti
     return rv.release();
 }
 
+namespace {
+//! holds the thread that reaches a point where a result is made once, until fork() waits for it or has returned
+struct PrepareHold {
+    std::mutex m;
+    std::condition_variable cv;
+    //! the point armed; read without the lock by the threads that pass a point
+    std::atomic<bool> armed{false};
+    std::string point;
+    //! true while a thread is held
+    bool held = false;
+    bool release = false;
+    //! true if fork() waited for the thread
+    bool contended = false;
+    //! true while the prepare handler with the name of the point runs; only used by the forking thread
+    bool at_handler = false;
+
+    void end() {
+        std::lock_guard<std::mutex> lg(m);
+        release = true;
+        cv.notify_all();
+    }
+};
+QoreNeverDestroyed<PrepareHold> prepare_hold_storage;
+PrepareHold& prepare_hold = prepare_hold_storage.value;
+
+void prepare_hold_fork_hook(const char* name) {
+    prepare_hold.at_handler = prepare_hold.point == name;
+}
+
+void prepare_hold_contended_hook(const void* m) noexcept {
+    if (prepare_hold.at_handler) {
+        {
+            std::lock_guard<std::mutex> lg(prepare_hold.m);
+            prepare_hold.contended = true;
+        }
+        prepare_hold.end();
+    }
+}
+}
+
+void qore_dbg_prepare_point(const char* point) {
+    if (!prepare_hold.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::unique_lock<std::mutex> ul(prepare_hold.m);
+    if (!prepare_hold.armed.load(std::memory_order_relaxed) || prepare_hold.point != point) {
+        return;
+    }
+    prepare_hold.armed.store(false, std::memory_order_relaxed);
+    prepare_hold.held = true;
+    prepare_hold.cv.notify_all();
+    prepare_hold.cv.wait(ul, []() { return prepare_hold.release; });
+    prepare_hold.held = false;
+    prepare_hold.cv.notify_all();
+}
+
+//! Debug-only: the next thread that reaches the point given is held there until dbg_fork_while_prepare_held() forks
+/** The points are places where a thread is making a result that is made once: \c "ir_analysis": the analysis of an IR
+    function for the interpreter, \c "ir_published": the IR of a function is stored, its flags and its tier are not,
+    \c "aot_context": the slots of a function of an AOT module are being resolved.
+
+    @throw DBG-FORK-ERROR another point is armed or a thread is held
+*/
+static QoreValue f_dbg_prepare_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringNodeValueHelper point(get_param_value(params, 0));
+    std::lock_guard<std::mutex> lg(prepare_hold.m);
+    if (prepare_hold.armed.load(std::memory_order_relaxed) || prepare_hold.held) {
+        xsink->raiseException("DBG-FORK-ERROR", "a hold of a preparation is in use already");
+        return QoreValue();
+    }
+    prepare_hold.point = point->c_str();
+    prepare_hold.release = false;
+    prepare_hold.contended = false;
+    prepare_hold.armed.store(true, std::memory_order_release);
+    return QoreValue();
+}
+
+//! Debug-only: creates a child process with fork() while another thread is held at the point of dbg_prepare_hold()
+/** The thread goes on when fork() waits for it (the prepare handler with the name of the point finds its lock taken),
+    or when fork() has returned.  The child runs the code given and exits with the value it returns (99 if it raised an
+    exception); a child that waits is ended by SIGALRM after 30 seconds.
+
+    @return a hash: \c status: the exit status of the child (-1 if it was ended by a signal), \c waited: True if fork()
+    waited for the thread
+
+    @throw DBG-FORK-ERROR no thread reached the point within 60 seconds (the hold is then disarmed), or fork() failed
+*/
+static QoreValue f_dbg_fork_while_prepare_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* child_code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    {
+        std::unique_lock<std::mutex> ul(prepare_hold.m);
+        if (!prepare_hold.cv.wait_for(ul, std::chrono::seconds(60), []() { return prepare_hold.held; })) {
+            prepare_hold.armed.store(false, std::memory_order_relaxed);
+            xsink->raiseException("DBG-FORK-ERROR", "no thread reached the point '%s'", prepare_hold.point.c_str());
+            return QoreValue();
+        }
+    }
+    prepare_hold.at_handler = false;
+    qore_fork_prepare_hook = prepare_hold_fork_hook;
+    qore_fork_contended_hook = prepare_hold_contended_hook;
+    pid_t pid = fork();
+    if (!pid) {
+        // the thread held does not exist here: the child can hold one of its own
+        qore_fork_contended_hook = nullptr;
+        qore_fork_prepare_hook = nullptr;
+        new (&prepare_hold) PrepareHold;
+        signal(SIGALRM, SIG_DFL);
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGALRM);
+        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+        alarm(30);
+        ExceptionSink child_xsink;
+        int status;
+        {
+            ValueHolder rv(child_code->invoke(nullptr, &child_xsink), &child_xsink);
+            status = child_xsink ? 99 : static_cast<int>(rv->getAsBigInt());
+        }
+        // shown, so that a test that fails says why
+        child_xsink.handleExceptions();
+        _exit(status);
+    }
+    int fork_errno = errno;
+    qore_fork_contended_hook = nullptr;
+    qore_fork_prepare_hook = nullptr;
+    prepare_hold.end();
+    bool contended;
+    {
+        std::unique_lock<std::mutex> ul(prepare_hold.m);
+        prepare_hold.cv.wait(ul, []() { return !prepare_hold.held; });
+        contended = prepare_hold.contended;
+    }
+    if (pid < 0) {
+        xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+        return QoreValue();
+    }
+    int status = ut_wait_child(pid);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("status", status, xsink);
+    rv->setKeyValue("waited", contended, xsink);
+    return rv.release();
+}
+
 //! Debug-only: holds QoreProgramDestroyedGate's mutex in another thread while fork() runs (qore#10067)
 /** Runs \a child_code in the child if the lock is not inherited held (otherwise exits with 98). */
 static QoreValue f_dbg_fork_while_program_destroyed_gate_held(const QoreListNode* params, RuntimeConfig& rc,
@@ -70796,6 +70939,10 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "which", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_prepare_hold", f_dbg_prepare_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "point");
+    qns.addBuiltinVariant("dbg_fork_while_prepare_held", f_dbg_fork_while_prepare_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "child");
     qns.addBuiltinVariant("dbg_fork_while_once_running", f_dbg_fork_while_once_running, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_fork_while_program_destroyed_gate_held",

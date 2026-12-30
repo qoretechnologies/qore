@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-exec-mode: children - the checks run in child processes of the interpreter that load a compiled module
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTForkWhilePreparingTest
+
+#! A child process of fork() uses the functions of a compiled module that another thread was preparing (qore#9941)
+/** The first call of a function of a compiled module builds the function's context: it resolves the names that the
+    function uses, with a lock that all functions of the module share.  A child process made meanwhile inherits the lock
+    held by a thread that does not exist in it, and the names half resolved.
+*/
+class AOTForkWhilePreparingTest inherits QUnit::Test {
+    private {
+        const ModuleSource = '%modern
+module AOTForkPrepare {
+    version = "1.0";
+    desc = "test module";
+    author = "Qore Test";
+    url = "https://qore.org";
+    license = "MIT";
+}
+public hashdecl AOTForkPrepareInfo {
+    int v = 1;
+}
+public class AOTForkPrepareC {
+    int m(int n) {
+        return n + 1;
+    }
+}
+int sub add(int a, int b) {
+    return a + b;
+}
+public const Twice = int sub (int n) {
+    return n * 2 + argv.size();
+};
+public int sub third(int n) {
+    return Twice(n);
+}
+public int sub first(int n) {
+    hash<AOTForkPrepareInfo> h();
+    return add(n, h.v);
+}
+public int sub second(int n) {
+    hash<AOTForkPrepareInfo> h();
+    AOTForkPrepareC c();
+    return add(c.m(n), h.v);
+}
+';
+
+        #! the parent's thread is held while it prepares first(); the child calls second() and first(), and so does a
+        #! child of the child, whose parent holds a thread that prepares second()
+        /** with "closure" and "function", the thread is held when the IR of code that the module has without its source
+            is stored, but is not marked as ready to run
+        */
+        const Script = '%modern
+%requires AOTForkPrepare
+
+int sub call(int n) {
+    return ARGV[0] == "closure" ? Twice(n) : third(n);
+}
+
+hash<auto> sub fork_while_preparing(string point, code prepared, code child) {
+    Queue result();
+    background sub () {
+        call_function("dbg_prepare_hold", point);
+        result.push(prepared());
+    }();
+    hash<auto> r = call_function("dbg_fork_while_prepare_held", child);
+    return r + {"result": result.get(60s)};
+}
+
+if (ARGV[0] == "closure" || ARGV[0] == "function") {
+    hash<auto> r = fork_while_preparing("ir_published", int sub () { return call(1); }, int sub () {
+        return call(5) == 10 && call(6) == 12 ? 0 : 1;
+    });
+    printf("status %d waited %y result %d second %d\n", r.status, r.waited, r.result, call(3));
+    exit(0);
+}
+
+hash<auto> r = fork_while_preparing("aot_context", int sub () { return first(1); }, int sub () {
+    if (ARGV[0] == "nested") {
+        hash<auto> cr = fork_while_preparing("aot_context", int sub () { return second(1); }, int sub () {
+            return first(3) == 4 && second(3) == 5 ? 0 : 3;
+        });
+        return !cr.status && cr.result == 3 ? 0 : 2;
+    }
+    return second(2) == 4 && first(2) == 3 ? 0 : 1;
+});
+printf("status %d waited %y result %d second %d\n", r.status, r.waited, r.result, second(4));
+';
+    }
+
+    constructor() : QUnit::Test("AOTForkWhilePreparingTest", "1.0", \ARGV) {
+        addTestCase("a child calls other functions of the module", \forkTest(), ("single",));
+        addTestCase("a child of the child, too", \forkTest(), ("nested",));
+        addTestCase("a child runs a closure whose IR was stored", \forkTest(), ("closure",));
+        addTestCase("a child runs a function whose IR was stored", \forkTest(), ("function",));
+        set_return_value(main());
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+    }
+
+    private forkTest(string kind) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string qore = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
+        string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libdir, libdir);
+        TmpDir tmp("qore-aot-fork-preparing-");
+        write(tmp.path + "/AOTForkPrepare.qm", ModuleSource);
+        write(tmp.path + "/run.q", Script);
+        mkdir(tmp.path + "/mod");
+        string qmod = tmp.path + "/mod/AOTForkPrepare.qmod";
+        string out = ExecModeHarness::run_any(sprintf("%s %s -m --strip-source -o %s %s/AOTForkPrepare.qm", env,
+            qcc, qmod, tmp.path));
+        assertTrue(is_file(qmod), "the module is compiled: " + out);
+        # with a threshold of 1, the child's first call would mark the stored IR as ready itself
+        assertEq("status 0 waited False result 2 second 6\n", ExecModeHarness::run_any(sprintf(
+            "%s QORE_IR_THRESHOLD=100 QORE_MODULE_DIR=%s/mod:$QORE_MODULE_DIR %s -b --enable-debug %s/run.q %s", env,
+            tmp.path, qore, tmp.path, kind)));
+    }
+}

@@ -96,7 +96,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1010 | the class data locks (`qore_class_data_locks`, which every construction of an object through a copied class handle takes, qore#6732), taken with the complex types lock held when a class is referenced under it (`QoreTypeDeclRefs::addMortalDecls()`, qore#7812) | ACQUIRE | nothing registered |
 | 1015 | the registry of the pending classes (`QorePendingClassRegistry`, qore#7703), taken with the complex types lock held when a union or a wildcard type made from the types of a pending class registers its copies of their specs (`qore_pending_class_track_copied_specs()`) | ACQUIRE | nothing registered |
 | 1020 | the registry of the generic caches by the types their keys name (`QoreGenericCacheRegistry`), taken with the complex types lock held | ACQUIRE | the locks of the caches (one per object, not registered) |
-| 1025 | the stripes of the locks of the caches of generics that belong to one object each (`qore_cache_stripe_lock()`): the cache of the concrete declarations of a generic hashdecl, the specialized IR of a user variant and the extended type counts of an IR type profile, taken with the generic cache registry's lock held | ACQUIRE | — |
+| 1025 | the stripes of the locks of the caches of generics that belong to one object each (`qore_cache_stripe_lock()`): the cache of the concrete declarations of a generic hashdecl, the specialized IR of a user variant and the extended type counts of an IR type profile, taken with the generic cache registry's lock held; also the other caches of one object named under "One-time initialization" | ACQUIRE | — |
 | 1030 | the registry of the epoch holds of type retirement (`QoreTypeEpochHold`), taken with the JIT's background queue lock held | ACQUIRE | — |
 | 1040 | the debug registries of the live types and declarations (debug builds only), taken whenever a type or a declaration is created or destroyed; and the debug holds of the retirement and free of declarations (`type_retirement_hold`, debug builds only, taken with no type lock held; its condition is initialized again in the child) | ACQUIRE | — |
 | 1050 | the locks of the table of the objects that builtin methods pin while they store values (`registered_store_pins`, `QoreRegisteredStore` in `lib/QoreObject.cpp`), taken after every other lock; a pin is on the stack of its thread, so the child keeps only the pins of the forking thread, and an object that sandboxed code was changing by name is marked as if the change had ended (`registered-store-fork.qtest`) | ACQUIRE | the descriptions of the changes of governed code (1060); for an object that is marked, also a try-lock of the object and the lock of the rules for the private data of builtin classes (`private_data_rule_lock` in `lib/QoreSandboxManager.cpp`), shared, whose holders take no lock |
@@ -382,13 +382,38 @@ Results that are made once for one object are too many to register each lock (`Q
   (`qore_fork_get_generation()`). A claim of another generation is one of a thread that does not exist in this
   process, and the next call takes it over and runs the action again. The calls that wait use one lock and condition
   for all flags, which are registered (`retryable_once`).
-- `QoreForkSafeMutex` (the IR that is made from the data of AOT modules) is created again by the first thread of a child
-  that takes it.
-- Both need an action that makes its result apart and stores it at the end. The analysis of an IR function for the
-  interpreter changes the function in many steps, so `fork()` waits for the analyses that are running instead
-  (`ir_analysis`, rank 90).
+- `QoreForkSafeMutex` is created again by the first thread of a child that takes it. `wasAbandoned()` then says whether
+  a thread of the parent held it.
+- Both need an action that makes its result apart and stores it at the end. The IR of a function is stored before its
+  flags and its tier, so a child that finds an IR body publishes them again
+  (`UserVariantBase::completeIRPublication()`): without the tier, a function without statements would not run.
+- The names that an AOT module has resolved while it builds the contexts of its functions
+  (`QoreAOTLazyFunctionIR::Resolution`) change in many steps, so a child whose parent was building one starts with none
+  and never touches the old ones again.
+- The analysis of an IR function for the interpreter changes the function in many steps, so `fork()` waits for the
+  analyses that are running instead (`ir_analysis`, rank 90). This cannot be done for the contexts of AOT functions:
+  their thread waits for the runtime namespace lock and for a parse of the Program, which can take any time.
 - A cache of one object whose lock is held only while the cache is read or changed uses a stripe of
   `qore_cache_stripe_lock()`.
+
+The locks that a thread can take while it prepares a function, a closure or top-level code for its first run:
+
+| Lock | What it protects | In a child |
+|---|---|---|
+| `ir_lower_once`, `toplevel_ir_once` | the lowering to IR | claim taken over |
+| `builtin_module_names_once` | the modules that a builtin hashdecl names | claim taken over |
+| `aot_debug_ir_mutex`, `aot_lazy_closure_ir_mutex`, `aot_lazy_function_ir_mutex`, `toplevel_aot_debug_ir_mutex` | the IR and the context that are made from AOT data | created again |
+| `QoreAOTDebugMetadata::reader_mutex` | the reader of the retained metadata of an AOT module | created again |
+| `QoreAOTDecodedMetadata::section_mutex` | the decompressed sections of the metadata | created again |
+| `QoreAOTContext::global_resolution_mutex` | the global variables of a context | created again |
+| `QoreAOTLazyFunctionIR::resolution_mutex` | the names resolved for the contexts of a module | created again, with new data |
+| `QoreComplexReferenceTypeInfo::ref_lock` | the hard reference type of a reference type | created again |
+| `typed_hash_decl_private::path_lock` | the path of a concrete generic hashdecl | created again |
+| `ParseObjectMethodReferenceNode::lck` | the method that a method reference found | created again |
+| `interpreter_analysis_mutex` | the analysis for the IR interpreter | `fork()` waits (`ir_analysis`) |
+| the path caches of `QoreAOTContext`, `QoreAOTMethodDispatchCache`, the specialized IR of a variant, the type counts of a profile, `QoreCompletionAnalysis`, the paths of types, the statements that top-level code has run | caches of one object | stripe locks |
+| the locks of a Program, its thread counts and the runtime lock of its namespaces | the Program and its declarations | initialized again (`qore_program_private::fixupAfterFork()`) |
+| the process-wide locks of `lib/Function.cpp`, `lib/QoreJIT.cpp`, `lib/QoreAOTRuntime.cpp` and the type registries | tables and caches | fork handlers (table above) |
 
 ## What the child repairs
 

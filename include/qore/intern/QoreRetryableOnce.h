@@ -42,6 +42,12 @@
 //! returns how many times fork() was called on the way from the first process to this one (see QoreForkHandlers.h)
 DLLLOCAL unsigned qore_fork_get_generation();
 
+#ifdef DEBUG
+//! called by a thread that makes a result once, at the point named; a test can hold the thread there while it forks
+/** See dbg_prepare_hold() in ql_debug.cpp */
+DLLLOCAL void qore_dbg_prepare_point(const char* point);
+#endif
+
 //! the lock and the condition of the calls of QoreRetryableOnce that wait for another thread's action
 /** One pair for all flags: a call waits only while another thread runs the action of the same flag (two threads lower
     the same function at the same time), which is rare, and a wake-up for another flag only makes it check its flag
@@ -182,6 +188,9 @@ private:
     and store it at the end, so that a new holder finds either the result or what it is made from.  The holder must
     not call fork() (it runs no %Qore code).
 
+    A holder that changes data in several steps instead asks wasAbandoned() before it uses the data: the data that a
+    thread of the parent process was changing is not used any more, also not destroyed.
+
     There are too many of these locks to register each one with a fork handler (see QoreForkHandlers.h).
 */
 class QoreForkSafeMutex {
@@ -202,8 +211,23 @@ public:
         m.unlock();
     }
 
+    //! Returns true if a thread that does not exist in this process held the lock when the process was created
+    /** The data that the lock protects can then be half changed.  Called with the lock held; the answer stays true
+        until clearAbandoned() is called, also in the child processes of this one.
+    */
+    DLLLOCAL bool wasAbandoned() const {
+        return abandoned;
+    }
+
+    //! Called with the lock held after the data was replaced
+    DLLLOCAL void clearAbandoned() {
+        abandoned = false;
+    }
+
 private:
     std::mutex m;
+    //! true if the lock was held in the parent process by a thread that does not exist in this one
+    bool abandoned = false;
     //! the generation of the process that created the lock
     std::atomic<unsigned> generation{qore_fork_get_generation()};
 
@@ -214,6 +238,12 @@ private:
     DLLLOCAL void repair() {
         std::lock_guard<std::mutex> l(QoreRetryableOnceSync::get().m);
         if (generation.load(std::memory_order_relaxed) != qore_fork_get_generation()) {
+            // no thread of this process holds it yet: if it is held, its holder does not exist here
+            if (m.try_lock()) {
+                m.unlock();
+            } else {
+                abandoned = true;
+            }
             new (&m) std::mutex();
             generation.store(qore_fork_get_generation(), std::memory_order_release);
         }

@@ -206,8 +206,12 @@ public:
         delete typeInfo;
         delete orNothingTypeInfo;
         delete parse_parent;
-        if (retired_paths.empty()) {
+        if (!dynamic_paths) {
             delete location_path.load(std::memory_order_relaxed);
+        }
+        while (dynamic_paths) {
+            std::unique_ptr<DynamicPath> p(dynamic_paths);
+            dynamic_paths = p->next;
         }
         // the declarations named by this hashdecl's member types are no longer kept for it (issue #5790)
         qore_type_owner_destroyed(&type_owner);
@@ -1343,9 +1347,21 @@ protected:
     std::string path;
     mutable std::atomic<const std::string*> location_path{nullptr};
     //! Guards dynamic path refresh for cached parameterized hashdecl instances (leaf lock; DAG-ordered outer -> inner)
-    mutable std::mutex path_lock;
+    mutable QoreForkSafeMutex path_lock;
+    //! The strings of one path of a parameterized instance
+    struct DynamicPath {
+        //! the path of the declaration
+        std::string decl;
+        //! the path of its type
+        std::string type;
+        //! the path of its "or nothing" type
+        std::string or_nothing_type;
+        DynamicPath* next;
+    };
     //! Owns every dynamically published path string for a parameterized instance so prior const char* views stay valid
-    mutable std::vector<std::unique_ptr<std::string>> retired_paths;
+    /** A list, to which a path is added with one store: a child process of fork() gets it complete, whatever another
+        thread of the parent was doing */
+    mutable DynamicPath* dynamic_paths = nullptr;
     mutable std::atomic<uint64_t> path_generation{0};
     mutable std::atomic<const std::string*> type_info_path{nullptr};
     mutable std::atomic<const std::string*> or_nothing_type_info_path{nullptr};

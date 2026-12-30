@@ -569,7 +569,7 @@ public:
         the committed statements (issue #6511)
     */
     DLLLOCAL int64 skipUnexecuted() {
-        std::lock_guard<std::mutex> lg(ehwm_lock);
+        std::lock_guard<std::mutex> lg(qore_cache_stripe_lock(this));
         if (hwm == statement_list.end()) {
             return 0;
         }
@@ -598,12 +598,11 @@ protected:
     // iterator to last commit element in statement list (for parsing)
     statement_list_t::iterator hwm;
     // iterator to the last element of the statement list that a run has executed or is executing (for REPARSE mode
-    // execution, where a run claims each statement before it executes it: issue #6511)
+    // execution, where a run claims each statement before it executes it: issue #6511); changed with the lock of
+    // qore_cache_stripe_lock() for the block held (issues #6475, #6511)
     statement_list_t::iterator ehwm;
-    //! serializes the changes of ehwm by the threads that run the top-level code (issues #6475, #6511)
-    std::mutex ehwm_lock;
     //! true once the top-level code compiled ahead of time has run in REPARSE mode, which runs it once (issue #6474)
-    //! guarded by ehwm_lock (see claimAOTToplevelRun())
+    //! guarded by the same lock (see claimAOTToplevelRun())
     bool aot_toplevel_ran = false;
 
     //! Records the statements that the code has when a run starts as executed (issue #6475)
@@ -614,7 +613,7 @@ protected:
     */
     DLLLOCAL void markExecuted() {
         if (!statement_list.empty()) {
-            std::lock_guard<std::mutex> lg(ehwm_lock);
+            std::lock_guard<std::mutex> lg(qore_cache_stripe_lock(this));
             ehwm = statement_list.last();
         }
     }
@@ -626,7 +625,7 @@ protected:
         @return true if this run runs the compiled code
     */
     DLLLOCAL bool claimAOTToplevelRun() {
-        std::lock_guard<std::mutex> lg(ehwm_lock);
+        std::lock_guard<std::mutex> lg(qore_cache_stripe_lock(this));
         if (aot_toplevel_ran) {
             return false;
         }

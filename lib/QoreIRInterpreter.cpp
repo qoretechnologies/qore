@@ -6581,8 +6581,13 @@ static bool ensureInterpreterLocalAnalysis(const QoreIRFunction& func, Exception
     // first the gate, then the lock of the function: a thread that waits for the lock holds the gate as its holder does
     std::shared_lock<std::shared_mutex> gate(ir_analysis_gate);
     std::lock_guard<std::mutex> lock(func.interpreter_analysis_mutex);
-    return func.interpreter_analysis_ready.load(std::memory_order_acquire)
-        || buildInterpreterAnalysis(func, xsink);
+    if (func.interpreter_analysis_ready.load(std::memory_order_acquire)) {
+        return true;
+    }
+#ifdef DEBUG
+    qore_dbg_prepare_point("ir_analysis");
+#endif
+    return buildInterpreterAnalysis(func, xsink);
 }
 
 static const QoreIRFunction* getInterpreterDirectCallEffectCallee(

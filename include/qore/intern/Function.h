@@ -3137,6 +3137,16 @@ public:
     */
     DLLLOCAL void publishIRContextFlags(const IRContextFlags& flags) const;
 
+    //! Publishes in a child process of fork() what belongs to the IR body of the variant again
+    /** The body can be that of a thread of the parent process, which does not exist here and may not have published the
+        flags or the tier after it; they are the same ones if it did.  Without the tier, a variant without statements
+        would not run its IR.  Does nothing in a process that was not created by fork().
+
+        @param ir the published body
+        @param promote_to_ir true if the variant runs on the IR tier once it has the body
+    */
+    DLLLOCAL void completeIRPublication(const QoreIRFunction* ir, bool promote_to_ir) const;
+
     //! Returns a pointer to the deopt counter for JIT guard failure tracking
     DLLLOCAL void* getDeoptCounterPtr() const {
         return const_cast<void*>(static_cast<const void*>(&deopt_count));

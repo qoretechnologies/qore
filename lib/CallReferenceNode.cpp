@@ -1293,7 +1293,7 @@ QoreValue ParseObjectMethodReferenceNode::makeReferenceForClass(QoreObject* o, c
 
     bool resolved = oc == om->getClass();
     if (access == Public && !rt_class_id.load(std::memory_order_acquire)) {
-        AutoLocker al(lck);
+        std::lock_guard<QoreForkSafeMutex> al(lck);
         if (!rt_class_id.load(std::memory_order_relaxed)) {
             rt_m = om;
             rt_resolved = resolved;

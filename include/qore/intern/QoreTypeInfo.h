@@ -41,6 +41,7 @@
 #include <functional>
 #include "qore/intern/QoreTypeOwner.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreRetryableOnce.h"
 #include <atomic>
 #include <memory>
 #include <unordered_set>
@@ -3470,7 +3471,7 @@ public:
             return ref_type;
         }
 
-        AutoLocker al(ref_lock);
+        std::lock_guard<QoreForkSafeMutex> al(ref_lock);
         // check again in the lock
         if (ref_type) {
             return ref_type;
@@ -3483,14 +3484,14 @@ public:
     /** Read in the lock after the type's specs were orphaned: one made afterwards is made from the orphaned specs
     */
     DLLLOCAL const QoreTypeInfo* getCreatedHardReference() const {
-        AutoLocker al(ref_lock);
+        std::lock_guard<QoreForkSafeMutex> al(ref_lock);
         return ref_type;
     }
 
 protected:
     QoreString pname;
     QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
-    mutable QoreThreadLock ref_lock;
+    mutable QoreForkSafeMutex ref_lock;
     mutable const QoreTypeInfo* ref_type = nullptr;
 
     DLLLOCAL QoreComplexReferenceTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,

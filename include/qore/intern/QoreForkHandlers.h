@@ -176,7 +176,7 @@ enum QoreForkLockRank : int {
     //! the stripes of the locks of the caches of generics that belong to one object each (the cache of the concrete
     //! declarations of a generic hashdecl, the specialized IR of a user variant, the extended type counts of an IR type
     //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; also of the changes of
-    //! a TreeMap; their holders take no other registered lock, and only the lock of the reference counts of an object
+    //! a TreeMap and of the other caches of one object listed in design/fork-handlers.md; their holders take no other registered lock, and only the lock of the reference counts of an object
     //! besides (RObject::rlck, not registered)
     QFLR_CACHE_STRIPES = 1025,
     //! the registry of the armed epoch holds of type retirement (QoreTypeEpochHold): taken with the JIT's background
@@ -419,11 +419,12 @@ private:
 */
 DLLLOCAL extern std::atomic<void (*)(const char* name)> qore_fork_prepare_hook;
 
-//! a test hook called when a fork prepare handler tries to lock a std::mutex and finds it contended
+//! a test hook called when a fork prepare handler tries to lock a std::mutex or std::shared_mutex and finds it
+//! contended
 /** The hook runs in the forking thread with the registry lock and all fork locks taken so far held, so it must not
     take any fork-registered lock; see the fork unit tests in ql_debug.cpp
 */
-DLLLOCAL extern std::atomic<void (*)(const std::mutex* m) noexcept> qore_fork_contended_hook;
+DLLLOCAL extern std::atomic<void (*)(const void* m) noexcept> qore_fork_contended_hook;
 
 //! returns the registered handler with the given name, or nullptr; for tests
 DLLLOCAL QoreForkHandler* qore_fork_find_handler(const char* name);

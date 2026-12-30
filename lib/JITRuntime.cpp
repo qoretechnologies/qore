@@ -7909,7 +7909,7 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
     QoreAOTHashDeclPathCacheKey key{hd_path, receiver_type_info, receiver_serial};
 
     {
-        std::lock_guard<std::mutex> lock(ctx->hashdecl_path_cache_mutex);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(ctx));
         auto i = ctx->hashdecl_path_cache.find(key);
         if (i != ctx->hashdecl_path_cache.end()) {
             if (!disable_front_cache) {
@@ -7937,7 +7937,7 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
     }
 
     {
-        std::lock_guard<std::mutex> lock(ctx->hashdecl_path_cache_mutex);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(ctx));
         qore_rt_aot_path_cache_add(ctx->hashdecl_path_cache, ctx->hashdecl_path_cache_order, std::move(key), hd);
     }
     if (!disable_front_cache) {
@@ -7983,7 +7983,7 @@ static QORE_INTERN_NOINLINE const TypedHashDecl* qore_rt_resolve_concrete_hashde
     if (disable_front_cache_env.get()) {
         return hd;
     }
-    std::lock_guard<std::mutex> lock(ctx->hashdecl_path_cache_mutex);
+    std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(ctx));
     auto* cache = ctx->concrete_hashdecl_cache.load(std::memory_order_relaxed);
     if (!cache) {
         std::unique_ptr<QoreAOTConcreteHashDeclCache> new_cache(new (std::nothrow) QoreAOTConcreteHashDeclCache);
@@ -8509,7 +8509,7 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
     }
     QoreAOTHashDeclPathCacheKey key{type_path, receiver_type_info, receiver_serial};
     {
-        std::lock_guard<std::mutex> lock(ctx->type_path_cache_mutex);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(ctx));
         auto i = ctx->type_path_cache.find(key);
         if (i != ctx->type_path_cache.end()) {
             if (front_set) {
@@ -8532,7 +8532,7 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
     }
 
     {
-        std::lock_guard<std::mutex> lock(ctx->type_path_cache_mutex);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(ctx));
         qore_rt_aot_path_cache_add(ctx->type_path_cache, ctx->type_path_cache_order, std::move(key), type_info);
     }
     if (front_set) {
@@ -23175,7 +23175,7 @@ static Var* qore_rt_resolve_global_slot_aot(QoreAOTContext* ctx, int32_t idx, Ex
         return nullptr;
     }
 
-    std::lock_guard<std::mutex> lock(ctx->global_resolution_mutex);
+    std::lock_guard<QoreForkSafeMutex> lock(ctx->global_resolution_mutex);
     var = slot.load(std::memory_order_relaxed);
     if (var) {
         return var;
@@ -30894,12 +30894,11 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
     entry->found = found;
     entry->native_scalar_uvb.store(qore_rt_get_aot_native_scalar_method_admission(*entry), std::memory_order_relaxed);
     // the entry replaced is retired after the lock is released: the retirement takes the reclamation domain's lock,
-    // which a fork() holds, and a thread holding the cache's lock (which has no fork handler) while waiting for it
-    // would leave the cache's lock held in the child
+    // which has a lower rank than the stripe lock that the cache uses (see design/fork-handlers.md)
     std::optional<QoreAOTMethodDispatchReclaimer::Retirement> retirement;
     const QoreAOTMethodDispatchCacheEntry* replaced = nullptr;
     {
-        std::lock_guard<std::mutex> lock(cache->write_mutex);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(cache));
         if (qore_rt_find_aot_method_dispatch_cache_entry(reader, cache, receiver_class,
                 receiver_type_info, class_ctx, caller_program_id, object_program_id,
                 parse_options, dispatch_epoch, arg_types, arg_states, nargs).matched()) {
@@ -30909,7 +30908,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         // can hold it; before, every replaced entry was kept until the process ended, and as entries are keyed by
         // Program IDs, which are never reused, and destroying a class makes all of them stale, every Program created
         // and destroyed added an entry for each call target reached (qore#7459)
-        // after the constructor, which sets every slot to nullptr, the slots are written only here, under write_mutex:
+        // after the constructor, which sets every slot to nullptr, the slots are written only here, under the lock:
         // a slot goes from nullptr to an entry that is in owned_entries (pushed before the slot is stored), and from an
         // entry to another, swapped in owned_entries before the slot is stored; so every slot that is set holds an
         // owned entry, and a slot never becomes empty again (qore#8534 fu1)

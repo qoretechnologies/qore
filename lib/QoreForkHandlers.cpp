@@ -188,16 +188,17 @@ QoreForkRegistry::QoreForkRegistry() {
 
 #ifdef DEBUG
 std::atomic<void (*)(const char*)> qore_fork_prepare_hook{nullptr};
-std::atomic<void (*)(const std::mutex*) noexcept> qore_fork_contended_hook{nullptr};
+std::atomic<void (*)(const void*) noexcept> qore_fork_contended_hook{nullptr};
 
 QoreForkHandler* qore_fork_find_handler(const char* name) {
     return qore_fork_registry().find(name);
 }
 #endif
 
-static inline void qore_fork_acquire_mutex(std::mutex& m) noexcept {
+template <typename MutexType>
+static inline void qore_fork_acquire_mutex(MutexType& m) noexcept {
 #ifdef DEBUG
-    if (void (*hook)(const std::mutex*) noexcept = qore_fork_contended_hook.load(std::memory_order_acquire)) {
+    if (void (*hook)(const void*) noexcept = qore_fork_contended_hook.load(std::memory_order_acquire)) {
         if (!m.try_lock()) {
             hook(&m);
             m.lock();
@@ -459,7 +460,7 @@ void QoreForkStdMutex::child() noexcept {
 }
 
 void QoreForkSharedMutex::prepare() noexcept {
-    m.lock();
+    qore_fork_acquire_mutex(m);
 }
 
 void QoreForkSharedMutex::parent() noexcept {

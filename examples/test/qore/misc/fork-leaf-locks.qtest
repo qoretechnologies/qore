@@ -108,6 +108,7 @@ class ForkLeafLocksTest inherits QUnit::Test {
         addTestCase("a child commits a class after another thread held the lock of the registry of class data at "
             "fork()", \testClassDataRegistry());
         addTestCase("fork() while another thread runs an action that is run once", \onceTest());
+        addTestCase("fork() while another thread analyzes a function for the IR interpreter", \analysisTest());
         addTestCase("the process-wide locks", \processLocksTest());
         addTestCase("the per-object cache locks", \stripesTest());
         addTestCase("an unknown stripe", \unknownStripeTest());
@@ -276,6 +277,25 @@ class ForkLeafLocksTest inherits QUnit::Test {
         }
     }
 
+    analysisTest() {
+        checkPreparation();
+        # the analysis changes the function in many steps: fork() waits until it is made, so that the child finds the
+        # function either not analyzed or ready, and never the function's lock held (qore#9941)
+        Program p(Opts | PO_ALLOW_REPARSE);
+        p.parse("int sub f(int n) { int s = 0; for (int i = 0; i < n; ++i) { s += i; } return s; }",
+            "fork-leaf-locks-analysis");
+        hash<auto> r = forkWhilePrepared("ir_analysis", p, 45, int sub () {
+            if (p.callFunction("f", 10) != 45) {
+                return 1;
+            }
+            # that thread was also running in the Program, and never leaves it in the child
+            p.parse("int sub g() { return f(11); }", "fork-leaf-locks-analysis-child");
+            return p.callFunction("g") == 55 ? 0 : 2;
+        }, 10);
+        assertEq(0, r.status, "the child runs the function that another thread analyzed and parses into its Program");
+        assertTrue(r.waited, "fork() waited for the analysis");
+    }
+
     processLocksTest() {
         foreach string name in (ProcessLocks) {
             hash<auto> r = forkWhileTypeLockHeld(name);
@@ -338,6 +358,37 @@ class ForkLeafLocksTest inherits QUnit::Test {
         assertThrows("DBG-FORK-ERROR", "no type retirement lock named", sub () {
             call_function("dbg_fork_while_type_lock_held", sprintf("cache_stripe:%d", Stripes));
         });
+    }
+
+    #! skips the test case if functions are not prepared for the IR interpreter
+    private checkPreparation() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        if ((new Program(PO_MODERN)).getExecMode() == EM_AST) {
+            testSkip("nothing is lowered to IR in the AST mode");
+        }
+    }
+
+    #! forks while another thread, which calls the function "f" of \a p with \a arg, is held at the point named
+    /** the child runs \a child; the thread goes on afterwards and its call must return \a expected */
+    private hash<auto> forkWhilePrepared(string point, Program p, int expected, code child, int arg) {
+        Queue result();
+        # the hold is armed by the thread that is to be held, so that no other one reaches the point first
+        background sub () {
+            try {
+                call_function("dbg_prepare_hold", point);
+                result.push(p.callFunction("f", arg));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        hash<auto> r = call_function("dbg_fork_while_prepare_held", child);
+        assertEq(expected, result.get(60s), "the parent's call goes on: " + point);
+        return r;
     }
 
     private forkWhileHeld(string name, *code child) {

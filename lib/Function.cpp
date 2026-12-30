@@ -10869,6 +10869,18 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
     uses_self.store(flags.uses_self, std::memory_order_release);
 }
 
+void UserVariantBase::completeIRPublication(const QoreIRFunction* ir, bool promote_to_ir) const {
+    if (!qore_fork_get_generation()) {
+        return;
+    }
+    publishIRContextFlags(getIRContextFlags(ir));
+    if (promote_to_ir) {
+        // a variant that is on the JIT tier already stays there
+        ExecutionTier expected = TIER_AST;
+        current_tier.compare_exchange_strong(expected, TIER_IR, std::memory_order_release, std::memory_order_relaxed);
+    }
+}
+
 void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const {
     // Own the body for the whole preparation phase: nothing below may leak it if an
     // allocation throws, and the claim-then-publish CAS at the end may reject it.
@@ -10956,9 +10968,14 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
         if (cached_ir.compare_exchange_strong(expected, ir_holder.get(),
                 std::memory_order_release, std::memory_order_acquire)) {
             ir_holder.release();
+#ifdef DEBUG
+            qore_dbg_prepare_point("ir_published");
+#endif
             publishIRContextFlags(derived_flags);
+        } else {
+            // another thread published first; ir_holder deletes our unpublished body
+            completeIRPublication(expected, promote_to_ir);
         }
-        // else: another thread published first; ir_holder deletes our unpublished body
     }
     // the lowering is final: the variant has its IR
     ir_lower_once.call([]() { return true; });
@@ -10972,7 +10989,8 @@ bool UserVariantBase::materializeAOTDebugIR(const char* name, ExceptionSink* xsi
         return false;
     }
     std::lock_guard<QoreForkSafeMutex> lock(aot_debug_ir_mutex);
-    if (getCachedIR()) {
+    if (const QoreIRFunction* published = getCachedIR()) {
+        completeIRPublication(published, false);
         return true;
     }
     QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire);
@@ -10998,7 +11016,11 @@ bool UserVariantBase::materializeAOTDebugIR(const char* name, ExceptionSink* xsi
 
 bool UserVariantBase::materializeLazyAOTClosureIR(const char* name, ExceptionSink* xsink) const {
     std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_closure_ir_mutex);
-    if (getCachedIR() || hasCachedAOT()) {
+    const QoreIRFunction* published = getCachedIR();
+    if (published || hasCachedAOT()) {
+        if (published) {
+            completeIRPublication(published, true);
+        }
         aot_lazy_closure_ir.reset();
         has_aot_lazy_closure_ir.store(false, std::memory_order_release);
         return true;
@@ -11027,7 +11049,8 @@ bool UserVariantBase::materializeLazyAOTClosureIR(const char* name, ExceptionSin
 
 bool UserVariantBase::materializeAOTClosureDebugIR(const char* name, ExceptionSink* xsink) const {
     std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_closure_ir_mutex);
-    if (getCachedIR()) {
+    if (const QoreIRFunction* published = getCachedIR()) {
+        completeIRPublication(published, false);
         return true;
     }
     if (!aot_closure_debug_ir) {
@@ -11055,7 +11078,11 @@ bool UserVariantBase::materializeLazyAOTFunctionIR(const char* name, ExceptionSi
         return ensureAOTContext(name, xsink);
     }
     std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
-    if (getCachedIR() || hasCachedAOT()) {
+    const QoreIRFunction* published = getCachedIR();
+    if (published || hasCachedAOT()) {
+        if (published) {
+            completeIRPublication(published, true);
+        }
         aot_lazy_function_ir.reset();
         aot_lazy_function_ir_index = 0;
         has_aot_lazy_function_ir.store(false, std::memory_order_release);
@@ -12073,11 +12100,12 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     if (cached_ir.compare_exchange_strong(expected, func.get(),
             std::memory_order_release, std::memory_order_acquire)) {
         func.release();
+#ifdef DEBUG
+        qore_dbg_prepare_point("ir_published");
+#endif
         publishIRContextFlags(flags);
-    } else if (qore_fork_get_generation()) {
-        // in a child process of fork(), the IR can be that of a thread of the parent, which does not exist here and may
-        // not have published the flags; otherwise they are the same ones again
-        publishIRContextFlags(getIRContextFlags(expected));
+    } else {
+        completeIRPublication(expected, promote_to_ir);
     }
     if (promote_to_ir) {
         current_tier.store(TIER_IR, std::memory_order_release);
