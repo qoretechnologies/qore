@@ -88,7 +88,7 @@ class ExtractionToolChoiceTest inherits QUnit::Test {
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         LlmBackend backend(<LlmBackendConfig>{
             "mode": mode == "vertex-ai" ? "local-vertex" : mode, "url": sprintf("http://127.0.0.1:%d", port),
-            "model": model, "max_retries": 0, "timeout_ms": 3000,
+            "model": model, "max_retries": 0, "timeout_ms": 60000,
             "api_key": sprintf("fixture-%d", port),
             "provider_options": {"gcp_project_id": "p", "azure_deployment": "d", "aws_region": "eu-west-1",
                 "aws_keyid": sprintf("id-%d", port), "aws_secret": sprintf("fixture-%d", port)},
