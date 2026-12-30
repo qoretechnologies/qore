@@ -34,7 +34,9 @@
 
     \c weak-reference-converted-source.q covers the conversion of a container with one holder to another type: the weak
     references to it designate the converted value; \c weak-reference-converted-elements-source.q covers it when the
-    elements are converted, too, which only the interpreters do without a copy (qore#9670).
+    elements are converted, too, which only the interpreters do without a copy (qore#9670);
+    \c weak-reference-equal-type-source.q covers the assignment of a list to a variable of an equal type, which changes
+    the type of the list and none of its values.
 
     The programs are in \c weak-reference-unique-source/.
 */
@@ -48,7 +50,7 @@ class WeakReferenceUniqueSourceTest inherits QUnit::Test {
             "weak-reference-converted-source");
         # programs whose output native code does not give (see the program)
         const InterpretedModes = ("ast", "ir");
-        const InterpretedPrograms = ("weak-reference-converted-elements-source",);
+        const InterpretedPrograms = ("weak-reference-converted-elements-source", "weak-reference-equal-type-source");
     }
 
     constructor() : QUnit::Test("WeakReferenceUniqueSourceTest", "1.0", \ARGV) {
