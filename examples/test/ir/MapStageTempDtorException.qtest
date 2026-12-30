@@ -90,6 +90,9 @@ class MapStageTempDtorExceptionTest inherits QUnit::Test {
         int try_end = -1;
         int int_end = -1;
         int obj_end = -1;
+        int list_end = -1;
+        int member_end = -1;
+        int auto_end = -1;
         for (int i = 0; i < lines.size(); ++i) {
             if (lines[i] =~ /"int try end/) {
                 try_end = i;
@@ -97,9 +100,16 @@ class MapStageTempDtorExceptionTest inherits QUnit::Test {
                 int_end = i;
             } else if (lines[i] =~ /"object loops end/) {
                 obj_end = i;
+            } else if (lines[i] =~ /"object list end/) {
+                list_end = i;
+            } else if (lines[i] =~ /"object member end/) {
+                member_end = i;
+            } else if (lines[i] =~ /"auto list end/) {
+                auto_end = i;
             }
         }
-        assertTrue(try_end > 0 && int_end > try_end && obj_end > int_end, dump);
+        assertTrue(try_end > 0 && int_end > try_end && obj_end > int_end && list_end > obj_end
+            && member_end > list_end && auto_end > member_end, dump);
         list<string> try_part = lines[0..try_end];
         list<string> int_part = lines[try_end..int_end];
         list<string> obj_part = lines[int_end..obj_end];
@@ -124,8 +134,30 @@ class MapStageTempDtorExceptionTest inherits QUnit::Test {
             }
         }
         assertGt(0, obj_checks, obj_part.join("\n"));
+        # the map of ints over a list of objects that its loop reads through a capture: the body block of the map
+        # keeps its checks, as the element can hold an object
+        list<string> list_part = lines[obj_end..list_end];
+        string body = "";
+        int body_checks = 0;
+        foreach string line in (list_part) {
+            if (line =~ /^[A-Za-z_][A-Za-z0-9_.]*:$/) {
+                body = line;
+            } else if (line =~ /check\.(release\.)?exception/ && body =~ /^map\.body\.[0-9]+:$/) {
+                ++body_checks;
+            }
+        }
+        assertEq(2, body_checks, list_part.join("\n"));
+        # the map over a list of objects whose destructor raises and the map over a list<auto> keep a check
+        assertGt(0, countChecks(lines[list_end..member_end]), lines[list_end..member_end].join("\n"));
+        assertGt(0, countChecks(lines[member_end..auto_end]), lines[member_end..auto_end].join("\n"));
         # the program's output follows the dump
-        assertRegex("int try end\nint loops end\nobject loops end\n", dump);
+        assertRegex("int try end\nint loops end\nobject loops end\nobject list end\nobject member end\nauto list end\n",
+            dump);
+    }
+
+    #! returns the number of checks of either kind outside the exception paths of \a lines
+    private static int countChecks(list<string> lines) {
+        return getChecks(lines).size();
     }
 
     #! returns the checks of either kind outside the exception paths of \a lines, each with its block
