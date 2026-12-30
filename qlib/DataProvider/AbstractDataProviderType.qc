@@ -2096,6 +2096,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
     }
 
+    #! Returns @ref True if only the type build that created the type can change it (see checkChange())
+    private final bool isChangedByBuildOnly() {
+        return exists immutable_build;
+    }
+
     #! Returns a "soft" type equivalent to the current type
     /** The base class method returns the same type; this method must be overridden in child classes to return a
         usable "soft" type

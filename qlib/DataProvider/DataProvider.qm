@@ -2622,6 +2622,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and
       @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()"
       for modules that build types from a schema that every %Program shares
+    - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
+      @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns
     - added @ref DataProvider::WebhookTriggerState::startWebhook() "WebhookTriggerState::startWebhook()" and
       @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()", which do all the
       steps of the start and of the stop of a trigger, so that a trigger that is stopped or deleted during its start

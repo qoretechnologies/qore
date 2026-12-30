@@ -2962,6 +2962,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                 return getType(path, typestr, format, arrayItems, required, strict);
             });
         }
+        if (needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return OpenApi3Schema::getType(path, typestr, format, arrayItems, required, strict);
+            });
+        }
         string id;
         if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id, strict)) {
             return rv;
@@ -7354,6 +7359,13 @@ public class OpenApi3HashDataType inherits HashDataType {
     #! Syncs read-only response_fields onto a copy derived while this type was still building (qore#9671)
     private syncBuiltFieldsTo(HashDataType target) {
         HashDataType::syncBuiltFieldsTo(target);
+        syncBuiltDataTo(target);
+    }
+
+    #! Copies the read-only response_fields onto a type that got the fields of this one
+    syncBuiltDataTo(HashDataType target) {
+        # checked as in addResponseField(), before the target is changed
+        target.checkChange("fields");
         if (target instanceof OpenApi3HashDataType) {
             OpenApi3HashDataType ot = cast<OpenApi3HashDataType>(target);
             if (response_fields) {
@@ -9225,6 +9237,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (schema && schema.needsTypeBuild()) {
             return schema.runTypeBuild(AbstractDataProviderType sub () {
                 return getAlternativeDataType(rest);
+            });
+        }
+        if (schema && schema.needsNestedTypeBuild()) {
+            return schema.runTypeBuild(AbstractDataProviderType sub () {
+                return SchemaObject::getAlternativeDataType(rest);
             });
         }
         # an orphaned shared object reads its cache, and writes none (qore#6843)
