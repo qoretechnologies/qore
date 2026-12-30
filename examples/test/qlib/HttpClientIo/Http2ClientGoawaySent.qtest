@@ -161,6 +161,8 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             \testCompletedStreamKeepsAnswer());
         addTestCase("graceful client GOAWAY(NO_ERROR) does not cut off a running stream",
             \testGracefulClientGoaway());
+        addTestCase("GOAWAY(PROTOCOL_ERROR) retries GET on a new connection and fails sent POST",
+            \testProtocolErrorRetriesGetNotPost());
         set_return_value(main());
     }
 
@@ -191,6 +193,7 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             "accept_all_certs": True,
             "connect_timeout": HangGuard,
             "request_timeout": 15s,
+            "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
 
@@ -243,6 +246,7 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             "accept_all_certs": True,
             "connect_timeout": HangGuard,
             "request_timeout": 15s,
+            "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
 
@@ -316,6 +320,7 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             "accept_all_certs": True,
             "connect_timeout": HangGuard,
             "request_timeout": 15s,
+            "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
 
@@ -341,5 +346,112 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
         assertEq(200, r.resp.status_code, "running stream got 200");
         assertEq("graceful-ok", r.resp.body, "running stream got full body");
         srv.release();
+    }
+
+    private testProtocolErrorRetriesGetNotPost() {
+        # Part 1: GET — connection 1 breaks protocol (triggers client GOAWAY(PROTOCOL_ERROR)), connection 2 answers 200
+        {
+            RawH2Server srv();
+            on_exit srv.close();
+
+            Queue conn_count();
+            background sub () {
+                on_exit srv.done.dec();
+                try {
+                    # Connection 1: trigger PROTOCOL_ERROR after receiving GET headers
+                    {
+                        Socket s1 = srv.acceptH2();
+                        on_exit s1.close();
+                        srv.readUntil(s1, FrameHeaders);
+                        s1.send(RawH2Server::makeFrame(FrameSettings, 0, 1), HangGuard);
+                        hash<auto> gf = srv.readUntil(s1, FrameGoaway);
+                        srv.goaway_frames.push(RawH2Server::parseGoaway(gf.payload));
+                    }
+                    # Connection 2: answer cleanly
+                    {
+                        Socket s2 = srv.acceptH2();
+                        on_exit s2.close();
+                        hash<auto> h = srv.readUntil(s2, FrameHeaders);
+                        s2.send(RawH2Server::makeFrame(FrameHeaders, FlagEndHeaders, h.stream_id,
+                            RawH2Server::hpackStatus200())
+                            + RawH2Server::makeFrame(FrameData, FlagEndStream, h.stream_id, binary("retried-ok")),
+                            HangGuard);
+                        conn_count.push(2);
+                        srv.release_close.waitForZero(HangGuard);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    conn_count.push(ex);
+                }
+            }();
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "accept_all_certs": True,
+                "connect_timeout": HangGuard,
+                "request_timeout": 15s,
+                "max_request_retries": 1,
+            });
+            on_exit mgr.closeAll();
+
+            hash<auto> resp = mgr.request("https://127.0.0.1:" + srv.port, "GET", "/retry-get");
+            assertEq(200, resp.status_code, "GET retried on second connection and got 200");
+            assertEq("retried-ok", resp.body, "GET retry received full body from second connection");
+            hash<auto> ga = srv.goaway_frames.get(HangGuard);
+            assertEq(ProtocolError, ga.error_code, "first connection received client GOAWAY(PROTOCOL_ERROR)");
+            assertEq(2, conn_count.get(HangGuard), "server served the retried GET on connection 2");
+            srv.release();
+        }
+
+        # Part 2: POST — once sent on connection 1, PROTOCOL_ERROR must NOT retry on connection 2
+        {
+            RawH2Server srv();
+            on_exit srv.close();
+
+            int accepted = 0;
+            background sub () {
+                on_exit srv.done.dec();
+                try {
+                    Socket s1 = srv.acceptH2();
+                    ++accepted;
+                    on_exit s1.close();
+                    # Wait for client POST HEADERS and DATA (request sent)
+                    hash<auto> h = srv.readUntil(s1, FrameHeaders);
+                    if (!(h.flags & FlagEndStream)) {
+                        srv.readUntil(s1, FrameData);
+                    }
+                    # Trigger client GOAWAY(PROTOCOL_ERROR)
+                    s1.send(RawH2Server::makeFrame(FrameSettings, 0, 1), HangGuard);
+                    hash<auto> gf = srv.readUntil(s1, FrameGoaway);
+                    srv.goaway_frames.push(RawH2Server::parseGoaway(gf.payload));
+                    srv.release_close.waitForZero(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    srv.goaway_frames.push({"err": ex.err, "desc": ex.desc});
+                }
+            }();
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "accept_all_certs": True,
+                "connect_timeout": HangGuard,
+                "request_timeout": 15s,
+                "max_request_retries": 1,
+            });
+            on_exit mgr.closeAll();
+
+            *hash<ExceptionInfo> got_ex;
+            try {
+                mgr.request("https://127.0.0.1:" + srv.port, "POST", "/no-retry-post",
+                    {"content-type": "text/plain"}, "payload");
+            } catch (hash<ExceptionInfo> ex) {
+                got_ex = ex;
+            }
+            assertTrue(exists got_ex, "sent POST failed instead of retrying after GOAWAY(PROTOCOL_ERROR)");
+            assertEq("HTTP2-PROTOCOL-ERROR", got_ex.err, "sent POST raised HTTP2-PROTOCOL-ERROR directly");
+            assertRegex("PROTOCOL_ERROR", got_ex.desc, "sent POST error message names PROTOCOL_ERROR");
+            hash<auto> ga = srv.goaway_frames.get(HangGuard);
+            assertEq(ProtocolError, ga.error_code, "POST connection received client GOAWAY(PROTOCOL_ERROR)");
+            assertEq(1, accepted, "server accepted only one connection for non-retried POST");
+            srv.release();
+        }
     }
 }
