@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.39
+%requires(reexport) SqlUtil >= 3.41
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.17";
+    version = "1.18";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,10 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle118 OracleSqlUtilBase v1.18
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section oracle117 OracleSqlUtilBase v1.17
     - opening a table by a name such as \c Orders now raises \c TABLE-ERROR if there is a table whose quoted name is

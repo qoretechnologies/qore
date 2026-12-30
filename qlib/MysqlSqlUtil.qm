@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.39
+%requires SqlUtil >= 3.41
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.13";
+    version = "1.14";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -205,6 +205,10 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv114 MysqlSqlUtil v1.14
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section mysqlsqlutilv113 MysqlSqlUtil v1.13
     - startsWith, endsWith and contains now match literal text in values and columns
