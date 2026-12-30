@@ -101,7 +101,11 @@ class RawH2Server {
         return <88>;
     }
 
-    Socket acceptH2(timeout to = HangGuard) {
+    #! Accepts a connection and sends the server's connection preface: a SETTINGS frame with the given settings
+    /** A setting that a client needs for its first request must be in this frame: a client sends requests as soon as it has
+        read it
+    */
+    Socket acceptH2(timeout to = HangGuard, binary settings = binary()) {
         Socket s = listener.accept(to);
         s.setCertificate(cert);
         s.setPrivateKey(key);
@@ -111,8 +115,7 @@ class RawH2Server {
         if (preface != ClientPreface) {
             throw "RAW-H2-ERROR", "unexpected client preface";
         }
-        # Send server empty SETTINGS
-        s.send(makeFrame(FrameSettings, 0, 0), to);
+        s.send(makeFrame(FrameSettings, 0, 0, settings), to);
         return s;
     }
 
@@ -504,10 +507,9 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
         background sub () {
             on_exit srv.done.dec();
             try {
-                Socket s = srv.acceptH2();
-                on_exit s.close();
                 # Advertise SETTINGS_ENABLE_CONNECT_PROTOCOL (0x8 = 1) for extended CONNECT
-                s.send(RawH2Server::makeFrame(FrameSettings, 0, 0, <000800000001>), HangGuard);
+                Socket s = srv.acceptH2(HangGuard, <000800000001>);
+                on_exit s.close();
                 # Read all 20 client CONNECT HEADERS frames before answering
                 list<int> sids = ();
                 for (int i = 0; i < StreamCount; ++i) {
