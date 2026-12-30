@@ -569,6 +569,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
     #! Processes records in hash-of-lists form by accumulating each logical row
     private *hash<auto> processRecordsBulkImpl(hash<auto> records) {
         updatePendingOutputShape(DataProviderShape::HashOfLists);
+        materializePendingNativeInput();
         accumulateHashOfLists(records);
         return;
     }
