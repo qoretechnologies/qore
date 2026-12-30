@@ -1129,7 +1129,8 @@
       href="https://github.com/qoretechnologies/qore/issues/8413">issue 8413</a>)
     - a child process that a thread other than the main thread created with @ref fork() "fork()" ends when its last
       thread that %Qore started ends; the signal handling thread and the library's other helper threads kept it
-      running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>)
+      running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10408">issue 10408</a>)
     - a @ref signal_handling "signal handler" no longer finds the values of @ref thread_local variables of the handler
       that ran before it, nor the thread-local data that the cleanup of that handler's @ref thread_resources
       "thread resources" saved; use a global variable for a value that handlers share

@@ -27461,9 +27461,10 @@ unsigned QoreThreadList::beginExit() {
 
 //! ends the process
 /** @param rc the exit status
-    @param last_thread true if called after the release of the TID of the last thread that runs Qore code in a child
-    process that has no main thread (qore_fork_child_threads_ended()): the calling thread has no TID and its thread
-    data are deleted, and its own share of the thread counters is not waited for
+    @param last_thread true if called when no thread that runs Qore code is left in a child process that has no main
+    thread (qore_fork_child_threads_ended()): either by the last one after the release of its TID, when its thread data
+    are deleted, or by a service thread (see QoreThreadList::addServiceThreads()), whose TID is counted, so that the
+    process ends with _Exit(); the calling thread's own share of the thread counters is not waited for
 */
 static void qore_exit_process_intern(int rc, bool last_thread) {
     // a thread of another runtime that registers at the same time is either counted below or refused by the closed
@@ -32593,6 +32594,8 @@ void QoreThreadList::forkChild(int tid) {
         ++qore_fork_vanished_generation;
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
+    // the forking thread runs code, also if it is a callback worker
+    service_threads = 0;
 #ifdef __linux__
     // the forking thread has a kernel thread ID of its own in the child (qore#8692)
     if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available()) {

@@ -446,6 +446,23 @@ void ThreadPool::reportWorkerStartFailure(ExceptionSink* xsink, size_t queued) {
     fflush(stderr);
 }
 
+bool ThreadPool::countServiceThreadsLocked() {
+    if (!service_pool || !thread_list.forkChildWithoutMain() || inForkedChild()) {
+        return false;
+    }
+    const int count = q.empty() && !stopflag ? 1 + static_cast<int>(fh.size()) : 0;
+    if (count == service_threads) {
+        return false;
+    }
+    const int delta = count - service_threads;
+    service_threads = count;
+    return thread_list.addServiceThreads(delta);
+}
+
+void ThreadPool::endChildProcess() {
+    thread_list.afterLastRelease();
+}
+
 bool ThreadPool::detachCurrentThread() {
     ThreadPoolThread* tpt = ThreadPoolThread::current;
     if (!tpt || &tpt->getPool() != this || inForkedChild()) {
@@ -507,12 +524,23 @@ void ThreadPool::worker(ExceptionSink* xsink) {
                 stopflag = true;
                 break;
             }
+            if (countServiceThreadsLocked()) {
+                // the last thread that runs code in a child process without a main thread has ended while the pool's
+                // tasks were started (qore#10408)
+                sl.unlock();
+                endChildProcess();
+                // another thread is ending the process
+                sl.lock();
+                continue;
+            }
             if (release_ms && (int)fh.size() > minidle) {
                 if (cond.wait(m, release_ms) && q.empty()) {
                     // timeout occurred: terminate an idle thread
                     ThreadPoolThread* tpt = fh.front();
                     //printd(5, "ThreadPool::worker() this: %p release_ms: %d timeout - stopping idle thread %p (minidle: %d maxidle: %d fh.size(): %ld)\n", this, release_ms, tpt, minidle, maxidle, fh.size());
                     fh.pop_front();
+                    // the worker is no longer counted when its thread ends; this never ends the process
+                    (void)countServiceThreadsLocked();
                     // the worker releases its slot when its thread ends, and wakes the pools waiting for one
                     tpt->stop();
                     continue;
@@ -584,6 +612,9 @@ void ThreadPool::worker(ExceptionSink* xsink) {
             }
         }
     }
+
+    // the pool stops: its threads end as any other thread does
+    (void)countServiceThreadsLocked();
 
     // signal idle threads to stop; safe to call while holding ThreadPool lock
     // since idle threads don't call tp.done() (they have no task)

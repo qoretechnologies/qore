@@ -3899,6 +3899,20 @@ bool QoreCallDispatchLane::startWorkerLocked(std::string& error, bool retry) {
     return false;
 }
 
+bool QoreCallDispatchLane::countServiceWorkersLocked() {
+    if (!thread_list.forkChildWithoutMain() || !ctrl || !ctrl->hasServiceThreads()) {
+        return false;
+    }
+    const int queued = static_cast<int>(async_queue.size());
+    const int count = waiting_workers > queued ? waiting_workers - queued : 0;
+    if (count == service_workers) {
+        return false;
+    }
+    const int delta = count - service_workers;
+    service_workers = count;
+    return thread_list.addServiceThreads(delta);
+}
+
 bool QoreCallDispatchLane::retryWorkerStart() {
     AutoLocker al(m);
     // a worker is started for the queued items that no worker takes; none is wanted any more if the queue is
@@ -4087,6 +4101,8 @@ void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
                 // and Qore code could call submit() causing deadlock.
                 async_queue.push_back(std::move(item));
                 item.timer_id = 0;
+                // fewer workers wait without an item, which never ends the process
+                (void)countServiceWorkersLocked();
                 work_avail.signal();
             }
         }
@@ -4708,6 +4724,8 @@ void QoreCallDispatchLane::drainProgramLocked(QoreProgram* pgm, const ProgramMar
         }
         it = async_queue.erase(it);
     }
+    // the calling thread runs code, so this never ends the process
+    (void)countServiceWorkersLocked();
     // Unconditional: waitForIdle()'s predicate excludes continuePoll, so
     // draining the last queued callbacks here must wake it even while a
     // continuePoll is still in flight (active_processing > 0).
@@ -4965,6 +4983,8 @@ void QoreCallDispatchLane::markOwnerShuttingDown(const std::string& owner, const
             drained.push_back(std::move(qi));
         }
         async_queue.swap(keep);
+        // the calling thread runs code, so this never ends the process
+        (void)countServiceWorkersLocked();
         // waitForIdle()'s predicate counts queued non-continuePoll items, so
         // removing them here must wake any thread blocked in it.
         idle_cond.broadcast();
@@ -5171,7 +5191,37 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
 
         {
             AutoLocker al(m);
+            // a worker that waits is counted for the time of the wait
+            struct WaitingWorker {
+                QoreCallDispatchLane& lane;
+                bool waiting = false;
+                WaitingWorker(QoreCallDispatchLane& lane) : lane(lane) {
+                }
+                ~WaitingWorker() {
+                    end();
+                }
+                void end() {
+                    if (waiting) {
+                        waiting = false;
+                        --lane.waiting_workers;
+                        // fewer workers wait: this never ends the process
+                        (void)lane.countServiceWorkersLocked();
+                    }
+                }
+            } waiting_worker(*this);
             while (async_queue.empty() && !stopping) {
+                if (!waiting_worker.waiting) {
+                    ++waiting_workers;
+                    waiting_worker.waiting = true;
+                    if (countServiceWorkersLocked()) {
+                        // the last thread that runs code in a child process without a main thread was this worker, or
+                        // has ended while it ran its item (qore#10408)
+                        AutoUnlocker ul(m);
+                        thread_list.afterLastRelease();
+                        // another thread is ending the process
+                        continue;
+                    }
+                }
                 int rc = work_avail.wait(m, WORKER_IDLE_TIMEOUT_MS);
                 if (rc == ETIMEDOUT && async_queue.empty() && !stopping) {
                     // Idle timeout: exit this worker so active_workers decrements,
@@ -5192,7 +5242,11 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                 return;
             }
             async_item = std::move(async_queue.front());
+            // before the queue is shorter, so that this worker is not counted as one without an item
+            waiting_worker.end();
             async_queue.pop_front();
+            // another worker can wait without an item now; this one runs code, so this never ends the process
+            (void)countServiceWorkersLocked();
             ++active_processing;
             // continuePoll dispatches are excluded from waitForIdle()/
             // flushCallbacks() (they may block indefinitely on OAuth2/
@@ -6602,7 +6656,7 @@ int AsyncIoControllerPriv::submitTask(ResolvedCallReferenceNode* task, ResolvedC
                 thread_pool = nullptr;
                 return -1;
             }
-            thread_pool->setIoTaskPool();
+            thread_pool->setIoTaskPool(hasServiceThreads());
         }
         tp = thread_pool;
     }
@@ -11160,6 +11214,12 @@ void AsyncIoControllerPriv::ioThreadEntry(ExceptionSink* xsink, void* arg) {
     current_io_controller = self;
     IoThreadContext& t = *self->io_threads[start_info->thread_idx];
     delete start_info;
+    // the thread does not keep a child process without a main thread alive (qore#10408)
+    const bool service = thread_list.forkChildWithoutMain() && self->hasServiceThreads();
+    if (service && thread_list.addServiceThreads(1)) {
+        // the last thread that runs code ended while this one was started
+        thread_list.afterLastRelease();
+    }
     {
         // the exceptions that the C++ code of the library raises here are raised for the code that submitted the
         // operations, with its text: they are not the host's (qore#9181)
@@ -11173,6 +11233,10 @@ void AsyncIoControllerPriv::ioThreadEntry(ExceptionSink* xsink, void* arg) {
     }
     current_io_thread_idx = -1;
     current_io_controller = nullptr;
+    if (service) {
+        // before the release of the controller, which can run code
+        (void)thread_list.addServiceThreads(-1);
+    }
     self->deref(xsink);
 }
 

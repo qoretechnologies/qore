@@ -405,6 +405,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/diagnostics/diag-format-execution.qtest",
                                  "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
+                                 "examples/test/qore/threads/fork-child-async-io.qtest",
                                  "examples/test/qore/threads/fork-child-signal-thread.qtest",
                                  "examples/test/qore/classes/Program/self-held-program-module-decls-exit.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_callback_exception_stderr.qtest",
