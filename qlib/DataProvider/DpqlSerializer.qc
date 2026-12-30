@@ -302,7 +302,7 @@ public class DpqlSerializer {
         @throw DPQL-SERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
         (since %DataProvider 3.51)
         @throw DPQL-SERIALIZE-ERROR a function-call expression has neither a symbol nor a name that parses back to
-        the same expression (since %DataProvider 3.73)
+        the same expression (since %DataProvider 3.76)
     */
     string serialize(hash<DataProviderExpression> exp) {
         DpqlParser::checkLevels("DPQL-SERIALIZE-ERROR", exp);
@@ -795,7 +795,7 @@ public class DpqlSerializer {
         @throw DPQL-SERIALIZE-ERROR neither the expression's symbol nor its internal name parses back to \a name
 
         @since DataProvider 3.4 symbol-based output; DataProvider 3.18 arguments that must be written as literals
-        are checked; DataProvider 3.73 call names are validated through @ref DpqlParser::isCallNameFor()
+        are checked; %DataProvider 3.76 call names are validated through @ref DpqlParser::isCallNameFor()
     */
     private string serializeFunctionCall(string name, list<auto> args, *list<string> texts) {
         if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {

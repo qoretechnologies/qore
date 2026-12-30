@@ -405,16 +405,7 @@ public class DpqlParser {
 
         @return the names of the expressions by lower-case symbol
 
-        @since DataProvider 3.4
-    */
-    #! Builds a lowercase-symbol-to-expression-name lookup map from an expression map
-    /** Trailing \c () on display symbols (for example \c "substr()") is stripped.
-
-        @param expressions the expression map
-
-        @return a hash mapping lowercase DPQL symbols to internal expression names
-
-        @since %DataProvider 3.73 (public)
+        @since %DataProvider 3.4; public since %DataProvider 3.76
     */
     static hash<string, string> getSymbolToNameMap(
             *hash<string, hash<DataProviderExpressionInfo>> expressions) {
@@ -445,7 +436,7 @@ public class DpqlParser {
         @return \c True if <tt>candidate(...)</tt> tokenizes as a single identifier and parses as a function call
         whose expression name is \a ename
 
-        @since %DataProvider 3.73
+        @since %DataProvider 3.76
     */
     static bool isCallNameFor(string candidate, string ename, *hash<string, string> symbol_to_name) {
         if (!candidate.val()) {
