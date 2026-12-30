@@ -14542,7 +14542,8 @@ static const QoreIRRebuiltConstant* qore_ir_get_rebuilt_constant(const QoreIRIns
     unique: a shared constant serves them as well as a freshly built copy.
 */
 static bool qore_ir_is_container_element_read(const QoreIRInstruction& inst, QoreIRValue value) {
-    switch (inst.opcode) {
+    // In a try block the same read can be an Invoke. Only its container changes, so the read keeps both edges.
+    switch (qore_ir_release_class_opcode(&inst)) {
         case QoreIROpcode::HashDerefDynamic:
         case QoreIROpcode::ListIndexDynamic:
         case QoreIROpcode::HashKeyAccess:
