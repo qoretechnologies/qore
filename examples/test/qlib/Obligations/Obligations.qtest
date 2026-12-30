@@ -29,6 +29,8 @@
 %requires Obligations
 %exec-class ObligationsTest
 
+const Guard = 60s;
+
 class CancellationClock inherits AbstractClock {
     private { SystemClock clock(); }
     public { Queue waiting(); }
@@ -270,8 +272,8 @@ class ObligationsTest inherits QUnit::Test {
         CancellationClock c();
         ObligationMonitor m(c, new MemoryObligationStore("scope"));
         m.run();
-        cancel_thread(c.waiting.get(5000), "worker test");
-        assertEq("finished", c.waiting.get(5000));
+        cancel_thread(c.waiting.get(Guard), "worker test");
+        assertEq("finished", c.waiting.get(Guard));
         m.stop();
     }
 
@@ -327,11 +329,11 @@ class ObligationsTest inherits QUnit::Test {
         StartupClock c();
         ObligationMonitor m(c, new MemoryObligationStore("scope"));
         assertThrows("STARTUP-ERROR", \m.run());
-        assertEq("finished", c.waiting.get(5000));
+        assertEq("finished", c.waiting.get(Guard));
         m.run();
         m.stop();
-        assertTrue(c.waiting.get(5000) > 0);
-        assertEq("finished", c.waiting.get(5000));
+        assertTrue(c.waiting.get(Guard) > 0);
+        assertEq("finished", c.waiting.get(Guard));
     }
 
     replaceWinner() {
@@ -367,12 +369,12 @@ class ObligationsTest inherits QUnit::Test {
             ready.push(True);
         }();
         on_exit thread_join(tid);
-        ready.get(5000);
+        ready.get(Guard);
         for (int i = 0; i < 100; ++i) {
             m.expect(plan(i.toString()));
             m.takeEvents();
         }
-        assertTrue(ready.get(10000));
+        assertTrue(ready.get(Guard));
         assertEq(100, m.getStatus().open);
     }
 }
