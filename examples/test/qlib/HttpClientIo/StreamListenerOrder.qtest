@@ -942,6 +942,9 @@ class StreamListenerOrderTest inherits QUnit::Test {
         ReadingListener listener();
         bool go = True;
         on_exit go = False;
+        # the listener makes a second request to "/held": run() releases one only, and the stop of the server waits for
+        # the handler of the other, for up to 60 s
+        on_exit holder.handler.release.push(True);
         list<HttpClientStreamHandle> opened();
         on_exit remove opened;
         int new_id2 = -1;
