@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.32";
+    version = "1.33";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -518,13 +518,15 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
-    @section httputil1_32 HttpServerUtil 1.32
-    - the information that @ref HttpServer::http_get_client_exception_info() "http_get_client_exception_info()" gives
-      has a limited size
+    @section httputil1_33 HttpServerUtil 1.33
     - added @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
       "AbstractHttpRequestHandler::restrictRequestSocket()" for a handler that chooses the code that serves a request
       while the request is served
     - a stream request of a class of a restricted %Program gets the same socket from every handler
+
+    @section httputil1_32 HttpServerUtil 1.32
+    - the information that @ref HttpServer::http_get_client_exception_info() "http_get_client_exception_info()" gives
+      has a limited size
 
     @section httputil1_31 HttpServerUtil 1.31
     - a message body that cannot grow for lack of memory raises \c SOCKET-RECV-ERROR as before, now that appending
@@ -12449,7 +12451,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @throw HTTP-SERVER-ERROR the socket cannot be prepared: the code must not get the request then
 
-        @since HttpServerUtil 1.32
+        @since HttpServerUtil 1.33
     */
     static restrictRequestSocket(Socket s) {
         HttpRawRequestScope::restrictStreamView(s);

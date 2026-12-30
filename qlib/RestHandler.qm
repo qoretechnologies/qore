@@ -33,7 +33,7 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.32
+%requires HttpServerUtil >= 1.33
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) Logger >= 1.12
