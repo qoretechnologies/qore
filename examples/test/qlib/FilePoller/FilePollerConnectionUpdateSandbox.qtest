@@ -65,7 +65,10 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
 
     constructor() : Test("FilePollerConnectionUpdateSandbox", "1.0", \ARGV) {
         addTestCase("a provider that sandboxed code created", \createdTest());
-        addTestCase("a provider that trusted code created for a sandbox", \containerTest());
+        addTestCase("a provider that trusted code created for a sandbox", \containerTest(), PO_NEW_STYLE);
+        addTestCase("a provider that trusted code created for a sandbox without uncontrolled APIs", \containerTest(),
+            PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        addTestCase("a provider that sandboxed code without uncontrolled APIs created", \uncontrolledTest());
         addTestCase("sandboxed code is refused", \refusedTest());
         addTestCase("trusted code that sandboxed code calls", \calledTest());
         addTestCase("a provider with more access than the sandbox", \accessTest());
@@ -75,7 +78,7 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         set_return_value(main());
     }
 
-    private Program program() {
+    private Program program(int options = PO_NEW_STYLE) {
         string module_path = tmp.path + "/FileUpdatePathModule.qm";
         if (!is_file(module_path)) {
             File f();
@@ -84,7 +87,7 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         }
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
-        Program p(PO_NEW_STYLE);
+        Program p(options);
         p.loadModule(module_path);
         p.parse(Source, "sandbox");
         p.setSandboxManager(sm);
@@ -106,6 +109,14 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
             Reflection::Class::forName("FilePoller::FilePoller").getMember("path")).getValue(poller);
     }
 
+    #! The module cannot find out for such code if the policy of the sandbox applies
+    uncontrolledTest() {
+        Program p = program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        object provider = p.callFunction("create", one);
+        assertThrows("PERMISSION-DENIED", sub () { provider.updateConnectionObjects(dir(two), dir(two)); });
+        assertEq(one, path(provider));
+    }
+
     createdTest() {
         Program p = program();
         object provider = p.callFunction("create", one);
@@ -116,8 +127,8 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         assertEq(two, path(provider));
     }
 
-    containerTest() {
-        Program p = program();
+    containerTest(int options) {
+        Program p = program(options);
         object provider = p.callFunction("run", object sub () {
             return new FilePoller::FileDelayedPollerDataProvider({"path": one});
         });
