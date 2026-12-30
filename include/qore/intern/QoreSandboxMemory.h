@@ -617,7 +617,10 @@ DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_recheck_intern();
 //! Lets the current thread's next cancellation point find a limit that other threads exceeded for its call (qore#10368)
 /** Storage that grows in another thread, such as a text that an I/O thread receives, is charged to the call that it
     belongs to; only the thread of that call can be stopped for it, and it is not told while it waits.  Called after a
-    wait
+    wait.  A thread that goes on with a call after other code ran uses QoreSandboxBudgetStack::flagOverLimit() instead:
+    that code can have cleared the limit bit of the thread.
+
+    Nothing is raised here.  Never throws and takes no lock.
 */
 static inline void qore_sb_recheck() {
     if (qore_sb_mem.charge) {

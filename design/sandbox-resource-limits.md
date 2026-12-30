@@ -658,6 +658,12 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   call of this sandbox adds to its data tells nobody until a thread of the sandbox next takes bytes from the account (a
   thread borrows up to 256 KiB at a time). A call that starts while the limit is exceeded, and code of the caller that
   a trusted build enters, is not told either: it finds the limit when it takes bytes from the account.
+- A thread that goes on with a call checks the call's accounts again (`flagOverLimit()`), as the bit does not
+  belong to an account: in a trusted build and in code that is not charged to the call, a cancellation point finds no
+  limit exceeded and clears the bit. This is done when a trusted build or a module's init closure ends
+  (`resumeCharge()`), when a nested call ends (`leaveIntern()`), and when a thread or an applied call context continues a
+  call (`attach()`). It is not done when a new call starts or a destructor runs: they can do what needs no memory in a
+  sandbox that is over its limit, such as releasing a lock, and are stopped once they need more.
 - Where the size of a large allocation is known in advance with an `ExceptionSink`, `qore_sb_check_alloc()` raises
   `SANDBOX-MEMORY-LIMIT` before allocating: `strmul()`, `range()`, `q_sb_malloc()`, `q_sb_realloc()`, and every
   operation of the library whose result has a size that comes from a number or a product and not from data that
@@ -933,6 +939,9 @@ A cancellation of the thread (`cancel_thread()`) ends an exit block as before.
   threads; no mark that is left behind.
 - `examples/test/module-cpp-api/sandbox-cancel-callback/sandbox-cleanup-operation.qtest`: an operation of a driver that
   still runs when the time ends.
+- `sandbox-memory-limit-resumed-call.qtest`: a call over its limit goes on after a trusted function (with and without a
+  check, nested, ended by an exception), after a nested call and in an applied context; a new call and a destructor
+  over the limit that need no memory complete.
 
 ## Documentation
 
