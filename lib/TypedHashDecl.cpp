@@ -1790,11 +1790,10 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
-#ifdef QORE_MANAGE_STACK
-    if (xsink && check_stack(xsink)) {
+    // also counts the hash for the limits of the sandbox (see q_check_stack())
+    if (xsink && q_check_stack(xsink)) {
         return -1;
     }
-#endif
 
     // Initialize parent members first
     if (parentHashDecl) {
@@ -1978,11 +1977,10 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
 
 int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
         bool values_prechecked) const {
-#ifdef QORE_MANAGE_STACK
-    if (xsink && check_stack(xsink)) {
+    // also counts the hash for the limits of the sandbox (see q_check_stack())
+    if (xsink && q_check_stack(xsink)) {
         return -1;
     }
-#endif
 
     if (parentHashDecl
             && get(*parentHashDecl)->initHashInternInPlace(

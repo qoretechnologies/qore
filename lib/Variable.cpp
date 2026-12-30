@@ -10222,6 +10222,10 @@ static int do_string_value(QoreStringNode& v, QoreStringNode& str, int64 ind, in
             at_start = true;
         }
         iset.insert(ind);
+        // the character is found by a walk from the start of the string
+        if (qore_check_element_limits(xsink, "remove operator")) {
+            return -1;
+        }
         int cp = str.getUnicodePoint(ind, xsink);
         if (*xsink)
             return -1;
@@ -10332,6 +10336,10 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op) {
 
                 // now collapse the list by rewriting it without the elements removed
                 for (auto& i : iset) {
+                    // each removal moves the elements that follow
+                    if (qore_check_element_limits(xsink, "remove operator")) {
+                        break;
+                    }
                     QoreValue ve = qore_list_private::get(*l)->spliceSingle(i);
                     if (ve.isReferenceCounted()) {
                         if (!holder) {
@@ -10412,8 +10420,9 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op) {
                     ExceptionSink xsink2;
                     for (auto& i : iset) {
                         str->splice(i, 1, &xsink2);
-                        if (xsink2)
+                        if (xsink2 || qore_check_element_limits(&xsink2, "remove operator")) {
                             break;
+                        }
                     }
                     if (xsink2)
                         xsink->assimilate(xsink2);
@@ -10448,6 +10457,9 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op) {
                 }
                 // now collapse the binary object by rewriting it without the bytes removed
                 for (auto& i : iset) {
+                    if (qore_check_element_limits(xsink, "remove operator")) {
+                        break;
+                    }
                     bin->splice(i, 1);
                 }
             }
@@ -10526,6 +10538,10 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
 
             // now collapse the list by rewriting it without the elements removed
             for (auto& i : iset) {
+                // each removal moves the elements that follow
+                if (qore_check_element_limits(xsink, "remove operator")) {
+                    break;
+                }
                 QoreValue ve = qore_list_private::get(*l)->spliceSingle(i);
                 if (ve.isReferenceCounted()) {
                     if (!holder) {
@@ -10596,8 +10612,9 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
                 ExceptionSink xsink2;
                 for (auto& i : iset) {
                     str->splice(i, 1, &xsink2);
-                    if (xsink2)
+                    if (xsink2 || qore_check_element_limits(&xsink2, "remove operator")) {
                         break;
+                    }
                 }
                 if (xsink2)
                     xsink->assimilate(xsink2);
@@ -10632,6 +10649,9 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
 
             // now collapse the binary object by rewriting it without the bytes removed
             for (auto& i : iset) {
+                if (qore_check_element_limits(xsink, "remove operator")) {
+                    break;
+                }
                 bin->splice(i, 1);
             }
             discard(rv.assignInitial(v.release()), xsink);

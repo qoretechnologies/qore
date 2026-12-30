@@ -566,6 +566,8 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
         }
         case NT_STRING: {
             SimpleRefHolder<QoreStringNode> ret(new QoreStringNode);
+            // a short string can be held in the value itself, without a node
+            const size_t string_size = QoreStringDataHelper(l).size();
             for (auto& i : pln->getValues()) {
                 ValueEvalOptimizedRefHolder rh(i, xsink);
                 if (*xsink)
@@ -592,7 +594,8 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
                         }
 
                         QoreValue index_value(j);
-                        if (doString(ret, l, index_value, false, string_index_char, negative_offsets, xsink)) {
+                        if (checkStringIndexLimits(j, cancel_check, string_size, xsink)
+                            || doString(ret, l, index_value, false, string_index_char, negative_offsets, xsink)) {
                             return QoreValue();
                         }
                         if (j == stop) {
@@ -656,6 +659,13 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
             break;
     }
     return QoreValue();
+}
+
+bool QoreSquareBracketsOperatorNode::checkStringIndexLimitsIntern(int64 offset, size_t size,
+        ExceptionSink* xsink) {
+    // the characters walked over since the last check: no more than there are, and 100 of them take as long as a container
+    return qore_check_walk_limits(xsink, "list of string indexes",
+        1 + (offset < 0 ? size : std::min<size_t>(static_cast<size_t>(offset), size)) / 100);
 }
 
 int QoreSquareBracketsOperatorNode::doString(SimpleRefHolder<QoreStringNode>& ret, const QoreValue l,
@@ -748,9 +758,13 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
             }
             case NT_STRING: {
                 SimpleRefHolder<QoreStringNode> ret(new QoreStringNode);
+                // a short string can be held in the value itself, without a node
+                const size_t string_size = QoreStringDataHelper(l).size();
                 while (it.next()) {
-                    if (doString(ret, l, it.getValue(), false, string_index_char, negative_offsets, xsink))
+                    if (checkStringIndexLimits(it.getValue().getAsBigInt(), it.index(), string_size, xsink)
+                        || doString(ret, l, it.getValue(), false, string_index_char, negative_offsets, xsink)) {
                         return QoreValue();
+                    }
                 }
                 return ret.release();
             }

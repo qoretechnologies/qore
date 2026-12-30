@@ -61,12 +61,57 @@ class Test inherits QUnit::Test {
     constructor() : QUnit::Test("background operator", "1.0", \ARGV) {
         addTestCase("background object arg", \backgroundObjectArg());
         addTestCase("basic case", \basicCase());
+        addTestCase("the value of a constant is not copied", \constantCase());
         set_return_value(main());
     }
 
     backgroundObjectArg() {
         BgObjArg o();
         assertEq(1, o.test());
+    }
+
+    constantCase() {
+        # each constant holds the one before it twice: a copy of the last one would have 4 million parts
+        string source = "const L0 = (1, 2);\nconst H0 = {'a': 1};\n";
+        for (int i = 1; i < 23; ++i) {
+            source += sprintf("const L%d = (L%d, L%d);\nconst H%d = {'a': H%d, 'b': H%d};\n", i, i - 1, i - 1, i,
+                i - 1, i - 1);
+        }
+        source += "
+hash<auto> sub run() {
+    Queue q();
+    # as an argument, in a list and a hash that are made for the call, and in an operator
+    background sub (auto l, auto h, list<auto> made, hash<auto> made_hash, auto other) {
+        try {
+            q.push({
+                'list': l.size() == 2 && l[0].size() == 2,
+                'hash': keys h.a.b == ('a', 'b'),
+                'made': made[0] === 1 && made[1].size() == 2,
+                'made_hash': keys made_hash.x == ('a', 'b'),
+                'other': other.size(),
+            });
+            # the thread has its own value
+            splice l, 1;
+            remove h.a;
+            q.push({'list': l.size(), 'hash': keys h});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({'err': ex.err});
+        }
+    }(L22, H22, (1, L22), {'x': H22}, L22 + 1);
+    return {'given': q.get(), 'changed': q.get(), 'list': L22.size(), 'hash': keys H22};
+}";
+        SandboxManager sm();
+        sm.setCPUTimeLimit(20000);
+        sm.setMemoryLimit(100000000);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(source, "constants");
+        assertEq({
+            "given": {"list": True, "hash": True, "made": True, "made_hash": True, "other": 3},
+            "changed": {"list": 1, "hash": ("b",)},
+            "list": 2,
+            "hash": ("a", "b"),
+        }, p.callFunction("run"));
     }
 
     basicCase() {

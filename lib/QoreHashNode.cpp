@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSharedCopies.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreLibIntern.h"
@@ -886,13 +887,26 @@ QoreHashNode* qore_hash_private::getSlice(const QoreListNode* value_list, Except
     return rv.release();
 }
 
+//! Returns the value of a member for a merge with \a target, with a reference for the caller
+/** A hash without a type takes values without complex types.  They are made here with one table for all members, which
+    can share their values; the assignment finds nothing left to do
+*/
+static QoreValue get_merge_value(const qore_hash_private& target, const QoreValue& val, QoreSharedCopies& shared) {
+    return target.hashdecl || target.complexTypeInfo ? val.refSelf() : copy_strip_complex_types(val, shared);
+}
+
 void qore_hash_private::merge(const qore_hash_private& h, ExceptionSink* xsink) {
     // a hash freed under a weak reference cannot be changed (qore#7199)
     if (checkValid(xsink)) {
         return;
     }
+    QoreSharedCopies shared;
+    size_t count = 0;
     for (auto& i : h.member_list) {
-        setKeyValue(i->key, i->val.refSelf(), xsink);
+        if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
+            return;
+        }
+        setKeyValue(i->key, get_merge_value(*this, i->val, shared), xsink);
     }
 }
 
@@ -901,9 +915,10 @@ void qore_hash_private::mergeNative(const qore_hash_private& h, ExceptionSink* x
     if (checkValid(xsink)) {
         return;
     }
+    QoreSharedCopies shared;
     for (auto& i : h.member_list) {
         hash_assignment_priv ha(*this, i->key.c_str());
-        ha.assignNative(i->val.refSelf(), xsink);
+        ha.assignNative(get_merge_value(*this, i->val, shared), xsink);
     }
 }
 
@@ -912,8 +927,13 @@ void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, 
     if (checkValid(xsink)) {
         return;
     }
+    QoreSharedCopies shared;
+    size_t count = 0;
     for (auto& i : h.member_list) {
-        setKeyValue(i->key, i->val.refSelf(), sdh, xsink);
+        if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
+            return;
+        }
+        setKeyValue(i->key, get_merge_value(*this, i->val, shared), sdh, xsink);
     }
 }
 
@@ -923,12 +943,13 @@ void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, 
     if (checkValid(xsink)) {
         return;
     }
+    QoreSharedCopies shared;
     size_t count = 0;
     for (auto& i : h.member_list) {
         if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
             return;
         }
-        setKeyValue(i->key.c_str(), i->val.refSelf(), sdh, xsink, policy);
+        setKeyValue(i->key.c_str(), get_merge_value(*this, i->val, shared), sdh, xsink, policy);
     }
 }
 
@@ -1736,10 +1757,12 @@ QoreHashNode* qore_hash_private::copyStripped() const {
     qore_hash_private& hp = *h->priv;
     try {
         bool copy_layout = hp.reserveForCopy(*this);
+        // one for all members: they can share their values
+        QoreSharedCopies shared;
         // copy all members to new object
         for (const HashMember* i : member_list) {
             HashMember* om = hp.createMemberKnownAbsent(*i, copy_layout);
-            hp.setNewMemberValue(om, copy_strip_complex_types(i->val));
+            hp.setNewMemberValue(om, copy_strip_complex_types(i->val, shared));
         }
     } catch (...) {
         releaseFailedCopy(h);

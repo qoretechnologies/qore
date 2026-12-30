@@ -1112,6 +1112,10 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
         return info;
     }
     ReferenceHolder<QoreHashNode> new_info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
+    // no hash is returned with an exception; see above
+    if (*xsink) {
+        return nullptr;
+    }
     new_info->setKeyValue("events", events, xsink);
     // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
     qore_hash_private::setKeyValueAsStored(**new_info, "socket", sock.release(), xsink);
@@ -1125,6 +1129,9 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
         list = new QoreListNode(hashdeclExtraPollFdInfo->getTypeInfo());
         for (auto& [fd, ev] : extra_fds) {
             ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclExtraPollFdInfo, xsink), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
             h->setKeyValue("fd", fd, xsink);
             h->setKeyValue("events", ev, xsink);
             list->push(h.release(), xsink);
@@ -1143,6 +1150,10 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
         return info;
     }
     ReferenceHolder<QoreHashNode> new_info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
+    // no hash is returned with an exception; see above
+    if (*xsink) {
+        return nullptr;
+    }
     new_info->setKeyValue("events", events, xsink);
     // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
     qore_hash_private::setKeyValueAsStored(**new_info, "socket", sock.release(), xsink);

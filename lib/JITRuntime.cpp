@@ -4847,7 +4847,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_index_dynamic(uint64_t left, uint64_t
 
 //! Returns the indices of a range selector from \a start to \a stop
 /** A range with negative offsets checks for cancellation every 100 indices, as the AST interpreter's
-    QoreSquareBracketsOperatorNode does for it ("negative offset range selector"); other ranges do not, as there
+    QoreSquareBracketsOperatorNode does for it ("negative offset range selector"); other ranges do not, as there,
+    but the limits of a sandbox stop each of them
 */
 static QoreValue qore_rt_build_selector_range_values(int64 start, int64 stop, bool negative_offsets,
         ExceptionSink* xsink) {
@@ -4857,6 +4858,10 @@ static QoreValue qore_rt_build_selector_range_values(int64 start, int64 stop, bo
     for (int64 i = start;; i += step) {
         if (negative_offsets && ++cancel_check % 100 == 0
                 && qore_check_cancel(xsink, "negative offset range selector")) {
+            return QoreValue();
+        }
+        // the end of the range is given by the code, and not by the size of a value
+        if (rv->size() % 1000 == 999 && qore_check_walk_limits(xsink, "range selector", 1000)) {
             return QoreValue();
         }
         qore_list_private::pushCanonical(**rv, QoreValue(i), xsink);
@@ -5106,11 +5111,21 @@ static int qore_rt_apply_list_selector(const QoreValue& result, const QoreValue&
     }
     int64 step = start <= stop ? 1 : -1;
     unsigned cancel_check = 0;
+    const bool is_string = seq.getType() == NT_STRING;
+    // a short string can be held in the value itself, without a node
+    const size_t string_size = is_string ? QoreStringDataHelper(seq).size() : 0;
+    size_t count = 0;
     for (int64 i = start;; i += step) {
         if (check_cancel && ++cancel_check % 100 == 0
                 && qore_check_cancel(xsink, "negative offset range selector")) {
             return -1;
         }
+        // the values selected are counted for every type of sequence: a range can go past the end of it
+        if (is_string ? QoreSquareBracketsOperatorNode::checkStringIndexLimits(i, count, string_size, xsink)
+                : (count % 1000 == 999 && qore_check_walk_limits(xsink, "range selector", 1000))) {
+            return -1;
+        }
+        ++count;
         if (qore_rt_add_selected_value(result, seq, QoreValue(i), string_index_char, negative_offsets, fold,
                 xsink)) {
             return -1;
@@ -25266,6 +25281,10 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
         // matching the AST path's `ReferenceHolder<QoreListNode> holder`.
         ReferenceHolder<QoreListNode> holder(xsink);
         for (auto& i : iset) {
+            // each removal moves the elements that follow
+            if (qore_check_element_limits(xsink, "remove operator")) {
+                break;
+            }
             QoreValue ve = qore_list_private::get(*l)->spliceSingle(i);
             if (ve.isReferenceCounted()) {
                 if (!holder) {
@@ -25326,6 +25345,11 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                         at_start = true;
                     }
                     iset.insert(ind);
+                    // the character is found by a walk from the start of the string
+                    if (qore_check_element_limits(xsink, "remove operator")) {
+                        had_error = true;
+                        return true;
+                    }
                     int cp = str->getUnicodePoint(ind, xsink);
                     if (*xsink) {
                         had_error = true;
@@ -25353,7 +25377,9 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
             ExceptionSink xsink2;
             for (auto& i : iset) {
                 str->splice(i, 1, &xsink2);
-                if (xsink2) break;
+                if (xsink2 || qore_check_element_limits(&xsink2, "remove operator")) {
+                    break;
+                }
             }
             if (xsink2) {
                 xsink->assimilate(xsink2);
@@ -25388,6 +25414,9 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
             }
         }
         for (auto& i : iset) {
+            if (qore_check_element_limits(xsink, "remove operator")) {
+                break;
+            }
             bin->splice(i, 1);
         }
         if (is_delete) {
