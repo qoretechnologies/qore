@@ -1498,9 +1498,9 @@ object sub derive(object lent) {
         f.close();
         # the connection reads only paths with an environment variable for the borrower: from the directory in one that
         # each environment of a test has, up to the root directory, and down again
-        *string var = (select ("TMPDIR", "HOME", "PWD"), (ENV{$1} ?? "").startsWith("/") && is_dir(ENV{$1}))[0];
-        assertTrue(var.val(), "$TMPDIR, $HOME or $PWD is a directory");
-        string ca_file = "$" + var + strmul("/..", 64) + dir.path + "/ca.pem";
+        *string tmp = ENV.TMPDIR;
+        string ca_file = (tmp && tmp.startsWith("/") && is_dir(tmp) ? "$TMPDIR" : "$HOME")
+            + strmul("/..", 64) + dir.path + "/ca.pem";
         foreach bool host_first in (True, False) {
             start();
             RestConnection conn = getConnection({"ssl_ca_file": ca_file});
