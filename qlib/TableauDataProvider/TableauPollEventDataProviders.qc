@@ -53,10 +53,9 @@ public class TableauWatchDatasourcesDataProvider inherits TableauPollEventDataPr
         return "Watch for new datasources in Tableau";
     }
 
-    #! Fetches new datasources since the given date
+    #! Fetches the datasources created at or after the given date
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages("datasources", "datasources.datasource",
-            {"sort": "createdAt:desc"}, 100);
+        return fetchCreatedRecords("datasources", "datasources.datasource", since);
     }
 
     #! Returns the event name
@@ -123,11 +122,9 @@ public class TableauWatchProjectsDataProvider inherits TableauPollEventDataProvi
         return "Watch for new projects in Tableau";
     }
 
-    #! Fetches new projects since the given date
+    #! Fetches the projects created at or after the given date
     private list<hash<auto>> fetchRecords(date since) {
-        # the newest projects come first, as only this many are read
-        return fetchAllPages("projects", "projects.project",
-            {"sort": "createdAt:desc"}, 100);
+        return fetchCreatedRecords("projects", "projects.project", since);
     }
 
     #! Returns the event name

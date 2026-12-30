@@ -671,8 +671,11 @@ module TableauDataProvider {
     - with a connection that returns error responses, a response with an error status is an error also if its body has no
       error of Tableau, for example if it comes from a proxy
     - these triggers have no poll interval anymore, as it had no effect
-    - the trigger for new projects asks for the newest projects first; before, new projects could be missed on a site
-      with more than 100 projects
+    - the triggers for new data sources and new projects ask Tableau for the ones created at or after the last one
+      reported, and read all pages; before, they read only 100 at each look, so new ones could be missed. The start
+      date includes that very time
+    - these two triggers go by the time of creation; before, a change of a data source or a project could be reported
+      as a new one
     - the example data of the triggers for extract refreshes has the resource type that Tableau sends
 
     @subsection tableaudataproviderv1_6 TableauDataProvider v1.6
