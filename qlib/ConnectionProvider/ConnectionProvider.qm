@@ -440,6 +440,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - the information of a connection (@ref ConnectionProvider::AbstractConnection::getInfo()
       "AbstractConnection::getInfo()") gives \c "<masked>" for an option value of more than 65,536 parts; a list or hash
       counts in each place where it is used
+    - a deserialized @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" has the directory of its URL
 
     @section connectionprovider_3_37 ConnectionProvider 3.37
     - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" postpones a ping that is refused as

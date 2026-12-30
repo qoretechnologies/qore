@@ -32,7 +32,7 @@
 %requires GcpAuth
 
 module GoogleCloudStorageRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Google Cloud Storage REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -126,6 +126,9 @@ printf("%d object(s)\n", resp.body.items.size());
     \c restclient_options; neither has an opt-out (see @ref gcpauthintro "GcpAuth").
 
     @section GoogleCloudStorageRestClientRelnotes Release Notes
+
+    @subsection GoogleCloudStorageRestClientv1_4 GoogleCloudStorageRestClient v1.4
+    - a connection's data provider uses the connection's CA certificates
 
     @subsection GoogleCloudStorageRestClientv1_3 GoogleCloudStorageRestClient v1.3
     - The asynchronous client refuses redirects on writes to avoid repeating an operation.
