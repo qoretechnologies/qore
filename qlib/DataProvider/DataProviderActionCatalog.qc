@@ -3791,6 +3791,9 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         of such a mutation to its end, also if it raises an exception, publishQualifiedDiscovery() refuses every token
         with \c DATA-PROVIDER-DISCOVERY-STALE.
 
+        No provider index can be published while a mutation runs, so it must be short and must not run code of the
+        caller.
+
         @param mutation mutation callback returning whether registry state changed; the revision advances only after
             a successful callback returning @ref True
 
@@ -4755,6 +4758,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @param publisher zero-argument publication callback
 
         @return the publisher's result
+
+        @note A \a publisher that runs with the catalog lock does not wait for the static initializers that modules
+        registered with DataProvider::registerStaticInitializer(), as they can register objects in the catalog.  If
+        they have not run before, a data provider that the publisher creates runs them first, except while another
+        thread runs them, or if code that a sandbox governs creates it: the provider is then made without them, no
+        error is raised for that, and they run in the other thread or at the next check of static initialization.
+        Call DataProvider::checkStaticInit() before the discovery is started if the publisher always needs them
 
         @throw DATA-PROVIDER-DISCOVERY-TOKEN-ERROR if the token is forged, discarded, or already used
         @throw DATA-PROVIDER-DISCOVERY-STALE if catalog or inventory state changed after sealing, or is being changed
@@ -8657,11 +8667,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         changed or registered again while the callback ran.
 
         A failure of the callback is retained for the registration of the action whose callback failed: a caller
-        that may not publish what it builds gets the retained failure, and only a caller that may publish calls the
-        callback again, as for a deferred output type (see @ref dataprovider_deferred_output_types).  Replacing the
-        action, removing it, or registering it again after it was removed drops the failure, as does publishing the
-        completed action; a failure of a callback whose action was replaced, removed, registered again or completed while
-        it ran is not retained.
+        that may not publish what it builds gets the retained failure (code that a sandbox governs gets the general
+        error \c DATA-PROVIDER-INITIALIZATION-FAILED for a failure that another call got, without the text and the
+        argument of that error), and only a caller that may publish calls the callback again, as for a deferred output
+        type (see @ref dataprovider_deferred_output_types).  Replacing the action, removing it, or registering it again
+        after it was removed drops the failure, as does publishing the completed action; a failure of a callback whose
+        action was replaced, removed, registered again or completed while it ran is not retained.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or whose
@@ -8684,11 +8695,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw APP-ACTION-ERROR the application is not registered
         @throw ACTION-ERROR the application has no such action
+        @throw DATA-PROVIDER-INITIALIZATION-FAILED the caller is code that a sandbox governs, and the callback failed in
+        an earlier call or in the call of another thread
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not publish what it builds needs the options built and
         is loading a module or holds the catalog lock, or there is no catalog worker
         @throw other the exception of the callback, also when it is retained (see above): the host's own call of the
-        callback raises it as it was raised; a retained failure, which every later caller gets, the host included, has
-        its error, description and argument as plain data (code and objects replaced by text that names them)
+        callback raises it as it was raised; a retained failure, which every later caller that may read it gets, the
+        host included, has its error, description and argument as plain data (code and objects replaced by text that
+        names them)
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options
         @throw SHARED-INIT-CYCLE the catalog worker waits, directly or through others, for this thread
     */
@@ -8789,6 +8803,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Throws the retained failure of the \c get_dynamic_options callback of an action, if any
     /** A failure holds only for the registration whose callback failed; see @ref options_failures
+
+        It is the failure of the call of another reader: code that may not read the details of such failures (see
+        readsFailureDetails()) gets the general error, as it does for the failure of a deferred output type.  The
+        reader whose own call failed gets the error of the callback from its job (see runJob())
     */
     private:internal static throwOptionsFailure(string app, string action) {
         *hash<ExceptionInfo> error;
@@ -8797,6 +8815,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             error = options_failures{app}{action};
         }
         if (error) {
+            if (!DataProviderActionCatalog::readsFailureDetails()) {
+                throw GeneralFailureError, DataProviderActionCatalog::getGeneralFailureText("action", app, action);
+            }
             throw error.err, error.desc, error.arg;
         }
     }
@@ -8882,10 +8903,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     && (!DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::stopPending())) {
                 return;
             }
-            # the failure is raised again to every later reader of the action, also to restricted code: only its
-            # error, description and argument are retained, as plain data, as the catalog's other failure records
-            # are; a failure that a registration retains under the catalog lock was copied before it was taken
-            # (plain) (qore#9682)
+            # the failure is raised again to every later reader of the action that no sandbox governs, also to code
+            # that only parse options restrict (see throwOptionsFailure()): only its error, description and argument
+            # are retained, as plain data, as the catalog's other failure records are; a failure that a registration
+            # retains under the catalog lock was copied before it was taken (plain) (qore#9682)
             hash<ExceptionInfo> retained = FailureCopyError;
             retained = plain ? ex : DataProviderSandboxState::toPlainFailure(ex);
             # released after the lock (see setOptionsGeneration())
@@ -10897,6 +10918,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         leaves those registered meanwhile to the next check as well: that thread holds the lock of the initializers and
         waits for it.
 
+        A thread that holds the catalog's lock (in the publisher of publishQualifiedDiscovery()) waits for no other
+        thread here: the thread that runs the initializers, also a catalog worker, needs that lock for what they
+        register.  It runs them itself if it may and no other thread runs them; otherwise they are left to the other
+        thread or to the next check.
+
+        @param no_wait set to @ref True if the caller holds the catalog's lock, so that it must not wait for a thread
+        that runs the initializers
+
         @return @ref False if the caller runs the initializers itself, @ref True if it leaves them to another thread
 
         @throw DATA-PROVIDER-LAZY-INIT-ERROR the caller is loading a module, or there is no catalog worker
@@ -10905,7 +10934,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @since %DataProvider 3.21
     */
-    static bool runStaticInitOnWorker() {
+    static bool runStaticInitOnWorker(reference<bool> no_wait) {
+        no_wait = lck.lockOwner();
         bool own_job = DataProviderActionCatalog::takeOwnJob("static_init");
         # the thread that waits for this catalog worker or host thread runs the initializers (see runOnWorker())
         if (Priv::_host_static_init) {
@@ -10921,6 +10951,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (get_module_context_path()) {
             throw "DATA-PROVIDER-LAZY-INIT-ERROR", "the static initializers of the data provider module have not run, "
                 "and a thread that may not run them and that is loading a module cannot wait for them";
+        }
+        # the worker needs the lock that this thread holds
+        if (no_wait) {
+            return True;
         }
         DataProviderActionCatalog::checkFork();
         DataProviderActionCatalog::runOnWorker({"static_init": True});
@@ -11434,8 +11468,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Runs a job on the current thread, a catalog worker or a host thread that runs it for one
     /** The reader is code that may not publish what it builds, as sandboxed code is: it gets the failure, which the
         code of the job (host code) raised, with its error, description and argument as plain data, as every later
-        reader of a retained failure does; its location, call stack and chained exception are not kept, and the original
-        is released without ending the worker (see runForFailure()) (qore#9682)
+        reader of a retained failure that no sandbox governs does; its location, call stack and chained exception are
+        not kept, and the original is released without ending the worker (see runForFailure()) (qore#9682)
 
         @return the result for the reader of the job, or @ref NOTHING if a stop of this thread (the host cancelled or
         interrupted it) ended the job
@@ -12015,8 +12049,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if a failure of a job is a stop of the catalog worker's thread: a cancellation or an interrupt
     /** Only one that is pending is (see stopPending()): a callback can raise an error with the name of a stop itself,
-        which its reader gets as the callback's error, as every later reader does (see retainOptionsFailure()).  Its
-        error code is compared with \c ===, which calls no code of the value
+        which its reader gets as the callback's error, as every later reader that no sandbox governs does (see
+        retainOptionsFailure()).  Its error code is compared with \c ===, which calls no code of the value
     */
     private:internal static bool isWorkerStop(hash<ExceptionInfo> failure) {
         return (failure.err === "THREAD-CANCELLED" || failure.err === "PROGRAM-INTERRUPTED")
@@ -12373,7 +12407,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns @ref True if a stop of the current thread is pending: a cancellation, an interrupt or a limit of its
     #! sandbox
     /** A stop is a request that stays pending until it is cleared, and every cancellation point raises it again: the
-        lock of a mutex of its own, which no other thread holds, is one, and raises nothing else but the stack limit.
+        lock of a mutex of its own, which no other thread holds, is one, and raises nothing else but the stack limit,
+        which counts as a stop here (\c STACK-LIMIT-EXCEEDED is the name of one, see @ref StopFailures).
         Not in a deferral of the cancellation of the thread (defer_thread_cancel()), where no stop is raised; never
         throws
     */

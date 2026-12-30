@@ -494,6 +494,7 @@ entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActio
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setOutputTypeRetryClock output-type-retry-clock
 entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setPlainDataMaxBytes plain-data-bound
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setSchemeLookupCallback scheme-lookup-callback
+reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOptionsFailure
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOutputTypeFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait
