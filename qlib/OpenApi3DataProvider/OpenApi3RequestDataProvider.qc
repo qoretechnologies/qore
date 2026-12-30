@@ -806,7 +806,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
         string raw = getUriValue(v, format);
         if (allow_reserved) {
-            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]");
+            # A form decoder splits on ampersands and reads a plus as a space.
+            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]&+");
         }
         return encode_url(raw, True);
     }
