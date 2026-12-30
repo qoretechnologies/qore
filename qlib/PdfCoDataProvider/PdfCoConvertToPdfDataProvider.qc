@@ -114,7 +114,7 @@ public class PdfCoConvertToPdfDataProvider inherits PdfCoDataProviderBase {
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         req = uploadFileIfNeeded(req);
-        return doPost("pdf/convert/from/doc", req);
+        return doConversion("pdf/convert/from/doc", req);
     }
 
     #! Returns static provider info

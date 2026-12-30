@@ -452,7 +452,7 @@ begun.waitForZero();
     #! Runs a script that loads a module with the given code; returns what it wrote
     /** The name of the module sorts before AsyncSocketIo, so that its \c del code runs first
     */
-    private string runWithModule(string del_code, string mod_code) {
+    private string runWithModule(string del_code, string mod_code, *string main_code) {
         TmpDir dir("app-delivery-");
         File f();
         f.open2(dir.path + "/ADeliveryEnd.qm", O_CREAT | O_WRONLY | O_TRUNC);
@@ -464,8 +464,8 @@ begun.waitForZero();
         string script = dir.path + "/end.q";
         f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(sprintf("%%modern\n%%prepend-module-path \"%s\"\n%%append-module-path \"%s\"\n"
-            "%%requires ADeliveryEnd\nprint(\"main\");\n", normalize_dir(get_script_dir() + "/../../../../qlib"),
-            dir.path));
+            "%%requires ADeliveryEnd\nprint(\"main\");\n%s\n", normalize_dir(get_script_dir() + "/../../../../qlib"),
+            dir.path, main_code ?? ""));
         f.close();
         hash<ExecModeHarness::ModeRunResult> h = ExecModeHarness::run_command(sprintf("'%s' -b '%s'",
             TestInterpreter::qore_interpreter(), script));
@@ -616,6 +616,25 @@ public class Data {
     }
 }
 thread_local *Held data;"), "threads that are released");
+
+        # a script ending with a pending cancellation on the main thread (from a background thread) still runs
+        # DeliveryPools::stop() cleanly via process-end deferral in qore_cleanup() (qore#10197)
+        assertEq("main script-end del", runWithModule(
+            "print(\" del\");",
+            "public sub run_bg_cancel() {
+    Counter run(1);
+    ApplicationDelivery d();
+    d.submit(sub () { run.dec(); }, sub () {});
+    run.waitForZero();
+    int tid = gettid();
+    defer_thread_cancel(sub () {
+        Counter done(1);
+        background sub () { cancel_thread(tid); done.dec(); }();
+        done.waitForZero();
+    });
+    print(\" script-end\");
+}",
+            "ADeliveryEnd::run_bg_cancel();"), "script ending with pending cancellation from background thread");
     }
 
     forkTest() {

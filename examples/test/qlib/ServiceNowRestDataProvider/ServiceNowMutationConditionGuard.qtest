@@ -189,6 +189,9 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
             rows += fault_extra_record;
         }
         int total_count = rows.size();
+        if (fault_mode == "page_error" && params.sysparm_offset.toInt()) {
+            return makeJsonResponse(500, {"error": "failed"});
+        }
         if (exists params.sysparm_offset) {
             int off = params.sysparm_offset.toInt();
             if (off >= rows.size()) {
@@ -199,6 +202,12 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
         }
         if (exists params.sysparm_limit) {
             int lim = params.sysparm_limit.toInt();
+            if (fault_mode.equalPartial("page_") && lim > 2) {
+                lim = 2;
+            }
+            if (fault_mode == "page_cut" && params.sysparm_offset.toInt()) {
+                rows = ();
+            }
             if (lim > 0 && rows.size() > lim) {
                 rows = rows[0..(lim - 1)];
             }
@@ -220,7 +229,24 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
         }
 
         hash<auto> extra_hdr = {};
-        if (fault_mode == "multi_page_header") {
+        if (fault_mode == "page_blind" || fault_mode == "page_equal") {
+            rows = params.sysparm_offset.toInt() >= 4 ? () : ({"category": "same"}, {"category": "same"});
+            if (fault_mode == "page_equal") {
+                extra_hdr."X-Total-Count" = "4";
+            }
+        } else if (fault_mode == "page_overlap") {
+            int off = params.sysparm_offset.toInt();
+            rows = off >= 4 ? () : ({"category": "same"}, {"category": off ? "other" : "same"});
+        } else if (fault_mode == "page_single" || fault_mode == "page_single_stuck") {
+            rows = params.sysparm_offset.toInt() >= (fault_mode == "page_single" ? 2 : 3)
+                ? () : ({"category": "same"},);
+        } else if (fault_mode == "page_link" && !params.sysparm_offset.toInt()) {
+            # Access controls can leave no visible row in the first page.
+            rows = ();
+            extra_hdr."Link" = "<http://127.0.0.1:1/untrusted?sysparm_offset=2&sysparm_limit=2>; rel=\"next\"";
+        } else if (fault_mode == "page_stuck") {
+            extra_hdr."Link" = "<http://127.0.0.1:1/untrusted?sysparm_offset=0>; rel=\"next\"";
+        } else if (fault_mode == "multi_page_header") {
             extra_hdr."X-Total-Count" = sprintf("%d", rows.size() + 5);
             extra_hdr."Link" = "<http://127.0.0.1/api/now/table/incident?sysparm_offset=10>;rel=\"next\"";
         } else if (params.sysparm_suppress_pagination_header != "true") {
@@ -426,6 +452,7 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
             \testSearchOptions());
         addTestCase("XML responses (0, 1, 2 records, lying stand-in, limit/max_records) and sys_id checks",
             \testXmlResponsesAndSysIdChecks());
+        addTestCase("paged searches", \testPages());
         addTestCase("normal searchRecords stays unchanged", \testSearchUnchanged());
         set_return_value(main());
     }
@@ -606,7 +633,7 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
             handler.resetRecords(ds_zero);
             assertEq((ID3,), (map $1.sys_id, tbl.searchRecords(expr(QUERY_OP_EQ, "priority", zero))),
                 sprintf("search %y", zero));
-            assertEq("priority=0", handler.requests[0].params.sysparm_query);
+            assertEq("priority=0^ORDERBYsys_id", handler.requests[0].params.sysparm_query);
             if (zero.typeCode() != NT_INT) {
                 # an update or a delete takes no float or number for an integer field
                 continue;
@@ -1007,8 +1034,14 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
             {"label": "negative max_records", "opts": {"max_records": -1}},
             {"label": "limit > page limit", "opts": {"limit": 10001}},
             {"label": "columns option", "opts": {"columns": ("category",)}},
-            {"label": "groupby option", "opts": {"groupby": ("category",)}},
         );
+        # The provider rejects unsupported options before it enters the mutation implementation.
+        handler.resetRecords(makeDataset());
+        hash<auto> groups = {"groupby": ("category",)};
+        assertThrows("SEARCH-OPTION-ERROR", \tbl.updateRecords(),
+            ({"category": "x"}, expr(QUERY_OP_EQ, "category", "net"), groups));
+        assertThrows("SEARCH-OPTION-ERROR", \tbl.deleteRecords(), (expr(QUERY_OP_EQ, "category", "net"), groups));
+        assertEq(0, handler.requests.size());
         foreach hash<auto> bo in (bad_opts) {
             handler.resetRecords(makeDataset());
             assertThrows("UPDATE-RECORDS-ERROR", "SEARCH-OPTION-ERROR", \tbl.updateRecords(),
@@ -1155,6 +1188,82 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
                 sprintf("%s duplicate sys_id delete refused", fmt));
             assertEq(0, handler.mutationRequestCount(), sprintf("%s duplicate sys_id delete sends 0 DELETE", fmt));
             assertEq(all_ids, sort(keys handler.records), sprintf("%s duplicate sys_id removes nothing", fmt));
+        }
+    }
+
+    testPages() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable();
+        assertFalse(tbl.getSearchOptions().hasKey("groupby"));
+        handler.resetRecords(makeDataset(), "page_cap");
+        assertEq((), (map $1, tbl.searchRecords(NOTHING, {"limit": 0})));
+        assertEq(0, handler.requests.size());
+        auto rows = tbl.searchRecords();
+        assertTrue(rows.next());
+        assertEq(ID1, rows.getValue().sys_id);
+        assertEq(1, handler.requests.size());
+        assertEq("ORDERBYsys_id", handler.requests[0].params.sysparm_query);
+        assertEq((ID2, ID3, ID4, ID5, ID6), (map $1.sys_id, rows));
+        assertEq(3, handler.requests.size());
+        handler.resetRecords(makeDataset(), "page_cap");
+        assertEq((ID2, ID3, ID4), (map $1.sys_id, tbl.searchRecords(NOTHING, {"offset": 1, "limit": 3})));
+        assertEq(2, handler.requests.size());
+        handler.resetRecords(makeDataset(), "page_link");
+        assertEq((ID3, ID4, ID5, ID6), (map $1.sys_id, tbl.searchRecords()));
+        handler.resetRecords(makeDataset(), "page_equal");
+        assertEq(("same", "same", "same", "same"), (map $1.category, tbl.searchRecords()));
+        assertEq(2, handler.requests.size());
+        handler.resetRecords(makeDataset(), "page_blind");
+        assertEq(("same", "same", "same", "same"), (map $1.category, tbl.searchRecords(NOTHING, {"limit": 4})));
+        handler.resetRecords(makeDataset(), "page_blind");
+        rows = tbl.searchRecords();
+        assertTrue(rows.next());
+        assertTrue(rows.next());
+        assertThrows("SEARCH-ERROR", sub () { rows.next(); });
+        assertEq(2, handler.requests.size());
+        handler.resetRecords(makeDataset(), "page_overlap");
+        assertEq(("same", "same", "same", "other"), (map $1.category, tbl.searchRecords()));
+        handler.resetRecords(makeDataset(), "page_single");
+        assertEq(("same", "same"), (map $1.category, tbl.searchRecords()));
+        handler.resetRecords(makeDataset(), "page_single_stuck");
+        assertThrows("SEARCH-ERROR", sub () { map $1, tbl.searchRecords(); });
+        assertEq(3, handler.requests.size());
+        handler.resetRecords(makeDataset(), "page_stuck");
+        assertThrows("SEARCH-ERROR", sub () { map $1, tbl.searchRecords(); });
+        handler.resetRecords(makeDataset(), "page_cap");
+        list<hash<auto>> projected = map $1, tbl.searchRecords(NOTHING, {"columns": ("category",)});
+        assertEq(6, projected.size());
+        assertEq(("category",), keys projected[0]);
+        handler.resetRecords(makeDataset(), "page_cap");
+        rows = tbl.searchRecords(NOTHING, {"orderbydesc": ("priority", "category")});
+        assertTrue(rows.next());
+        delete rows;
+        assertEq(1, handler.requests.size());
+        assertEq("ORDERBYDESCpriority^ORDERBYDESCcategory^ORDERBYsys_id", handler.requests[0].params.sysparm_query);
+        handler.resetRecords(makeDataset(), "page_cap");
+        rows = tbl.searchRecords();
+        assertTrue(rows.next());
+        string added = "00000000000000000000000000000007";
+        handler.records{added} = {"sys_id": added};
+        assertEq((ID2, ID3, ID4, ID5, ID6, added), (map $1.sys_id, rows));
+        handler.resetRecords(makeDataset(), "page_cap");
+        rows = tbl.searchRecords();
+        assertTrue(rows.next());
+        handler.records{"00000000000000000000000000000000"} = {"sys_id": "00000000000000000000000000000000"};
+        assertTrue(rows.next());
+        assertThrows("SEARCH-ERROR", sub () { rows.next(); });
+        foreach string mode in (("page_error", "page_cut")) {
+            handler.resetRecords(makeDataset(), mode);
+            bool failed = False;
+            try {
+                map $1, tbl.searchRecords();
+            } catch () {
+                failed = True;
+            }
+            assertTrue(failed, mode);
+            assertEq(2, handler.requests.size());
         }
     }
 

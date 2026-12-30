@@ -83,7 +83,9 @@ class QueryCaptureClient inherits ServiceNowRestClientIo {
 
     hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
         *list<string> m = (path =~ x/[?&]sysparm_query=([^&]*)/);
+        # These checks compare predicates. The paging tests check the ordering separately.
         last_query = m[0] ?? "";
+        last_query =~ s/\^ORDERBYsys_id$//;
         paths += path;
         return <RestClient::RestResponseInfo>{
             "status_code": 200,
@@ -107,6 +109,7 @@ class RecordClient inherits QueryCaptureClient {
 
     hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
         hash<RestClient::RestResponseInfo> rv = QueryCaptureClient::restGet(path, hdr);
+        rv.headers."x-total-count" = "1";
         rv.body = {"response": {"result": ({"sys_id": id, "string": "a",
             "glide_date_time": "2026-07-01 08:00:00", "glide_date": "2026-07-01"},)}};
         return rv;

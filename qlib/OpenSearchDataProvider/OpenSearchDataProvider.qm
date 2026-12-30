@@ -47,7 +47,7 @@
 module OpenSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for OpenSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -352,6 +352,18 @@ module OpenSearchDataProvider {
 
     The name of the OpenSearch data provider factory is <b><tt>opensearch</tt></b>.
 
+    @subsection opensearchdataprovider_paging Reading search results
+
+    Ordinary index searches now use a scroll and read all matching hits by default. The first request
+    asks for an exact hit count, which can increase search cost. Each fetch requests up to 1000 hits.
+    Further pages require additional requests and the server keeps a search context open between them.
+    Set \c limit to cap the result count. A limit of zero sends no search request.
+
+    Consume each page within the default one-minute scroll keep-alive. A delay can cause the next
+    request to fail if the context expires. Release the iterator promptly if stopping early.
+    On completion, failure or destruction the iterator attempts to clear the latest scroll ID.
+    It compares index and document IDs with the preceding page to detect a stalled scroll.
+
     @section opensearchdataprovider_examples OpenSearch Data Provider Examples
 
     These examples are with \c qdp, the command-line interface to the Data Provider API.
@@ -423,6 +435,12 @@ module OpenSearchDataProvider {
     @endverbatim
 
     @section opensearchdataprovider_relnotes Release Notes
+
+    @subsection opensearchdataprovider_v1_8 OpenSearchDataProvider v1.8
+    - the record iterators of a scrolling search cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
+    - record searches scroll through the results and detect repeated pages
+      (see @ref opensearchdataprovider_paging)
 
     @subsection opensearchdataprovider_v1_7 OpenSearchDataProvider v1.7
     - supports direct bulk creation and single and bulk index upserts and discards failed write buffers

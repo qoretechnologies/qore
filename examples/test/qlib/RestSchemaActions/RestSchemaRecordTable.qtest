@@ -1991,6 +1991,9 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
             "length(@name) == 0": (),
             "upr(@name) != \"A\"": ("i_3",),
             "@count != 5 || @count == null": ("i_1", "i_2", "i_3"),
+            # a function of a field and a value is evaluated for each record, in an update and a delete as well
+            "!listContains(@tags, \"x\")": ("i_3",),
+            "@tags == null || !listContains(@tags, \"x\")": ("i_1", "i_2", "i_3"),
         }.pairIterator()) {
             hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(i.key);
             assertEq(i.value, (map $1.id, items.searchRecords(exp)) ?? (), i.key + ": search");
@@ -2002,20 +2005,6 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
                 assertEq((map "/api/items/" + $1, i.value), (map rest.paths[$#], rest.methods, $1 == method),
                     i.key + ": the records of " + method);
             }
-        }
-        # a function of a field and a value finds records, but an update or a delete with it fails closed for now: it is
-        # refused before any record is changed
-        foreach hash<auto> i in ({
-            "!listContains(@tags, \"x\")": ("i_3",),
-            "@tags == null || !listContains(@tags, \"x\")": ("i_1", "i_2", "i_3"),
-        }.pairIterator()) {
-            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(i.key);
-            assertEq(i.value, (map $1.id, items.searchRecords(exp)) ?? (), i.key + ": search");
-            string text = "WHERE-ERROR: field \"tags\": .* is not supported in a condition of an update or delete";
-            rest.reset();
-            assertThrows("UPDATE-RECORDS-ERROR", text, \items.updateRecords(), ({"status": "closed"}, exp));
-            assertThrows("DELETE-RECORDS-ERROR", text, \items.deleteRecords(), exp);
-            assertEq((), (select rest.methods, $1 != "GET") ?? (), i.key + ": nothing is changed");
         }
     }
 

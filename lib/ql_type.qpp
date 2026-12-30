@@ -517,9 +517,9 @@ binary b = binary(str);
     @see <string>::toBinary()
 */
 binary binary(softstring value) [flags=CONSTANT,NAMED_ARGS] {
-   BinaryNode *b = new BinaryNode;
+   SimpleRefHolder<BinaryNode> b(new BinaryNode);
    b->append(value->getBuffer(), value->strlen());
-   return b;
+   return b.release();
 }
 
 //! Always returns the same binary object passed

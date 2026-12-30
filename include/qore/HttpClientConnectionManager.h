@@ -561,6 +561,16 @@ public:
         const QoreHashNode* headers, const void* body, size_t body_len,
         int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink = nullptr);
 
+    //! Like @ref request(), but reports whether the request reached a connection stream
+    /** @param submitted if non-null, set to @c true when the request was submitted to a stream (so the peer may
+        have processed it) or @c false when it was never submitted; a caller that must not replay a non-idempotent
+        request after a failed opportunistic upgrade uses this to tell the two apart (qore#7247)
+    */
+    DLLEXPORT QoreHashNode* request(const char* method,
+        const char* scheme, const char* host, int port, const char* path,
+        const QoreHashNode* headers, const void* body, size_t body_len,
+        int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted);
+
     //! Submits a streaming request and returns a Channel for reading
     /** Like @ref request but uses Channel-based incremental delivery
         for the response.  The caller reads headers, body chunks, and

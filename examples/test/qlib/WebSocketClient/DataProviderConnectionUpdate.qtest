@@ -15,6 +15,7 @@
 class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
     public {
         int connects = 0;
+        int disconnects = 0;
     }
 
     constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {
@@ -23,6 +24,11 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
     hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
         ++connects;
         return {};
+    }
+
+    disconnect() {
+        ++disconnects;
+        WebSocketClientWithSerialization::disconnect();
     }
 }
 
@@ -69,15 +75,41 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
             TestProvider provider(client);
             list<string> events = ();
             foreach string event in (("first", "second")) {
+                OfflineClient previous = provider.current();
                 OfflineClient next_client();
                 provider.updateConnectionObjects(next_client, next_client);
                 assertTrue(provider.current() === next_client, label);
                 assertEq(1, next_client.connects, label);
+                assertEq(1, previous.disconnects, label);
+                assertEq(0, next_client.disconnects, label);
                 assertEq(count, next_client.getObserverCount(), label);
                 next_client.notifyObservers(event, {});
                 push events, event;
                 assertEq((map events, observers), (map $1.seen, observers), label);
             }
+            # a copy whose connection is replaced has a client of its own, and the original keeps its client
+            {
+                OfflineClient current = provider.current();
+                TestProvider copied = provider.copy();
+                OfflineClient own();
+                copied.updateConnectionObjects(own, own);
+                assertEq(0, current.disconnects, label);
+                assertEq(count, current.getObserverCount(), label);
+                assertEq(0, own.getObserverCount(), label);
+                delete copied;
+                assertEq(1, own.disconnects, label);
+                assertEq(0, current.disconnects, label);
+                # with the client that it has, a copy stays a copy
+                copied = provider.copy();
+                copied.updateConnectionObjects(current, current);
+                delete copied;
+                assertEq(0, current.disconnects, label);
+                assertEq(count, current.getObserverCount(), label);
+            }
+            # the end of the provider disconnects the client that it has then
+            OfflineClient last = provider.current();
+            delete provider;
+            assertEq(1, last.disconnects, label);
         }
     }
 }

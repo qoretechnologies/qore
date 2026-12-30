@@ -80,12 +80,21 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
         *AbstractDataProviderType m_response_type;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the method provider
     /** @param service the service name
         @param method the method name
         @param opts provider options
     */
     constructor(string service, string method, hash<ConnectDataProviderOptions> opts) {
+        holder_id = get_object_unique_hash(self);
         m_service = service;
         m_method = method;
         m_opts = opts;
@@ -99,6 +108,7 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
     */
     constructor(string service, string method, hash<ConnectDataProviderOptions> opts,
             hash<auto> method_desc) {
+        holder_id = get_object_unique_hash(self);
         m_service = service;
         m_method = method;
         m_opts = opts;
@@ -343,8 +353,20 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
         return results;
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the client with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     #! Destructor — release client resources
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         AutoLock al(m_client_mx);
         if (m_client) {
             m_client.shutdown();

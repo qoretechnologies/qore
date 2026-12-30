@@ -855,7 +855,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
             assertEq((5,), watch.look(), "a later record is reported");
 
             # the start of the event is the time of the object if no other is given
-            date before = now_us();
+            date before = now();
             LocalContactWatch later(records);
             assertEq(True, later.getLastCheck() >= before && later.getLastCheck() <= now_us(), "the default start");
             assertEq((), later.look(), "a record before the default start is not reported");

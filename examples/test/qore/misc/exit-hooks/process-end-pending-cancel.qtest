@@ -1,0 +1,478 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-exec-mode: parent - checks child Program deletion in-process and process-end teardown in child processes
+# test-platform: macos - process-end thread cancellation deferral, exit hooks, fork(), signals, and qcc executable
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class ProcessEndPendingCancelTest
+
+#! Verifies that a pending cancellation on the main thread does not abort process-end teardown (qore#10197)
+class ProcessEndPendingCancelTest inherits QUnit::Test {
+    public {
+        #! hang guard for deterministic waits
+        const HangGuard = 10s;
+    }
+
+    constructor() : Test("process-end pending cancellation", "1.0", \ARGV) {
+        addTestCase("exit hook with AutoLock completes after caught THREAD-CANCELLED", \exitHookAutoLockTest());
+        addTestCase("background thread finishes when main thread ends with pending cancellation",
+            \backgroundThreadDrainTest());
+        addTestCase("child Program deletion remains interruptible", \childProgramDeletionInterruptibleTest());
+        addTestCase("module static object destructor completes with pending cancellation",
+            \moduleStaticObjectDestructorTest());
+        addTestCase("fork child with pending cancellation exits cleanly", \forkChildPendingCancelTest());
+        addTestCase("second wanted end (exit, signal, sandbox limit) still ends teardown", \secondWantedEndTest());
+        addTestCase("compiled qcc executable completes process-end teardown with pending cancellation",
+            \compiledQccTest());
+        set_return_value(main());
+    }
+
+    exitHookAutoLockTest() {
+        string code = "
+Mutex m();
+Queue q();
+Counter started(1);
+background sub () {
+    started.dec();
+    try {
+        *int v = q.get(5s);
+        if (!exists v) {
+            printf(\"worker-stopped\\n\");
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"worker-%s\\n\", ex.err);
+    }
+}();
+started.waitForZero();
+register_exit_hook(sub () {
+    AutoLock al(m);
+    q.push(NOTHING);
+    printf(\"hook-done\\n\");
+});
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () {
+        cancel_thread(t, \"pending at exit\");
+        done.dec();
+    }();
+    done.waitForZero();
+});
+# observe and catch THREAD-CANCELLED deterministically, leaving it pending
+try {
+    AutoLock al(m);
+} catch (hash<ExceptionInfo> ex) {
+    if (ex.err != \"THREAD-CANCELLED\") {
+        rethrow;
+    }
+}
+";
+        hash<auto> r = runScript(code);
+        assertEq(0, r.rc, sprintf("stdout=%y stderr=%y", r.stdout, r.stderr));
+        assertEq("", r.stderr, sprintf("unexpected stderr: %y", r.stderr));
+        assertTrue(r.stdout =~ /hook-done/, sprintf("stdout=%y", r.stdout));
+        assertTrue(r.stdout =~ /worker-stopped/, sprintf("stdout=%y", r.stdout));
+    }
+
+    backgroundThreadDrainTest() {
+        string code = "
+Counter bg_go(1);
+background sub () {
+    bg_go.waitForZero();
+    usleep(50ms);
+    printf(\"bg-done\\n\");
+}();
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () {
+        cancel_thread(t);
+        done.dec();
+    }();
+    done.waitForZero();
+});
+bg_go.dec();
+";
+        hash<auto> r = runScript(code);
+        assertEq(0, r.rc, sprintf("stdout=%y stderr=%y", r.stdout, r.stderr));
+        assertEq("", r.stderr, sprintf("unexpected stderr: %y", r.stderr));
+        assertTrue(r.stdout =~ /bg-done/, sprintf("stdout=%y", r.stdout));
+    }
+
+    childProgramDeletionInterruptibleTest() {
+        string child_src = "
+class SbObj {
+    private {
+        Queue q;
+    }
+    constructor(Queue q) {
+        self.q = q;
+    }
+    destructor() {
+        q.push(\"sb-dtor-ran\");
+    }
+}
+our *SbObj gobj;
+sub init(Queue q) {
+    gobj = new SbObj(q);
+}
+";
+        # Baseline without a pending cancellation: the sandboxed child Program's destructor runs
+        {
+            Queue q0();
+            SandboxManager sm0();
+            Program p0(PO_NEW_STYLE | PO_NO_THREAD_CONTROL, True);
+            p0.setSandboxManager(sm0);
+            p0.parse(child_src, "child-pgm-baseline");
+            p0.callFunction("init", q0);
+            delete p0;
+            assertEq("sb-dtor-ran", q0.get(HangGuard));
+        }
+
+        # Deleting a sandboxed child Program while a cancellation is pending must still honour the cancellation
+        # (its sandboxed destructor is skipped) and must leave the cancellation pending on the deleting thread
+        Queue q();
+        Counter finished(1);
+        background sub () {
+            on_exit finished.dec();
+            SandboxManager sm();
+            Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL, True);
+            p.setSandboxManager(sm);
+            p.parse(child_src, "child-pgm-interruptible");
+            p.callFunction("init", q);
+            int tid = gettid();
+            defer_thread_cancel(sub () {
+                Counter cancelled(1);
+                background sub () {
+                    cancel_thread(tid, "cancel before child delete");
+                    cancelled.dec();
+                }();
+                cancelled.waitForZero();
+            });
+            # Cancellation is now pending on this thread; deleting the sandboxed child Program skips its destructor
+            delete p;
+            # The pending cancellation was NOT cleared by child Program deletion
+            try {
+                Mutex m();
+                AutoLock al(m);
+                q.push("not-cancelled");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq(0, finished.waitForZero(HangGuard));
+        assertEq("THREAD-CANCELLED", q.get(HangGuard));
+        assertEq(0, q.size(), "sandboxed child Program destructor did not run under pending cancellation");
+    }
+
+    moduleStaticObjectDestructorTest() {
+        string dir = make_tmp_dir("pending-cancel-mod-");
+        on_exit remove_tree(dir);
+
+        string mod_path = dir + "/PendingCancelMod.qm";
+        File mf();
+        mf.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+        mf.write("module PendingCancelMod {
+    version = \"1.0\";
+    desc = \"test module with static object destructor\";
+    author = \"Qore\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+%modern
+public class PendingCancelStaticHolder {
+    private {
+        Mutex m();
+    }
+    destructor() {
+        AutoLock al(m);
+        printf(\"static-dtor\\n\");
+    }
+}
+public class PendingCancelRegistry {
+    public {
+        static PendingCancelStaticHolder holder();
+    }
+    static touch() {
+    }
+}
+");
+        mf.close();
+
+        string code = "
+%requires PendingCancelMod
+PendingCancelRegistry::touch();
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () {
+        cancel_thread(t);
+        done.dec();
+    }();
+    done.waitForZero();
+});
+";
+        hash<auto> r = runScript(code, dir);
+        assertEq(0, r.rc, sprintf("stdout=%y stderr=%y", r.stdout, r.stderr));
+        assertEq("", r.stderr, sprintf("unexpected stderr: %y", r.stderr));
+        assertTrue(r.stdout =~ /static-dtor/, sprintf("stdout=%y", r.stdout));
+    }
+
+    forkChildPendingCancelTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        # Test AsyncSocketIo ApplicationDelivery in a fork child ending with pending cancellation (both without and
+        # with child delivery usage), matching the fk2.qr scenario
+        string fk_code = "
+%requires AsyncSocketIo
+sub set_pending_cancel() {
+    int t = gettid();
+    defer_thread_cancel(sub () {
+        Counter done(1);
+        background sub () { cancel_thread(t); done.dec(); }();
+        done.waitForZero();
+    });
+}
+Counter run(1);
+ApplicationDelivery d();
+d.submit(sub () { run.dec(); }, sub () {});
+run.waitForZero();
+hash<PipeInfo> pipe = File::getPipe();
+flush();
+int pid = fork();
+if (pid) {
+    pipe.write.close();
+    try {
+        while (pipe.read.readBinary(4096, 10s)) {
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        kill(pid, SIGKILL);
+        rethrow;
+    }
+    exit(0);
+}
+pipe.read.close();
+if (ARGV[0] == \"use\") {
+    Counter c(1);
+    ApplicationDelivery cd();
+    cd.submit(sub () { c.dec(); }, sub () {});
+    c.waitForZero();
+}
+set_pending_cancel();
+printf(\"child-end\\n\");
+flush();
+";
+        foreach string mode in (("plain", "use")) {
+            hash<auto> r = runScript(fk_code, NOTHING, (mode,));
+            assertEq(0, r.rc, sprintf("mode=%s stdout=%y stderr=%y", mode, r.stdout, r.stderr));
+            assertEq("", r.stderr, sprintf("mode=%s unexpected stderr: %y", mode, r.stderr));
+            assertTrue(r.stdout =~ /child-end/, sprintf("mode=%s stdout=%y", mode, r.stdout));
+        }
+
+        # DataProviderActionCatalog exit hook in a fork child with pending cancellation
+        string dp_code = "
+%requires DataProvider
+sub set_pending_cancel() {
+    int t = gettid();
+    defer_thread_cancel(sub () {
+        Counter done(1);
+        background sub () { cancel_thread(t); done.dec(); }();
+        done.waitForZero();
+    });
+}
+DataProviderActionCatalog::getAllApps();
+hash<PipeInfo> pipe = File::getPipe();
+flush();
+int pid = fork();
+if (pid) {
+    pipe.write.close();
+    try {
+        while (pipe.read.readBinary(4096, 10s)) {
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        kill(pid, SIGKILL);
+        rethrow;
+    }
+    exit(0);
+}
+pipe.read.close();
+set_pending_cancel();
+printf(\"dp-child-end\\n\");
+flush();
+";
+        hash<auto> r = runScript(dp_code);
+        assertEq(0, r.rc, sprintf("dp stdout=%y stderr=%y", r.stdout, r.stderr));
+        assertEq("", r.stderr, sprintf("dp unexpected stderr: %y", r.stderr));
+        assertTrue(r.stdout =~ /dp-child-end/, sprintf("dp stdout=%y", r.stdout));
+    }
+
+    secondWantedEndTest() {
+        # 1. exit() called in an exit hook while cancellation is pending still ends immediately with the requested code
+        string exit_code = "
+register_exit_hook(sub () {
+    exit(42);
+});
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () { cancel_thread(t); done.dec(); }();
+    done.waitForZero();
+});
+";
+        hash<auto> r = runScript(exit_code);
+        assertEq(42, r.rc, sprintf("stdout=%y stderr=%y", r.stdout, r.stderr));
+
+        # 2. A hanging exit hook with pending cancellation is still ended promptly by SIGTERM (synchronized via FIFO)
+        string dir = make_tmp_dir("pending-cancel-sig-");
+        on_exit remove_tree(dir);
+        string fifo = dir + "/ready.fifo";
+        string script = dir + "/hang.qr";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+register_exit_hook(sub () {
+    File rf();
+    rf.open2(%y, O_WRONLY);
+    rf.write(\"ready\\n\");
+    rf.close();
+    Counter never(1);
+    never.waitForZero();
+});
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () { cancel_thread(t); done.dec(); }();
+    done.waitForZero();
+});
+", fifo));
+        f.close();
+
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string sh_cmd = sprintf(
+            "mkfifo '%s' && '%s' '%s' & p=$!; read line < '%s'; kill -TERM $p 2>/dev/null; wait $p",
+            fifo, qore_bin, script, fifo);
+        hash<auto> sr = ExecModeHarness::run_command(sh_cmd);
+        assertEq(128 + SIGTERM, sr.rc, sprintf("expected SIGTERM exit status (128+SIGTERM), got %d", sr.rc));
+
+        # 3. A trusted-governed sandbox wall-time limit still ends a wait in an exit hook even while a pending
+        # thread cancellation is deferred by QoreProcessEndCancelDeferralHelper (limits-only deferral)
+        string sb_code = "
+SandboxManager sm();
+sm.setUncontrolledApiPolicy(True);
+sm.setWallTimeLimit(100);
+Program sp(PO_NEW_STYLE, True);
+sp.parse(\"sub wait_forever() { Counter never(1); never.waitForZero(5s); }\", \"sb-hang\");
+sp.setSandboxManager(sm);
+our *Program gsp = sp;
+remove sp;
+register_exit_hook(sub () {
+    try {
+        gsp.callFunction(\"wait_forever\");
+        printf(\"unexpected-return\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"sandbox-%s\\n\", ex.err);
+    }
+});
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () { cancel_thread(t, \"pending during limit\"); done.dec(); }();
+    done.waitForZero();
+});
+";
+        hash<auto> sbr = runScript(sb_code);
+        assertEq(0, sbr.rc, sprintf("stdout=%y stderr=%y", sbr.stdout, sbr.stderr));
+        assertEq("", sbr.stderr, sprintf("unexpected stderr: %y", sbr.stderr));
+        assertEq("sandbox-SANDBOX-TIMEOUT", trim(sbr.stdout),
+            sprintf("expected SANDBOX-TIMEOUT in stdout=%y", sbr.stdout));
+    }
+
+    compiledQccTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+
+        string dir = make_tmp_dir("pending-cancel-qcc-");
+        on_exit remove_tree(dir);
+        string src = dir + "/prog.qr";
+        string bin = dir + "/prog";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern
+Mutex m();
+Queue q();
+Counter started(1);
+background sub () {
+    started.dec();
+    try {
+        *int v = q.get(5s);
+        if (!exists v) {
+            printf(\"worker-stopped\\n\");
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"worker-%s\\n\", ex.err);
+    }
+}();
+started.waitForZero();
+register_exit_hook(sub () {
+    AutoLock al(m);
+    q.push(NOTHING);
+    printf(\"hook-done\\n\");
+});
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () { cancel_thread(t); done.dec(); }();
+    done.waitForZero();
+});
+");
+        f.close();
+
+        hash<auto> cr = ExecModeHarness::run_command(sprintf("'%s' -o '%s' '%s'", qcc_bin, bin, src));
+        assertEq(0, cr.rc, sprintf("qcc failed: stdout=%y stderr=%y", cr.stdout, cr.stderr));
+
+        hash<auto> rr = ExecModeHarness::run_command(sprintf("'%s'", bin));
+        assertEq(0, rr.rc, sprintf("compiled prog failed: stdout=%y stderr=%y", rr.stdout, rr.stderr));
+        assertEq("", rr.stderr,
+            sprintf("unexpected stderr from compiled prog: %y", rr.stderr));
+        assertTrue(rr.stdout =~ /hook-done/, sprintf("stdout=%y", rr.stdout));
+        assertTrue(rr.stdout =~ /worker-stopped/, sprintf("stdout=%y", rr.stdout));
+    }
+
+    private hash<auto> runScript(string code, *string extra_mod_dir, *list<string> args) {
+        string dir = make_tmp_dir("pending-cancel-");
+        on_exit remove_tree(dir);
+        string script = dir + "/test.qr";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n" + code);
+        f.close();
+
+        string qlib_dir = get_script_dir() + "/../../../../../qlib";
+        string mod_dir = qlib_dir;
+        if (extra_mod_dir) {
+            mod_dir = extra_mod_dir + PathSep + mod_dir;
+        }
+        if (ENV.QORE_MODULE_DIR) {
+            mod_dir += PathSep + ENV.QORE_MODULE_DIR;
+        }
+
+        string cmd = sprintf("QORE_MODULE_DIR='%s' '%s' '%s'", mod_dir, TestInterpreter::qore_interpreter(), script);
+        if (args) {
+            foreach string a in (args) {
+                cmd += sprintf(" '%s'", a);
+            }
+        }
+        return ExecModeHarness::run_command(cmd);
+    }
+}

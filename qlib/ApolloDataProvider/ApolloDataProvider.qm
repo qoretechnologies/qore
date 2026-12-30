@@ -41,7 +41,7 @@
 module ApolloDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Apollo B2B sales intelligence";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -925,6 +925,11 @@ module ApolloDataProvider {
       the data provider factory for Apollo
 
     @section apollodataproviderrelnotes Release Notes
+
+    @subsection apollodataproviderv1_7 ApolloDataProvider v1.7
+    - the events also report records of the time of the last one that was reported, always request the order that they
+      rely on, and go on after a record without a time
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @subsection apollodataproviderv1_6 ApolloDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

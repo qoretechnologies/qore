@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProviderType class definition
 
-/** AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -2094,6 +2094,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             DataProviderSandboxState::checkTenantChange(self, sprintf("change the %s of data type %y", what,
                 getName()));
         }
+    }
+
+    #! Returns @ref True if only the type build that created the type can change it (see checkChange())
+    private final bool isChangedByBuildOnly() {
+        return exists immutable_build;
     }
 
     #! Returns a "soft" type equivalent to the current type

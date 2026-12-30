@@ -36,6 +36,7 @@
 %requires RestClient
 
 %requires json
+%requires reflection
 
 %requires TableauRestClient
 %requires TableauDataProvider
@@ -85,6 +86,10 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         bool plain_refusals;
         #! the number of webhooks created
         int webhook_count;
+        #! the projects and data sources of the site, the oldest first; without any, there is one project
+        list<hash<auto>> records = ();
+        #! the page of the records that is refused
+        *int refused_page;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -202,12 +207,48 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"project": {"id": "p2", "name": "New"}}),
             };
         }
+        if (records) {
+            return getRecordPage(decode_url(hdr.path));
+        }
         return <HttpResponseInfo>{
             "code": 200,
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json({
                 "pagination": {"pageNumber": "1", "pageSize": "100", "totalAvailable": "1"},
                 "projects": {"project": ({"id": "p1", "name": "Default"},)},
+            }),
+        };
+    }
+
+    #! Returns a page of the records that the filter selects, in the order of the request, as Tableau does
+    private hash<HttpResponseInfo> getRecordPage(string path) {
+        int page = int((path =~ x/pageNumber=([0-9]+)/)[0]);
+        if (page == refused_page) {
+            return <HttpResponseInfo>{
+                "code": 400,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"error": {"summary": "Bad Request", "code": "400006"}}),
+            };
+        }
+        list<hash<auto>> all = records;
+        if (*string since = (path =~ x/filter=createdAt:gte:([^&]+)/)[0]) {
+            all = select all, $1.createdAt >= since;
+        }
+        if (path =~ /sort=createdAt:desc/) {
+            all = reverse(all);
+        }
+        int first = (page - 1) * 100;
+        string type = path =~ /\/projects\?/ ? "project" : "datasource";
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({
+                "pagination": {
+                    "pageNumber": string(page),
+                    "pageSize": "100",
+                    "totalAvailable": string(all.size()),
+                },
+                type + "s": {type: first < all.size() ? all[first..first + 99] : ()},
             }),
         };
     }
@@ -345,6 +386,11 @@ class CheckingTableauDataProvider inherits TableauDataProvider::TableauDataProvi
 }
 
 public class TableauDataProviderTest inherits QUnit::Test {
+    public {
+        #! The start of the polling triggers, 10:00 UTC, in another time zone than that of the requests
+        const WatchStart = 2026-11-02T12:00:00+02:00;
+    }
+
     private {
         #! Tableau REST client for integration tests
         *TableauRestClient::TableauRestClientIo client;
@@ -394,6 +440,9 @@ public class TableauDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("new projects", \newRecordTests(), ("projects",));
+        addTestCase("new data sources", \newRecordTests(), ("datasources",));
+        addTestCase("more new projects than one look reads", \manyRecordsTest());
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("transport retry tests", \transportRetryTests());
@@ -2109,6 +2158,99 @@ public class TableauDataProviderTest inherits QUnit::Test {
             "url": sprintf("https://127.0.0.1:%d/api/3.27", server.getPort()),
             "protocol": "h1",
         });
+    }
+
+    #! Returns a record of the local server, created the given number of seconds after the start of the triggers
+    private static hash<auto> getSiteRecord(int id, int secs) {
+        return {"id": string(id)} + {
+            "name": "Record " + id,
+            "createdAt": gmtime(WatchStart + seconds(secs)).format("YYYY-MM-DDTHH:mm:SS") + "Z",
+        };
+    }
+
+    #! Returns a polling trigger that starts at @ref WatchStart
+    private static AbstractDataProvider getPollTrigger(TableauRestClient::TableauRestClientIo rest, string type,
+            EventObserver observer) {
+        DataProviderDataContextHelper dch({"start_date": WatchStart});
+        AbstractDataProvider rv = new TableauDataProvider::TableauDataProvider({"tableaurestclient": rest})
+            .getChildProviderPath("events/watch-" + type);
+        cast<Observable>(rv).registerObserver(observer);
+        return rv;
+    }
+
+    #! Lets a trigger look once, and returns the IDs of the records that it reports
+    private static list<string> look(AbstractDataProvider trigger, EventObserver observer) {
+        observer.events = ();
+        cast<NormalMethod>(Class::getClass(trigger).findMethod("pollOnce").method).call(trigger);
+        return map $1.data.id, observer.events;
+    }
+
+    #! The triggers for new projects and data sources read all pages and go by the time of creation
+    newRecordTests(string type) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeTableauHandler handler();
+        server.setDefaultHandler("tableau", handler);
+        TableauRestClient::TableauRestClientIo rest({
+            "token_name": "pat-name",
+            "token_secret": "pat-secret",
+            "url": "http://127.0.0.1:" + port + "/api/3.27",
+        });
+
+        # one record before the start, one at the start, and more than two pages in all
+        handler.records = map getSiteRecord($1, $1 - 1), xrange(0, 251);
+        # changes later than all the records: they are not new
+        handler.records[0].updatedAt = handler.records[5].updatedAt = "2026-11-03T10:00:00Z";
+        EventObserver observer();
+        AbstractDataProvider trigger = getPollTrigger(rest, type, observer);
+        *hash<auto> store;
+        code save = sub (hash<auto> checkpoint) { store = checkpoint; };
+        cast<AbstractWatchDataProviderBase>(trigger).setCheckpointPersistence(NOTHING, save);
+
+        # nothing is reported from an incomplete list
+        handler.refused_page = 2;
+        assertThrows("REST-RESPONSE-ERROR", \look(), (trigger, observer));
+        assertEq((), observer.events);
+        handler.refused_page = NOTHING;
+
+        # the time of the start is in the request, in UTC
+        handler.requests = ();
+        assertEq((map string($1), xrange(1, 251)), look(trigger, observer));
+        assertEq((map sprintf("api/3.27/sites/site-1/%s?filter=createdAt:gte:2026-11-02T10:00:00Z&sort=createdAt:asc"
+            "&pageSize=100&pageNumber=%d", type, $1), (1, 2, 3)), (map decode_url($1.path), handler.requests));
+
+        # one more record of the last second, and nothing twice
+        push handler.records, getSiteRecord(251, 249);
+        assertEq(("251",), look(trigger, observer));
+        assertEq((), look(trigger, observer));
+
+        # the same after a restart
+        push handler.records, getSiteRecord(252, 249);
+        trigger = getPollTrigger(rest, type, observer);
+        cast<AbstractWatchDataProviderBase>(trigger).setCheckpointPersistence(store, save);
+        assertEq(("252",), look(trigger, observer));
+        assertEq((), look(trigger, observer));
+    }
+
+    #! One look reads a limited number of records, and the next one goes on with the rest
+    manyRecordsTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeTableauHandler handler();
+        server.setDefaultHandler("tableau", handler);
+        TableauRestClient::TableauRestClientIo rest({
+            "token_name": "pat-name",
+            "token_secret": "pat-secret",
+            "url": "http://127.0.0.1:" + port + "/api/3.27",
+        });
+        handler.records = map getSiteRecord($1, $1), xrange(1, 10051);
+        EventObserver observer();
+        AbstractDataProvider trigger = getPollTrigger(rest, "projects", observer);
+        assertEq(10000, look(trigger, observer).size());
+        assertEq("10000", observer.events.last().data.id);
+        assertEq((map string($1), xrange(10001, 10051)), look(trigger, observer));
     }
 
     #! Requests against a local server

@@ -40,9 +40,9 @@ public class SystemeIoWatchDataProviderBase inherits SystemeIoDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only report events after this date",
+                "short_desc": "Only report events at or after this date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only report events after this date/time. If not provided, starts from now.",
+                "desc": "Only report events at or after this date/time. If not provided, starts from now.",
             },
         };
     }

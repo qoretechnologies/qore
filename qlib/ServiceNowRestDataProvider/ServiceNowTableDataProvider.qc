@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore ServiceNowRestDataProvider module definition
 
-/** ServiceNowTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* ServiceNowTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -75,20 +75,15 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
                     "display_name": "Limit",
                     "short_desc": "The maximum number of records to return",
                     "type": AbstractDataProviderTypeMap."int",
-                    "desc": "The maximum number of records to return",
+                    "desc": "Searches read all pages by default in requests of up to 1000 rows. Set `limit` to cap "
+                        "the number of records. Changes between requests can affect results because the table "
+                        "has no snapshot. The `groupby` option has been removed. Group results in the caller.",
                 },
                 "offset": <DataProviderOptionInfo>{
                     "display_name": "Offset",
                     "short_desc": "The offset in the record list for records to return",
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "The offset in the record list for records to return",
-                },
-                "groupby": <DataProviderOptionInfo>{
-                    "display_name": "Group by",
-                    "short_desc": "Field(s) to group results by",
-                    "type": new QoreListDataType(new Type("softlist<auto>")),
-                    "desc": "Field(s) to group results by in case there are aggregate expressions in the query; the "
-                        "`GROUPBY` argument for the query expression",
                 },
                 "orderby": <DataProviderOptionInfo>{
                     "display_name": "Order by",
@@ -522,13 +517,13 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         if (search_options.orderby) {
             list<string> cols = validateMutationColumns(search_options.orderby);
             if (cols) {
-                push query_parts, "ORDERBY" + cols.join(",");
+                query_parts += map "ORDERBY" + $1, cols;
             }
         }
         if (search_options.orderbydesc) {
             list<string> cols = validateMutationColumns(search_options.orderbydesc);
             if (cols) {
-                push query_parts, "ORDERBYDESC" + cols.join(",");
+                query_parts += map "ORDERBYDESC" + $1, cols;
             }
         }
         if (exists search_options.limit && !search_options.limit) {

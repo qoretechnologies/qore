@@ -1756,7 +1756,9 @@ QoreBufferNode* columnToQoreBuffer(const ColumnData& col, ExceptionSink* xsink) 
         if (*xsink) {
             return nullptr;
         }
-        return new QoreBufferNode(element_type, col.countNull() > 0, *values, xsink);
+        ReferenceHolder<QoreBufferNode> buffer(
+            new QoreBufferNode(element_type, col.countNull() > 0, *values, xsink), xsink);
+        return *xsink ? nullptr : buffer.release();
     }
 
     ReferenceHolder<QoreBufferNode> buffer(
@@ -1787,10 +1789,8 @@ QoreBufferNode* columnToQoreBuffer(const ColumnData& col, ExceptionSink* xsink) 
             case ColumnType::BOOL:
                 value = QoreValue(static_cast<bool>(col.bool_data[i]));
                 break;
-            case ColumnType::STRING:
-                value = QoreValue::makeStringValue(col.str_data[i], QCS_UTF8);
-                break;
             default:
+                // ColumnType::STRING is built once above
                 assert(false);
                 break;
         }

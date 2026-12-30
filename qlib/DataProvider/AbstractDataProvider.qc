@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProvider class definition
 
-/** AbstractDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -7645,7 +7645,7 @@ if (provider.supportsRequestObservation()) {
         @note The result must be compared with @ref True or tested with \c exists before it is negated: @ref nothing is
         false for the operators of %Qore, so <tt>!evalGenericCondition(...)</tt> takes unknown for false.
 
-        @since %DataProvider 3.72
+        @since %DataProvider 3.74
     */
     static *bool evalGenericCondition(hash<auto> rec, auto cond, *hash<auto> template_context) {
         return AbstractDataProvider::evalConditionPart(rec, cond,
@@ -7670,7 +7670,7 @@ if (provider.supportsRequestObservation()) {
 
         @throw INVALID-OPERATION an operator is not known
 
-        @since %DataProvider 3.72
+        @since %DataProvider 3.74
     */
     static auto evalGenericConditionOperand(hash<auto> rec, auto val, *hash<auto> template_context) {
         return dp_eval_in_condition(rec, val, (template_context ?? {}) + {DpConditionKey: DpConditionRecord});
@@ -8846,7 +8846,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw INVALID-FIELD \a closed is @ref True and the expression reads a field that is not in \a fields
 
         @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals; %DataProvider 3.51 the
-        limit for the levels; %DataProvider 3.72 the \a closed parameter
+        limit for the levels; %DataProvider 3.74 the \a closed parameter
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields,
             bool closed = False) {
@@ -8868,7 +8868,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @return the name of the first such field, or @ref nothing "NOTHING" if there is none
 
-        @since %DataProvider 3.72
+        @since %DataProvider 3.74
     */
     static *string getUnknownField(hash<DataProviderExpression> exp, hash<string, AbstractDataField> fields,
             *code<bool (list<string>)> accepted) {
@@ -10068,7 +10068,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @return the result of searchAcceptsForeignField() for the first key; a data provider whose service reads a path
         of more than one key as a field of a related object returns @ref True for it
 
-        @since %DataProvider 3.72
+        @since %DataProvider 3.74
     */
     bool searchAcceptsForeignPath(list<string> path) {
         return searchAcceptsForeignField(path[0]);

@@ -1033,17 +1033,19 @@ struct ConstantInitFailure {
     std::string err;
     QoreString desc;
     QoreExceptionLocation loc;
-    QoreCallStackFramePids loc_pids;
+    QoreRuntimeLocationPids loc_pids;
     // the marks of the exception, which decide what restricted code sees of it
     qore_program_id_t sandboxed_pgm_id;
     bool sandboxed;
     bool host_origin;
+    // true if the location is only what a hash says (see QoreException::from_info)
+    bool from_info;
 
     //! @param ex the exception that the initializer raised
     //! @param ce_loc the location of the constant, for an exception without one; may be nullptr
     DLLLOCAL ConstantInitFailure(const QoreException& ex, const QoreProgramLocation* ce_loc) : loc(ex),
             loc_pids(ex.loc_pids), sandboxed_pgm_id(ex.sandboxed_pgm_id), sandboxed(ex.sandboxed),
-            host_origin(ex.host_origin) {
+            host_origin(ex.host_origin), from_info(ex.from_info) {
         {
             QoreStringValueHelper str(ex.err);
             err = str->c_str();
@@ -1081,6 +1083,8 @@ struct ConstantInitFailure {
             ex->sandboxed_pgm_id = sandboxed_pgm_id;
         }
         ex->host_origin = ex->host_origin || host_origin;
+        // the location set above is that of the exception kept, or that of the constant if the exception had none
+        ex->from_info = from_info;
     }
 };
 

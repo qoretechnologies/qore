@@ -81,6 +81,10 @@ class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClien
         bool fail_read;
         #! the code of the exception
         string read_error = "REST-RESPONSE-ERROR";
+        #! the options of the last request that had some
+        *hash<auto> options;
+        #! the answer to such a request, if it is not the order
+        *hash<RestClient::RestResponseInfo> next;
     }
 
     constructor() : WooCommerceRestClientIo({
@@ -106,6 +110,16 @@ class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClien
             return answer({"id": 7, "number": "7"});
         }
         return answer({});
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
+            *hash<auto> hdr, *hash<auto> call_opts) {
+        read += path;
+        options = call_opts;
+        if (fail_read) {
+            throw read_error, "the shop has no such order: note-4711";
+        }
+        return next ?? <RestClient::RestResponseInfo>{"status_code": 200, "body": {"id": 7, "number": "7"}};
     }
 }
 
@@ -221,6 +235,26 @@ class Trigger {
     }
 }
 
+#! Sends a request on after most of the time, and does not answer the next one
+class SlowRedirectHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! has an element when the second request came
+        Queue redirected();
+        #! ends the second request
+        Queue done();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /first/) {
+            sleep(10s);
+            return <HttpResponseInfo>{"code": 302, "hdr": {"Location": "/second"}, "body": ""};
+        }
+        redirected.push(True);
+        done.get(60s);
+        return makeResponse(200, "");
+    }
+}
+
 #! Hands each request to the callback of the webhook, with the headers that were asked for and the body as it arrived
 class WebhookHandler inherits AbstractHttpRequestHandler {
     private {
@@ -279,8 +313,12 @@ class WebhookDeliveryTest inherits QUnit::Test {
             addTestCase(name + ": Linear does not make the webhook", \noSuccessTest(), (name,));
         }
         addTestCase("WooCommerce: the test request for a new webhook", \pingTest());
+        foreach string name in (Triggers[3..4]) {
+            addTestCase(name + ": an infrastructure with a queue", \queueTest(), (name,));
+        }
         addTestCase("argument of a custom action", \actionArgumentTest());
         addTestCase("errors that can be gone later", \temporaryErrorTest());
+        addTestCase("the time to read a delivery includes redirects", \redirectTimeTest());
         set_return_value(main());
     }
 
@@ -571,6 +609,119 @@ class WebhookDeliveryTest inherits QUnit::Test {
         assertEq(8, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
         assertEq((), trigger.observer.events);
     }
+    #! What an infrastructure with a queue calls: the service has its answer before the order is read
+    queueTest(string name) {
+        Trigger trigger(name);
+        *string early;
+        created = sub () { early = config.delivery_queue.accept({}); };
+        trigger.provider.observersReady();
+        remove created;
+        assertEq(NT_STRING, early.typeCode());
+        on_exit trigger.provider.stopEvents();
+        hash<auto> queue = config.delivery_queue;
+        bool reads = name =~ /payment/;
+        assertEq(reads, exists queue.read);
+        # WooCommerce does not send a delivery again
+        assertFalse(queue.hasKey("id_header"));
+
+        string body = trigger.getBody();
+        hash<auto> request = {"hdr": trigger.sign(body), "body": body};
+        assertNothing(queue.accept(request));
+        assertEq((), trigger.client.read);
+        assertEq((), trigger.observer.events);
+        code process = sub (auto r) {
+            if (reads) {
+                queue.process(r, queue.read(r));
+            } else {
+                queue.process(r);
+            }
+        };
+        process(request);
+        # as in the present way
+        config.callback(request);
+        assertEq(2, trigger.observer.events.size(), trigger.log.text);
+        assertEq(trigger.observer.events[1], trigger.observer.events[0]);
+
+        # a delivery that is not signed is refused; the test request is accepted and has no event
+        foreach hash<auto> bad in (({}, {"hdr": {}, "body": body}, {"hdr": trigger.sign(body, "other"), "body": body},
+                {"hdr": trigger.sign("[1]"), "body": "[1]"}, {"hdr": trigger.sign(body), "body": parse_json(body)})) {
+            auto reason = queue.accept(bad);
+            assertEq(NT_STRING, reason.typeCode(), sprintf("%y", keys bad));
+            assertEq(-1, reason.find("4711"), reason);
+        }
+        hash<auto> ping = {"hdr": {}, "body": "webhook_id=42"};
+        assertNothing(queue.accept(ping));
+        process(ping);
+        assertEq(2, trigger.observer.events.size());
+
+        if (reads) {
+            assertGt(0, trigger.client.options.timeout);
+            assertGe(trigger.client.options.timeout, 60000);
+            # without an ID there is no event and no request
+            string other = "{\"action\": \"woocommerce_payment_complete\", \"arg\": \"note-4711\"}";
+            int size = trigger.client.read.size();
+            process({"hdr": trigger.sign(other), "body": other});
+            assertEq(size, trigger.client.read.size());
+            foreach list<auto> i in (((408, "RETRY"), (429, "RETRY"), (503, "RETRY"), (302, "ERROR"), (404, "ERROR"),
+                    (200, "ERROR"))) {
+                trigger.client.next = <RestClient::RestResponseInfo>{
+                    "status_code": i[0],
+                    "headers": {"retry-after": "17"},
+                    "body": "note-4711",
+                };
+                try {
+                    queue.read(request);
+                    fail(sprintf("no exception: %y", i));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("WEBHOOK-READ-" + i[1], ex.err, ex.desc);
+                    assertRegex("orders/7 of a delivery .* status " + i[0], ex.desc);
+                    assertEq(-1, ex.desc.find("4711"), ex.desc);
+                    assertEq(i[0] == 429 ? {"retry_after": 17} : NOTHING, ex.arg);
+                }
+            }
+            trigger.client.fail_read = True;
+            foreach hash<auto> i in ({"HTTPCLIENT-TIMEOUT": "WEBHOOK-READ-RETRY", "SOCKET-CLOSED": "WEBHOOK-READ-RETRY",
+                    "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED": "WEBHOOK-READ-ERROR",
+                    "OTHER": "WEBHOOK-READ-ERROR", "THREAD-CANCELLED": "THREAD-CANCELLED",
+                    "PROGRAM-INTERRUPTED": "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT": "SANDBOX-TIMEOUT",
+                    "SANDBOX-MEMORY-LIMIT": "SANDBOX-MEMORY-LIMIT"}.pairIterator()) {
+                trigger.client.read_error = i.key;
+                assertThrows(i.value, queue.read, request);
+            }
+        }
+        assertEq(2, trigger.observer.events.size());
+
+        # a delivery that waited while the trigger was started again is still processed, but no new one is accepted
+        if (reads) {
+            trigger.client.fail_read = False;
+            remove trigger.client.next;
+        }
+        trigger.provider.stopEvents();
+        assertRegex("the trigger was stopped", queue.accept(request));
+        process(request);
+        assertEq(3, trigger.observer.events.size());
+    }
+
+    #! The first answer takes most of the time, and the server that it names does not answer
+    redirectTimeTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        SlowRedirectHandler handler();
+        server.setDefaultHandler("slow", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo client({"url": "http://127.0.0.1:" + port});
+        WebhookReadLimit limit(20s);
+        int start = clock_get_monotonic_us();
+        assertThrows("HTTPCLIENT-TIMEOUT", \client.restDoRequestWithOptions(),
+            ("GET", "first", NOTHING, NOTHING, limit.getRequestOptions()));
+        int seconds = (clock_get_monotonic_us() - start) / 1000000;
+        handler.done.push(True);
+        assertEq(True, handler.redirected.get(30s));
+        # with a new time for the second request, it would be 30 seconds
+        assertLt(27, seconds);
+        assertThrows("WEBHOOK-READ-RETRY", \limit.getRequestOptions());
+    }
+
     #! With the errors of both REST clients
     temporaryErrorTest() {
         HttpServer server(<HttpServerOptionInfo>{});
@@ -685,12 +836,18 @@ class WebhookDeliveryTest inherits QUnit::Test {
         assertEq(3, trigger.observer.events.size());
         assertRegex("error enriching orders/7: ", trigger.log.text);
 
-        # the end of the thread or the Program is no error of the shop
-        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+        # the end of the thread or the Program and a used up time are no errors of the shop
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT")) {
             trigger.client.read_error = err;
             assertThrows(err, \deliver(), (body, trigger.sign(body)));
             assertEq(3, trigger.observer.events.size());
             assertEq(1, (trigger.log.text =~ x/(error enriching)/g).size(), err);
         }
+
+        # one answer can be too large for the limit of the memory: an error would come with each delivery
+        trigger.client.read_error = "SANDBOX-MEMORY-LIMIT";
+        deliver(body, trigger.sign(body));
+        assertEq(3, trigger.observer.events.size());
+        assertEq(2, (trigger.log.text =~ x/(error enriching)/g).size(), trigger.log.text);
     }
 }
