@@ -4839,6 +4839,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 runStopIntern(drain, False);
             });
         }
+        # After complete teardown (whose on_exit blocks run under the host exit-block grace period),
+        # check once for a pending interruption or thread cancellation and raise it (qore#10345)
+        if (!from_destructor && action != "none") {
+            HttpServer::checkPendingInterrupt();
+        }
+    }
+
+    #! Raises any pending sandbox interruption or thread cancellation immediately without blocking (qore#10345)
+    private:internal static checkPendingInterrupt() {
+        Counter c(0);
+        c.waitForZero();
     }
 
     #! Calls the test hook of a claimed stop (see dbgSetStopClaimedHook()); a debug build of the library only
@@ -5326,26 +5337,26 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
         if (waiter) {
             on_exit waiter.removeWaiter();
+            bool hooked = False;
             if (in_progress && Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_wait_hook) {
                 try {
-                    if (dbg_stop_wait_hook(self, id)) {
-                        return;
-                    }
+                    hooked = dbg_stop_wait_hook(self, id);
                 } catch (hash<ExceptionInfo> ex) {
                 }
             }
-            waitForListenerStopWaiter(waiter);
-            return;
-        }
-        if (in_progress) {
+            if (!hooked) {
+                waitForListenerStopWaiter(waiter);
+            }
+        } else if (in_progress) {
             waitListenerStop(id, in_progress);
-            return;
-        }
-        # the stop runs without lm: it waits for the requests of the listener, whose handlers can call the server
-        # (qore#7692); the reservation ends in listenerStopped(), which the stop calls also when it raises an exception
-        if (run_inline && l) {
+        } else if (run_inline && l) {
+            # the stop runs without lm: it waits for the requests of the listener, whose handlers can call the server
+            # (qore#7692); the reservation ends in listenerStopped(), which the stop calls also when it raises an exception
             l.stop();
         }
+        # After complete teardown (whose on_exit blocks run under the host exit-block grace period),
+        # check once for a pending interruption or thread cancellation and raise it on every way out (qore#10345)
+        HttpServer::checkPendingInterrupt();
     }
 
     #! stops a single listener based on its listener ID; does not return until all connections on the listener have closed
@@ -5462,26 +5473,26 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
         if (waiter) {
             on_exit waiter.removeWaiter();
+            bool hooked = False;
             if (in_progress && Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_wait_hook) {
                 try {
-                    if (dbg_stop_wait_hook(self, id)) {
-                        return;
-                    }
+                    hooked = dbg_stop_wait_hook(self, id);
                 } catch (hash<ExceptionInfo> ex) {
                 }
             }
-            waitForListenerStopWaiter(waiter);
-            return;
-        }
-        if (in_progress) {
+            if (!hooked) {
+                waitForListenerStopWaiter(waiter);
+            }
+        } else if (in_progress) {
             waitListenerStop(id, in_progress);
-            return;
-        }
-        # the stop runs without lm: it waits for the requests of the listener, whose handlers can call the server
-        # (qore#7692); the reservation ends in listenerStopped(), which the stop calls also when it raises an exception
-        if (run_inline && l) {
+        } else if (run_inline && l) {
+            # the stop runs without lm: it waits for the requests of the listener, whose handlers can call the server
+            # (qore#7692); the reservation ends in listenerStopped(), which the stop calls also when it raises an exception
             l.stop();
         }
+        # After complete teardown (whose on_exit blocks run under the host exit-block grace period),
+        # check once for a pending interruption or thread cancellation and raise it on every way out (qore#10345)
+        HttpServer::checkPendingInterrupt();
     }
 
     #! Waits for a background listener stop thread while detaching from the handler pool and releasing submissions
