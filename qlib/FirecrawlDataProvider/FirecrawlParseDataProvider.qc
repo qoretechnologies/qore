@@ -173,7 +173,7 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
                 checkResponse(parsed);
                 return parsed ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, "POST")) {
                     continue;
                 }
                 rethrow;
