@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.41
+%requires SqlUtil >= 3.42
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.14";
+    version = "1.15";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -206,12 +206,14 @@ hash<auto> desc = {
 /** @page mysql_relnotes Release Notes
 
 
-    @section mysqlsqlutilv114 MysqlSqlUtil v1.14
-    - an alias of an expression with bound values gives its values in each place where it is used
-      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    @section mysqlsqlutilv115 MysqlSqlUtil v1.15
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "MysqlTable::describeForeignConstraints()"
       reading owners, referenced key names, ordered column pairs, and referential actions directly from
       \c information_schema (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @section mysqlsqlutilv114 MysqlSqlUtil v1.14
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section mysqlsqlutilv113 MysqlSqlUtil v1.13
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -3453,7 +3455,7 @@ end";
             for source and target.  \c enforced, \c validated, \c deferrable, and \c initially_deferred are
             @ref nothing.
 
-            @since MysqlSqlUtil 1.14
+            @since MysqlSqlUtil 1.15
         */
         private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
             *hash<auto> qh = ds.select("select t.constraint_name, t.table_schema source_owner, "

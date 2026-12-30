@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.41
+%requires(reexport) SqlUtil >= 3.42
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.18";
+    version = "1.19";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -417,14 +417,16 @@ hash schema = (
 */
 /** @page ora_relnotes Release Notes
 
-    @section oracle118 OracleSqlUtilBase v1.18
-    - an alias of an expression with bound values gives its values in each place where it is used
-      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    @section oracle119 OracleSqlUtilBase v1.19
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "OracleTable::describeForeignConstraints()"
       reading owners, referenced key names, ordered column pairs, enforcement (\c status), validation (\c validated),
       deferrability, and \c delete_rule directly from Oracle data dictionary views, honoring \c native_case across all
       identifiers and returning partial descriptions without throwing when a cross-schema referenced key is not
       visible (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @section oracle118 OracleSqlUtilBase v1.18
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section oracle117 OracleSqlUtilBase v1.17
     - opening a table by a name such as \c Orders now raises \c TABLE-ERROR if there is a table whose quoted name is
@@ -6305,7 +6307,7 @@ group by p.index_name", schema.upr(), name.upr());
         constraint is still returned with \c source_* and \c referenced_key_* populated and invisible target fields
         set to @ref nothing.
 
-        @since OracleSqlUtilBase 1.18
+        @since OracleSqlUtilBase 1.19
     */
     private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
         if (!tablespace) {

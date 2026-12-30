@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.41
+%requires SqlUtil >= 3.42
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -261,13 +261,15 @@ hash<auto> desc = {
 */
 /** @page sqlite3_relnotes Release Notes
 
-    @section sqlite3sqlutilv111 Sqlite3SqlUtil_1_11 Sqlite3SqlUtil Module v1.11
-    - an alias of an expression with bound values gives its values in each place where it is used
-      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    @section sqlite3sqlutilv112 Sqlite3SqlUtil_1_12 Sqlite3SqlUtil Module v1.12
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "Sqlite3Table::describeForeignConstraints()"
       reading ordered column pairs and referential actions from \c pragma \c foreign_key_list with synthetic hash keys
       \c "sqlite_fk_<id>" and @ref SqlUtil::ForeignConstraintInfo::name set to @ref nothing
       (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @section sqlite3sqlutilv111 Sqlite3SqlUtil_1_11 Sqlite3SqlUtil Module v1.11
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section sqlite3sqlutilv110 Sqlite3SqlUtil_1_10 Sqlite3SqlUtil Module v1.10
     - the default value of a data field for a column is the value of the default, not its SQL text
@@ -2200,7 +2202,7 @@ string sql = pk.getTableConstraintSql();
             \c referenced_key_owner, \c referenced_key, \c enforced, \c validated, \c deferrable, and
             \c initially_deferred are @ref nothing.
 
-            @since Sqlite3SqlUtil 1.11
+            @since Sqlite3SqlUtil 1.12
         */
         private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
             *list<*string> parts = (name =~ x/^(\w+)\.(.+)$/s);

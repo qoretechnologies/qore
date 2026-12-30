@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.41
+%requires SqlUtil >= 3.42
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -190,13 +190,15 @@ hash<auto> desc = {
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
 
-    @subsection MssqlSqlUtilBasev19 MssqlSqlUtilBase v1.9
-    - an alias of an expression with bound values gives its values in each place where it is used
-      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    @subsection MssqlSqlUtilBasev110 MssqlSqlUtilBase v1.10
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "MssqlTable::describeForeignConstraints()"
       for SQL Server reading owners, referenced key names (key constraint or unique index), ordered column pairs,
       \c enforced (\c !is_disabled), \c validated (\c !is_not_trusted), and referential actions from \c sys.foreign_keys;
       Sybase raises \c UNSUPPORTED-OPERATION (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @subsection MssqlSqlUtilBasev19 MssqlSqlUtilBase v1.9
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @subsection MssqlSqlUtilBasev18 MssqlSqlUtilBase v1.8
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -3743,7 +3745,7 @@ order by
         @throw UNSUPPORTED-OPERATION on Sybase connections, which do not support foreign constraint catalog
         descriptions
 
-        @since MssqlSqlUtilBase 1.9
+        @since MssqlSqlUtilBase 1.10
     */
     private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
         if (is_sybase) {

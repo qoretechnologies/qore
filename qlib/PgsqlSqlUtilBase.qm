@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.41
+%requires SqlUtil >= 3.42
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.36";
+    version = "1.37";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -337,13 +337,15 @@ $function$
 /** @page pgsql_relnotes Release Notes
 
 
-    @section pgsqlsqlutilbasev1_36 PgsqlSqlUtilBase v1.36
-    - an alias of an expression with bound values gives its values in each place where it is used
-      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    @section pgsqlsqlutilbasev1_37 PgsqlSqlUtilBase v1.37
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "PgsqlTable::describeForeignConstraints()"
       reading owners, referenced key names (constraint or unique index), ordered column pairs, \c conenforced
       (PostgreSQL 18+), \c convalidated (PostgreSQL 9.1+), deferrability, and referential actions directly from
       \c pg_catalog (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @section pgsqlsqlutilbasev1_36 PgsqlSqlUtilBase v1.36
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section pgsqlsqlutilbasev1_35 PgsqlSqlUtilBase v1.35
     - the name \c Orders without quotes now means the table <tt>"Orders"</tt> if it exists, and otherwise \c orders, in
@@ -11018,7 +11020,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     /** @param version the numeric PostgreSQL server version (for example \c 180000 for PostgreSQL 18.0)
         @return SQL query accepting \c (relname, schema) bind arguments
 
-        @since PgsqlSqlUtilBase 1.36
+        @since PgsqlSqlUtilBase 1.37
     */
     static string buildDescribeForeignConstraintsSql(int version) {
         string derived_filter = pgsql_has_constraint_parent(version)
@@ -11064,7 +11066,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         (\c conenforced) and @ref nothing on earlier versions; \c validated is populated on PostgreSQL 9.1+
         (\c convalidated) and @ref nothing on earlier versions.
 
-        @since PgsqlSqlUtilBase 1.36
+        @since PgsqlSqlUtilBase 1.37
     */
     private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
         ensureCatalogNameResolved();
