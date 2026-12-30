@@ -31,7 +31,6 @@ public namespace MllpUtil {
             Counter listener_done();
             Counter active_clients();
             hash<auto> clients = {};
-            hash<auto> client_threads = {};
             int next_client_id = 0;
             string bind_target = "127.0.0.1:0";
             int backlog = 5;
@@ -117,32 +116,45 @@ public namespace MllpUtil {
             port = listener.getSocketInfo().port ?? 0;
             stopping = False;
             running = True;
+            Queue job();
+            # the variable keeps the listener: a closure alone does not
+            MllpListener me = self;
+            job.push(sub () { me.acceptLoop(handler); });
             listener_done.inc();
-            background acceptLoop(handler);
+            on_error listener_done.dec();
+            background MllpListener::runThread(job, listener_done);
         }
 
         #! Stops the listener and waits for listener/client threads to finish
-        /** @param to maximum time to wait for shutdown
+        /** The threads do not hold the listener any more when this method returns.  It can be called in a thread of the
+            listener, which cannot wait for its own end: in the message handler, it does not wait for the threads of the
+            clients, and in the error handler for a connection that could not be accepted, it waits for no thread
+
+            @param to maximum time to wait for shutdown
+
+            @throw MLLP-LISTENER-ERROR a thread has not ended in time
         */
         stop(timeout to = DefaultCloseTimeout) {
-            bool current_thread_is_client = False;
+            *Counter current = MllpListenerPriv::current_threads;
             {
                 AutoLock al(m);
                 if (!running && !listener.isOpen() && clients.empty()) {
                     return;
                 }
                 stopping = True;
-                current_thread_is_client = exists client_threads{string(gettid())};
                 closeSocketIntern(listener);
                 foreach Socket client in (clients.values()) {
                     closeSocketIntern(client);
                 }
             }
 
+            if (current === listener_done) {
+                return;
+            }
             if (listener_done.waitForZero(to)) {
                 throw "MLLP-LISTENER-ERROR", "timed out waiting for MLLP listener thread to stop";
             }
-            if (!current_thread_is_client && active_clients.waitForZero(to)) {
+            if (current !== active_clients && active_clients.waitForZero(to)) {
                 throw "MLLP-LISTENER-ERROR", "timed out waiting for active MLLP client handlers to stop";
             }
         }
@@ -194,19 +206,39 @@ public namespace MllpUtil {
             }
         }
 
+        #! Runs a thread of the listener, which gives up the listener before it reports its end
+        /** The code that has stopped the listener can release it, and delete the Program of its class, as soon as the
+            thread has reported its end: the thread must not hold the last reference then
+
+            @param job has the call that holds the listener; the thread takes it out in a call of its own, as a frame
+            can keep what it has called until it returns
+            @param threads counts the thread
+        */
+        private:internal static runThread(Queue job, Counter threads) {
+            on_exit threads.dec();
+            # the listener can end in this thread, which must not wait for its own report then
+            MllpListenerPriv::current_threads = threads;
+            # the call is still there if the thread was cancelled before it took it
+            on_exit job.clear();
+            MllpListener::runJob(job);
+        }
+
+        private:internal static runJob(Queue job) {
+            code func = job.get();
+            func();
+        }
+
         private acceptLoop(code<*string(string)> handler) {
             on_exit defer_thread_cancel(sub () {
                 AutoLock al(m);
                 closeSocketIntern(listener);
                 running = False;
-                listener_done.dec();
             });
 
             while (!isStopping()) {
                 try {
                     Socket client = tls ? listener.acceptSSL() : listener.accept();
-                    int client_id = addClient(client);
-                    background serveClient(client_id, client, handler);
+                    startClient(client, handler);
                 } catch (hash<ExceptionInfo> ex) {
                     if (!isStopping()) {
                         reportError(ex);
@@ -216,10 +248,21 @@ public namespace MllpUtil {
             }
         }
 
+        private startClient(Socket client, code<*string(string)> handler) {
+            int client_id = addClient(client);
+            on_error {
+                removeClient(client_id);
+                active_clients.dec();
+            }
+            Queue job();
+            # the variable keeps the listener: a closure alone does not
+            MllpListener me = self;
+            job.push(sub () { me.serveClient(client_id, client, handler); });
+            background MllpListener::runThread(job, active_clients);
+        }
+
         private serveClient(int client_id, Socket client, code<*string(string)> handler) {
-            markClientThread();
             on_exit defer_thread_cancel(sub () {
-                unmarkClientThread();
                 removeClient(client_id);
                 closeSocketIntern(client);
             });
@@ -298,21 +341,7 @@ public namespace MllpUtil {
 
         private removeClient(int client_id) {
             AutoLock al(m);
-            string key = string(client_id);
-            if (exists clients{key}) {
-                remove clients{key};
-                active_clients.dec();
-            }
-        }
-
-        private markClientThread() {
-            AutoLock al(m);
-            client_threads{string(gettid())} = True;
-        }
-
-        private unmarkClientThread() {
-            AutoLock al(m);
-            remove client_threads{string(gettid())};
+            remove clients{string(client_id)};
         }
 
         private reportError(hash<ExceptionInfo> ex) {
@@ -333,4 +362,10 @@ public namespace MllpUtil {
             }
         }
     }
+}
+
+#! private namespace
+namespace MllpListenerPriv {
+#! the counter that counts the current thread, if it is a thread of a listener (see MllpListener::runThread())
+thread_local *Counter current_threads;
 }
