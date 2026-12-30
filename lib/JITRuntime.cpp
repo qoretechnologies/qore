@@ -1490,6 +1490,14 @@ extern "C" DLLEXPORT void qore_rt_release_reference_read(uint64_t* slot, uint64_
     qore_rt_decref(val, xsink);
 }
 
+extern "C" DLLEXPORT void qore_rt_release_index_receiver(uint64_t* slot, uint64_t empty) {
+    uint64_t val = *slot;
+    if (val != empty && QoreStatementTempScope::canReleaseIndexReceiver(fromBits(val))) {
+        *slot = empty;
+        qore_rt_decref_nothrow(val);
+    }
+}
+
 extern "C" DLLEXPORT void qore_rt_release_unobservable_reference_read(uint64_t* slot, uint64_t val) {
     if (!val || *slot != val || QoreStatementTempScope::isObservable(fromBits(val))) {
         return;

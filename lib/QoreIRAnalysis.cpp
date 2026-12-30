@@ -672,7 +672,7 @@ const LocalVar* qore_ir_get_written_local(
 
 // A new opcode can store to a local variable: decide in qore_ir_get_local_store_kind() if its store checks the value,
 // then change the number.
-static constexpr uint16_t QORE_IR_LAST_CLASSIFIED_STORE_OPCODE = 454;
+static constexpr uint16_t QORE_IR_LAST_CLASSIFIED_STORE_OPCODE = 455;
 static_assert(QORE_IR_MAX_OPCODE == QORE_IR_LAST_CLASSIFIED_STORE_OPCODE,
     "new IR opcode: classify it in qore_ir_get_local_store_kind()");
 
@@ -1269,6 +1269,7 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
             // arguments, which reads the target that the call then holds as its receiver (CheckCallTarget, issue
             // #5784)
             if (inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::ReleaseCallArgSource
+                    || inst->opcode == QoreIROpcode::ReleaseIndexReceiver
                     || inst->opcode == QoreIROpcode::CheckCallTarget) {
                 continue;
             }
@@ -1599,6 +1600,7 @@ static bool qore_ir_releases_temps(const QoreIRInstruction* inst) {
         case QoreIROpcode::DiscardTempsKeep:
         case QoreIROpcode::UnwindTemps:
         case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
             return true;
         default:
@@ -2572,6 +2574,7 @@ static bool qore_ir_is_insensitive_read_use(const QoreIRInstruction& inst, uint3
         case QoreIROpcode::Not:
         case QoreIROpcode::IsNullOrNothing:
         case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
             return true;
         case QoreIROpcode::Invoke: {
@@ -9350,7 +9353,8 @@ static size_t qore_ir_eliminate_common_pure_calls(QoreIRFunction& func, size_t& 
             }
             if (inst->opcode == QoreIROpcode::DiscardTemps || inst->opcode == QoreIROpcode::DiscardTempsKeep
                     || inst->opcode == QoreIROpcode::UnwindTemps || inst->opcode == QoreIROpcode::ReleaseOwnedTemp
-                    || inst->opcode == QoreIROpcode::ReleasePlainLocalRead) {
+                    || inst->opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || inst->opcode == QoreIROpcode::ReleaseIndexReceiver) {
                 // an owned call result is released here, so a call before this point must not be
                 // reused after it
                 available.clear();
@@ -9714,7 +9718,8 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
             for (auto it = instructions.begin(); it != instructions.end();) {
                 (void)qore_ir_analysis_cancelled(check_count, "IR unreachable-block pruning");
                 QoreIRInstruction& inst = **it;
-                if ((inst.opcode == QoreIROpcode::ReleaseOwnedTemp || inst.opcode == QoreIROpcode::ReleasePlainLocalRead)
+                if ((inst.opcode == QoreIROpcode::ReleaseOwnedTemp || inst.opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || inst.opcode == QoreIROpcode::ReleaseIndexReceiver)
                         && !inst.operands.empty()) {
                     // the value that a ReleaseStageInput keeps (its second operand) is defined just before it, in the
                     // same block, so it cannot be removed while the release is kept; the instruction is not made a
@@ -10073,7 +10078,8 @@ static QoreIRScalarCSEStats qore_ir_eliminate_common_scalar_expressions(
 
             if (inst.opcode == QoreIROpcode::DiscardTemps || inst.opcode == QoreIROpcode::DiscardTempsKeep
                     || inst.opcode == QoreIROpcode::UnwindTemps || inst.opcode == QoreIROpcode::ReleaseOwnedTemp
-                    || inst.opcode == QoreIROpcode::ReleasePlainLocalRead) {
+                    || inst.opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || inst.opcode == QoreIROpcode::ReleaseIndexReceiver) {
                 scoped_expressions.clear();
                 scoped_loads.clear();
             }
@@ -10357,6 +10363,7 @@ bool qore_ir_runs_no_user_code(const QoreIRFunction& func, const QoreIRInstructi
         case QoreIROpcode::DiscardTempsKeep:
         case QoreIROpcode::UnwindTemps:
         case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
         case QoreIROpcode::RefSelf:
         // what these release is released as the function ends
@@ -15124,6 +15131,7 @@ private:
                 case QoreIROpcode::IteratorNext:
                 case QoreIROpcode::IteratorRelease:
                 case QoreIROpcode::ReleaseOwnedTemp:
+                case QoreIROpcode::ReleaseIndexReceiver:
                 case QoreIROpcode::ReleasePlainLocalRead:
                 case QoreIROpcode::CheckException:
                 // a read through a reference element stores nothing: its value is the referenced value (qore#6662)
@@ -15166,6 +15174,7 @@ static bool qore_ir_release_check_transparent(const QoreIRInstruction* inst, con
         case QoreIROpcode::GtInt:
         case QoreIROpcode::GeInt:
         case QoreIROpcode::ListSize:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
             return true;
         // the release of a fused pipeline's stage input (a second operand) checks the sink with its own handler
@@ -17486,7 +17495,8 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                     || instruction->opcode == QoreIROpcode::DiscardTempsKeep
                     || instruction->opcode == QoreIROpcode::UnwindTemps
                     || instruction->opcode == QoreIROpcode::ReleaseOwnedTemp
-                    || instruction->opcode == QoreIROpcode::ReleasePlainLocalRead) {
+                    || instruction->opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || instruction->opcode == QoreIROpcode::ReleaseIndexReceiver) {
                 discarded = true;
             }
         }
@@ -23538,6 +23548,74 @@ private:
 };
 }
 
+// These loads belong to the local read pass, even when is_ref is set or the local is top-level.
+// A lookup must never schedule a second release for them (#9234).
+static bool qore_ir_local_read_candidate(const QoreIRLocalInstruction& load) {
+    return load.local && !load.is_closure && !load.local->closureUse()
+        && !QoreTypeInfo::isReference(load.local->getTypeInfo());
+}
+
+static bool qore_ir_same_index_root(const QoreIRInstruction& load, const LVPathStep& step) {
+    switch (load.opcode) {
+        case QoreIROpcode::LoadSelfMember:
+            return step.kind == LVPathStepKind::SelfMember
+                && step.name == static_cast<const QoreIRSelfMemberInstruction&>(load).member_name;
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::LoadClosure:
+            return (step.kind == LVPathStepKind::LocalVar || step.kind == LVPathStepKind::ClosureVar)
+                && step.ref_ptr && step.ref_ptr == static_cast<const QoreIRLocalInstruction&>(load).local;
+        case QoreIROpcode::LoadGlobal:
+        case QoreIROpcode::LoadThreadLocal:
+            return (step.kind == LVPathStepKind::GlobalVar || step.kind == LVPathStepKind::ThreadLocalVar)
+                && step.ref_ptr && step.ref_ptr == static_cast<const QoreIRVarInstruction&>(load).var;
+        case QoreIROpcode::LoadStaticVar:
+            return step.kind == LVPathStepKind::StaticVar && step.ref_ptr
+                && step.ref_ptr == static_cast<const QoreIRStaticVarInstruction&>(load).vi;
+        default:
+            return false;
+    }
+}
+
+// Look for an element assignment on a continuation of this statement, including the right branch of
+// ??, ?: and ||. Bound the total work per lookup, keeping the hold if the search is inconclusive.
+static bool qore_ir_index_write_after(const QoreIRBasicBlock* block, size_t from, const QoreIRInstruction& root) {
+    size_t budget = 64;
+    std::vector<const QoreIRBasicBlock*> work;
+    while (true) {
+        bool ended = false;
+        for (size_t j = from; j < block->instructions.size(); ++j) {
+            if (!budget--) {
+                return false;
+            }
+            qore_ir_release_reads_step();
+            const auto* inst = block->instructions[j].get();
+            if (qore_ir_ends_statement(inst, root.temp_scope_id)) {
+                ended = true;
+                break;
+            }
+            if (inst->opcode == QoreIROpcode::LValuePathAssign) {
+                const auto& path = static_cast<const QoreIRLValuePathInstruction*>(inst)->path;
+                if (path.size() > 1 && qore_ir_same_index_root(root, path.front())) {
+                    return true;
+                }
+            }
+        }
+        if (!ended && !block->instructions.empty()) {
+            qore_ir_for_each_successor_target(*block->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                if (succ && work.size() < budget) {
+                    work.push_back(succ);
+                }
+            });
+        }
+        if (work.empty()) {
+            return false;
+        }
+        block = work.back();
+        work.pop_back();
+        from = 0;
+    }
+}
+
 // documented in QoreIR.h
 void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     if (detectCreatesReference()) {
@@ -23694,7 +23772,8 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     using EarlierRelease = std::tuple<const QoreIRBasicBlock*, size_t, uint32_t>;
     std::set<EarlierRelease> earlier_releases;
     auto is_release = [](const QoreIRInstruction* inst) -> bool {
-        return inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::ReleasePlainLocalRead;
+        return inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::ReleasePlainLocalRead
+            || inst->opcode == QoreIROpcode::ReleaseIndexReceiver;
     };
     for (const auto& block : blocks) {
         const auto& insts = block->instructions;
@@ -24511,9 +24590,56 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         for (size_t k = 0; k < insts.size(); ++k) {
             positions.emplace(insts[k].get(), k);
         }
+        // A variable and the elements selected from it in this block. Do not follow a call, cast, Phi
+        // or constructor: the statement owns those temporaries even if they return a scalar container.
+        std::unordered_map<uint32_t, const QoreIRInstruction*> receivers;
         for (size_t i = 0; i < insts.size(); ++i) {
             qore_ir_release_reads_step();
             QoreIRInstruction* inst = insts[i].get();
+            if (inst->result.isValid() && inst->temp_scope_id) {
+                switch (inst->opcode) {
+                    case QoreIROpcode::LoadLocal:
+                    case QoreIROpcode::LoadClosure:
+                    case QoreIROpcode::LoadGlobal:
+                    case QoreIROpcode::LoadThreadLocal:
+                    case QoreIROpcode::LoadSelfMember:
+                    case QoreIROpcode::LoadStaticVar:
+                        receivers.emplace(inst->result.id, inst);
+                        break;
+                    case QoreIROpcode::HashKeyAccess:
+                    case QoreIROpcode::HashKeyAccessHash:
+                    case QoreIROpcode::HashKeyAccessHashGuarded:
+                    case QoreIROpcode::HashDerefDynamic:
+                    case QoreIROpcode::ListIndexAccess:
+                    case QoreIROpcode::ListIndexDynamic: {
+                        if (inst->operands.empty()) {
+                            break;
+                        }
+                        auto base = inst->operands.front();
+                        auto it = receivers.find(base.id);
+                        if (it == receivers.end() || it->second->temp_scope_id != inst->temp_scope_id) {
+                            break;
+                        }
+                        const auto* root = it->second;
+                        receivers.emplace(inst->result.id, root);
+                        if (uses.at(base.id).size() != 1
+                                || (base.id == root->result.id && root->opcode == QoreIROpcode::LoadLocal
+                                    && qore_ir_local_read_candidate(*static_cast<const QoreIRLocalInstruction*>(root)))
+                                || !qore_ir_index_write_after(block.get(), i + 1, *root)) {
+                            break;
+                        }
+                        auto release = std::make_unique<QoreIRInstruction>(QoreIROpcode::ReleaseIndexReceiver);
+                        release->operands.push_back(base);
+                        release->loc = inst->loc;
+                        release->stmt_loc = inst->stmt_loc;
+                        release->temp_scope_id = inst->temp_scope_id;
+                        inserts[block.get()][i + 1].push_back(std::move(release));
+                        break;
+                    }
+                    default:
+                        break;
+                }
+            }
             if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()) {
                 continue;
             }
@@ -24525,8 +24651,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             // interpreter keeps it in the statement's temp scope (QoreStatementTempScope::holdRead(), qore#5638); a
             // string or a binary read through a reference is released, so that a change in place does not copy it
             // (qore#8702)
-            if (!load->local || load->is_closure || load->local->closureUse()
-                    || QoreTypeInfo::isReference(load->local->getTypeInfo())) {
+            if (!qore_ir_local_read_candidate(*load)) {
                 continue;
             }
             // a read whose release cannot be observed, of a local that can hold a string or a binary, is released

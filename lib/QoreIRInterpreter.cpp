@@ -96,7 +96,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 454,
+static_assert(QORE_IR_MAX_OPCODE == 455,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -23527,13 +23527,23 @@ load_local_done:
                 ++ip;
                 break;
             }
+            case QoreIROpcode::ReleaseIndexReceiver: {
+                uint32_t id = inst->operands.front().id;
+                if (id >= values.size() || !hasReleasableTemp(cleanup, id)
+                        || !QoreStatementTempScope::canReleaseIndexReceiver(values[id])) {
+                    ++ip;
+                    break;
+                }
+                [[fallthrough]];
+            }
             case QoreIROpcode::ReleasePlainLocalRead: {
                 // a value read through a reference whose lifetime can be observed stays a temporary of the statement,
                 // as the AST interpreter keeps it in the statement's temp scope (QoreStatementTempScope::holdRead());
                 // one that cannot be observed (a string, a binary, ...) is released, as the AST interpreter does not
                 // keep it (qore#8702)
                 uint32_t id = inst->operands.front().id;
-                if (id < local_owned_slots.size() && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)
+                if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead && id < local_owned_slots.size()
+                        && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)
                         && (id >= values.size() || QoreStatementTempScope::isObservable(values[id]))) {
                     ++ip;
                     break;
