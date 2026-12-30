@@ -1320,6 +1320,63 @@ hash<auto> cpp_api_cancellable_poll(bool fill, int timeout_ms) {
     return rv.release();
 }
 
+//! opens a file with qore_cancellable_openat() and closes it
+/** @param path the file
+    @param flags the flags of open(2)
+    @param sink if @ref True, an exception sink is given to the call; the exception is then raised here
+    @param block if @ref True, the thread blocks every signal for the time of the call
+
+    @return a hash with \c fd: 1 for a descriptor, otherwise the return value; \c err: \c "ECANCELED" or
+    \c "ENOENT" if \c errno is that after a failed call; \c cloexec: @ref True if the descriptor is closed in a new
+    program; \c mask_kept: @ref True if the call left the signal mask of the thread as it was
+*/
+hash<auto> cpp_api_cancellable_open(string path, int flags, bool sink, bool block) {
+    std::string name(path->c_str());
+    sigset_t all, old, before, after;
+    sigfillset(&all);
+    if (block) {
+        pthread_sigmask(SIG_SETMASK, &all, &old);
+    }
+    pthread_sigmask(SIG_BLOCK, nullptr, &before);
+    int fd = qore_cancellable_openat(AT_FDCWD, name.c_str(), static_cast<int>(flags), 0600, sink ? xsink : nullptr,
+        "cpp api open");
+    int err = errno;
+    pthread_sigmask(SIG_BLOCK, nullptr, &after);
+    if (block) {
+        pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    }
+    if (fd == QORE_OPEN_CANCELLED) {
+        assert(*xsink);
+        return QoreValue();
+    }
+    assert(!*xsink);
+    bool cloexec = false;
+    if (fd >= 0) {
+        cloexec = fcntl(fd, F_GETFD) & FD_CLOEXEC;
+        ::close(fd);
+    }
+    bool mask_kept = true;
+    for (int sig = 1; sig < NSIG; ++sig) {
+        if (sigismember(&before, sig) != sigismember(&after, sig)) {
+            mask_kept = false;
+        }
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("fd", fd >= 0 ? 1 : fd, xsink);
+    if (fd < 0) {
+        rv->setKeyValue("err", new QoreStringNode(err == ECANCELED ? "ECANCELED"
+            : (err == ENOENT ? "ENOENT" : strerror(err))), xsink);
+    }
+    rv->setKeyValue("cloexec", cloexec, xsink);
+    rv->setKeyValue("mask_kept", mask_kept, xsink);
+    return rv.release();
+}
+
+//! calls qore_enable_open_cancellation(), for a process without signal handling
+bool cpp_api_enable_open_cancellation() {
+    return qore_enable_open_cancellation();
+}
+
 //! waits for a descriptor of the caller with qore_cancellable_poll()
 /** Lets tests check the exported cancellable poll on descriptors such as named pipes, on whose end poll(2) waits
     forever on Darwin.

@@ -570,8 +570,9 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
       FIFOs and terminals with @ref Qore::File "File" and @ref Qore::ReadOnlyFile "ReadOnlyFile" and
       @ref Qore::ReadOnlyFile::isDataAvailable() "ReadOnlyFile::isDataAvailable()"; blocked writes to the standard
       output and error streams; @ref Qore::StreamPipe "StreamPipe" reads, writes and closes; timed stream reads
-      (@ref Qore::InputStream::readWithTimeout() "InputStream::readWithTimeout()"); and the retries of
-      @ref Qore::File::lockBlocking() "File::lockBlocking()"
+      (@ref Qore::InputStream::readWithTimeout() "InputStream::readWithTimeout()"); the retries of
+      @ref Qore::File::lockBlocking() "File::lockBlocking()"; and the open of a named pipe (FIFO), which waits until
+      its other end is opened (see @ref cancel_open "below")
     - <b>Database operations:</b> waiting for a @ref Qore::SQL::Datasource "Datasource" transaction lock
 
     A thread blocked at a check point is woken as soon as cancellation is requested, so the wait ends at once with
@@ -579,6 +580,17 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     then.  Inside a @ref cancel_cleanup "cleanup critical section" and in the destructor of a
     @ref cancel_destructors "trusted class" no cancellation can be delivered, so lock acquisitions there wait until
     the lock is acquired.
+
+    @anchor cancel_open
+    A cancellation, a @ref sandbox_interrupt "program interrupt" and a sandbox limit end the open of a named pipe with
+    @ref Qore::File "File", @ref Qore::ReadOnlyFile "ReadOnlyFile", @ref Qore::FileInputStream "FileInputStream" and
+    @ref Qore::FileOutputStream "FileOutputStream" also when they were requested before it.  Other files can still be
+    opened by a thread that has been cancelled, for example to save its state.  Limits:
+    - with signal handling disabled (<tt>qore -b</tt>), the open waits until the other end is opened, as the wait is
+      ended with a signal (see @ref signal_handling)
+    - a library that opens a path itself (for example the client library of a database) is not covered
+    - a network or FUSE file system can report the interruption after it has created the file: with
+      @ref Qore::O_CREAT "O_CREAT" and @ref Qore::O_EXCL "O_EXCL", the open can then fail with \c EEXIST
 
     @subsection cancel_handling Handling Cancellation
 

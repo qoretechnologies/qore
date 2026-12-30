@@ -1156,6 +1156,10 @@
     \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
     @ref cancel_scopes "Cancellation Scopes" and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
+    @par C++ API: Cancellable Open of Named Pipes
+    \c qore_cancellable_openat() opens a file for a binary module so that a cancellation also ends the wait for the
+    other end of a named pipe (see @ref interruptible_io_open "Opening Files").
+
     @par Versioned C++ APIs Between Binary Modules
     A binary module can publish a versioned C++ API that other binary modules resolve at run time with
     \c q_get_module_cpp_api(), which raises a %Qore exception on a version mismatch, so an optional C++ dependency

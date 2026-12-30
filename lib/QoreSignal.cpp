@@ -104,6 +104,79 @@ void QoreSignalHandler::runHandler(const ResolvedCallReferenceNode& callback, in
     callback.invoke(*args, xsink).discard(xsink);
 }
 
+//! the signal that ends a blocked open(), or 0; set while the library is initialized or by the embedding application
+static std::atomic<int> open_signal{0};
+
+//! the copy of the name for the current open() of the thread; volatile, as the signal handler reads it
+static thread_local constinit volatile char* volatile open_name = nullptr;
+
+void qore_set_open_name(volatile char* name) {
+    open_name = name;
+    // the handler runs in this thread: only the compiler must not move the stores around the open()
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+
+int qore_get_open_signal() {
+    return open_signal.load(std::memory_order_acquire);
+}
+
+extern "C" {
+//! ends the open() of the thread: before the call, it finds an empty name (ENOENT); in the call, it returns EINTR
+/** Async-signal-safe: it changes no errno and touches only data of its own thread, which exists since
+    qore_set_open_name() was called.  Without an open(), it does nothing.
+*/
+static void qore_open_signal_handler(int) {
+    volatile char* name = open_name;
+    if (name) {
+        *name = '\0';
+    }
+}
+}
+
+int qore_open_signal_init() {
+    int sig = open_signal.load(std::memory_order_acquire);
+    if (sig) {
+        return sig;
+    }
+    int first = SIGURG;
+    int last = SIGURG;
+#if defined(__linux__) && defined(SIGRTMIN)
+    first = SIGRTMIN + 2;
+    last = SIGRTMAX;
+#endif
+    for (sig = first; sig <= last; ++sig) {
+        struct sigaction old;
+        // a signal that another component of the process handles, or that the process was started with ignored, is
+        // left to it
+        if (sigaction(sig, nullptr, &old) || (old.sa_flags & SA_SIGINFO) || old.sa_handler != SIG_DFL) {
+            continue;
+        }
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = qore_open_signal_handler;
+        sigemptyset(&sa.sa_mask);
+        // SA_ONSTACK: threads of other runtimes (ex: the JVM) can have small stacks; SA_RESTART: a call of another
+        // kind is not disturbed.  An open() that is started again reads the emptied name
+        sa.sa_flags = SA_RESTART | SA_ONSTACK;
+        if (!sigaction(sig, &sa, nullptr)) {
+            open_signal.store(sig, std::memory_order_release);
+            return sig;
+        }
+    }
+    return 0;
+}
+
+void qore_open_signal_del() {
+    int sig = open_signal.exchange(0, std::memory_order_acq_rel);
+    if (sig) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = SIG_DFL;
+        sigemptyset(&sa.sa_mask);
+        sigaction(sig, &sa, nullptr);
+    }
+}
+
 QoreSignalManager::QoreSignalManager() : is_enabled(false), tid(-1), block(false), waiting(0), num_handlers(0),
         thread_running(false), cmd(C_None), thread_joinable(false) {
     //printd(5, "QoreSignalManager::QoreSignalManager() QORE_SIGNAL_MAX: %d\n", QORE_SIGNAL_MAX);
@@ -144,6 +217,13 @@ void QoreSignalManager::setMask(sigset_t& mask) {
     for (int sig : sync_fault_signals) {
         sigdelset(&mask, sig);
     }
+    // the signal that ends a blocked open() is sent to the thread in it, so no thread blocks it
+    if (int sig = qore_get_open_signal()) {
+        sigdelset(&mask, sig);
+        if (!is_enabled) {
+            fmap[sig] = "QORE (signal to end a blocked open())";
+        }
+    }
     if (!is_enabled) {
         // here we set signal that cannot be managed by Qore code
         fmap[QORE_STATUS_SIGNAL] = QORE_STATUS_SIGNAL_DESC;
@@ -182,6 +262,7 @@ void QoreSignalManager::init(bool disable_signal_mask) {
     }
 
     if (!disable_signal_mask) {
+        qore_open_signal_init();
         setMask(mask);
         thread_mask = mask;
         is_enabled = true;

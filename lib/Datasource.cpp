@@ -1488,19 +1488,16 @@ int qore_dbi_pinned_path_open(const QoreDbiPinnedPath* pin, const char* suffix, 
     int fd;
 #ifndef _Q_WINDOWS
     if (pin->pin.dirfd >= 0) {
-        do {
-            fd = openat(pin->pin.dirfd, name.c_str(), flags | O_NOFOLLOW | O_CLOEXEC, mode);
-        } while (fd < 0 && errno == EINTR);
+        fd = qore_cancellable_openat(pin->pin.dirfd, name.c_str(), flags | O_NOFOLLOW, mode, nullptr);
         // the driver's own descriptor: never on a standard descriptor number (qore#8540)
         return qore_move_internal_descriptor(fd);
     }
 #endif
-#ifdef O_CLOEXEC
-    flags |= O_CLOEXEC;
+#ifndef _Q_WINDOWS
+    fd = qore_cancellable_openat(AT_FDCWD, name.c_str(), flags, mode, nullptr);
+#else
+    fd = ::open(name.c_str(), flags, mode);
 #endif
-    do {
-        fd = ::open(name.c_str(), flags, mode);
-    } while (fd < 0 && errno == EINTR);
     // the driver's own descriptor: never on a standard descriptor number (qore#8540)
     return qore_move_internal_descriptor(fd);
 }

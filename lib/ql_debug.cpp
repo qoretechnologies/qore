@@ -62990,6 +62990,7 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     processed and is about to stop receiving, before it asks for a wake (the I/O thread, with the operation's lock
     held: getReceivedFrame() does not take it); \c "ws-receive-stopped": it has stopped receiving (to be armed only
     with a release Counter of 0, so that it only reports it; both armed for the operation's object);
+    \c "file-open": a thread that opens a file has registered the open for cancellation and is about to call open();
     \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
@@ -63302,6 +63303,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopping);
     } else if (!strcmp(name->c_str(), "ws-receive-stopped")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopped);
+    } else if (!strcmp(name->c_str(), "file-open")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::FileOpen);
     } else if (!strcmp(name->c_str(), "idle-held")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else if (!strcmp(name->c_str(), "client-info")) {

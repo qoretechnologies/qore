@@ -1,0 +1,151 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a signal that ends the open(2) of a named pipe, also in a thread that blocks it
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class CancellableOpenTest
+
+#! Tests the C++ API open that a cancellation ends: qore_cancellable_openat() and qore_enable_open_cancellation()
+class CancellableOpenTest inherits QUnit::Test {
+    public {
+        #! the longest time that a step is waited for
+        const WaitTimeout = 30s;
+
+        #! the program of the child process: opens the pipe ARGV[0], cancels the open and prints its result
+        const ChildCode = "%modern
+%requires cppapiuser
+printf(\"%s %y\\n\", Option::HAVE_SIGNAL_HANDLING ? \"signals\" : \"no-signals\", cpp_api_enable_open_cancellation());
+Queue done();
+string path = ARGV[0];
+int tid = background sub () {
+    try {
+        done.push(cpp_api_cancellable_open(path, O_RDONLY, True, False).fd.toString());
+    } catch (hash<ExceptionInfo> ex) {
+        done.push(ex.err);
+    }
+}();
+call_function(\"dbg_wait_for_cancellable_wait\", tid, 30000);
+cancel_thread(tid, \"open test\");
+printf(\"%s\\n\", done.get(30s));
+";
+    }
+
+    private {
+        TmpDir dir;
+        int count = 0;
+    }
+
+    constructor() : QUnit::Test("CancellableOpenTest", "1.0", \ARGV) {
+        addTestCase("files", \fileTest());
+        addTestCase("a cancellation raises an exception", \sinkTest());
+        addTestCase("a cancellation without an exception sink", \noSinkTest());
+        addTestCase("a thread that blocks all signals", \blockedTest());
+        addTestCase("a process without signal handling", \enableTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = new TmpDir("cancellable-open-");
+    }
+
+    globalTearDown() {
+        delete dir;
+    }
+
+    fileTest() {
+        string path = dir.path + "/file";
+        hash<auto> ok = {"fd": 1, "cloexec": True, "mask_kept": True};
+        assertEq({"fd": -1, "err": "ENOENT", "cloexec": False, "mask_kept": True},
+            cpp_api_cancellable_open(path, O_RDONLY, True, False));
+        assertEq({"fd": -1, "err": "ENOENT", "cloexec": False, "mask_kept": True},
+            cpp_api_cancellable_open("", O_RDONLY, True, False), "an empty name");
+        assertEq(ok, cpp_api_cancellable_open(path, O_CREAT | O_EXCL | O_WRONLY, True, False));
+        assertEq(ok, cpp_api_cancellable_open(path, O_RDONLY, False, True));
+        assertEq(ok, cpp_api_cancellable_open(makePipe(), O_RDONLY | O_NONBLOCK, True, False));
+    }
+
+    sinkTest() {
+        checkSupport();
+        assertEq("THREAD-CANCELLED", cancelOpen(True, False).err);
+    }
+
+    noSinkTest() {
+        checkSupport();
+        hash<auto> rv = cancelOpen(False, False);
+        assertEq({"fd": -1, "err": "ECANCELED", "cloexec": False, "mask_kept": True}, rv.result);
+        assertEq("THREAD-CANCELLED", rv.err, "the next cancellation point raises the exception");
+    }
+
+    blockedTest() {
+        checkSupport();
+        hash<auto> rv = cancelOpen(False, True);
+        assertEq({"fd": -1, "err": "ECANCELED", "cloexec": False, "mask_kept": True}, rv.result);
+    }
+
+    enableTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+        string script = dir.path + "/child.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY);
+            f.write(ChildCode);
+        }
+        string out = backquote(sprintf("%s -b %s %s", TestInterpreter::qore_interpreter(), script, makePipe()));
+        assertEq("no-signals True\nTHREAD-CANCELLED\n", out);
+    }
+
+    #! opens a pipe in a new thread and cancels the open; returns the result and the exception raised after it
+    private hash<auto> cancelOpen(bool sink, bool block) {
+        string path = makePipe();
+        Queue done();
+        int tid = background sub () {
+            hash<auto> rv;
+            try {
+                rv.result = cpp_api_cancellable_open(path, O_RDONLY, sink, block);
+                usleep(1);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            done.push(rv);
+        }();
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, WaitTimeout.durationMilliseconds()));
+        cancel_thread(tid, "open test");
+        try {
+            return done.get(WaitTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            # end the wait of the thread
+            File f();
+            f.open2(path, O_RDWR | O_NONBLOCK);
+            return {"err": "the open did not end: " + done.get().err};
+        }
+    }
+
+    private checkSupport() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+        if (!Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("signal handling is disabled: the open of a named pipe cannot be ended");
+        }
+    }
+
+    private string makePipe() {
+        string path = sprintf("%s/p%d", dir.path, ++count);
+        if (mkfifo(path)) {
+            throw "MKFIFO-ERROR", sprintf("mkfifo(%y): %s", path, strerror());
+        }
+        return path;
+    }
+}
