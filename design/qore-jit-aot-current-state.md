@@ -1214,7 +1214,27 @@ starts, as code between can change the list; such a loop checks the index of eac
 read.  The rule is checked on the IR as the pass sees it, not on the lowering's
 reasons for hoisting a size, and loop-invariant code motion leaves the size and
 the load of a loop with such reads where the pass found them (a debug build
-asserts it at the end of the optimization).
+asserts it at the end of the optimization).  No temporary scope that is open at
+the load may end between the load and the loop.  The pass moves a size and a
+load that are in the loop's blocks to its preheader before it changes any read;
+if the move is switched off (`QORE_DISABLE_IR_BOUNDED_LIST_SIZE_HOIST`) or
+cancelled, the reads keep their checks.
+
+Native code reads such a loop's entries from a copy of a list that a weak
+reference designated before (`qore_rt_list_loop_source()`), taken where the
+size is read and released with the temporary scope that holds that read: a
+while or for loop whose size the lowering reads before it
+(`qoreIrHoistLoopInvariantValues()`) is a scope of its own, so the load's
+reference and the copy end with the loop.  A size that the pass moved in front
+of another loop, such as a do-while loop, is held until the enclosing scope
+ends; the values are the same.  An exception that a native operation in the
+loop's body raises leaves the loop without releasing the scope, so the copy is
+then released by the try statement's scope or at the function's end.  A long
+list's copy thus takes its memory once per loop for that time.  A debug build
+asserts at each read of a copy that its scope is open.
+`ir/IRLoopSourceCopyLifetime.qtest` checks the loops' values, the destruction
+of a list's objects and a push after a loop in every execution mode and in qcc
+executables.
 
 ## Validated Registries
 

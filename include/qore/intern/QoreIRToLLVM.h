@@ -880,11 +880,21 @@ private:
     //! finds the copy of an earlier run of the loop or a slot that its loop's size read did not set on its path
     std::unordered_map<llvm::Value*, llvm::Instruction*> loop_source_calls;
     std::vector<std::pair<llvm::Instruction*, llvm::Instruction*>> loop_source_reads;
+    //! the temporary scope open when each loop-source slot was registered (its mark's alloca count and scope id), or
+    //! none: the scope releases the copy when it ends, so it is still open at each read of the slot's list
+    struct LoopSourceOwner {
+        bool scoped = false;
+        size_t invoke_alloca_count = 0;
+        uint32_t scope_id = 0;
+    };
+    std::unordered_map<llvm::Value*, LoopSourceOwner> loop_source_owners;
+    //! asserts that the temporary scope that releases the loop-source slot \a slot has not ended at the read \a inst
+    DLLLOCAL void assertLoopSourceOwnerOpen(llvm::Value* slot, const QoreIRInstruction* inst) const;
 #endif
 
     //! Returns the list that a loop reads in place of \a list_boxed, the value \a id: the copy in its loop-source slot
     //! if qore_rt_list_loop_source() made one, otherwise the list itself
-    llvm::Value* loopSourceList(uint32_t id, llvm::Value* list_boxed);
+    llvm::Value* loopSourceList(uint32_t id, llvm::Value* list_boxed, const QoreIRInstruction* inst);
 
     //! Returns true if an unchecked read of the entries of the list value \a id reads the list that its loop reads: the
     //! address of the values that the loop's size read took, or the list in the loop-source slot of \a id
@@ -892,7 +902,7 @@ private:
         would read could be the original of a list that a weak reference designates, which another thread can change in
         place.  Each such read is counted (qore_dbg_loop_source_fallbacks())
     */
-    bool directListReadFromSource(uint32_t id);
+    bool directListReadFromSource(uint32_t id, const QoreIRInstruction* inst);
 
     //! Returns the value of the list that the unchecked list read \a inst reads: the list whose size bounds its loop
     //! (QoreIRInstruction::bounded_list_source_id), or its own operand

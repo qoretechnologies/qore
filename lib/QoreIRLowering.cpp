@@ -753,6 +753,8 @@ static bool expressionMayCreateIntermediateContainerTemp(const QoreValue& val) {
     });
 }
 
+static bool qoreIrLoopMayHoistListSize(const QoreValue& cond, const StatementBlock* body, const QoreValue& iter);
+
 static bool statementMayCreateNodeTemp(const AbstractStatement* stmt) {
     if (auto* expr_stmt = dynamic_cast<const ExpressionStatement*>(stmt)) {
         return expressionMayCreateNodeTemp(expr_stmt->getExpression());
@@ -760,12 +762,18 @@ static bool statementMayCreateNodeTemp(const AbstractStatement* stmt) {
     if (auto* return_stmt = dynamic_cast<const ReturnStatement*>(stmt)) {
         return expressionMayCreateNodeTemp(return_stmt->getExpression());
     }
+    // a loop whose size of a list is read before it (qoreIrHoistLoopInvariantValues()) is a scope of its own: the
+    // reference of the list's load and the copy that native code reads (qore_rt_list_loop_source()) are released when
+    // the loop ends
     if (auto* for_stmt = dynamic_cast<const ForStatement*>(stmt)) {
         return expressionMayCreateNodeTemp(for_stmt->getAssignment())
-            || expressionMayCreateNodeTemp(for_stmt->getIterator());
+            || expressionMayCreateNodeTemp(for_stmt->getIterator())
+            || qoreIrLoopMayHoistListSize(for_stmt->getCond(), for_stmt->getCode(), for_stmt->getIterator());
     }
-    if (dynamic_cast<const IfStatement*>(stmt) || dynamic_cast<const WhileStatement*>(stmt)
-            || dynamic_cast<const DoWhileStatement*>(stmt)) {
+    if (auto* while_stmt = dynamic_cast<const WhileStatement*>(stmt)) {
+        return qoreIrLoopMayHoistListSize(while_stmt->getCond(), while_stmt->getCode(), QoreValue());
+    }
+    if (dynamic_cast<const IfStatement*>(stmt) || dynamic_cast<const DoWhileStatement*>(stmt)) {
         return false;
     }
     // break and continue create no temps and branch out of the block instead of running to its end, so the
@@ -1817,6 +1825,22 @@ struct QoreIRLoopInvariantHoists {
     }
 };
 
+//! returns true if the loop has a size of a list that qoreIrHoistLoopInvariantValues() can read before it (or if the
+//! search was cancelled)
+static bool qoreIrLoopMayHoistListSize(const QoreValue& cond, const StatementBlock* body, const QoreValue& iter) {
+    std::unordered_set<LocalVar*> list_candidates;
+    std::unordered_set<LocalVar*> invalidation_candidates;
+    std::vector<QoreValue> value_candidates;
+    bool cancelled = false;
+    qoreIrCollectListSizeHoistCandidates(cond, list_candidates, invalidation_candidates, value_candidates,
+        cancelled);
+    qoreIrCollectListSizeHoistCandidates(iter, list_candidates, invalidation_candidates, value_candidates,
+        cancelled);
+    qoreIrCollectListSizeHoistCandidatesFromBlock(body, list_candidates, invalidation_candidates,
+        value_candidates, cancelled);
+    return cancelled || !list_candidates.empty();
+}
+
 static QoreIRLoopInvariantHoists qoreIrHoistLoopInvariantValues(QoreIRLowering& lowering,
         QoreIRBuilder& builder, const QoreValue& cond, const StatementBlock* body,
         const QoreValue& iter, const QoreProgramLocation* loc, std::string& error) {
@@ -1867,16 +1891,23 @@ static QoreIRLoopInvariantHoists qoreIrHoistLoopInvariantValues(QoreIRLowering& 
     }
 
     QoreIRLoopInvariantHoists hoisted;
-    builder.createPushTempMark(loc);
+    // the sizes are read outside the temporary scope of the values below, in the scope that holds the loop: native
+    // code takes the list that a loop reads without a check (a copy of a list that a weak reference designates,
+    // qore_rt_list_loop_source()) where it reads the size, and a temporary scope that ends before the loop would
+    // release that copy before the loop reads it; the reference of the load and the copy are released when the loop's
+    // own scope ends (statementMayCreateNodeTemp())
     size_t local_count = 0;
     for (LocalVar* local : ordered) {
         if (qoreIrListSizeHoistAnalysisCancelled(local_count++)) {
-            lowering.createDiscardTemps(loc);
             return {};
         }
         QoreIRValue list_value = builder.createLoadLocal(local, loc)->result;
         hoisted.list_sizes.emplace(local, builder.createListSize(list_value, loc)->result);
     }
+    if (value_candidates.empty()) {
+        return hoisted;
+    }
+    builder.createPushTempMark(loc);
     size_t value_count = 0;
     for (const QoreValue& value_expr : value_candidates) {
         if (qoreIrListSizeHoistAnalysisCancelled(value_count++)) {

@@ -11072,6 +11072,14 @@ static void qore_ir_assert_stable_loop_opcodes(const QoreIRFunction& func, const
 }
 #endif
 
+//! a read of a list that the rule of a loop takes: the opcode without an index check and the facts of its value, set
+//! once the size that bounds it is read at the loop's start
+struct QoreIRBoundedReadSpecialization {
+    QoreIRInstruction* inst;
+    QoreIROpcode opcode;
+    QoreIRValueFacts facts;
+};
+
 //! a loop whose reads of a list have no index check: the size and the load of the list that bound them, and the
 //! blocks where they may be (the loop's own blocks and its preheader)
 struct QoreIRBoundedListLoop {
@@ -11121,7 +11129,9 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
     // blocks of the loop, or in its preheader followed there only by instructions that can neither run code nor change
     // a list (as the size that the lowering reads once before a for or while loop); a size read earlier, stored in a
     // variable or taken over from an outer loop, is not the list's size when the loop starts, as code between can
-    // change the list
+    // change the list; and no temporary scope that is open at the load ends between the load and the loop: native code
+    // takes the list that the loop reads without a check (a copy of a list that a weak reference designates,
+    // qore_rt_list_loop_source()) where it reads the size, and the end of the scope would release it
     auto size_read_at_loop_start = [&](const QoreIRNaturalLoop& loop, const QoreIRInstruction* size,
             const QoreIRInstruction* load) -> bool {
         if (!size || !load) {
@@ -11144,6 +11154,8 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         const auto& preheader = cfg.blocks[loop.preheader]->instructions;
         bool load_seen = false;
         bool size_seen = false;
+        // the scopes opened after the load (by their ids): only they may end before the loop
+        std::vector<uint32_t> opened_after_load;
         for (const auto& inst : preheader) {
             if (inst.get() == load) {
                 load_seen = true;
@@ -11159,12 +11171,25 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             }
             switch (inst->opcode) {
                 case QoreIROpcode::ConstInt:
-                case QoreIROpcode::PushTempMark:
-                case QoreIROpcode::PushTempMarkPair:
-                case QoreIROpcode::DiscardTemps:
-                case QoreIROpcode::DiscardTempsKeep:
                 case QoreIROpcode::Br:
                     break;
+                case QoreIROpcode::PushTempMark:
+                    opened_after_load.push_back(inst->temp_scope_id);
+                    break;
+                case QoreIROpcode::PushTempMarkPair:
+                    opened_after_load.push_back(inst->temp_scope_id);
+                    opened_after_load.push_back(inst->unwind_inner_temp_scope_id);
+                    break;
+                case QoreIROpcode::DiscardTemps:
+                case QoreIROpcode::DiscardTempsKeep: {
+                    auto opened = std::find(opened_after_load.begin(), opened_after_load.end(),
+                        inst->temp_scope_id);
+                    if (opened == opened_after_load.end()) {
+                        return false;
+                    }
+                    opened_after_load.erase(opened);
+                    break;
+                }
                 default:
                     return false;
             }
@@ -11754,6 +11779,8 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             return false;
         };
         size_t loop_specializations = 0;
+        // the reads that the loop's rule takes, changed only once the size is read at the loop's start
+        std::vector<QoreIRBoundedReadSpecialization> pending;
         size_t induction_block = cfg.blocks.size();
         size_t induction_offset = 0;
         for (size_t block_id : loop.blocks) {
@@ -11904,14 +11931,8 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                     }
                     if (borrowed_uses) {
                         candidate_opcode = QoreIROpcode::ListGetValueNoRefUnchecked;
-                        ++direct_boxed_reads;
                     }
                 }
-                inst.opcode = candidate_opcode;
-                // the list local is stored once before the loop (or is a parameter that is never stored), so the
-                // read's load gives the list of the size read's load: native code reads the entries from that list,
-                // which is a copy of a list that a weak reference designates (qore_rt_list_loop_source())
-                inst.bounded_list_source_id = list_size_load_inst ? list_size_load_inst->result.id : UINT32_MAX;
                 QoreIRValueFacts result_facts;
                 result_facts.type_info = element_type;
                 result_facts.representation = representation;
@@ -11923,14 +11944,80 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 result_facts.assigned_state = native_numeric
                     ? QoreIRAssignedState::Assigned : QoreIRAssignedState::MaybeAssigned;
                 result_facts.never_nothing = native_numeric;
-                func.setValueFacts(inst.result, result_facts);
-                ++changed;
-                ++loop_specializations;
+                pending.push_back({&inst, candidate_opcode, result_facts});
             }
         }
+        if (pending.empty() || !list_size_inst || !list_size_load_inst) {
+            continue;
+        }
+        // the size and the load of the list are moved to the end of the preheader before any read is changed: a read
+        // without a check is made only where the size read is at the loop's start, outside it and outside every scope
+        // that ends before the loop (see size_read_at_loop_start()); if they cannot be moved, the reads keep their
+        // checks
+        {
+            bool size_in_loop = false;
+            bool load_in_loop = false;
+            for (size_t block_id : loop.blocks) {
+                for (const auto& block_inst : cfg.blocks[block_id]->instructions) {
+                    if (block_inst.get() == list_size_inst) {
+                        size_in_loop = true;
+                    } else if (block_inst.get() == list_size_load_inst) {
+                        load_in_loop = true;
+                    }
+                }
+            }
+            if (size_in_loop || load_in_loop) {
+                if (QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_LIST_SIZE_HOIST")) {
+                    continue;
+                }
+                auto move_to_preheader = [&](QoreIRInstruction* target) {
+                    std::unique_ptr<QoreIRInstruction> moved;
+                    for (size_t block_id : loop.blocks) {
+                        if (qore_ir_analysis_cancelled(check_count, "IR bounded list size hoist")) {
+                            return false;
+                        }
+                        auto& instructions = cfg.blocks[block_id]->instructions;
+                        for (auto found = instructions.begin(); found != instructions.end(); ++found) {
+                            if (found->get() == target) {
+                                moved = std::move(*found);
+                                instructions.erase(found);
+                                break;
+                            }
+                        }
+                        if (moved) {
+                            break;
+                        }
+                    }
+                    if (!moved) {
+                        return true;
+                    }
+                    auto& preheader = cfg.blocks[loop.preheader]->instructions;
+                    preheader.insert(preheader.end() - 1, std::move(moved));
+                    return true;
+                };
+                // a cancel leaves the reads unchanged: the load, if it moved, is still the list's value at the start
+                // of each iteration, as no code of the loop changes the list or its variable
+                if (!move_to_preheader(list_size_load_inst) || !move_to_preheader(list_size_inst)) {
+                    return changed;
+                }
+            }
+        }
+        for (const QoreIRBoundedReadSpecialization& spec : pending) {
+            spec.inst->opcode = spec.opcode;
+            // the list local is stored once before the loop (or is a parameter that is never stored), so the read's
+            // load gives the list of the size read's load: native code reads the entries from that list, which is a
+            // copy of a list that a weak reference designates (qore_rt_list_loop_source())
+            spec.inst->bounded_list_source_id = list_size_load_inst->result.id;
+            func.setValueFacts(spec.inst->result, spec.facts);
+            if (spec.opcode == QoreIROpcode::ListGetValueNoRefUnchecked) {
+                ++direct_boxed_reads;
+            }
+            ++changed;
+            ++loop_specializations;
+        }
         if (loop_specializations) {
-            // the size and the load of the list stay where the rule found them (or in the preheader, where they are
-            // moved below): no later pass moves them out of the loop's start
+            // the size and the load of the list stay where the rule found them in the preheader (or where they were
+            // moved above): no later pass moves them out of the loop's start
             pinned.insert(list_size_inst);
             pinned.insert(list_size_load_inst);
             QoreIRBoundedListLoop bounded{list_size_inst, list_size_load_inst, {cfg.blocks[loop.preheader]}};
@@ -11938,43 +12025,6 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 bounded.blocks.push_back(cfg.blocks[block_id]);
             }
             bounded_loops.push_back(std::move(bounded));
-        }
-        if (loop_specializations && list_size_inst && list_size_load_inst
-                && !QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_LIST_SIZE_HOIST")) {
-            auto move_to_preheader = [&](QoreIRInstruction* target) {
-                std::unique_ptr<QoreIRInstruction> moved;
-                for (size_t block_id : loop.blocks) {
-                    if (qore_ir_analysis_cancelled(check_count,
-                            "IR bounded list size hoist")) {
-                        return false;
-                    }
-                    auto& instructions = cfg.blocks[block_id]->instructions;
-                    for (auto found = instructions.begin(); found != instructions.end(); ++found) {
-                        if (qore_ir_analysis_cancelled(check_count,
-                                "IR bounded list size hoist")) {
-                            return false;
-                        }
-                        if (found->get() == target) {
-                            moved = std::move(*found);
-                            instructions.erase(found);
-                            break;
-                        }
-                    }
-                    if (moved) {
-                        break;
-                    }
-                }
-                if (!moved) {
-                    return true;
-                }
-                auto& preheader = cfg.blocks[loop.preheader]->instructions;
-                preheader.insert(preheader.end() - 1, std::move(moved));
-                return true;
-            };
-            if (!move_to_preheader(list_size_load_inst)
-                    || !move_to_preheader(list_size_inst)) {
-                return changed;
-            }
         }
     }
     return changed;
