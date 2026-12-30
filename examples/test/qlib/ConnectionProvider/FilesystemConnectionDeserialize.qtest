@@ -24,17 +24,17 @@ class FilesystemConnectionDeserializeTest inherits QUnit::Test {
     }
 
     private testFileHostPathDeserialize() {
-        FilesystemConnection fc("f1", "test", "file://tmp/subdir");
-        assertEq("/tmp/subdir", fc.getInfo().url_hash.path, "original path");
+        FilesystemConnection fc("f1", "test", "file://srv/subdir");
+        assertEq("/srv/subdir", fc.getInfo().url_hash.path, "original path");
         assertNothing(fc.getInfo().url_hash.host, "original host removed");
 
         FilesystemConnection fc2 = Serializable::deserialize(fc.serialize());
-        assertEq("/tmp/subdir", fc2.getInfo().url_hash.path,
-            "deserialized file://tmp/subdir must keep /tmp/subdir");
+        assertEq("/srv/subdir", fc2.getInfo().url_hash.path,
+            "deserialized file://srv/subdir must keep /srv/subdir");
         assertNothing(fc2.getInfo().url_hash.host,
-            "deserialized file://tmp/subdir must not leave 'tmp' in url_hash.host");
-        assertEq("/tmp/subdir", fc2.get(False).path(),
-            "deserialized get(False) Dir must point to /tmp/subdir");
+            "deserialized file://srv/subdir must not leave 'srv' in url_hash.host");
+        assertEq("/srv/subdir", fc2.get(False).path(),
+            "deserialized get(False) Dir must point to /srv/subdir");
     }
 
     private testDirHostPathDeserialize() {
