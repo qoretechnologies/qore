@@ -283,7 +283,7 @@ class FtpPollerCloseTest inherits QUnit::Test {
     }
 
     #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
-    const HangGuard = 30s;
+    const HangGuard = 120s;
 
     private ClosePoller makePoller(TestHost host, TmpDir dir, *Counter release,
             *code<nothing(ClosePoller)> event_hook, *hash<auto> caps) {
@@ -544,7 +544,7 @@ class FtpPollerCloseTest inherits QUnit::Test {
             on_exit fp.unlockPoller();
             FtpPollerCloseTest::openGate(go);
             # the bound only makes the deadlock fail instead of hang
-            assertTrue(stopped.get(30s), "stopNoWait() returned while the poller's lock was held");
+            assertTrue(stopped.get(HangGuard), "stopNoWait() returned while the poller's lock was held");
         }
         assertRegistered(host, 1);
         assertEq("event close-a", host.log.get(HangGuard));

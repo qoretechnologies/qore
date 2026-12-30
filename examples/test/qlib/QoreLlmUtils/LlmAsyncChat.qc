@@ -1,25 +1,4 @@
-#!/usr/bin/env qore
-# -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
-
-/*  LlmAsyncChat.qtest Copyright 2026 Qore Technologies, s.r.o.
-    MIT License
-*/
-
-%modern
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires ../../TestConnectionCount.qm
-%requires Mime
-%requires HttpServerUtil
-%requires RestClientIo
-%requires QoreLlmTypes
-%requires QoreLlmUtils
-%requires OpenAiRestClient
-%requires AnthropicRestClient
-%requires json
-%requires QUnit
-
-%exec-class LlmAsyncChatTest
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 #! A scripted reply of the stub LLM server
 hashdecl StubReply {
@@ -327,7 +306,7 @@ class RefusingExecutor inherits LlmAsyncExecutor {
 }
 
 #! Asynchronous chat calls of LlmBackend and of the Anthropic and OpenAI-compatible providers
-public class LlmAsyncChatTest inherits QUnit::Test {
+public class LlmAsyncChatBase inherits QUnit::Test {
     private {
         # created in the constructor, once the async I/O controller has been configured: their sockets use it
         AsyncStubServer server;
@@ -345,30 +324,41 @@ public class LlmAsyncChatTest inherits QUnit::Test {
     */
     const CallbackWorkers = 4;
 
-    constructor() : Test("LlmAsyncChatTest", "1.0") {
+    private {
+        int part;
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    constructor(string name, int part) : Test(name, "1.0") {
+        self.part = part;
         # one I/O thread: a step of a call that waited in a thread of the controller would stop the controller
         AsyncIoController::setMaxIoThreads(1);
         AsyncIoController::setMaxCallbackWorkers(CallbackWorkers);
         server = new AsyncStubServer();
         executor = new LlmThreadPoolExecutor(2);
-        addTestCase("concurrent calls use few threads", \concurrentCallsUseFewThreads());
-        addTestCase("stream deltas arrive in order", \streamDeltasInOrder());
-        addTestCase("cancel stops a request", \cancelStopsRequest());
-        addTestCase("cancel stops a stream", \cancelStopsStream());
-        addTestCase("cancel ends a retry wait", \cancelEndsRetryWait());
-        addTestCase("retry after 429 on a timer", \retryAfter429());
-        addTestCase("repair continuation", \repairContinuation());
-        addTestCase("sync and async are equivalent", \syncAsyncEquivalence());
-        addTestCase("errors", \errorsTest());
-        addTestCase("providers without async transport", \fallbackProvider());
-        addTestCase("executor and operation", \executorAndOperation());
-        addTestCase("a streamed 429 is retried", \streamRetry429());
-        addTestCase("cancel in a delta callback", \cancelInCallback());
-        addTestCase("cancel during a repair continuation", \cancelDuringRepair());
-        addTestCase("the stream deadline", \streamDeadline());
-        addTestCase("executor shutdown with calls in flight", \executorShutdown());
-        addTestCase("completion callback waits", \completionCallbackWaits());
-        addTestCase("stream close errors", \streamCloseErrors());
+        addPartCase(1, "concurrent calls use few threads", \concurrentCallsUseFewThreads());
+        addPartCase(1, "stream deltas arrive in order", \streamDeltasInOrder());
+        addPartCase(1, "cancel stops a request", \cancelStopsRequest());
+        addPartCase(1, "cancel stops a stream", \cancelStopsStream());
+        addPartCase(1, "cancel ends a retry wait", \cancelEndsRetryWait());
+        addPartCase(1, "retry after 429 on a timer", \retryAfter429());
+        addPartCase(2, "repair continuation", \repairContinuation());
+        addPartCase(2, "sync and async are equivalent", \syncAsyncEquivalence());
+        addPartCase(2, "errors", \errorsTest());
+        addPartCase(2, "providers without async transport", \fallbackProvider());
+        addPartCase(2, "executor and operation", \executorAndOperation());
+        addPartCase(2, "a streamed 429 is retried", \streamRetry429());
+        addPartCase(2, "cancel in a delta callback", \cancelInCallback());
+        addPartCase(2, "cancel during a repair continuation", \cancelDuringRepair());
+        addPartCase(3, "the stream deadline", \streamDeadline());
+        addPartCase(3, "executor shutdown with calls in flight", \executorShutdown());
+        addPartCase(3, "completion callback waits", \completionCallbackWaits());
+        addPartCase(3, "stream close errors", \streamCloseErrors());
         on_exit {
             # the workers of the executor and the server's thread end before the process does
             server.stop();
@@ -489,7 +479,7 @@ public class LlmAsyncChatTest inherits QUnit::Test {
     #! Removes the keys of an exception that depend on where it was raised, also from nested exceptions
     private static auto normalizeError(auto v) {
         if (v.typeCode() == NT_LIST) {
-            return map LlmAsyncChatTest::normalizeError($1), v;
+            return map LlmAsyncChatBase::normalizeError($1), v;
         }
         if (v.typeCode() != NT_HASH) {
             return v;
@@ -499,7 +489,7 @@ public class LlmAsyncChatTest inherits QUnit::Test {
             if (inlist(i.key, LocationKeys)) {
                 continue;
             }
-            rv{i.key} = LlmAsyncChatTest::normalizeError(i.value);
+            rv{i.key} = LlmAsyncChatBase::normalizeError(i.value);
         }
         return rv;
     }
@@ -1176,7 +1166,7 @@ public class LlmAsyncChatTest inherits QUnit::Test {
     fallbackProvider() {
         LlmBackend llm(<LlmBackendConfig>{"mode": "callback",
             "api_callback": hash<auto> sub (string method, string path, hash<auto> body) {
-                return parse_json(LlmAsyncChatTest::openAiBody("from the callback"));
+                return parse_json(LlmAsyncChatBase::openAiBody("from the callback"));
             }});
         assertFalse(llm.supportsAsyncChat());
         RecordingExecutor rec(1);
