@@ -9452,13 +9452,14 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
     @param stream_id the HTTP/2 stream ID of the associated request
     @param path the path of the resource being pushed
     @param headers hash of headers for the pushed resource; \c :authority and \c :scheme can be given, \c Host counts
-    as \c :authority, without them the parent request's authority is taken, and other pseudo-header fields are left out;
-    a client refuses an authority for which the connection is not authoritative (RFC 9113 section 8.4)
+    as \c :authority, without them the parent request's authority is taken, and another pseudo-header field raises
+    \c HTTP-HEADER-ERROR; a client refuses an authority for which the connection is not authoritative (RFC 9113
+    section 8.4)
 
     @return the promised stream ID on success (positive integer), or -1 on error
 
     @throw SOCKET-NOT-OPEN The socket is not connected
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is an unknown pseudo-header field, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field other than \c :authority and \c :scheme, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
     @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL, a NEL or another control character than horizontal tab in any encoding, or a space or a horizontal tab (since %Qore 3.0)
 
     @note Server Push can be disabled by clients; check if the push was successful by verifying
