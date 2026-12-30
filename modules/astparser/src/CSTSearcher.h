@@ -243,6 +243,23 @@ public:
         uint32_t line, uint32_t col,
         CSTCancelCheck& cancel);
 
+    //! Classification of a reference search target for candidate file filtering.
+    struct ReferenceScopeInfo {
+        std::string name;
+        std::string scope;    //!< "local", "module", or "global"
+        std::string kind;     //!< "local", "global", "member", "top_level", "unresolved", "hash_key", "named_arg"
+        std::string owner;    //!< enclosing class/hashdecl name when kind == "member"
+        bool isPublic = false;
+        bool isHashKey = false;
+    };
+
+    //! Classify the identifier at position (0-indexed) to determine candidate file scope.
+    static bool getReferenceScope(
+        const AstParseResult* result,
+        uint32_t line, uint32_t col,
+        ReferenceScopeInfo& info,
+        CSTCancelCheck& cancel);
+
     //! Find all references to the identifier at position (0-indexed).
     static std::vector<TSNode>* findReferences(
         const AstParseResult* result,

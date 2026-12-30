@@ -84,10 +84,10 @@ class DeepTreesTest inherits QUnit::Test {
             int line = 1;
             int col = source.split("\n")[1].find("= x") + 2;
             *list<auto> refs = searcher.findReferences(tree, "file:///deep.q", line, col, True);
-            # the parameter, the operands and the return value in the method
-            assertEq(Depth + 3, refs.size());
-            refs = searcher.findReferencesCrossDoc(tree, "file:///deep.q", line, col, False, {});
+            # the parameter and its operands (the unrelated x in class C::m() is excluded)
             assertEq(Depth + 2, refs.size());
+            refs = searcher.findReferencesCrossDoc(tree, "file:///deep.q", line, col, False, {});
+            assertEq(Depth + 1, refs.size());
 
             # the identifier, the enclosing expressions and declarations, and the root
             *list<auto> parents = searcher.findNodeAndParents(tree, line, col);

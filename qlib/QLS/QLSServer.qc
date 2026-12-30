@@ -3229,8 +3229,10 @@ string param_doc = doc.params[0].description;
         # find references in the open documents and the workspace
         Document doc = documents{request.params.textDocument.uri};
         bool includeDecl = request.params.context.includeDeclaration ?? False;
-        *list<auto> references = findReferencesCrossDoc(doc, request.params.position, includeDecl)
-            ?? doc.findReferences(request.params.position, includeDecl);
+        *list<auto> references = findReferencesCrossDoc(doc, request.params.position, includeDecl);
+        if (!exists references) {
+            references = doc.findReferences(request.params.position, includeDecl);
+        }
         return make_jsonrpc_response(jsonRpcVer, request.id, references ?? ());
     }
 
@@ -4706,8 +4708,10 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
 
         # count the references like textDocument/references, so the title matches the references shown
         Document doc = documents{uri};
-        *list<auto> refs = findReferencesCrossDoc(doc, lens.data.position, False)
-            ?? doc.findReferences(lens.data.position, False);
+        *list<auto> refs = findReferencesCrossDoc(doc, lens.data.position, False);
+        if (!exists refs) {
+            refs = doc.findReferences(lens.data.position, False);
+        }
         int refCount = refs ? refs.size() : 0;
 
         lens.command = {
@@ -4956,7 +4960,7 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
 
         # Get all references (include declaration) via cross-doc search
         *list<auto> refs = findReferencesCrossDoc(doc, request.params.position, True);
-        if (!refs) {
+        if (!exists refs) {
             # Fall back to single-doc references
             refs = doc.findReferences(request.params.position, True);
         }
@@ -5348,7 +5352,7 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         # Find all references to this function across docs
         hash<string, Document> searchedDocs = {};
         *list<auto> refs = findReferencesCrossDoc(doc, item.range.start, False, \searchedDocs);
-        if (!refs) {
+        if (!exists refs) {
             refs = doc.findReferences(item.range.start, False);
         }
         if (!refs) {
@@ -6094,20 +6098,306 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         @return a hash of URI → Document, in search order
     */
-    private:internal hash<string, Document> getReferenceCandidates(Document doc, hash<auto> position) {
+    #! Returns load metadata for every file in the candidate universe (open docs + workspace, plus std modules only if needed)
+    private:internal hash<string, hash<FileLoadInfo>> collectUniverseLoadInfo(bool includeStd) {
+        hash<string, hash<FileLoadInfo>> loadMap = {};
+        hash<string, string> dirToModule = {};
+
+        # Workspace index first
+        foreach hash<auto> i in (workspaceIndex.pairIterator()) {
+            hash<FileLoadInfo> li = i.value.getLoadInfo();
+            loadMap{i.key} = li;
+            if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
+                dirToModule{dirname(i.key)} = li.moduleName;
+            }
+        }
+        # Standard module index only when the target belongs to a standard module
+        if (includeStd && stdModuleIndexLoaded) {
+            foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+                if (!exists loadMap{i.key}) {
+                    hash<FileLoadInfo> li = i.value.getLoadInfo();
+                    loadMap{i.key} = li;
+                    if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
+                        dirToModule{dirname(i.key)} = li.moduleName;
+                    }
+                }
+            }
+        }
+        # Open documents override indexed entries with live edited text
+        foreach hash<auto> i in (documents.pairIterator()) {
+            hash<FileLoadInfo> li = FileIndex::extractLoadInfo(i.key, i.value.getText());
+            loadMap{i.key} = li;
+            if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
+                dirToModule{dirname(i.key)} = li.moduleName;
+            }
+        }
+        # Link split-module .qc siblings (including unsaved/virtual open docs) to their directory's .qm module
+        if (dirToModule) {
+            foreach hash<auto> i in (loadMap.pairIterator()) {
+                if (!i.value.isModule && i.key =~ /\.qc$/) {
+                    *string mod = dirToModule{dirname(i.key)};
+                    if (mod) {
+                        hash<FileLoadInfo> updated = i.value;
+                        updated.isModule = True;
+                        updated.isLibrary = False;
+                        updated.moduleName = mod;
+                        loadMap{i.key} = updated;
+                    }
+                }
+            }
+        }
+        return loadMap;
+    }
+
+    private:internal hash<string, Document> getReferenceCandidates(Document doc, hash<auto> position,
+            *hash<auto> scopeInfo, *reference<hash<string, int>> openVersions) {
         string uri = doc.getUri();
-        hash<string, Document> ret = getOtherOpenDocuments(uri);
-        *string name = QLSServer::getIdentifierAt(doc, position);
+        int startVersion = doc.getVersion();
+        hash<string, Document> ret = {};
+        openVersions = {};
+
+        *hash<auto> info = scopeInfo ?? doc.getReferenceScope(position);
+        *string name = info.name ?? QLSServer::getIdentifierAt(doc, position);
         if (!name) {
             return ret;
         }
-        foreach hash<string, FileIndex> indexes in (getSearchIndexes()) {
-            foreach FileIndex index in (indexes.iterator()) {
-                checkCancelled();
-                # the identifier filter excludes most files without reading them
-                if (index.getUri() != uri && index.mayContainIdentifier(name) && index.sourceContains(name)) {
-                    addIndexedDocument(\ret, index);
+        # Callable-local variables/parameters and literal hash keys never need other files
+        if (info && (info.is_hash_key || info.scope == "local")) {
+            return ret;
+        }
+
+        # Determine whether stdModuleIndex could be relevant (origin is in stdModuleIndex, or
+        # cursor is on an unresolved reference in a file that %requires external modules/files)
+        bool inStd = exists stdModuleIndex{uri};
+        if (!inStd && stdModuleIndexLoaded && info && info.kind == "unresolved") {
+            hash<FileLoadInfo> docLi = FileIndex::extractLoadInfo(uri, doc.getText());
+            if (docLi.requiredModules || docLi.requiredUris) {
+                inStd = True;
+            }
+        }
+
+        hash<string, hash<FileLoadInfo>> loadMap = collectUniverseLoadInfo(inStd);
+
+        # Build bidirectional %include adjacency, module -> files map, and reverse %requires maps
+        hash<string, hash<string, bool>> includeAdj = {};
+        hash<string, list<string>> moduleFiles = {};
+        hash<string, list<string>> revReqMod = {};
+        hash<string, list<string>> revReqUri = {};
+
+        foreach hash<auto> i in (loadMap.pairIterator()) {
+            string u = i.key;
+            hash<FileLoadInfo> li = i.value;
+            if (li.isModule && li.moduleName) {
+                push moduleFiles{li.moduleName}, u;
+            }
+            foreach string inc in (li.includeUris) {
+                includeAdj{u}{inc} = True;
+                includeAdj{inc}{u} = True;
+            }
+            foreach string rm in (li.requiredModules) {
+                push revReqMod{rm}, u;
+            }
+            foreach string ru in (li.requiredUris) {
+                push revReqUri{ru}, u;
+            }
+        }
+
+        # If the cursor is on an unresolved use (e.g. call to a library/module/included symbol),
+        # seed only from declaring files actually visible forward from uri (never unrelated scripts).
+        list<string> seedUris = (uri,);
+        if (info && info.kind == "unresolved") {
+            hash<string, bool> fwd = {};
+            list<string> fq = (uri,);
+            fwd{uri} = True;
+            # Workspace libraries (.ql / standalone .qc) are visible to workspace files
+            if (!exists stdModuleIndex{uri}) {
+                foreach hash<auto> i in (loadMap.pairIterator()) {
+                    if (i.value.isLibrary && !exists stdModuleIndex{i.key} && !fwd{i.key}) {
+                        fwd{i.key} = True;
+                        push fq, i.key;
+                    }
                 }
+            }
+            int fi = 0;
+            while (fi < fq.size()) {
+                string cur = fq[fi++];
+                foreach string nb in (keys includeAdj{cur}) {
+                    if (!fwd{nb} && exists loadMap{nb}) {
+                        fwd{nb} = True;
+                        push fq, nb;
+                    }
+                }
+                *hash<FileLoadInfo> cli = loadMap{cur};
+                if (!cli) {
+                    continue;
+                }
+                if (cli.isModule && cli.moduleName) {
+                    foreach string mf in (moduleFiles{cli.moduleName}) {
+                        if (!fwd{mf}) {
+                            fwd{mf} = True;
+                            push fq, mf;
+                        }
+                    }
+                }
+                foreach string rm in (cli.requiredModules) {
+                    foreach string mf in (moduleFiles{rm}) {
+                        if (!fwd{mf}) {
+                            fwd{mf} = True;
+                            push fq, mf;
+                        }
+                    }
+                }
+                foreach string ru in (cli.requiredUris) {
+                    if (!fwd{ru} && exists loadMap{ru}) {
+                        fwd{ru} = True;
+                        push fq, ru;
+                    }
+                }
+            }
+            foreach string furi in (keys fwd) {
+                if (furi == uri) {
+                    continue;
+                }
+                if (exists documents{furi}) {
+                    if (documents{furi}.getTree() && documents{furi}.findMatchingSymbols(name, True, True)) {
+                        push seedUris, furi;
+                    }
+                } else {
+                    *FileIndex idx = workspaceIndex{furi} ?? (inStd ? stdModuleIndex{furi} : NOTHING);
+                    if (idx && idx.declares(name)) {
+                        push seedUris, furi;
+                    }
+                }
+            }
+            # Only keep inStd if an actual std module file is in seedUris or uri is in stdModuleIndex
+            if (!exists stdModuleIndex{uri}) {
+                bool needStd = False;
+                foreach string s in (seedUris) {
+                    if (exists stdModuleIndex{s}) {
+                        needStd = True;
+                        break;
+                    }
+                }
+                inStd = needStd;
+            }
+        }
+
+        # Step 1: Bidirectional %include connected component from seed URIs (design point #3)
+        hash<string, bool> reachable = {};
+        list<string> queue = ();
+        foreach string s in (seedUris) {
+            if (!reachable{s}) {
+                reachable{s} = True;
+                push queue, s;
+            }
+        }
+        int qi = 0;
+        while (qi < queue.size()) {
+            string cur = queue[qi++];
+            foreach string nb in (keys includeAdj{cur}) {
+                if (!reachable{nb} && exists loadMap{nb}) {
+                    reachable{nb} = True;
+                    push queue, nb;
+                }
+            }
+        }
+
+        # Step 2: Expand to same module, workspace libraries, and reverse %requires closure
+        bool includeWorkspaceAll = False;
+        hash<string, bool> targetModules = {};
+        list<string> modQueue = ();
+        list<string> uriQueue = ();
+        foreach string u in (keys reachable) {
+            *hash<FileLoadInfo> li = loadMap{u};
+            if (!li) {
+                continue;
+            }
+            if (li.isModule && li.moduleName) {
+                if (!targetModules{li.moduleName}) {
+                    targetModules{li.moduleName} = True;
+                    push modQueue, li.moduleName;
+                }
+                push uriQueue, u;
+            } else if (li.isLibrary) {
+                # Workspace .ql / standalone .qc library files share the workspace Program
+                if (!exists stdModuleIndex{u}) {
+                    includeWorkspaceAll = True;
+                }
+            }
+        }
+
+        # Add all files belonging to the same module(s) (design point #2: safe minimum for private:internal)
+        foreach string m in (keys targetModules) {
+            foreach string f in (moduleFiles{m}) {
+                if (!reachable{f}) {
+                    reachable{f} = True;
+                    push uriQueue, f;
+                }
+            }
+        }
+
+        # For non-module-scoped targets, expand to workspace libraries and files that %requires the module(s)
+        if (!info || info.scope != "module") {
+            if (includeWorkspaceAll) {
+                foreach string u in (keys loadMap) {
+                    if (!exists stdModuleIndex{u}) {
+                        reachable{u} = True;
+                    }
+                }
+            }
+            int mi = 0;
+            int ui = 0;
+            while (mi < modQueue.size() || ui < uriQueue.size()) {
+                list<string> dependents = ();
+                if (mi < modQueue.size()) {
+                    string m = modQueue[mi++];
+                    dependents = revReqMod{m} ?? ();
+                } else {
+                    string tu = uriQueue[ui++];
+                    dependents = revReqUri{tu} ?? ();
+                }
+                foreach string dep in (dependents) {
+                    if (reachable{dep}) {
+                        continue;
+                    }
+                    # Standard installed modules never load workspace files
+                    if (!inStd && exists stdModuleIndex{dep}) {
+                        continue;
+                    }
+                    reachable{dep} = True;
+                    *hash<FileLoadInfo> dli = loadMap{dep};
+                    if (dli && dli.isModule && dli.moduleName && !targetModules{dli.moduleName}) {
+                        targetModules{dli.moduleName} = True;
+                        push modQueue, dli.moduleName;
+                    }
+                    push uriQueue, dep;
+                    # Also include %include neighbors of each dependent
+                    foreach string nb in (keys includeAdj{dep}) {
+                        if (!reachable{nb} && exists loadMap{nb} && (inStd || !exists stdModuleIndex{nb})) {
+                            reachable{nb} = True;
+                        }
+                    }
+                }
+            }
+        }
+
+        # Step 3: Materialize only reachable files that actually contain the identifier
+        foreach string candUri in (keys reachable) {
+            checkCancelled();
+            if (doc.getVersion() != startVersion) {
+                throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
+            }
+            if (candUri == uri) {
+                continue;
+            }
+            if (exists documents{candUri}) {
+                ret{candUri} = documents{candUri};
+                openVersions{candUri} = documents{candUri}.getVersion();
+                continue;
+            }
+            *FileIndex index = workspaceIndex{candUri} ?? (inStd ? stdModuleIndex{candUri} : NOTHING);
+            if (index && index.mayContainIdentifier(name) && index.sourceContains(name)) {
+                addIndexedDocument(\ret, index);
             }
         }
         return ret;
@@ -6123,9 +6413,20 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
     */
     private:internal *list<auto> findReferencesCrossDoc(Document doc, hash<auto> position, bool includeDecl,
             *reference<hash<string, Document>> searchedDocs) {
-        hash<string, Document> docs = getReferenceCandidates(doc, position);
+        int startVersion = doc.getVersion();
+        hash<string, int> openVersions = {};
+        hash<string, Document> docs = getReferenceCandidates(doc, position, NOTHING, \openVersions);
         searchedDocs = docs;
-        return doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs));
+        *list<auto> rv = doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs));
+        if (doc.getVersion() != startVersion) {
+            throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
+        }
+        foreach hash<auto> i in (openVersions.pairIterator()) {
+            if (!exists documents{i.key} || documents{i.key}.getVersion() != i.value) {
+                throw "QLS-REQUEST-CANCELLED", "open candidate document changed during reference search";
+            }
+        }
+        return rv;
     }
 
     #! Number of files that only declare the identifier searched per round of cross-document definition resolution

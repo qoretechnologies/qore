@@ -323,6 +323,15 @@ public class Document {
         return NOTHING;
     }
 
+    #! Classify the identifier at position to determine candidate file scope for reference searches.
+    *hash<auto> getReferenceScope(hash<auto> Position) {
+        AstTreeSearcher searcher();
+        if (tree) {
+            return searcher.getReferenceScope(tree, Position.line, Position.character);
+        }
+        return NOTHING;
+    }
+
     #! Find references across multiple documents.
     /** @param Position LSP position (line, character)
         @param includeDecl whether to include the declaration

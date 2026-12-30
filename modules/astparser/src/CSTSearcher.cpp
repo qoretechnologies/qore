@@ -694,46 +694,1000 @@ void CSTSearcher::collectIdentifierRefs(
     });
 }
 
+namespace {
+
+enum class RefTargetKind {
+    Local,
+    Global,
+    Member,
+    TopLevel,
+    Unresolved,
+    HashKey,
+    NamedArg,
+};
+
+struct RefTarget {
+    RefTargetKind kind = RefTargetKind::Unresolved;
+    std::string name;
+    std::string scope = "global";   // "local", "module", "global"
+    std::string ownerClass;         // class/hashdecl name for Member
+    std::string namespacePath;      // namespace path for Global / TopLevel ("" = root)
+    TSNode declIdNode = {};         // exact identifier node of local declaration
+    TSNode scopeRoot = {};          // owning scope container for Local
+    bool isCallableLocal = false;   // true when Local is inside a callable (strictly single-file)
+    bool isPrivateInternal = false;
+    bool isPublic = false;
+    bool isHashdeclMember = false;
+};
+
+static bool is_callable_type(const char* t) {
+    return strcmp(t, "function_declaration") == 0
+        || strcmp(t, "method_declaration") == 0
+        || strcmp(t, "constructor_declaration") == 0
+        || strcmp(t, "destructor_declaration") == 0
+        || strcmp(t, "closure_expression") == 0;
+}
+
+static bool is_scope_container_type(const char* t) {
+    return strcmp(t, "source_file") == 0
+        || strcmp(t, "block") == 0
+        || is_callable_type(t)
+        || strcmp(t, "for_statement") == 0
+        || strcmp(t, "foreach_statement") == 0
+        || strcmp(t, "if_statement") == 0
+        || strcmp(t, "while_statement") == 0
+        || strcmp(t, "catch_clause") == 0
+        || strcmp(t, "switch_statement") == 0
+        || strcmp(t, "try_statement") == 0;
+}
+
+static bool is_block_or_callable_type(const char* t) {
+    return strcmp(t, "block") == 0
+        || is_callable_type(t)
+        || strcmp(t, "for_statement") == 0
+        || strcmp(t, "foreach_statement") == 0
+        || strcmp(t, "if_statement") == 0
+        || strcmp(t, "while_statement") == 0
+        || strcmp(t, "catch_clause") == 0
+        || strcmp(t, "switch_statement") == 0
+        || strcmp(t, "try_statement") == 0;
+}
+
+static bool is_literal_hash_key_from_path(const TSNode* path, size_t len) {
+    if (len < 3) {
+        return false;
+    }
+    TSNode parent = path[len - 2];
+    TSNode grand = path[len - 3];
+    if (strcmp(ts_node_type(parent), "primary_expression") != 0
+            || strcmp(ts_node_type(grand), "hash_entry") != 0) {
+        return false;
+    }
+    TSNode keyField = ts_node_child_by_field_name(grand, "key", 3);
+    return !ts_node_is_null(keyField) && ts_node_eq(keyField, parent);
+}
+
+static bool is_literal_hash_key_ancestors(const std::vector<TSNode>& ancestors) {
+    if (ancestors.size() < 3) {
+        return false;
+    }
+    TSNode parent = ancestors[1];
+    TSNode grand = ancestors[2];
+    if (strcmp(ts_node_type(parent), "primary_expression") != 0
+            || strcmp(ts_node_type(grand), "hash_entry") != 0) {
+        return false;
+    }
+    TSNode keyField = ts_node_child_by_field_name(grand, "key", 3);
+    return !ts_node_is_null(keyField) && ts_node_eq(keyField, parent);
+}
+
+static bool is_named_arg_label(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent) || strcmp(ts_node_type(parent), "named_argument") != 0) {
+        return false;
+    }
+    TSNode nameField = ts_node_child_by_field_name(parent, "name", 4);
+    return !ts_node_is_null(nameField) && ts_node_eq(nameField, node);
+}
+
+static bool is_member_access_rhs(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent) || strcmp(ts_node_type(parent), "member_expression") != 0) {
+        return false;
+    }
+    TSNode memberField = ts_node_child_by_field_name(parent, "member", 6);
+    return !ts_node_is_null(memberField) && ts_node_eq(memberField, node);
+}
+
+static std::string get_storage_keyword(TSNode declNode, const AstParseResult* result, CSTCancelCheck& cancel) {
+    std::string kw;
+    cst_for_each_child(declNode, false, cancel, [&](TSNode ch) {
+        const char* t = ts_node_type(ch);
+        if (strcmp(t, "our") == 0 || strcmp(t, "thread_local") == 0 || strcmp(t, "my") == 0) {
+            kw = t;
+            return false;
+        }
+        if (ts_node_is_named(ch) || strcmp(t, "(") == 0) {
+            return false;
+        }
+        return true;
+    });
+    return kw;
+}
+
+static bool has_access_modifier_text(TSNode node, const char* target, const AstParseResult* result,
+        CSTCancelCheck& cancel) {
+    bool found = false;
+    cst_for_each_child(node, true, cancel, [&](TSNode ch) {
+        const char* t = ts_node_type(ch);
+        if (strcmp(t, "access_modifier") == 0) {
+            if (result->getNodeText(ch) == target) {
+                found = true;
+                return false;
+            }
+        } else if (strcmp(t, "modifiers") == 0) {
+            cst_for_each_child(ch, true, cancel, [&](TSNode mod) {
+                if (result->getNodeText(mod) == target) {
+                    found = true;
+                    return false;
+                }
+                return true;
+            });
+            if (found) {
+                return false;
+            }
+        }
+        return true;
+    });
+    return found;
+}
+
+static std::string get_out_of_line_class_name(TSNode funcDecl, const AstParseResult* result, CSTCancelCheck& cancel) {
+    bool hasSub = false;
+    cst_for_each_child(funcDecl, false, cancel, [&](TSNode ch) {
+        const char* t = ts_node_type(ch);
+        if (strcmp(t, "sub") == 0) {
+            hasSub = true;
+            return false;
+        }
+        if (strcmp(t, "parameter_list") == 0) {
+            return false;
+        }
+        return true;
+    });
+    if (hasSub) {
+        return "";
+    }
+    TSNode nameField = ts_node_child_by_field_name(funcDecl, "name", 4);
+    if (ts_node_is_null(nameField) || strcmp(ts_node_type(nameField), "scoped_identifier") != 0) {
+        return "";
+    }
+    std::string full = result->getNodeText(nameField);
+    size_t pos = full.rfind("::");
+    if (pos == std::string::npos || pos == 0) {
+        return "";
+    }
+    std::string prefix = full.substr(0, pos);
+    size_t prev = prefix.rfind("::");
+    return prev == std::string::npos ? prefix : prefix.substr(prev + 2);
+}
+
+static bool class_declares_direct_member(TSNode classNode, const std::string& targetName,
+        const AstParseResult* result, CSTCancelCheck& cancel, TSNode* outDeclNode = nullptr,
+        bool* outPrivateInternal = nullptr, bool* outPublic = nullptr) {
+    bool found = false;
+    auto checkMemberNode = [&](TSNode m, bool groupPrivateInternal, bool groupPublic) {
+        const char* mt = ts_node_type(m);
+        if (strcmp(mt, "member_declaration") == 0
+                || strcmp(mt, "method_declaration") == 0
+                || strcmp(mt, "constant_declaration") == 0) {
+            TSNode nf = ts_node_child_by_field_name(m, "name", 4);
+            if (!ts_node_is_null(nf) && result->getNodeText(nf) == targetName) {
+                found = true;
+                if (outDeclNode) {
+                    *outDeclNode = nf;
+                }
+                if (outPrivateInternal) {
+                    *outPrivateInternal = groupPrivateInternal
+                        || has_access_modifier_text(m, "private:internal", result, cancel);
+                }
+                if (outPublic) {
+                    *outPublic = groupPublic
+                        || has_access_modifier_text(m, "public", result, cancel)
+                        || (!groupPrivateInternal
+                            && !has_access_modifier_text(m, "private", result, cancel)
+                            && !has_access_modifier_text(m, "private:internal", result, cancel)
+                            && !has_access_modifier_text(m, "private:hierarchy", result, cancel));
+                }
+                return false;
+            }
+        }
+        return true;
+    };
+
+    cst_for_each_child(classNode, true, cancel, [&](TSNode ch) {
+        const char* ct = ts_node_type(ch);
+        if (strcmp(ct, "member_group") == 0) {
+            bool gpi = has_access_modifier_text(ch, "private:internal", result, cancel);
+            bool gpub = has_access_modifier_text(ch, "public", result, cancel);
+            cst_for_each_child(ch, true, cancel, [&](TSNode m) {
+                return checkMemberNode(m, gpi, gpub);
+            });
+            return !found;
+        }
+        return checkMemberNode(ch, false, false);
+    });
+    return found;
+}
+
+static bool is_list_assignment_decl_name(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent) || strcmp(ts_node_type(parent), "list_assignment") != 0) {
+        return false;
+    }
+    return strcmp(ts_node_type(node), "identifier") == 0
+        || strcmp(ts_node_type(node), "streaming_keyword_identifier") == 0;
+}
+
+static bool is_any_decl_name(TSNode node, TSNode parent) {
+    if (ts_node_is_null(parent)) {
+        return false;
+    }
+    const char* pt = ts_node_type(parent);
+    if (strcmp(pt, "foreach_statement") == 0) {
+        TSNode vf = ts_node_child_by_field_name(parent, "variable", 8);
+        return !ts_node_is_null(vf) && ts_node_eq(vf, node);
+    }
+    if (strcmp(pt, "catch_clause") == 0) {
+        TSNode pf = ts_node_child_by_field_name(parent, "parameter", 9);
+        return !ts_node_is_null(pf) && ts_node_eq(pf, node);
+    }
+    if (is_list_assignment_decl_name(node, parent)) {
+        return true;
+    }
+    TSNode nameChild = ts_node_child_by_field_name(parent, "name", 4);
+    if (ts_node_is_null(nameChild)) {
+        return false;
+    }
+    if (ts_node_eq(nameChild, node)) {
+        return true;
+    }
+    uint32_t start = ts_node_start_byte(node);
+    uint32_t end = ts_node_end_byte(node);
+    return start >= ts_node_start_byte(nameChild) && end <= ts_node_end_byte(nameChild);
+}
+
+static void collect_var_decl_names(TSNode declNode, const std::string& targetName,
+        const AstParseResult* result, CSTCancelCheck& cancel,
+        std::vector<TSNode>& outIds) {
+    const char* dt = ts_node_type(declNode);
+    if (strcmp(dt, "parameter") == 0 || strcmp(dt, "conditional_declaration") == 0) {
+        TSNode nf = ts_node_child_by_field_name(declNode, "name", 4);
+        if (!ts_node_is_null(nf) && result->getNodeText(nf) == targetName) {
+            outIds.push_back(nf);
+        }
+        return;
+    }
+    if (strcmp(dt, "foreach_statement") == 0) {
+        TSNode vf = ts_node_child_by_field_name(declNode, "variable", 8);
+        if (!ts_node_is_null(vf) && result->getNodeText(vf) == targetName) {
+            outIds.push_back(vf);
+        }
+        return;
+    }
+    if (strcmp(dt, "catch_clause") == 0) {
+        TSNode pf = ts_node_child_by_field_name(declNode, "parameter", 9);
+        if (!ts_node_is_null(pf) && result->getNodeText(pf) == targetName) {
+            outIds.push_back(pf);
+        }
+        return;
+    }
+    if (strcmp(dt, "local_variable_declaration") == 0 || strcmp(dt, "global_variable_declaration") == 0) {
+        cst_for_each_child(declNode, true, cancel, [&](TSNode ch) {
+            if (strcmp(ts_node_type(ch), "variable_declarator") == 0) {
+                TSNode nf = ts_node_child_by_field_name(ch, "name", 4);
+                if (!ts_node_is_null(nf) && result->getNodeText(nf) == targetName) {
+                    outIds.push_back(nf);
+                }
+            }
+            return true;
+        });
+        return;
+    }
+    if (strcmp(dt, "list_assignment") == 0) {
+        cst_for_each_child(declNode, true, cancel, [&](TSNode ch) {
+            if (is_list_assignment_decl_name(ch, declNode) && result->getNodeText(ch) == targetName) {
+                outIds.push_back(ch);
+            }
+            return true;
+        });
+    }
+}
+
+struct TargetBinding {
+    uint32_t scopeDepth;
+    uint32_t activeAfterByte;
+    TSNode declIdNode;
+    TSNode scopeRoot;
+    bool isGlobal;
+    bool isCallableLocal;
+    std::string globalNsPath;
+};
+
+struct ClassFrame {
+    uint32_t depth;
+    std::string className;
+    bool hasMemberTargetName;
+};
+
+struct NsFrame {
+    uint32_t depth;
+    std::string name;
+};
+
+static std::string join_ns_stack(const std::vector<NsFrame>& nsStack) {
+    std::string out;
+    for (const auto& f : nsStack) {
+        if (!out.empty()) {
+            out += "::";
+        }
+        out += f.name;
+    }
+    return out;
+}
+
+static bool resolve_bare_binding_in_file(const AstParseResult* result, const std::vector<TSNode>& ancestors,
+        const std::string& targetName, TargetBinding& outBinding, CSTCancelCheck& cancel) {
+    TSNode cursorNode = ancestors[0];
+    uint32_t cursorByte = ts_node_start_byte(cursorNode);
+
+    TSNode walkRoot = result->getRootNode();
+    bool inCallable = false;
+    for (size_t i = 1; i < ancestors.size(); ++i) {
+        if (is_callable_type(ts_node_type(ancestors[i]))) {
+            walkRoot = ancestors[i];
+            inCallable = true;
+        }
+    }
+
+    std::vector<uint32_t> scopeDepths;
+    std::vector<TSNode> scopeNodes;
+    std::vector<TargetBinding> bindings;
+    std::vector<NsFrame> nsStack;
+    uint32_t callableDepthCount = inCallable ? 1 : 0;
+    uint32_t blockOrCallableDepth = inCallable ? 1 : 0;
+    bool found = false;
+
+    cst_walk(walkRoot, cancel,
+        [&](const TSTreeCursor*, TSNode node, uint32_t depth) -> CSTWalkAction {
+            const char* type = ts_node_type(node);
+            if (strcmp(type, "namespace_declaration") == 0) {
+                TSNode nf = ts_node_child_by_field_name(node, "name", 4);
+                nsStack.push_back({depth, ts_node_is_null(nf) ? std::string() : result->getNodeText(nf)});
+            }
+            if (is_scope_container_type(type)) {
+                scopeDepths.push_back(depth);
+                scopeNodes.push_back(node);
+            }
+            if (depth > 0 && is_callable_type(type)) {
+                ++callableDepthCount;
+            }
+            if (depth > 0 && is_block_or_callable_type(type)) {
+                ++blockOrCallableDepth;
+            }
+
+            if (strcmp(type, "parameter") == 0 || strcmp(type, "foreach_statement") == 0
+                    || strcmp(type, "catch_clause") == 0 || strcmp(type, "conditional_declaration") == 0
+                    || strcmp(type, "local_variable_declaration") == 0
+                    || strcmp(type, "global_variable_declaration") == 0
+                    || strcmp(type, "list_assignment") == 0) {
+                std::vector<TSNode> ids;
+                collect_var_decl_names(node, targetName, result, cancel, ids);
+                if (!ids.empty() && !scopeDepths.empty()) {
+                    bool isGlob = false;
+                    std::string nsPath;
+                    if (strcmp(type, "global_variable_declaration") == 0 || strcmp(type, "list_assignment") == 0) {
+                        std::string kw = get_storage_keyword(node, result, cancel);
+                        if (kw == "our" || kw == "thread_local") {
+                            isGlob = true;
+                            nsPath = blockOrCallableDepth > 0 ? std::string() : join_ns_stack(nsStack);
+                        }
+                    }
+                    uint32_t activeAfter = (strcmp(type, "parameter") == 0
+                            || strcmp(type, "foreach_statement") == 0
+                            || strcmp(type, "catch_clause") == 0)
+                        ? ts_node_end_byte(ids.back())
+                        : ts_node_end_byte(node);
+                    bindings.push_back({
+                        scopeDepths.back(),
+                        activeAfter,
+                        ids.back(),
+                        scopeNodes.back(),
+                        isGlob,
+                        !isGlob && callableDepthCount > 0,
+                        nsPath,
+                    });
+                }
+            }
+
+            if (ts_node_eq(node, cursorNode)) {
+                for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+                    if (cursorByte >= it->activeAfterByte) {
+                        outBinding = *it;
+                        found = true;
+                        break;
+                    }
+                }
+                return CSTWalkAction::Stop;
+            }
+            return CSTWalkAction::Descend;
+        },
+        [&](TSNode node, uint32_t depth) {
+            const char* type = ts_node_type(node);
+            while (!bindings.empty() && bindings.back().scopeDepth == depth) {
+                bindings.pop_back();
+            }
+            if (!scopeDepths.empty() && scopeDepths.back() == depth) {
+                scopeDepths.pop_back();
+                scopeNodes.pop_back();
+            }
+            if (!nsStack.empty() && nsStack.back().depth == depth) {
+                nsStack.pop_back();
+            }
+            if (depth > 0 && is_callable_type(type)) {
+                --callableDepthCount;
+            }
+            if (depth > 0 && is_block_or_callable_type(type)) {
+                --blockOrCallableDepth;
+            }
+        });
+
+    return found;
+}
+
+static bool classify_reference_target(const AstParseResult* result, uint32_t line, uint32_t col,
+        RefTarget& target, CSTCancelCheck& cancel) {
+    if (!result) {
+        return false;
+    }
+    if (qore_check_cancel(cancel.getSink(), "searching an astparser syntax tree")) {
+        return false;
+    }
+    TSNode node = CSTSearcher::findNodeAtPosition(result, line, col);
+    if (ts_node_is_null(node) || !CSTSearcher::isIdentifierLikeNode(ts_node_type(node))) {
+        return false;
+    }
+    std::string name = result->getNodeText(node);
+    if (name.empty()) {
+        return false;
+    }
+    std::vector<TSNode> ancestors = CSTSearcher::findNodeAndParents(result, line, col, cancel);
+    if (cancel.failed() || ancestors.empty()) {
+        return false;
+    }
+
+    target.name = name;
+
+    if (is_literal_hash_key_ancestors(ancestors)) {
+        target.kind = RefTargetKind::HashKey;
+        target.scope = "local";
+        return true;
+    }
+
+    if (ancestors.size() >= 2 && is_named_arg_label(ancestors[0], ancestors[1])) {
+        target.kind = RefTargetKind::NamedArg;
+        target.scope = "local";
+        return true;
+    }
+
+    if (ancestors.size() >= 2 && is_member_access_rhs(ancestors[0], ancestors[1])) {
+        target.kind = RefTargetKind::Member;
+        target.scope = "global";
+        target.isPublic = true;
+        return true;
+    }
+
+    auto computeAncNs = [&](size_t fromIdx) -> std::string {
+        std::vector<std::string> parts;
+        for (size_t i = ancestors.size(); i-- > fromIdx;) {
+            if (strcmp(ts_node_type(ancestors[i]), "namespace_declaration") == 0) {
+                TSNode nf = ts_node_child_by_field_name(ancestors[i], "name", 4);
+                if (!ts_node_is_null(nf)) {
+                    parts.push_back(result->getNodeText(nf));
+                }
+            }
+        }
+        std::string out;
+        for (const auto& p : parts) {
+            if (!out.empty()) {
+                out += "::";
+            }
+            out += p;
+        }
+        return out;
+    };
+
+    auto hasCallableAncestor = [&](size_t fromIdx) -> bool {
+        for (size_t i = fromIdx; i < ancestors.size(); ++i) {
+            if (is_callable_type(ts_node_type(ancestors[i]))) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto hasBlockOrCallableAncestor = [&](size_t fromIdx) -> bool {
+        for (size_t i = fromIdx; i < ancestors.size(); ++i) {
+            if (is_block_or_callable_type(ts_node_type(ancestors[i]))) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto nearestScopeRoot = [&](size_t fromIdx) -> TSNode {
+        for (size_t i = fromIdx; i < ancestors.size(); ++i) {
+            if (is_scope_container_type(ts_node_type(ancestors[i]))) {
+                return ancestors[i];
+            }
+        }
+        return result->getRootNode();
+    };
+
+    if (ancestors.size() >= 2 && is_any_decl_name(ancestors[0], ancestors[1])) {
+        TSNode parent = ancestors[1];
+        const char* pt = ts_node_type(parent);
+
+        if (strcmp(pt, "parameter") == 0) {
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(2);
+            target.isCallableLocal = true;
+            target.scope = "local";
+            return true;
+        }
+        if (strcmp(pt, "foreach_statement") == 0 || strcmp(pt, "catch_clause") == 0) {
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = parent;
+            target.isCallableLocal = hasCallableAncestor(2);
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "conditional_declaration") == 0) {
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(2);
+            target.isCallableLocal = hasCallableAncestor(2);
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "variable_declarator") == 0 && ancestors.size() >= 3) {
+            TSNode decl = ancestors[2];
+            const char* dt = ts_node_type(decl);
+            if (strcmp(dt, "global_variable_declaration") == 0) {
+                std::string kw = get_storage_keyword(decl, result, cancel);
+                if (kw == "our" || kw == "thread_local") {
+                    target.kind = RefTargetKind::Global;
+                    target.namespacePath = hasBlockOrCallableAncestor(3) ? std::string() : computeAncNs(3);
+                    target.scope = "global";
+                    return true;
+                }
+            }
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(3);
+            target.isCallableLocal = hasCallableAncestor(3);
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "list_assignment") == 0) {
+            std::string kw = get_storage_keyword(parent, result, cancel);
+            if (kw == "our" || kw == "thread_local") {
+                target.kind = RefTargetKind::Global;
+                target.namespacePath = hasBlockOrCallableAncestor(2) ? std::string() : computeAncNs(2);
+                target.scope = "global";
+                return true;
+            }
+            target.kind = RefTargetKind::Local;
+            target.declIdNode = ancestors[0];
+            target.scopeRoot = nearestScopeRoot(2);
+            target.isCallableLocal = hasCallableAncestor(2);
+            target.scope = target.isCallableLocal ? "local" : "global";
+            return true;
+        }
+        if (strcmp(pt, "member_declaration") == 0 || strcmp(pt, "method_declaration") == 0
+                || strcmp(pt, "hashdecl_member") == 0
+                || (strcmp(pt, "constant_declaration") == 0 && ancestors.size() >= 3
+                    && (strcmp(ts_node_type(ancestors[2]), "class_declaration") == 0
+                        || strcmp(ts_node_type(ancestors[2]), "member_group") == 0))) {
+            target.kind = RefTargetKind::Member;
+            target.isHashdeclMember = (strcmp(pt, "hashdecl_member") == 0);
+            bool pi = has_access_modifier_text(parent, "private:internal", result, cancel);
+            bool pub = has_access_modifier_text(parent, "public", result, cancel);
+            bool priv = has_access_modifier_text(parent, "private", result, cancel)
+                || has_access_modifier_text(parent, "private:hierarchy", result, cancel);
+            for (size_t i = 2; i < ancestors.size(); ++i) {
+                const char* at = ts_node_type(ancestors[i]);
+                if (strcmp(at, "member_group") == 0) {
+                    if (has_access_modifier_text(ancestors[i], "private:internal", result, cancel)) {
+                        pi = true;
+                    }
+                    if (has_access_modifier_text(ancestors[i], "public", result, cancel)) {
+                        pub = true;
+                    }
+                    if (has_access_modifier_text(ancestors[i], "private", result, cancel)
+                            || has_access_modifier_text(ancestors[i], "private:hierarchy", result, cancel)) {
+                        priv = true;
+                    }
+                } else if (strcmp(at, "class_declaration") == 0 || strcmp(at, "hashdecl_declaration") == 0) {
+                    TSNode cf = ts_node_child_by_field_name(ancestors[i], "name", 4);
+                    if (!ts_node_is_null(cf)) {
+                        target.ownerClass = result->getNodeText(cf);
+                    }
+                    break;
+                }
+            }
+            target.isPrivateInternal = pi;
+            target.isPublic = target.isHashdeclMember || pub || (!pi && !priv);
+            target.scope = pi ? "module" : "global";
+            return true;
+        }
+        if (strcmp(pt, "function_declaration") == 0) {
+            std::string oolClass = get_out_of_line_class_name(parent, result, cancel);
+            if (!oolClass.empty()) {
+                target.kind = RefTargetKind::Member;
+                target.ownerClass = oolClass;
+                target.scope = "global";
+                return true;
+            }
+        }
+        if (CSTSearcher::isDeclarationNode(pt)) {
+            target.kind = RefTargetKind::TopLevel;
+            target.namespacePath = computeAncNs(2);
+            target.scope = "global";
+            return true;
+        }
+    }
+
+    TargetBinding b;
+    if (resolve_bare_binding_in_file(result, ancestors, name, b, cancel)) {
+        if (cancel.failed()) {
+            return false;
+        }
+        if (b.isGlobal) {
+            target.kind = RefTargetKind::Global;
+            target.namespacePath = b.globalNsPath;
+            target.scope = "global";
+            return true;
+        }
+        target.kind = RefTargetKind::Local;
+        target.declIdNode = b.declIdNode;
+        target.scopeRoot = b.scopeRoot;
+        target.isCallableLocal = b.isCallableLocal;
+        target.scope = b.isCallableLocal ? "local" : "global";
+        return true;
+    }
+    if (cancel.failed()) {
+        return false;
+    }
+
+    for (size_t i = 1; i < ancestors.size(); ++i) {
+        const char* at = ts_node_type(ancestors[i]);
+        if (strcmp(at, "class_declaration") == 0) {
+            bool pi = false;
+            bool pub = false;
+            if (class_declares_direct_member(ancestors[i], name, result, cancel, nullptr, &pi, &pub)) {
+                target.kind = RefTargetKind::Member;
+                TSNode cf = ts_node_child_by_field_name(ancestors[i], "name", 4);
+                if (!ts_node_is_null(cf)) {
+                    target.ownerClass = result->getNodeText(cf);
+                }
+                target.isPrivateInternal = pi;
+                target.isPublic = pub;
+                target.scope = pi ? "module" : "global";
+                return true;
+            }
+            break;
+        }
+    }
+
+    target.kind = RefTargetKind::Unresolved;
+    target.scope = "global";
+    return true;
+}
+
+static void collect_filtered_refs_in_doc(
+        const AstParseResult* docResult,
+        const AstParseResult* originResult,
+        const std::string& uri,
+        const RefTarget& target,
+        bool includeDecl,
+        std::vector<DefinitionResult>& out,
+        CSTCancelCheck& cancel) {
+    if (!docResult || cancel.failed()) {
+        return;
+    }
+    if (target.kind == RefTargetKind::HashKey || target.kind == RefTargetKind::NamedArg) {
+        return;
+    }
+    if (target.kind == RefTargetKind::Local && target.isCallableLocal && docResult != originResult) {
+        return;
+    }
+
+    TSNode walkRoot = (target.kind == RefTargetKind::Local && docResult == originResult
+            && !ts_node_is_null(target.scopeRoot))
+        ? target.scopeRoot
+        : docResult->getRootNode();
+
+    std::vector<TSNode> nodePath;
+    std::vector<uint32_t> scopeDepths;
+    std::vector<TargetBinding> bindings;
+    std::vector<ClassFrame> classStack;
+    std::vector<NsFrame> nsStack;
+    uint32_t blockOrCallableDepth = 0;
+
+    cst_walk(walkRoot, cancel,
+        [&](const TSTreeCursor* cursor, TSNode node, uint32_t depth) -> CSTWalkAction {
+            nodePath.push_back(node);
+            const char* type = ts_node_type(node);
+
+            if (strcmp(type, "namespace_declaration") == 0) {
+                TSNode nf = ts_node_child_by_field_name(node, "name", 4);
+                nsStack.push_back({depth, ts_node_is_null(nf) ? std::string() : docResult->getNodeText(nf)});
+            }
+            if (is_scope_container_type(type)) {
+                scopeDepths.push_back(depth);
+            }
+            if (is_block_or_callable_type(type)) {
+                ++blockOrCallableDepth;
+            }
+            if (strcmp(type, "class_declaration") == 0) {
+                TSNode cf = ts_node_child_by_field_name(node, "name", 4);
+                std::string cname = ts_node_is_null(cf) ? std::string() : docResult->getNodeText(cf);
+                bool hasMem = class_declares_direct_member(node, target.name, docResult, cancel);
+                classStack.push_back({depth, std::move(cname), hasMem});
+            } else if (strcmp(type, "function_declaration") == 0) {
+                std::string ool = get_out_of_line_class_name(node, docResult, cancel);
+                if (!ool.empty()) {
+                    classStack.push_back({depth, std::move(ool), false});
+                }
+            }
+
+            if (strcmp(type, "parameter") == 0 || strcmp(type, "foreach_statement") == 0
+                    || strcmp(type, "catch_clause") == 0 || strcmp(type, "conditional_declaration") == 0
+                    || strcmp(type, "local_variable_declaration") == 0
+                    || strcmp(type, "global_variable_declaration") == 0
+                    || strcmp(type, "list_assignment") == 0) {
+                std::vector<TSNode> ids;
+                collect_var_decl_names(node, target.name, docResult, cancel, ids);
+                if (!ids.empty() && !scopeDepths.empty()) {
+                    bool isGlob = false;
+                    std::string nsPath;
+                    if (strcmp(type, "global_variable_declaration") == 0 || strcmp(type, "list_assignment") == 0) {
+                        std::string kw = get_storage_keyword(node, docResult, cancel);
+                        if (kw == "our" || kw == "thread_local") {
+                            isGlob = true;
+                            nsPath = blockOrCallableDepth > 0 ? std::string() : join_ns_stack(nsStack);
+                        }
+                    }
+                    uint32_t activeAfter = (strcmp(type, "parameter") == 0
+                            || strcmp(type, "foreach_statement") == 0
+                            || strcmp(type, "catch_clause") == 0)
+                        ? ts_node_end_byte(ids.back())
+                        : ts_node_end_byte(node);
+                    bindings.push_back({
+                        scopeDepths.back(),
+                        activeAfter,
+                        ids.back(),
+                        node,
+                        isGlob,
+                        false,
+                        nsPath,
+                    });
+                }
+            }
+
+            if (CSTSearcher::isIdentifierLikeNode(type)) {
+                if (docResult->getNodeText(node) == target.name) {
+                    TSNode parent = nodePath.size() >= 2 ? nodePath[nodePath.size() - 2] : make_null_node();
+                    const char* parentType = ts_node_is_null(parent) ? "" : ts_node_type(parent);
+
+                    if (is_literal_hash_key_from_path(nodePath.data(), nodePath.size())) {
+                        return CSTWalkAction::Skip;
+                    }
+                    if (is_named_arg_label(node, parent)) {
+                        return CSTWalkAction::Skip;
+                    }
+                    if (is_member_access_rhs(node, parent)) {
+                        if (target.kind == RefTargetKind::Member) {
+                            out.push_back({node, uri});
+                        }
+                        return CSTWalkAction::Skip;
+                    }
+                    if (is_any_decl_name(node, parent)) {
+                        if (!includeDecl) {
+                            return CSTWalkAction::Skip;
+                        }
+                        bool isLocalDecl = false;
+                        bool isGlobalDecl = false;
+                        bool isMemberDecl = false;
+                        std::string declGlobalNs;
+
+                        if (strcmp(parentType, "parameter") == 0
+                                || strcmp(parentType, "foreach_statement") == 0
+                                || strcmp(parentType, "catch_clause") == 0
+                                || strcmp(parentType, "conditional_declaration") == 0) {
+                            isLocalDecl = true;
+                        } else if (strcmp(parentType, "variable_declarator") == 0 && nodePath.size() >= 3) {
+                            TSNode grand = nodePath[nodePath.size() - 3];
+                            const char* gt = ts_node_type(grand);
+                            if (strcmp(gt, "global_variable_declaration") == 0) {
+                                std::string kw = get_storage_keyword(grand, docResult, cancel);
+                                if (kw == "our" || kw == "thread_local") {
+                                    isGlobalDecl = true;
+                                    declGlobalNs = blockOrCallableDepth > 0 ? std::string() : join_ns_stack(nsStack);
+                                } else {
+                                    isLocalDecl = true;
+                                }
+                            } else {
+                                isLocalDecl = true;
+                            }
+                        } else if (strcmp(parentType, "list_assignment") == 0) {
+                            std::string kw = get_storage_keyword(parent, docResult, cancel);
+                            if (kw == "our" || kw == "thread_local") {
+                                isGlobalDecl = true;
+                                declGlobalNs = blockOrCallableDepth > 0 ? std::string() : join_ns_stack(nsStack);
+                            } else {
+                                isLocalDecl = true;
+                            }
+                        } else if (strcmp(parentType, "member_declaration") == 0
+                                || strcmp(parentType, "method_declaration") == 0
+                                || strcmp(parentType, "hashdecl_member") == 0
+                                || (strcmp(parentType, "constant_declaration") == 0 && !classStack.empty())) {
+                            isMemberDecl = true;
+                        }
+
+                        if (isLocalDecl) {
+                            if (target.kind == RefTargetKind::Local && docResult == originResult
+                                    && ts_node_eq(node, target.declIdNode)) {
+                                out.push_back({node, uri});
+                            }
+                        } else if (isGlobalDecl) {
+                            if (target.kind == RefTargetKind::Global && declGlobalNs == target.namespacePath) {
+                                out.push_back({node, uri});
+                            } else if (target.kind == RefTargetKind::Unresolved) {
+                                out.push_back({node, uri});
+                            }
+                        } else if (isMemberDecl) {
+                            if (target.kind == RefTargetKind::Member) {
+                                out.push_back({node, uri});
+                            }
+                        } else {
+                            if (target.kind == RefTargetKind::TopLevel || target.kind == RefTargetKind::Unresolved) {
+                                out.push_back({node, uri});
+                            }
+                        }
+                        return CSTWalkAction::Skip;
+                    }
+
+                    uint32_t nodeByte = ts_node_start_byte(node);
+                    const TargetBinding* active = nullptr;
+                    for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+                        if (nodeByte >= it->activeAfterByte) {
+                            active = &(*it);
+                            break;
+                        }
+                    }
+
+                    if (target.kind == RefTargetKind::Local) {
+                        if (target.isCallableLocal) {
+                            if (active && !active->isGlobal && docResult == originResult
+                                    && ts_node_eq(active->declIdNode, target.declIdNode)) {
+                                out.push_back({node, uri});
+                            }
+                        } else {
+                            if (docResult == originResult) {
+                                if (active && !active->isGlobal && ts_node_eq(active->declIdNode, target.declIdNode)) {
+                                    out.push_back({node, uri});
+                                }
+                            } else {
+                                if (!active && (classStack.empty() || !classStack.back().hasMemberTargetName)) {
+                                    out.push_back({node, uri});
+                                }
+                            }
+                        }
+                    } else if (target.kind == RefTargetKind::Global) {
+                        if (active) {
+                            if (active->isGlobal && active->globalNsPath == target.namespacePath) {
+                                out.push_back({node, uri});
+                            }
+                        } else if (classStack.empty() || !classStack.back().hasMemberTargetName) {
+                            out.push_back({node, uri});
+                        }
+                    } else if (target.kind == RefTargetKind::Member) {
+                        if ((!active || active->isGlobal) && !classStack.empty()) {
+                            out.push_back({node, uri});
+                        }
+                    } else {
+                        if ((!active || active->isGlobal)
+                                && (classStack.empty() || !classStack.back().hasMemberTargetName)) {
+                            out.push_back({node, uri});
+                        }
+                    }
+                }
+                return CSTWalkAction::Skip;
+            }
+
+            return CSTWalkAction::Descend;
+        },
+        [&](TSNode node, uint32_t depth) {
+            const char* type = ts_node_type(node);
+            while (!bindings.empty() && bindings.back().scopeDepth == depth) {
+                bindings.pop_back();
+            }
+            if (!scopeDepths.empty() && scopeDepths.back() == depth) {
+                scopeDepths.pop_back();
+            }
+            if (!classStack.empty() && classStack.back().depth == depth) {
+                classStack.pop_back();
+            }
+            if (!nsStack.empty() && nsStack.back().depth == depth) {
+                nsStack.pop_back();
+            }
+            if (is_block_or_callable_type(type)) {
+                --blockOrCallableDepth;
+            }
+            nodePath.pop_back();
+        });
+}
+
+} // namespace
+
+bool CSTSearcher::getReferenceScope(
+    const AstParseResult* result,
+    uint32_t line, uint32_t col,
+    ReferenceScopeInfo& info,
+    CSTCancelCheck& cancel) {
+    RefTarget target;
+    if (!classify_reference_target(result, line, col, target, cancel) || cancel.failed()) {
+        return false;
+    }
+    info.name = target.name;
+    info.scope = target.scope;
+    info.owner = target.ownerClass;
+    info.isPublic = target.isPublic;
+    info.isHashKey = (target.kind == RefTargetKind::HashKey);
+    switch (target.kind) {
+        case RefTargetKind::Local: info.kind = "local"; break;
+        case RefTargetKind::Global: info.kind = "global"; break;
+        case RefTargetKind::Member: info.kind = "member"; break;
+        case RefTargetKind::TopLevel: info.kind = "top_level"; break;
+        case RefTargetKind::HashKey: info.kind = "hash_key"; break;
+        case RefTargetKind::NamedArg: info.kind = "named_arg"; break;
+        default: info.kind = "unresolved"; break;
+    }
+    return true;
+}
+
 std::vector<TSNode>* CSTSearcher::findReferences(
     const AstParseResult* result,
     uint32_t line, uint32_t col,
     bool includeDecl,
     CSTCancelCheck& cancel) {
 
-    if (!result) {
+    RefTarget target;
+    if (!classify_reference_target(result, line, col, target, cancel) || cancel.failed()) {
         return nullptr;
     }
 
-    TSNode node = findNodeAtPosition(result, line, col);
-    if (ts_node_is_null(node)) {
-        return nullptr;
-    }
-
-    std::string targetName = result->getNodeText(node);
-    if (targetName.empty()) {
-        return nullptr;
-    }
-
-    std::unique_ptr<std::vector<TSNode>> refs(new std::vector<TSNode>);
-    TSNode root = result->getRootNode();
-    collectIdentifierRefs(root, result, targetName, refs.get(), nullptr, cancel);
+    std::vector<DefinitionResult> crossRefs;
+    collect_filtered_refs_in_doc(result, result, "", target, includeDecl, crossRefs, cancel);
     if (cancel.failed()) {
         return nullptr;
     }
 
-    if (!includeDecl) {
-        // Remove the declaration occurrence (the one at the original position)
-        refs->erase(
-            std::remove_if(refs->begin(), refs->end(),
-                [line, col](const TSNode& n) {
-                    TSPoint start = ts_node_start_point(n);
-                    return start.row == line && start.column == col;
-                }),
-            refs->end());
-    }
-
-    if (refs->empty()) {
-        return nullptr;
+    std::unique_ptr<std::vector<TSNode>> refs(new std::vector<TSNode>);
+    refs->reserve(crossRefs.size());
+    for (const auto& dr : crossRefs) {
+        refs->push_back(dr.node);
     }
     return refs.release();
 }
@@ -2795,69 +3749,27 @@ std::vector<DefinitionResult>* CSTSearcher::findReferencesCrossDoc(
     const std::vector<DocumentRef>& otherDocs,
     CSTCancelCheck& cancel) {
 
-    if (!result) {
-        return nullptr;
-    }
-
-    // Find the identifier at position to get the name
-    TSNode node = findNodeAtPosition(result, line, col);
-    if (ts_node_is_null(node)) {
-        return nullptr;
-    }
-
-    const char* nodeType = ts_node_type(node);
-    if (!isIdentifierLikeNode(nodeType)) {
-        return nullptr;
-    }
-
-    uint32_t nameStart = ts_node_start_byte(node);
-    uint32_t nameEnd = ts_node_end_byte(node);
-    const std::string& src = result->getSource();
-    if (nameStart >= nameEnd || nameEnd > src.size()) {
-        return nullptr;
-    }
-
-    std::string name = src.substr(nameStart, nameEnd - nameStart);
-    if (name.empty()) {
+    RefTarget target;
+    if (!classify_reference_target(result, line, col, target, cancel) || cancel.failed()) {
         return nullptr;
     }
 
     std::unique_ptr<std::vector<DefinitionResult>> vec(new std::vector<DefinitionResult>());
 
-    // Adds the references in a document
-    auto addReferences = [&](const AstParseResult* docResult, const std::string& uri) {
-        std::vector<TSNode> refs;
-        std::vector<TSNode> parents;
-        collectIdentifierRefs(docResult->getRootNode(), docResult, name, &refs, &parents, cancel);
-        for (size_t i = 0; i < refs.size(); ++i) {
-            if (cancel()) {
-                return;
-            }
-            const TSNode& ref = refs[i];
-            if (!includeDecl) {
-                const TSNode& parent = parents[i];
-                if (!ts_node_is_null(parent) && isNameOfDeclaration(ref, parent)) {
-                    continue;
-                }
-            }
-            vec->push_back({ref, uri});
-        }
-    };
+    collect_filtered_refs_in_doc(result, result, "", target, includeDecl, *vec, cancel);
 
-    // Collect references in current document
-    addReferences(result, "");
-
-    // Collect references in other documents
-    for (const auto& docRef : otherDocs) {
-        if (cancel.failed()) {
-            break;
-        }
-        if (docRef.result) {
-            addReferences(docRef.result, docRef.uri);
+    if (!(target.kind == RefTargetKind::Local && target.isCallableLocal)) {
+        for (const auto& docRef : otherDocs) {
+            if (cancel.failed()) {
+                break;
+            }
+            if (docRef.result) {
+                collect_filtered_refs_in_doc(docRef.result, result, docRef.uri, target, includeDecl, *vec, cancel);
+            }
         }
     }
 
-    if (vec->empty() || cancel.failed()) {
+    if (cancel.failed()) {
         return nullptr;
     }
     return vec.release();

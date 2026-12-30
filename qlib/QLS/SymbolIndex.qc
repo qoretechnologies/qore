@@ -75,6 +75,27 @@ public hashdecl IndexInfo {
     int pendingFiles = 0;
 }
 
+#! Lightweight module and directive load metadata extracted from a source file without AST parsing
+public hashdecl FileLoadInfo {
+    #! @ref True if the file is a module (.qm, contains a module declaration, or a .qc inside a split module)
+    bool isModule = False;
+
+    #! @ref True if the file is a workspace library file (.ql, .qc outside a split module, or Qorus object file)
+    bool isLibrary = False;
+
+    #! Module name if this file belongs to a module, or @ref nothing
+    *string moduleName;
+
+    #! Direct module names referenced by %%requires or %%try-module directives
+    list<string> requiredModules = ();
+
+    #! Direct file URIs referenced by path-based %%requires or %%try-module directives
+    list<string> requiredUris = ();
+
+    #! Direct file URIs referenced by %%include directives
+    list<string> includeUris = ();
+}
+
 #! Class inheritance relations, keyed by declared class name
 /** Parent class names are reduced to the part after the last @c "::".
 */
@@ -130,6 +151,9 @@ public class FileIndex {
 
         #! The LSP diagnostics of the syntax errors of the file, if any
         *list<hash<auto>> diagnostics;
+
+        #! Lightweight module and directive load metadata for reference candidate scoping
+        hash<FileLoadInfo> loadInfo = <FileLoadInfo>{};
     }
 
     #! Creates the index from a parsed document
@@ -139,6 +163,7 @@ public class FileIndex {
     constructor(Document doc, int sourceSize) {
         uri = doc.getUri();
         self.sourceSize = sourceSize;
+        loadInfo = FileIndex::extractLoadInfo(uri, doc.getText());
         *astparser::AstTree tree = doc.getTree();
         if (tree) {
             identifierFilter = tree.getIdentifierFilter();
@@ -193,6 +218,97 @@ public class FileIndex {
     #! Returns the size of the source in bytes
     int getSourceSize() {
         return sourceSize;
+    }
+
+    #! Returns the lightweight module and directive load metadata for this file
+    hash<FileLoadInfo> getLoadInfo() {
+        return loadInfo;
+    }
+
+    #! Extracts lightweight module and directive load metadata from a URI and source text
+    static hash<FileLoadInfo> extractLoadInfo(string uri, *string text) {
+        hash<FileLoadInfo> info();
+        string path;
+        try {
+            path = Document::getFilePath(uri);
+        } catch (hash<ExceptionInfo> ex) {
+            path = uri;
+        }
+        string dir = dirname(path);
+        string base = basename(path);
+
+        if (base =~ /\.qm$/) {
+            info.isModule = True;
+            info.moduleName = regex_subst(base, "\.qm$", "");
+        } else if (base =~ /\.qc$/) {
+            string dirName = basename(dir);
+            if (dirName.val() && is_file(dir + "/" + dirName + ".qm")) {
+                info.isModule = True;
+                info.moduleName = dirName;
+            } else {
+                info.isLibrary = True;
+            }
+        } else if (base =~ /\.(?:ql|qfd|qclass|qstep|qjob|qwf|qconn)$/) {
+            info.isLibrary = True;
+        }
+
+        if (!text.val()) {
+            return info;
+        }
+
+        hash<string, bool> reqMods = {};
+        hash<string, bool> reqUris = {};
+        hash<string, bool> incUris = {};
+
+        foreach string line in (text.split("\n")) {
+            if (!info.moduleName) {
+                *list<*string> mm = (line =~ x/^\s*module\s+([A-Za-z_]\w*)\s*\{/);
+                if (mm) {
+                    info.isModule = True;
+                    info.isLibrary = False;
+                    info.moduleName = mm[0];
+                    continue;
+                }
+            }
+            if (line.size() < 2 || line[0] != "%") {
+                continue;
+            }
+            *list<*string> m;
+            if ((m = (line =~ x/^%requires(?:\(reexport\))?\s+([^\s<>=!]+)/))
+                    || (m = (line =~ x/^%try-module(?:\s*\(\s*\$?\w+\s*\))?\s+([^\s<>=!]+)/))) {
+                string arg = m[0];
+                if (arg.size() >= 2 && ((arg[0] == "\"" && arg[arg.size() - 1] == "\"")
+                        || (arg[0] == "'" && arg[arg.size() - 1] == "'"))) {
+                    arg = arg.substr(1, arg.size() - 2);
+                }
+                if (arg =~ /[\/\\]/ || arg =~ /\.qm$/) {
+                    string absPath = DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir);
+                    reqUris{Document::getFileUri(absPath)} = True;
+                    if (absPath !~ /\.qm$/) {
+                        reqUris{Document::getFileUri(absPath + ".qm")} = True;
+                    }
+                    string mname = regex_subst(basename(absPath), "\.qm$", "");
+                    if (mname.val()) {
+                        reqMods{mname} = True;
+                    }
+                } else {
+                    reqMods{arg} = True;
+                }
+            } else if (m = (line =~ x/^%include\s+(.+?)\s*$/)) {
+                string arg = m[0];
+                if (arg.size() >= 2 && ((arg[0] == "\"" && arg[arg.size() - 1] == "\"")
+                        || (arg[0] == "'" && arg[arg.size() - 1] == "'"))) {
+                    arg = arg.substr(1, arg.size() - 2);
+                }
+                string absPath = DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir);
+                incUris{Document::getFileUri(absPath)} = True;
+            }
+        }
+
+        info.requiredModules = keys reqMods;
+        info.requiredUris = keys reqUris;
+        info.includeUris = keys incUris;
+        return info;
     }
 
     #! Returns the number of symbols in the index
