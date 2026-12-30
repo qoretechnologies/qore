@@ -582,7 +582,7 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
     @section http1_40 HttpServer 1.40
-    - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it
+    - stopping a server or a listener no longer waits for unrelated callbacks of sandboxed code
 
     @section http1_39 HttpServer 1.39
     - a connection is closed when a request's body was not read

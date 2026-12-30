@@ -390,7 +390,15 @@ or a date, and a \c date-time string property of an object alternative a date
     @subsection openapi3_not Schemas with not
 
     A \c not refuses a value that matches its schema.  If that cannot be decided, the value is refused with an error
-    that says so and names the keywords.  These keywords are evaluated:
+    that says so and names the keywords.  For example:
+
+    |!Schema|!Accepted|!Refused
+    |<tt>{not: {type: string, pattern: "^x"}}</tt>|\c "abc"; also \c 5, as it is not a string|\c "xyz"
+    |<tt>{not: {pattern: "^x"}}</tt>|\c "abc"|\c "xyz"; also \c 5, as every number matches a \c pattern
+    |<tt>{not: {multipleOf: 2}}</tt>|\c 3|\c 4; also \c 1e31 as not decided, as such a large number may not be held \
+        exactly
+
+    These keywords are evaluated:
     - \c type, \c enum and \c const; \c nullable in OpenAPI 3.0
     - \c minLength, \c maxLength and \c pattern for texts
     - \c minimum, \c maximum, \c exclusiveMinimum, \c exclusiveMaximum and \c multipleOf for numbers
@@ -417,11 +425,14 @@ or a date, and a \c date-time string property of an object alternative a date
 
     In a \c not, a value is read exactly as the text of the schema says, also where the check of a value without \c not
     is more generous or stricter: an integral number such as 5.0 is an \c integer as of OpenAPI 3.1, a property without
-    a value is \c null and not missing, a single value is a list only for the schema with the \c not, and a number is
-    not equal to its text in an \c enum.  A property without a value that is left out of a request or response is not
-    checked.  The value is the one that is received, before the check converts it, or the one that is sent: a date or a
-    binary value is judged as the text or integer that it is sent as.  A single value for a schema of the type \c array
-    is a list with one element there, as the check accepts it.
+    a value is \c null and not missing, and a number is not equal to its text in an \c enum.  A property without a value
+    that is left out of a request or response is not checked.  The value is the one that is received, before the check
+    converts it, or the one that is sent: a date or a binary value is judged as the text or integer that it is sent as.
+
+    A single value is taken as a list with one element if the schema beside the \c not has the type \c array, but not
+    because a schema inside the \c not has it.  The schema
+    <tt>{type: object, not: {type: object, properties: {a: {type: array, items: {type: integer}}}}}</tt> therefore
+    accepts <tt>{a: 1}</tt> and refuses <tt>{a: [1]}</tt>.
 
     These limits apply:
     - an alternative with a \c not that is not decided does not count if another alternative accepts the value

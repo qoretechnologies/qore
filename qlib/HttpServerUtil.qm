@@ -10476,9 +10476,11 @@ public class AbstractHttpRequestHandler {
         thread waits for the request, so the requests of the connection are answered in their order.
 
         @par Requests for the Code of Other Owners
-        A handler that runs the code of other objects, such as a @ref RestHandler::RestHandler "RestHandler" with the
-        REST classes of several services, serves a request with restricted code of another owner than that of the
-        request that opened the session on a thread of its own, too (see isSessionCode()); the session continues.
+        The owner of an object is the restricted %Program that declares its class; all other objects have the host as
+        their owner.  A handler that runs the code of other objects, such as a
+        @ref RestHandler::RestHandler "RestHandler" with the REST classes of several services, serves a request with
+        restricted code of another owner than that of the request that opened the session on a thread of its own, too
+        (see isSessionCode()); the session continues.
         The persistence that is set in such a request is not granted, also when the handler keeps the connection
         dedicated and no request has persistence: the call raises no exception, and the close notification runs once the
         response has been sent.
