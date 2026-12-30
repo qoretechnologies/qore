@@ -145,6 +145,20 @@ nothing sub change_by_module_class(object provider, object client) {
     new PathChanger().change(provider, client);
 }
 
+class LocalChanger {
+    change(object provider, object client) {
+        provider.updateConnectionObjects(client, client);
+    }
+}
+
+object sub make_local_changer() {
+    return new LocalChanger();
+}
+
+object sub make_module_changer() {
+    return new PathChanger();
+}
+
 nothing sub handover(object source, object target) {
     source.handoverObservers(target);
 }
@@ -464,6 +478,13 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         checkRefused("a module called by trusted code", provider, first, sub (object prov, object c) {
             p.callFunction("path_change", prov, c);
         });
+        # trusted code calls an object of the sandbox, which makes the call
+        foreach string function in (("make_local_changer", "make_module_changer")) {
+            object changer = p.callFunction(function);
+            checkRefused(function, provider, first, sub (object prov, object c) {
+                changer.change(prov, c);
+            });
+        }
         # another sandbox
         Program other = program(trusted);
         checkRefused("another sandbox", provider, first, sub (object prov, object c) {
