@@ -1202,8 +1202,8 @@ QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHas
 
     if (coerce_values || !init->priv->valid) {
         if (!init->priv->hashdecl && init->priv->complexTypeInfo
-                && QoreTypeInfo::equal(init->priv->complexTypeInfo, typeInfo)) {
-            // a hash that already has the type has values of its value type
+                && QoreTypeInfo::acceptsInputUnchecked(typeInfo, init->priv->complexTypeInfo)) {
+            // a hash whose value type is accepted unchecked already has values of the target value type (qore#10115)
             coerce_values = false;
         } else if (!init->priv->valid && (init->priv->hashdecl || !init->priv->complexTypeInfo
                 || !QoreTypeInfo::equal(get_or_nothing_type_check(init->priv->complexTypeInfo),

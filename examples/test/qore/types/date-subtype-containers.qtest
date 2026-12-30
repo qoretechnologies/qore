@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class DateSubtypeContainersTest
+
+#! Verifies date subtype validation for typed hashes, nested containers, and common-type folding (qore#10115)
+class DateSubtypeContainersTest inherits QUnit::Test {
+    constructor() : Test("date subtype containers", "1.0", \ARGV) {
+        addTestCase("cast<> and new of typed hashes check date subtypes", \typedHashCastAndNewTest());
+        addTestCase("nested container casts check date subtypes", \nestedContainerCastTest());
+        addTestCase("union element types in typed hashes and lists check date subtypes", \unionElementTest());
+        addTestCase("common-type folding respects date subtypes in both orders", \commonTypeFoldingTest());
+        addTestCase("reflection getOrNothingType and typed callable list casts", \reflectionAndCallableTest());
+        set_return_value(main());
+    }
+
+    typedHashCastAndNewTest() {
+        date a = 2020-01-01;
+        date r = 3D;
+
+        # cast<> from hash<string, date<absolute>> to hash<string, date<relative>> must fail
+        hash<string, date<absolute>> ha = {"a": a};
+        auto xa = ha;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", sub () {
+            hash<string, date<relative>> hr = cast<hash<string, date<relative>>>(xa);
+        });
+
+        # new hash<string, date<relative>>(xa) must fail
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", sub () {
+            hash<string, date<relative>> hr = new hash<string, date<relative>>(xa);
+        });
+
+        # cast<> from hash<string, date> holding absolute date to hash<string, date<relative>> must fail
+        hash<string, date> hp = {"a": a};
+        auto xp = hp;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", sub () {
+            hash<string, date<relative>> hr = cast<hash<string, date<relative>>>(xp);
+        });
+
+        # Reverse direction: relative -> absolute must fail
+        hash<string, date<relative>> hr_src = {"r": r};
+        auto xr = hr_src;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<absolute>", sub () {
+            hash<string, date<absolute>> h = cast<hash<string, date<absolute>>>(xr);
+        });
+        assertThrows("RUNTIME-TYPE-ERROR", "date<absolute>", sub () {
+            hash<string, date<absolute>> h = new hash<string, date<absolute>>(xr);
+        });
+
+        # Positive cases: matching subtype or widening to plain date / nullable / auto succeed and carry the TARGET type
+        hash<string, date> widened = cast<hash<string, date>>(xa);
+        assertEq("hash<string, date>", widened.fullType());
+        assertEq(a, widened.a);
+
+        hash<string, *date> widened_opt = cast<hash<string, *date>>(xa);
+        assertEq("hash<string, *date>", widened_opt.fullType());
+        assertEq(a, widened_opt.a);
+
+        hash<string, int> hi = {"k": 7};
+        auto xi = hi;
+        auto hi_opt = cast<hash<string, *int>>(xi);
+        assertEq("hash<string, *int>", hi_opt.fullType());
+        assertEq(7, hi_opt.k);
+
+        auto hi_new_opt = new hash<string, *int>(xi);
+        assertEq("hash<string, *int>", hi_new_opt.fullType());
+        assertEq(7, hi_new_opt.k);
+
+        auto hi_new_auto = new hash<auto>(xi);
+        assertEq("hash<auto>", hi_new_auto.fullType());
+        assertEq(7, hi_new_auto.k);
+
+        hash<string, date<absolute>> same_abs = cast<hash<string, date<absolute>>>(xa);
+        assertEq("hash<string, date<absolute>>", same_abs.fullType());
+        assertEq(a, same_abs.a);
+
+        hash<string, date<absolute>> from_plain_ok = cast<hash<string, date<absolute>>>(xp);
+        assertEq("hash<string, date<absolute>>", from_plain_ok.fullType());
+        assertEq(a, from_plain_ok.a);
+    }
+
+    nestedContainerCastTest() {
+        date a = 2020-01-01;
+        date r = 3D;
+
+        # Nested hash: hash<string, hash<string, date<absolute>>> -> hash<string, hash<string, date<relative>>>
+        hash<string, hash<string, date<absolute>>> nha = {"n": {"a": a}};
+        auto xnha = nha;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", sub () {
+            hash<string, hash<string, date<relative>>> nhr =
+                cast<hash<string, hash<string, date<relative>>>>(xnha);
+        });
+
+        # Nested list: list<list<date<absolute>>> -> list<list<date<relative>>> (bare cast, no target variable)
+        list<date<absolute>> la1 = (a,);
+        auto xla1 = la1;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", auto sub () {
+            return cast<list<date<relative>>>(xla1);
+        });
+        list<list<date<absolute>>> nla = ((a,),);
+        auto xnla = nla;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", auto sub () {
+            return cast<list<list<date<relative>>>>(xnla);
+        });
+
+        # Nested plain date list holding absolute date -> list<list<date<relative>>> (bare cast)
+        list<list<date>> nlp = ((a,),);
+        auto xnlp = nlp;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", auto sub () {
+            return cast<list<list<date<relative>>>>(xnlp);
+        });
+
+        # Positive nested casts: matching subtype succeeds
+        list<list<date<absolute>>> nla_ok = cast<list<list<date<absolute>>>>(xnlp);
+        assertEq("list<list<date<absolute>>>", nla_ok.fullType());
+        assertEq(a, nla_ok[0][0]);
+
+        hash<string, hash<string, date<relative>>> nhr_src = {"n": {"r": r}};
+        auto xnhr = nhr_src;
+        hash<string, hash<string, date>> nh_widened = cast<hash<string, hash<string, date>>>(xnhr);
+        assertEq("hash<string, hash<string, date>>", nh_widened.fullType());
+        assertEq(r, nh_widened.n.r);
+    }
+
+    unionElementTest() {
+        date a = 2020-01-01;
+        date r = 3D;
+
+        hash<string, date> hp = {"a": a};
+        auto xp = hp;
+        assertThrows("RUNTIME-TYPE-ERROR", "union<int, date<relative>>", sub () {
+            hash<string, union<int, date<relative>>> u = cast<hash<string, union<int, date<relative>>>>(xp);
+        });
+
+        hash<string, date> hrp = {"r": r};
+        auto xrp = hrp;
+        hash<string, union<int, date<relative>>> u_ok = cast<hash<string, union<int, date<relative>>>>(xrp);
+        assertEq("hash<string, union<int, date<relative>>>", u_ok.fullType());
+        assertEq(r, u_ok.r);
+
+        # Casts and new between two union containers with different date subtypes
+        list<union<int, date<absolute>>> lua = (a,);
+        auto xlua = lua;
+        assertThrows("RUNTIME-TYPE-ERROR", "union<int, date<relative>>", auto sub () {
+            return cast<list<union<int, date<relative>>>>(xlua);
+        });
+        assertThrows("RUNTIME-TYPE-ERROR", "union<int, date<relative>>", auto sub () {
+            return new list<union<int, date<relative>>>(xlua);
+        });
+        hash<string, union<int, date<absolute>>> hua = {"a": a};
+        auto xhua = hua;
+        assertThrows("RUNTIME-TYPE-ERROR", "union<int, date<relative>>", auto sub () {
+            return cast<hash<string, union<int, date<relative>>>>(xhua);
+        });
+        assertThrows("RUNTIME-TYPE-ERROR", "union<int, date<relative>>", auto sub () {
+            return new hash<string, union<int, date<relative>>>(xhua);
+        });
+
+        # Nested container inside union: list<union<int, list<date<absolute>>>> -> list<union<int, list<date<relative>>>>
+        list<union<int, list<date<absolute>>>> nlua = ((a,),);
+        auto xnlua = nlua;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", auto sub () {
+            return cast<list<union<int, list<date<relative>>>>>(xnlua);
+        });
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", auto sub () {
+            return new list<union<int, list<date<relative>>>>(xnlua);
+        });
+        hash<string, union<int, hash<string, date<absolute>>>> nhua = {"k": {"a": a}};
+        auto xnhua = nhua;
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", auto sub () {
+            return cast<hash<string, union<int, hash<string, date<relative>>>>>(xnhua);
+        });
+        assertThrows("RUNTIME-TYPE-ERROR", "date<relative>", auto sub () {
+            return new hash<string, union<int, hash<string, date<relative>>>>(xnhua);
+        });
+
+        # Positive widening cast for nested container inside union
+        list<union<int, list<date>>> nlu_wide = cast<list<union<int, list<date>>>>(xnlua);
+        assertEq("list<union<int, list<date>>>", nlu_wide.fullType());
+        assertEq(a, nlu_wide[0][0]);
+    }
+
+    commonTypeFoldingTest() {
+        date a = 2020-01-01;
+        date r = 3D;
+
+        # (list<date<absolute>>, list<date<relative>>) must NOT fold to list<list<date<relative>>>
+        list<date<absolute>> la = (a,);
+        list<date<relative>> lr = (r,);
+        auto xla = la;
+        auto xlr = lr;
+        auto folded_list = (xla, xlr);
+        assertEq("list<list<auto>>", folded_list.fullType());
+
+        # Both orders of list<date<absolute>> and list<date> in a hash must fold symmetrically to hash<string, list<date>>
+        list<date> lp = (r,);
+        auto xlp = lp;
+        auto h1 = {"a": xla, "b": xlp};
+        auto h2 = {"a": xlp, "b": xla};
+        assertEq("hash<string, list<date>>", h1.fullType());
+        assertEq("hash<string, list<date>>", h2.fullType());
+
+        # Both orders in a list must fold symmetrically to list<list<date>>
+        auto l1 = (xla, xlp);
+        auto l2 = (xlp, xla);
+        assertEq("list<list<date>>", l1.fullType());
+        assertEq("list<list<date>>", l2.fullType());
+
+        # Scalar dates of different subtypes fold to list<date>
+        date<absolute> da = a;
+        date<relative> dr = r;
+        auto xda = da;
+        auto xdr = dr;
+        auto ds = (xda, xdr);
+        assertEq("list<date>", ds.fullType());
+
+        # Union containers with different date subtypes must NOT fold to either subtype in either order
+        list<union<int, date<absolute>>> lua = (a,);
+        list<union<int, date<relative>>> lur = (r,);
+        auto xlua = lua;
+        auto xlur = lur;
+        assertEq("list<list<auto>>", (xlua, xlur).fullType());
+        assertEq("list<list<auto>>", (xlur, xlua).fullType());
+        assertEq("hash<string, list<auto>>", {"a": xlua, "b": xlur}.fullType());
+        assertEq("hash<string, list<auto>>", {"a": xlur, "b": xlua}.fullType());
+
+        # Nullable union containers with different date subtypes
+        list<*union<int, date<absolute>>> nlua = (a, NOTHING);
+        list<*union<int, date<relative>>> nlur = (r, NOTHING);
+        auto xnlua = nlua;
+        auto xnlur = nlur;
+        assertEq("list<list<auto>>", (xnlua, xnlur).fullType());
+        assertEq("list<list<auto>>", (xnlur, xnlua).fullType());
+        assertEq("hash<string, list<auto>>", {"a": xnlua, "b": xnlur}.fullType());
+        assertEq("hash<string, list<auto>>", {"a": xnlur, "b": xnlua}.fullType());
+
+        # Superset union container (plain date) contains restricted union container in both orders
+        list<union<int, date>> lup = (a,);
+        auto xlup = lup;
+        assertEq("list<list<union<int, date>>>", (xlua, xlup).fullType());
+        assertEq("list<list<union<int, date>>>", (xlup, xlua).fullType());
+        assertEq("hash<string, list<union<int, date>>>", {"a": xlua, "b": xlup}.fullType());
+        assertEq("hash<string, list<union<int, date>>>", {"a": xlup, "b": xlua}.fullType());
+
+        # Nullable and non-nullable union list containers fold symmetrically to list<list<auto>> (list invariance)
+        assertEq("list<list<auto>>", (xlua, xnlua).fullType());
+        assertEq("list<list<auto>>", (xnlua, xlua).fullType());
+
+        # Nested container inside union: list<union<int, list<date<absolute>>>> vs list<union<int, list<date<relative>>>>
+        list<union<int, list<date<absolute>>>> ncla = ((a,),);
+        list<union<int, list<date<relative>>>> nclr = ((r,),);
+        auto xncla = ncla;
+        auto xnclr = nclr;
+        assertEq("list<list<auto>>", (xncla, xnclr).fullType());
+        assertEq("list<list<auto>>", (xnclr, xncla).fullType());
+        assertEq("hash<string, list<auto>>", {"a": xncla, "b": xnclr}.fullType());
+        assertEq("hash<string, list<auto>>", {"a": xnclr, "b": xncla}.fullType());
+
+        # Hash containers of unions with different date subtypes
+        hash<string, union<int, date<absolute>>> hua = {"a": a};
+        hash<string, union<int, date<relative>>> hur = {"r": r};
+        auto xhua = hua;
+        auto xhur = hur;
+        assertEq("list<hash<auto>>", (xhua, xhur).fullType());
+        assertEq("list<hash<auto>>", (xhur, xhua).fullType());
+        assertEq("hash<string, hash<auto>>", {"a": xhua, "b": xhur}.fullType());
+        assertEq("hash<string, hash<auto>>", {"a": xhur, "b": xhua}.fullType());
+
+        # Hashes of different date subtypes fold to hash<string, hash<auto>>
+        hash<string, date<absolute>> ha = {"a": a};
+        hash<string, date<relative>> hr = {"r": r};
+        auto xha = ha;
+        auto xhr = hr;
+        auto hh = {"a": xha, "b": xhr};
+        assertEq("hash<string, hash<auto>>", hh.fullType());
+    }
+
+    reflectionAndCallableTest() {
+        Type abs_t("date<absolute>");
+        Type rel_t("date<relative>");
+        Type opt_abs_t("*date<absolute>");
+        Type opt_rel_t("*date<relative>");
+
+        assertEq("*date<absolute>", abs_t.getOrNothingType().getName());
+        assertEq("*date<relative>", rel_t.getOrNothingType().getName());
+        assertEq("*date<absolute>", opt_abs_t.getOrNothingType().getName());
+        assertEq("*date<relative>", opt_rel_t.getOrNothingType().getName());
+        assertTrue(abs_t.getOrNothingType().isEqual(opt_abs_t));
+        assertTrue(opt_abs_t.isEqual(abs_t.getOrNothingType()));
+        assertTrue(rel_t.getOrNothingType().isEqual(opt_rel_t));
+        assertTrue(opt_rel_t.isEqual(rel_t.getOrNothingType()));
+        assertTrue(abs_t.isEqual(opt_abs_t.getBaseType()));
+        assertTrue(opt_abs_t.getBaseType().isEqual(abs_t));
+        assertTrue(rel_t.isEqual(opt_rel_t.getBaseType()));
+        assertTrue(opt_rel_t.getBaseType().isEqual(rel_t));
+        assertEq("date<absolute>", opt_abs_t.getBaseType().getName());
+        assertEq("date<relative>", opt_rel_t.getBaseType().getName());
+
+        # Casting list<code<nothing()>> to list<code> preserves typed callable signatures (#6660)
+        code<nothing()> f = sub () {};
+        list<code<nothing()>> lf = (f,);
+        auto xlf = lf;
+        list<code> lc = cast<list<code>>(xlf);
+        assertEq("list<code<nothing()>>", lc.fullType());
+    }
+}
