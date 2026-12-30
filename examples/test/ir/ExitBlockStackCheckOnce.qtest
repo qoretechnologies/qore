@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+%modern
+%requires QUnit
+
+%exec-class ExitBlockStackCheckOnceTest
+
+#! Regression tests for qore#10397 point 1: per-frame exit-block stack check in IR/JIT/AOT
+class ExitBlockStackCheckOnceTest inherits QUnit::Test {
+    public {
+        int helper_calls = 0;
+    }
+
+    constructor() : Test("ExitBlockStackCheckOnceTest", "1.0", \ARGV) {
+        addTestCase("loops with empty, lock-release, and function-calling exit blocks", \loopExitBlocksTest());
+        addTestCase("caught stack-limit failure in a loop re-checks on the next iteration", \caughtRetryTest());
+        addTestCase("lowering SandboxManager stack limit is caught in the callee frame", \sandboxLoweredLimitTest());
+        addTestCase("repeated helper calls across tiered promotion preserve exit-block semantics", \tieredHelperTest());
+        set_return_value(main());
+    }
+
+    private helperInc() {
+        ++helper_calls;
+    }
+
+    private loopExitBlocksTest() {
+        # 1. Empty exit block in a loop
+        int empty_rounds = 0;
+        for (int i = 0; i < 200; ++i) {
+            on_exit {
+            }
+            ++empty_rounds;
+        }
+        assertEq(200, empty_rounds, "empty exit block loop completed");
+
+        # 2. Lock-releasing exit block in a loop
+        Mutex m();
+        int lock_rounds = 0;
+        for (int i = 0; i < 200; ++i) {
+            m.lock();
+            on_exit m.unlock();
+            ++lock_rounds;
+        }
+        assertEq(200, lock_rounds, "lock-release exit block loop completed");
+        assertFalse(m.lockOwner(), "mutex unlocked after loop");
+
+        # 3. Function-calling exit block in a loop
+        helper_calls = 0;
+        for (int i = 0; i < 200; ++i) {
+            on_exit helperInc();
+        }
+        assertEq(200, helper_calls, "function-calling exit block ran every iteration");
+    }
+
+    #! Recursively descends until registering an exit block raises STACK-LIMIT-EXCEEDED, then
+    #! runs a 3-iteration try/catch loop at that exact frame depth to prove a failed check does
+    #! not suppress subsequent checks in the same frame.
+    private hash<auto> descendAndRetryInLoop(int depth) {
+        if (depth > 0) {
+            return descendAndRetryInLoop(depth - 1);
+        }
+        int raises = 0;
+        int exits = 0;
+        int errors = 0;
+        int successes = 0;
+        for (int i = 0; i < 3; ++i) {
+            try {
+                on_exit ++exits;
+                on_error ++errors;
+                on_success ++successes;
+                # If this depth still had enough stack, return not_reached so caller descends deeper
+                if (i == 0) {
+                    return {"reached": False};
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                    ++raises;
+                } else {
+                    rethrow;
+                }
+            }
+        }
+        return {
+            "reached": True,
+            "raises": raises,
+            "exits": exits,
+            "errors": errors,
+            "successes": successes,
+        };
+    }
+
+    private caughtRetryTest() {
+        # Run in a dedicated small-stack thread so we hit the exit-block stack reserve cleanly
+        int orig_size = get_default_thread_stack_size();
+        on_exit set_default_thread_stack_size(orig_size);
+        set_default_thread_stack_size(256 * 1024);
+
+        Queue q();
+        background sub () {
+            try {
+                # Binary/step search for the exact depth where on_exit registration hits STACK-LIMIT-EXCEEDED
+                hash<auto> found = {"reached": False};
+                int step = 8;
+                for (int d = 1; d <= 2000; d += step) {
+                    try {
+                        hash<auto> r = descendAndRetryInLoop(d);
+                        if (r.reached) {
+                            found = r;
+                            break;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            # Overshot into frame-entry check_stack(); back off and step by 1
+                            int lo = max(1, d - step);
+                            for (int k = lo; k < d; ++k) {
+                                try {
+                                    hash<auto> r2 = descendAndRetryInLoop(k);
+                                    if (r2.reached) {
+                                        found = r2;
+                                        break;
+                                    }
+                                } catch (hash<ExceptionInfo> ex2) {
+                                    if (ex2.err != "STACK-LIMIT-EXCEEDED") {
+                                        rethrow;
+                                    }
+                                    break;
+                                }
+                            }
+                            break;
+                        }
+                        rethrow;
+                    }
+                }
+                q.push({"ok": True, "result": found});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ok": False, "ex": ex});
+            }
+        }();
+        hash<auto> msg = q.get(30s);
+        assertTrue(msg.ok, sprintf("thread completed without unexpected error: %y", msg.ex));
+        assertTrue(msg.result.reached, "reached exit-block stack-limit boundary in small-stack thread");
+        assertEq(3, msg.result.raises, "every loop iteration re-checked and raised STACK-LIMIT-EXCEEDED");
+        assertEq(3, msg.result.exits, "on_exit ran on every failed registration");
+        assertEq(3, msg.result.errors, "on_error ran on every failed registration");
+        assertEq(0, msg.result.successes, "on_success never ran when registration raised");
+    }
+
+    private sandboxLoweredLimitTest() {
+        # Host frame runs an on_exit (passes its own check), then lowers SandboxManager::setMaxStackSize()
+        # and calls into a sandboxed Program whose frame must still catch the tightened limit.
+        int host_exits = 0;
+        for (int i = 0; i < 3; ++i) {
+            on_exit ++host_exits;
+        }
+        assertEq(3, host_exits, "host frame exit-block check passed");
+
+        SandboxManager sm();
+        # 16 KB is below the 20 KB minimum exit-block reserve, so registering on_exit in the sandboxed
+        # Program must fail with STACK-LIMIT-EXCEEDED while still running the registered on_exit handler.
+        sm.setMaxStackSize(16 * 1024);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+            class S {
+                public {
+                    static int exits = 0;
+                }
+                static run() {
+                    on_exit ++S::exits;
+                }
+                static int getExits() {
+                    return S::exits;
+                }
+            }
+        ", "sandbox-lowered-limit");
+        assertThrows("STACK-LIMIT-EXCEEDED", \p.callStaticMethod(), ("S", "run"));
+        assertEq(1, p.callStaticMethod("S", "getExits"),
+            "sandboxed callee registered on_exit and ran it on STACK-LIMIT-EXCEEDED");
+    }
+
+    private int innerWithExit(int x) {
+        int acc = x;
+        for (int i = 0; i < 5; ++i) {
+            on_exit ++acc;
+        }
+        return acc;
+    }
+
+    private tieredHelperTest() {
+        int total = 0;
+        # Enough calls to cross tiered IR and JIT promotion thresholds
+        for (int i = 0; i < 300; ++i) {
+            total += innerWithExit(1);
+        }
+        assertEq(300 * 6, total, "repeated helper calls across tiers ran all exit blocks");
+    }
+}

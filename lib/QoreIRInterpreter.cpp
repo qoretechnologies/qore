@@ -15092,6 +15092,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             pool.pop();
         }
     } frame_guard{frame, tl_frame_pool};
+    // Per-frame flag set only after an exit-block stack check passes in this IR frame (#10397)
+    bool exit_block_stack_checked = false;
 
     IRValueSlots values{frame.values};
     auto& cleanup = frame.cleanup;
@@ -23198,14 +23200,17 @@ load_local_done:
                     return exitAfterUnwind();
                 }
                 // the handler is registered: if the stack left is not enough for it, it runs because of the exception
-                // raised here
-                if (obe_inst->checks_stack && qore_exit_block_check_stack(xsink)) {
-                    if (branchToExceptionTarget(inst)) {
-                        break;
+                // raised here; check at most once per IR frame once a check passes (#10397)
+                if (obe_inst->checks_stack && !exit_block_stack_checked) {
+                    if (qore_exit_block_check_stack(xsink)) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
                     }
-                    unwindForException();
-                    cleanupLocalCaches();
-                    return exitAfterUnwind();
+                    exit_block_stack_checked = true;
                 }
                 ++ip;
                 break;
