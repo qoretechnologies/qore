@@ -70,7 +70,7 @@ public class GoogleApiDataProvider inherits GoogleDataProviderBase {
             : GoogleDataProviderBase(rest) {
         self.api = api;
         # the document is fetched with the proxy of the client; all other calls for the API find it in the cache
-        GoogleDataProviderBase::getSchemaInfo(api, rest.getConstructorOptions().proxy);
+        GoogleDataProviderBase::getSchemaInfo(api, rest.getCredentialProxyOptions().proxy);
         self.resource_action = resource_action;
         self.path_args = cast<*hash<string, softstring>>(path_args);
 

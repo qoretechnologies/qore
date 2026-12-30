@@ -378,6 +378,7 @@ class TestSignedUrlProvider inherits
         GoogleCloudStorageDataProvider::GoogleCloudStorageCreateSignedUrlDataProvider {
     constructor(hash<auto> options) : GoogleCloudStorageCreateSignedUrlDataProvider(options) {}
     string sign() { return signBlob("test@example.invalid", "text"); }
+    string login() { return getGcsHeaders().Authorization; }
 }
 
 class TestDiscordConnection inherits DiscordWebSocketClient::DiscordWebSocketConnection {
@@ -416,7 +417,10 @@ class SecondClientProxyTest inherits QUnit::Test {
         addTestCase("a token belongs to its proxy", \tokenCacheTest());
         addTestCase("a plain-HTTP endpoint on this host and a proxy on another", \plainEndpointTest());
         addTestCase("a cached token needs access to the proxy", \proxyAccessTest());
-        addTestCase("a lent connection uses its creator's proxy", \lentTest());
+        addTestCase("the proxy of a shared connection manager", \sharedManagerTest());
+        addTestCase("restricted code does not get the proxy of a lent client", \restrictedCallerTest());
+        addTestCase("a proxy set later on a synchronous client", \setProxyTest());
+        addTestCase("the proxy of a lent connection", \lentTest());
         addTestCase("a proxy option that is not a string", \proxyTypeTest());
         addTestCase("the metadata servers are reached directly", \metadataTest());
         addTestCase("Discord gateway discovery", \discordTest());
@@ -930,47 +934,234 @@ class SecondClientProxyTest inherits QUnit::Test {
         }
     }
 
-    #! The token request of a connection that is lent to restricted code goes through the proxy of its creator
-    lentTest() {
+    #! Returns a connection manager with the given proxy and a client's options without it
+    private static list<auto> share(hash<auto> opts, *hash<auto> manager) {
+        return (RestClientIo::RestClientIo::buildConnectionManager({"url": LookupUrl} + opts + manager),
+            opts - "proxy");
+    }
+
+    #! The second request goes through the proxy of the connection manager that is given to the client
+    sharedManagerTest() {
         checkPki();
-        if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("the hook between the check of a lent connection and its use is only in a debug build");
+        string target = sprintf("127.0.0.1:%d", service.port);
+        string sa = serviceAccount();
+        string failure = "token (exchange|refresh) failed";
+        hash<auto> calls = {
+            "Vertex AI": string sub (hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
+                RestClientIo::RestClientIo c({"url": "https://test.example.invalid"} + opts, mgr);
+                on_exit c.close();
+                TestVertexProvider p(c, sa);
+                return p.login().Authorization;
+            },
+            "Cloud Storage": string sub (hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
+                GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo c(opts, mgr);
+                on_exit c.close();
+                TestSignedUrlProvider p({"gcp_project_id": "test", "gcp_sa_json_path": sa, "restclient": c});
+                return p.login();
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            code call = i.value;
+            check("shared manager, " + i.key, target, (NOTHING,), bool sub (hash<auto> opts, Logger logger) {
+                GcpAuth::clearTokenCache();
+                (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share(opts);
+                on_exit mgr.closeAll();
+                return call(copts, mgr) == "Bearer found";
+            }, True, failure);
         }
-        Endpoint other(pki, True);
-        string creators = sprintf("http://127.0.0.1:%d", proxy.port);
-        string changed = sprintf("http://127.0.0.1:%d", other.port);
-        foreach hash<auto> i in ({
-            "no file system": PO_NO_FILESYSTEM,
-            "no file system and no network": PO_NO_FILESYSTEM | PO_NO_NETWORK,
-        }.pairIterator()) {
+        check("shared manager, Document AI", target, (NOTHING, "Bearer found"),
+                bool sub (hash<auto> opts, Logger logger) {
+            GcpAuth::clearTokenCache();
+            (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share(opts);
+            on_exit mgr.closeAll();
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo c({"url": LookupUrl, "gcp_sa_json_path": sa}
+                + copts, mgr);
+            on_exit c.close();
+            return c.restGet("test").body.ok;
+        }, True, failure);
+        check("shared manager, AWS", target, "AWS4", bool sub (hash<auto> opts, Logger logger) {
+            (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share(opts);
+            on_exit mgr.closeAll();
+            AwsRestClient::AwsRestClientIo c({"url": "https://test.us-east-1.amazonaws.com", "aws_keyid": "test",
+                "aws_secret": "test", "aws_region": "us-east-1", "aws_service": "test",
+                "aws_role_arn": "arn:aws:iam::1:role/test", "aws_sts_endpoint": LookupUrl} + copts, mgr);
+            c.close();
+            return True;
+        });
+        check("shared manager, BFL", ("api.bfl.ai:443", "delivery.test.bfl.ai:443"), (NOTHING, NOTHING, NOTHING),
+                bool sub (hash<auto> opts, Logger logger) {
+            (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share(opts);
+            on_exit mgr.closeAll();
+            BflRestClient::BflRestClientIo c({"apikey": "test"} + copts, mgr);
+            on_exit c.close();
+            return BflRestClient::BflApi::generateMedia(c, "flux-dev", {"prompt": "test"}).media.data == Png;
+        }, False, "(?i)proxy|download|submission|403");
+
+        hash<auto> tls = {"ssl_ca_file": pki.ca_file};
+        hash<auto> with_proxy = {"proxy": sprintf("http://127.0.0.1:%d", proxy.port)};
+        # the token endpoint is fixed: the proxy gets the request for it, and refuses it
+        {
+            AzureAuth::clearTokenCache();
+            reset(403);
+            (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share(tls + with_proxy);
+            on_exit mgr.closeAll();
+            AzureOpenAiRestClient::AzureOpenAiRestClientIo c({"url": LookupUrl,
+                "azure_auth_mode": "entra_client_credentials", "azure_tenant_id": "test", "azure_client_id": "test",
+                "azure_client_secret": "test"} + copts, mgr);
+            on_exit c.close();
+            assertThrows("AZURE-AUTH-ERROR", \c.restGet(), "test");
+            assertEq(("login.microsoftonline.com:443",), keys (map {$1.path: True}, proxy.getConnects()),
+                "shared manager, Entra");
+            assertEq((), service.getRequests(), "shared manager, Entra: nothing directly");
+        }
+
+        # the proxy option of the client does not count if the manager, which its requests use, has no proxy
+        {
             GcpAuth::clearTokenCache();
             reset();
-            other.reset();
+            (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share(tls);
+            on_exit mgr.closeAll();
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo c({"url": LookupUrl, "gcp_sa_json_path": sa}
+                + copts + with_proxy, mgr);
+            on_exit c.close();
+            assertTrue(c.restGet("test").body.ok);
+            assertEq((), proxy.getConnects(), "manager without a proxy: nothing at the proxy");
+            assertEq((NOTHING, "Bearer found"), getLogins(service), "manager without a proxy: login");
+        }
+    }
+
+    #! Restricted code that a client is lent to uses its proxy, but cannot read the URL, which can have a login
+    restrictedCallerTest() {
+        checkPki();
+        string url = sprintf("http://%s:%s@127.0.0.1:%d", ProxyUser, ProxyWord, proxy.port);
+        (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share({"ssl_ca_file": pki.ca_file,
+            "proxy": url});
+        on_exit mgr.closeAll();
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo c({"url": LookupUrl,
+            "gcp_sa_json_path": serviceAccount()} + copts, mgr);
+        on_exit c.close();
+        assertEq({"proxy": url}, c.getCredentialProxyOptions(), "the host");
+        assertEq(url, mgr.getProxyUrl(), "the host: manager");
+
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse("auto sub client_proxy(object c) { return c.getCredentialProxyOptions(); }
+auto sub manager_proxy(object c) { return c.getConnectionManager().getProxyUrl(); }
+auto sub reference_proxy(object c) { code call = \\c.getCredentialProxyOptions(); return call(); }
+auto sub request(object c) { return c.restGet(\"test\").body.ok; }", "borrower");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedHost("127.0.0.1");
+        sm.addNetworkAllowedPort(service.port);
+        sm.addNetworkAllowedPort(proxy.port);
+        p.setSandboxManager(sm);
+        foreach string name in ("client_proxy", "manager_proxy", "reference_proxy") {
+            string error = "no error";
+            try {
+                p.callFunction(name, c);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex.err;
+                assertEq(-1, sprintf("%y", ex).find(ProxyWord), name + ": the error has no login");
+            }
+            assertEq("PERMISSION-DENIED", error, name);
+        }
+        GcpAuth::clearTokenCache();
+        reset();
+        assertTrue(p.callFunction("request", c), "request of the borrower");
+        assertEq((NOTHING, "Bearer found"), getLogins(proxy), "request of the borrower: through the proxy");
+        assertEq((), service.getRequests(), "request of the borrower: nothing directly");
+    }
+
+    #! The token request of a synchronous client goes through the proxy that is set when it is made
+    setProxyTest() {
+        checkPki();
+        hash<auto> tls = {"ssl_ca_file": pki.ca_file};
+        string url = sprintf("http://127.0.0.1:%d", proxy.port);
+        {
+            GcpAuth::clearTokenCache();
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClient c({"url": LookupUrl,
+                "gcp_sa_json_path": serviceAccount()} + tls, True);
+            c.setProxyURL(url);
+            reset();
+            assertTrue(c.get("test").body.ok);
+            assertEq((NOTHING, "Bearer found"), getLogins(proxy), "Document AI: through the proxy");
+            assertEq((), service.getRequests(), "Document AI: nothing directly");
+            c.setProxyURL();
+            GcpAuth::clearTokenCache();
+            reset();
+            assertTrue(c.get("test").body.ok);
+            assertEq((NOTHING, "Bearer found"), getLogins(service), "Document AI: directly");
+            assertEq((), proxy.getConnects(), "Document AI: nothing at the proxy");
+        }
+        AzureAuth::clearTokenCache();
+        AzureOpenAiRestClient::AzureOpenAiRestClient c({"url": LookupUrl,
+            "azure_auth_mode": "entra_client_credentials", "azure_tenant_id": "test", "azure_client_id": "test",
+            "azure_client_secret": "test"} + tls, True);
+        c.setProxyURL(url);
+        reset(403);
+        assertThrows("AZURE-AUTH-ERROR", \c.get(), "test");
+        assertEq(("login.microsoftonline.com:443",), keys (map {$1.path: True}, proxy.getConnects()), "Entra");
+        assertEq((), service.getRequests(), "Entra: nothing directly");
+    }
+
+    #! The token request of a connection that is lent to restricted code
+    /** Code with the \c NETWORK domain makes it through the proxy of the connection.  Code without it makes no request,
+        whatever proxy the connection has.
+    */
+    lentTest() {
+        checkPki();
+        Endpoint other(pki, True);
+        # its thread keeps the object
+        on_exit delete other;
+        string own = sprintf("http://127.0.0.1:%d", proxy.port);
+        string changed = sprintf("http://127.0.0.1:%d", other.port);
+        list<string> target = (sprintf("127.0.0.1:%d", service.port),);
+        foreach hash<auto> i in ({
+            "sandbox": {"po": 0, "ok": True},
+            "no file system": {"po": PO_NO_FILESYSTEM, "ok": True},
+            "no network": {"po": PO_NO_NETWORK, "ok": False},
+            "no file system and no network": {"po": PO_NO_FILESYSTEM | PO_NO_NETWORK, "ok": False},
+        }.pairIterator()) {
+            # the CA certificates are given in memory: code restricted from the file system cannot use a CA file
             GoogleCloudStorageRestClient::GoogleCloudStorageRestConnection conn({"name": "g", "desc": "g",
                 "url": "gcs://storage.googleapis.com", "opts": {
                     "gcp_project_id": "test",
                     "gcp_sa_json_path": serviceAccount(),
-                    "ssl_ca_file": pki.ca_file,
-                    "proxy": creators,
+                    "ssl_trust_store": SSLTrustStore::fromFile(pki.ca_file),
+                    "proxy": own,
                 }});
-            Program borrower(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | i.value);
-            borrower.setSandboxManager(new SandboxManager());
-            borrower.parse("string sub token(object conn) { return conn.getAccessToken(); }", "borrower");
-            int calls = 0;
-            call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook",
-                sub (ConnectionProvider::AbstractConnection c) {
-                    ++calls;
-                    c.opts.proxy = changed;
-                });
-            on_exit call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook");
-            assertEq("found", borrower.callFunction("token", conn), i.key);
-            # the option was changed after the check, and is not used
-            assertEq(1, calls, i.key + ": hook");
-            assertEq(changed, conn.opts.proxy, i.key + ": changed option");
-            assertEq((), other.getConnects(), i.key + ": nothing at the other proxy");
-            assertEq((sprintf("127.0.0.1:%d", service.port),), keys (map {$1.path: True}, proxy.getConnects()),
-                i.key + ": the proxy of the creator");
-            assertEq((), service.getRequests(), i.key + ": nothing directly");
+            Program borrower(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | i.value.po);
+            # a sandbox's policy also applies to the files and the targets of a lent connection, so the host allows them
+            SandboxManager sm();
+            sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            borrower.setSandboxManager(sm);
+            borrower.parse("string sub token(object conn) {
+    try {
+        return conn.getAccessToken();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}", "borrower");
+            foreach string url in (own, changed) {
+                if (url == changed) {
+                    if (i.value.ok) {
+                        # such code may change the target of a connection that it is lent
+                        break;
+                    }
+                    conn.opts.proxy = changed;
+                }
+                string label = i.key + (url == own ? "" : ": changed proxy");
+                GcpAuth::clearTokenCache();
+                reset();
+                other.reset();
+                assertEq(i.value.ok ? "found" : "GCP-AUTH-ERROR", borrower.callFunction("token", conn), label);
+                assertEq(i.value.ok ? target : (), keys (map {$1.path: True}, proxy.getConnects()) ?? (),
+                    label + ": CONNECT");
+                assertEq((), other.getConnects(), label + ": nothing at the other proxy");
+                assertEq((), service.getRequests(), label + ": nothing directly");
+            }
         }
     }
 

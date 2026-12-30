@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.67
 %requires GoogleCloudStorageRestClient >= 1.4
 %requires GcpAuth >= 1.7
-%requires RestClientIo >= 1.36
+%requires RestClientIo >= 1.37
 %requires FileLocationHandler
 
 %requires json
@@ -491,7 +491,7 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     @section googlecloudstoragedataproviderrelnotes Release Notes
 
     @subsection googlecloudstoragedataproviderv1_8 GoogleCloudStorageDataProvider v1.8
-    - the token request for a credential file and the request that signs a URL use the \c proxy option of the REST
+    - the token request for a credential file and the request that signs a URL go through the proxy of the REST
       client
 
     @subsection googlecloudstoragedataproviderv1_7 GoogleCloudStorageDataProvider v1.7

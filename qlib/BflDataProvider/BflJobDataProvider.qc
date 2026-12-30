@@ -83,9 +83,8 @@ public class BflJobDataProvider inherits BflDataProviderCommon {
             throw "BFL-DOWNLOAD-ERROR", "the completed job does not contain the requested asset", BflJobs::safeIdentity(job, result);
         }
         try {
-            return downloadMedia(result.result{asset}, remaining, req.max_bytes ?? 104857600,
-                rest.getUrl() =~ /^http:/ ? rest.getUrl() : NOTHING, asset == "draft_cache",
-                getDownloadOptions(rest));
+            return downloadClientMedia(rest, result.result{asset}, remaining, req.max_bytes ?? 104857600,
+                asset == "draft_cache");
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err =~ /TIMEOUT/) { BflJobs::timedOut(job, result); }
             throw "BFL-DOWNLOAD-ERROR", "completed job's media could not be downloaded", BflJobs::safeIdentity(job, result);

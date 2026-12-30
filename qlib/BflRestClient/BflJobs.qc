@@ -207,12 +207,32 @@ public class BflJobs {
 
 #! Returns the options of a client for the download of an asset of one of its jobs
 /** @param client the BFL client
-    @return the \c proxy option and the TLS trust options of the client, if any
+    @return the proxy of the client (see
+    @ref RestClientIo::RestClientIo::getCredentialProxyOptions() "getCredentialProxyOptions()") and the TLS trust
+    options of the client, if any
 */
-public hash<auto> sub getDownloadOptions(RestClientIo::RestClientIo client) {
-    hash<auto!> rv = client.getConstructorOptions(){("proxy",)};
+hash<auto> sub getDownloadOptions(RestClientIo::RestClientIo client) {
+    hash<auto!> rv = client.getCredentialProxyOptions() ?? {};
     *hash<auto> tls = client.getCredentialTlsOptions();
     return rv + tls{RestClient::ServiceTlsTrustOptions};
+}
+
+#! Downloads an asset of a job of a client through the proxy of the client and with its TLS trust options
+/** The options of the download are not given out, as the URL of the proxy can have a login
+
+    @param client the BFL client that the asset is for; an \c http URL of it is the explicit loopback origin
+    @param url signed delivery URL; never included in diagnostics
+    @param budget total setup and download budget
+    @param max_bytes maximum accepted asset size
+    @param draft_bundle True for an opaque encrypted draft bundle; its MIME and size are checked
+    @return the hash that @ref downloadMedia() returns
+    @throw BFL-DOWNLOAD-ERROR as @ref downloadMedia()
+    @throw BFL-DOWNLOAD-TIMEOUT overall deadline expired
+*/
+public hash<auto> sub downloadClientMedia(RestClientIo::RestClientIo client, string url, timeout budget = 60s,
+        int max_bytes = 104857600, bool draft_bundle = False) {
+    return downloadMedia(url, budget, max_bytes, client.getUrl() =~ /^http:/ ? client.getUrl() : NOTHING,
+        draft_bundle, getDownloadOptions(client));
 }
 
 #! Downloads a temporary BFL delivery URL using a fresh client with no API credentials

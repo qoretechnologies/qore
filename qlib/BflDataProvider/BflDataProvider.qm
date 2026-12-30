@@ -186,7 +186,7 @@ module BflDataProvider {
     @section BflDataProviderRelnotes Release Notes
 
     @subsection BflDataProviderv1_4 BflDataProvider v1.4
-    - the download of an asset uses the \c proxy option and the TLS trust options of the connection; requires
+    - the download of an asset uses the proxy and the TLS trust options of the client; requires
       BflRestClient 1.6
 
     @subsection BflDataProviderv1_3 BflDataProvider v1.3

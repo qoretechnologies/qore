@@ -6148,6 +6148,29 @@ printf("%d connection(s) migrated\n", migrated);
         return exists opts.client_cert || exists opts.client_pk;
     }
 
+    #! Returns the URL of the proxy that this manager connects through, if any; not for restricted code
+    /** For the modules whose clients share the manager and make a request to another server than their own, such as a
+        token request, which takes the way to the network that the client's own requests take
+
+        The URL can have the login for the proxy, so it is given only to unrestricted code that calls the method itself
+        (see @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), such as the code
+        of a library module, also when restricted code uses a client of that module
+
+        @return the \c proxy_url option of the manager, or @ref nothing if it connects without a proxy
+
+        @throw PERMISSION-DENIED the immediate caller is restricted code, or is not known
+
+        @since %HttpClientIo 1.50
+    */
+    *string getProxyUrl() {
+        # the immediate caller is read in this method, as the check needs the frame of its caller
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller || caller.restricted) {
+            throw "PERMISSION-DENIED", "restricted code cannot read the proxy URL of a connection manager";
+        }
+        return opts.proxy_url.val() ? opts.proxy_url : NOTHING;
+    }
+
     #! Returns @ref True if this manager does not connect through the given proxy; its proxy is not given out
     /** @param proxy_url the URL of the proxy, or @ref nothing for no proxy
 

@@ -36,7 +36,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.51
-%requires(reexport) RestClientIo >= 1.34
+%requires(reexport) RestClientIo >= 1.37
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
@@ -162,8 +162,8 @@ printf("%Y\n", ans.body);
     @section Awsrestclientrelnotes Release Notes
 
     @subsection awsrestclientv1_20 AwsRestClient v1.20
-    - the STS \c AssumeRole request uses the \c proxy option of the client; the requests to the ECS and IMDS credential
-      endpoints are always made directly
+    - the STS \c AssumeRole request uses the proxy of the client (its \c proxy option or a shared connection manager);
+      the requests to the ECS and IMDS credential endpoints are always made directly
 
     @subsection awsrestclientv1_19 AwsRestClient v1.19
     - the prepared path of an asynchronous request is signed as the path of a synchronous request
@@ -2020,8 +2020,9 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         # IMDSv2 in that order (no-op when aws_imds_disabled is True)
         opts = AwsRestClientBase::applyInstanceCredentials(opts);
         # if aws_role_arn is set, perform a one-shot STS AssumeRole and
-        # overlay the temporary credentials onto opts
-        opts = AwsRestClientBase::applyAssumeRole(opts);
+        # overlay the temporary credentials onto opts; the exchange goes through the proxy of the connection manager,
+        # also of a shared one, as the requests of this client do
+        opts = AwsRestClientBase::applyAssumeRole(opts - "proxy" + getCredentialProxyOptions());
 
         # check required options
         foreach string key in (AwsRestClientBase::RequiredOptions) {

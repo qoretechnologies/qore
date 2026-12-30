@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.51
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.42
+%requires(reexport) HttpClientIo >= 1.50
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.36";
+    version = "1.37";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,10 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_37 Version 1.37
+    - added @ref RestClientIo::RestClientIo::getCredentialProxyOptions() "getCredentialProxyOptions()", which returns the
+      proxy for a credential exchange of the client: the one of its connection manager, also of a shared one
 
     @subsection restclientio_v1_36 Version 1.36
     - Subclasses can refuse redirects on POST, PUT, PATCH and DELETE without changing how reads follow redirects.
@@ -2702,6 +2706,31 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         */
         *hash<auto> getCredentialTlsOptions() {
             return RestClient::rest_credential_tls_options(getEffectiveTlsOptions());
+        }
+
+        #! Returns the proxy for a credential exchange of this client, if any
+        /** The proxy that the requests of this client go through: that of its own \c proxy option or, with a shared
+            connection manager, that of the manager (see
+            @ref HttpClientIo::HttpClientConnectionManager::getProxyUrl()
+            "HttpClientConnectionManager::getProxyUrl()"); a client that makes a credential exchange or another request
+            to a server that is not its own takes the proxy with this method, as it takes the TLS options with
+            @ref getCredentialTlsOptions()
+
+            @return a hash with the \c proxy option, or @ref nothing if the requests of this client use no proxy
+
+            @throw PERMISSION-DENIED the immediate caller is restricted code, or is not known: the URL can have the login
+            for the proxy; restricted code that a client is lent to makes the client's requests without this method
+
+            @since %RestClientIo 1.37
+        */
+        *hash<auto> getCredentialProxyOptions() {
+            # the immediate caller is read in this method, as the check needs the frame of its caller
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if (!caller || caller.restricted) {
+                throw "PERMISSION-DENIED", "restricted code cannot read the proxy options of a client";
+            }
+            *string proxy = mgr.getProxyUrl();
+            return proxy ? {"proxy": proxy} : NOTHING;
         }
 
         #! Returns the TLS options of this client with the certificate that its requests are checked with

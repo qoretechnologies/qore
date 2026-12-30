@@ -201,6 +201,7 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         addTestCase("a document from another HTTPS server is kept", \httpsRedirectTest());
         addTestCase("the callers of a document", \callerTest());
         addTestCase("the proxy of a client", \proxyTest());
+        addTestCase("the proxy of a shared connection manager", \sharedManagerTest());
         addTestCase("a proxy that refuses the request", \proxyFailureTest());
         addTestCase("the TLS options of a client", \clientTlsTest());
         set_return_value(main());
@@ -527,8 +528,9 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
     }
 
     #! Creates the two kinds of data provider for an API with a client with the given options
-    private hash<string, code> getProviders(string api, hash<auto> opts) {
-        RestClientIo::RestClientIo rest({"url": doc_srv.url} + opts);
+    private hash<string, code> getProviders(string api, hash<auto> opts,
+            *HttpClientIo::HttpClientConnectionManager mgr) {
+        RestClientIo::RestClientIo rest({"url": doc_srv.url} + opts, mgr);
         return {
             "GoogleApiDataProvider": object sub () {
                 return Class::forName("GoogleDataProvider::GoogleApiDataProvider").newObject(rest, api, "things/get");
@@ -567,6 +569,25 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
             assertEq((), other_proxy.getTargets(), kind + ": the document is kept: other proxy");
             assertEq(2, proxy.getPaths().size() - seen, kind + ": the document is kept: proxy");
             assertEq(hits, getHits(), kind + ": the document is kept: servers");
+        }
+    }
+
+    #! The document is requested through the proxy of the connection manager that is given to the client
+    private sharedManagerTest() {
+        SslCertFileScope store(pki.ca_file);
+        TlsModeScope mode(TlsVerifyMode::Strict);
+        HttpClientIo::HttpClientConnectionManager mgr = RestClientIo::RestClientIo::buildConnectionManager({
+            "url": doc_srv.url,
+            "proxy": proxy.url,
+        });
+        on_exit mgr.closeAll();
+        foreach string kind in (keys getProviders("doc", {})) {
+            string api = "doc-manager" + $#;
+            int hits = getHits();
+            int seen = proxy.getPaths().size();
+            getProviders(api, {}, mgr){kind}();
+            assertEq(2, proxy.getPaths().size() - seen, kind + ": the list and the document come through the proxy");
+            assertEq(hits, getHits(), kind + ": nothing is requested directly");
         }
     }
 
