@@ -20561,6 +20561,8 @@ QoreAOTHashDeclLoad::~QoreAOTHashDeclLoad() {
         for (TypedHashDecl* hd : sess->loaded_hashdecls) {
             typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
             if (!forms_done) {
+                // no lookup in the parents may meet a cycle after a load that failed
+                hdp->releaseCyclicParents();
                 hdp->refuseParameterizedHashDecls();
             }
             hdp->setLoadState(typed_hash_decl_private::LoadState::Done);
@@ -20593,6 +20595,20 @@ bool QoreAOTHashDeclLoad::complete(std::string& error) {
                 return false;
             }
         }
+    }
+    // a cycle of parents is refused before anything reads the members of the parents; every cycle is ended
+    const TypedHashDecl* cyclic = nullptr;
+    for (QoreAOTBinaryDeserializer* sess : sessions) {
+        for (TypedHashDecl* hd : sess->loaded_hashdecls) {
+            const TypedHashDecl* released = typed_hash_decl_private::get(*hd)->releaseCyclicParents();
+            if (!cyclic) {
+                cyclic = released;
+            }
+        }
+    }
+    if (cyclic) {
+        error = "circular hashdecl inheritance detected in hashdecl '" + cyclic->getNamespacePath(true) + "'";
+        return false;
     }
     // the limits are checked when all forms have what they name
     for (const typed_hash_decl_private* p : forms) {

@@ -962,6 +962,18 @@ public:
     */
     DLLLOCAL bool completeParameterizedHashDecls(std::vector<const typed_hash_decl_private*>& completed);
 
+    //! Returns true if the parents of the hashdecl lead back to it
+    DLLLOCAL bool isInParentCycle() const;
+
+    //! Releases the parents of the hashdecl and of its parameterized forms that are in a cycle of parents
+    /** Called for each hashdecl of a load by the loader of an AOT binary, once the forms have their parents: binaries
+        compiled apart can close a cycle through a parameterized parent, and the lookups in the parents end only without
+        a cycle.  A cycle has a hashdecl of the load or a form of one.
+
+        @return a hashdecl whose parent was released, or nullptr if there is no cycle
+    */
+    DLLLOCAL const TypedHashDecl* releaseCyclicParents() noexcept;
+
     //! Lets all parameterized forms accept no value, when the load that creates the hashdecl has failed
     /** Also a form that has its members can name one that has none or that is beyond a limit
     */

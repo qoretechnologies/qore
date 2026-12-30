@@ -151,6 +151,13 @@ RUNTIME-TYPE-ERROR
             addTestCase(sprintf("one source, the generic hashdecl last (-O%d)", opt), \testOneSource(), (opt,));
             addTestCase(sprintf("objects in both orders (-O%d)", opt), \testObjects(), (opt,));
             addTestCase(sprintf("a compile against the objects (-O%d)", opt), \testCompileAgainst(), (opt,));
+            addTestCase(sprintf("a cycle through a parameterized parent (-O%d)", opt), \testCycle(), (opt,
+                "hashdecl A {\n    int a = 2;\n}\n", "hashdecl A inherits B<int> {\n    int a = 2;\n}\n",
+                "hashdecl B<T> {\n    *T b;\n}\n", "hashdecl B<T> inherits A {\n    *T b;\n}\n"));
+            addTestCase(sprintf("a cycle of generic hashdecls (-O%d)", opt), \testCycle(), (opt,
+                "hashdecl A<T> {\n    *T a;\n}\n", "hashdecl A<T> inherits B<T> {\n    *T a;\n}\n",
+                "hashdecl B<T> {\n    *T b;\n}\n\ntypedef hash<B<int>> IntB;\n",
+                "hashdecl B<T> inherits A<T> {\n    *T b;\n}\n\ntypedef hash<B<int>> IntB;\n"));
         }
         set_return_value(main());
     }
@@ -172,9 +179,9 @@ RUNTIME-TYPE-ERROR
         assertTrue(is_file(object), basename(object) + " is made");
     }
 
-    #! links a program from the objects in the given order, runs it and checks its output
-    private checkRuns(int opt, string dir, list<string> objects) {
-        string label = (map basename($1), objects).join(" ");
+    #! links a program from the objects in the given order and runs it, at most for two minutes
+    private hash<ExecModeHarness::ModeRunResult> linkAndRun(int opt, string dir, list<string> objects,
+            string label) {
         string program = dir + "/app";
         if (is_file(program)) {
             unlink(program);
@@ -183,7 +190,13 @@ RUNTIME-TYPE-ERROR
             TestInterpreter::require_qcc_compiler(), opt, program, objects.join(" ")));
         assertEq(0, r.rc, label + ": the objects link: " + r.out);
         assertTrue(is_file(program), label + ": the program is made");
-        r = run(program);
+        return run("timeout -s KILL 120 " + program);
+    }
+
+    #! checks the output of a program linked from the objects in the given order
+    private checkRuns(int opt, string dir, list<string> objects) {
+        string label = (map basename($1), objects).join(" ");
+        hash<ExecModeHarness::ModeRunResult> r = linkAndRun(opt, dir, objects, label);
         assertEq(0, r.rc, label + ": exit status: " + r.out);
         assertEq(Expected, r.stdout, label + ": stdout");
         assertEq("", r.stderr, label + ": stderr");
@@ -213,5 +226,31 @@ RUNTIME-TYPE-ERROR
         compile(opt, dir + "/u.qr", UserSource, dir + "/u.qo", dir);
         compile(opt, dir + "/m.qr", MainSource, dir + "/m.qo", dir);
         checkRuns(opt, dir, (dir + "/u.qo", dir + "/m.qo", dir + "/h.qo"));
+    }
+
+    #! two versions of the sources, each without a cycle, whose objects have one together
+    /** @param a the source of A without a parent
+        @param a_child the source of A with B as its parent
+        @param b the source of B without a parent
+        @param b_child the source of B with A as its parent
+    */
+    testCycle(int opt, string a, string a_child, string b, string b_child) {
+        FsUtil::TmpDir tmp("qore-aot-hd-form-");
+        string dir = tmp.path;
+        map mkdir(dir + "/" + $1), ("v1", "v2");
+        compile(opt, dir + "/v1/b.qr", b, dir + "/v1/b.qo");
+        compile(opt, dir + "/v1/a.qr", a_child + "\nsub main() {\n    printf(\"code runs\\n\");\n}\n",
+            dir + "/v1/a.qo", dir + "/v1");
+        compile(opt, dir + "/v2/a.qr", a, dir + "/v2/a.qo");
+        compile(opt, dir + "/v2/b.qr", b_child, dir + "/v2/b.qo", dir + "/v2");
+        foreach list<string> objects in (((dir + "/v1/a.qo", dir + "/v2/b.qo"),
+                (dir + "/v2/b.qo", dir + "/v1/a.qo"))) {
+            string label = (map basename($1), objects).join(" ");
+            hash<ExecModeHarness::ModeRunResult> r = linkAndRun(opt, dir, objects, label);
+            assertEq(1, r.rc, label + ": exit status: " + r.out);
+            assertEq("", r.stdout, label + ": stdout");
+            assertTrue(r.stderr.find("circular hashdecl inheritance detected in hashdecl") != -1,
+                label + ": the error is the cycle: " + r.stderr);
+        }
     }
 }
