@@ -94,18 +94,26 @@ printf("Projects: %y\n", result.body.projects);
     with the error \c TABLEAU-SESSION-TIMEOUT.  Each thread waits for itself, also if several threads use one client.
     A timeout that is given for a single request does not shorten this wait.
 
-    Restricted code, which is code in a sandbox that does not trust it (see
-    @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), uses the sessions of the process too,
-    but a session that it gets by signing in is only for its own @ref sandbox_isolation_domains "isolation domain", or
-    for its own %Program if it has no isolation domain.  If it uses a client that other restricted code created, the
-    session is only for this client, and a session that a client with a class of a restricted %Program gets is only for
-    this %Program, whoever uses the client.  A copy of a client that restricted code created counts as created by that
-    code too, whoever makes the copy; a copy of a client of trusted code counts as created by the code that copies it.
-    A client that code of the host creates for restricted code counts as created by the host, also if it has the
-    connection manager of the restricted code.  Code that the host trusts shares its sessions with the process, also if
-    it runs in a sandbox, for example for its limits.  If two isolation domains use the same token at the same time and
-    the process has no session for it, nearly each of their requests ends the session of the other one, so it is better
-    to use a token of its own for each isolation domain.
+    All code uses a session of the process if there is one, also restricted code, which is code in a sandbox that does
+    not trust it (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()").  If there is none and
+    a client signs in, it depends on the code who can use the new session; the first row that applies counts:
+
+    |!Client|!Code that uses it|!Who can use the new session
+    |its class is declared in a restricted %Program|any|only this %Program
+    |created by the host or other code that it trusts|code that the host trusts, also in a sandbox (for example for its limits)|all code of \
+        the process
+    |created by the code itself, or by the host for it|restricted code|its \
+        @ref sandbox_isolation_domains "isolation domain", or its %Program if it has none
+    |created by other restricted code|restricted code|only this client
+
+    A session is also only for its client if the restricted code belongs to several isolation domains together.  A copy
+    of a client that restricted code created counts as created by that code, whoever makes the copy; a copy of a client
+    of trusted code counts as created by the code that copies it.  A client that the host creates for restricted code
+    counts as created by the host, also if it has the connection manager of the restricted code.
+
+    If two isolation domains use the same token at the same time and the process has no session for it, nearly each of
+    their requests ends the session of the other one, so it is better to use a token of its own for each isolation
+    domain.
 
     Another process or another system with the same token still ends this session.  Therefore a request that is refused
     with the HTTP status 401 is repeated with a new session, up to
