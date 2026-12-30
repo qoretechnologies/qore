@@ -98,6 +98,20 @@ public class QoreRunningStatsProcessor inherits AbstractAnalyticsProcessor {
             }
             variance = sum_sq_diff / (n - 1);
         }
+        return statsEvent(field, n, sum, min_val, max_val, avg, variance);
+    }
+
+    private hash<auto> analyzeDenseWindow(string field, buffer<float64> values) {
+        int n = values.lsize();
+        float sum = values.sum();
+        float avg = sum / n;
+        buffer<float64> centered = values - avg;
+        float variance = n > 1 ? (centered * centered).sum() / (n - 1) : 0.0;
+        return statsEvent(field, n, sum, values.min(), values.max(), avg, variance);
+    }
+
+    private:internal hash<auto> statsEvent(string field, int n, float sum, float min_val, float max_val,
+            float avg, float variance) {
         float stddev = sqrt(variance);
 
         return <StatisticsEventInfo>{
