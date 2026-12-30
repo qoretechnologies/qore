@@ -394,6 +394,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+    @section restclientv2_52 RestClient v2.52
+    - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" for atomic, monotonic in-place
+      token updates serialized with OAuth2 refreshes, and updated
+      @ref RestClient::RestClient::setToken() "RestClient::setToken()" to respect \c token_api_key_header and
+      preserve explicit custom \c Authorization headers
+
     @section restclientv2_51 RestClient v2.51
     - an error that the server reports with a text that has not the form of an error code raises
       \c REST-RESPONSE-ERROR with that text in the description; see
@@ -5695,6 +5701,25 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Sets a token for authentication
     abstract setToken(string token_type, string token, *string refresh_token, *date token_expiry);
 
+    #! Installs a renewed token in place unless a newer expiry is already held
+    /** Like @ref setToken(), except that when both the client's current token and the incoming token carry an
+        expiry timestamp and the incoming expiry is earlier than the current one, nothing is changed and @ref True
+        is returned so a late renewal does not replace a newer token or refresh token.
+
+        @param token_type the token type (e.g. \c "Bearer")
+        @param token the access token
+        @param refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @return @ref True if the client holds this token or a newer one
+
+        @since %RestClient 2.52
+    */
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+        setToken(token_type, token, refresh_token, token_expiry);
+        return True;
+    }
+
     #! Returns any token set for the connection
     abstract *string getToken();
 
@@ -6767,6 +6792,15 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! Serializes changes of the logger and of the URL path mask
         transient Mutex log_mask_lock();
 
+        #! True when an explicit Authorization header was supplied in constructor headers (e.g. Trello OAuth1)
+        bool custom_auth_header = False;
+
+        #! Serializes monotonic token updates against concurrent OAuth2 logins
+        transient Mutex token_update_lock();
+
+        #! Serializes read-modify-write updates to default headers; readers see one finished hash without a lock
+        transient Mutex headers_lock();
+
         #! Guards validator, validator_base_path, token_validator, token_validator_base_path and
         #! validator_logger_restricted, which are read and changed together
         /** Held only while these members are read or written, never while other code runs (an object that a change
@@ -7687,7 +7721,12 @@ rest.setContentEncoding("gzip");
             setSendEncoding(enc);
         }
 
-        headers."Accept-Encoding" = seh.ce ? seh.ce : "identity";
+        {
+            AutoLock al(headers_lock);
+            hash<auto> new_headers = headers;
+            new_headers."Accept-Encoding" = seh.ce ? seh.ce : "identity";
+            headers = new_headers;
+        }
     }
 
     #! adds default headers to each request
@@ -7714,7 +7753,8 @@ rest.addDefaultHeaders({"Accept-Encoding": "compress"});
         @since %RestClient 1.3
     */
     addDefaultHeaders(hash<auto> h) {
-        headers += h;
+        AutoLock al(headers_lock);
+        headers = headers + h;
     }
 
     #! returns the hash of default headers to sent in all requests
@@ -7937,6 +7977,14 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
     }
 
+    #! Restores the Authorization default header on OAuth2 login error under \c headers_lock
+    private:internal restoreAuthorizationHeader(string old_auth) {
+        AutoLock al(headers_lock);
+        hash<auto> new_headers = headers;
+        new_headers.Authorization = old_auth;
+        headers = new_headers;
+    }
+
     #! Sets the URL path mask and the masking logger, without the caller check (also for copies)
     private:internal setUrlPathMaskIntern(*code<string(string)> mask) {
         AutoLock al(log_mask_lock);
@@ -8104,8 +8152,8 @@ rest.addSensitiveHeaders("Qorus-Token");
         @since %RestClient 2.0
     */
     replaceDefaultHeaders(*hash<auto> hdr) {
-        remove headers;
-        headers += DefaultHeaders + hdr;
+        AutoLock al(headers_lock);
+        headers = DefaultHeaders + hdr;
     }
 
     #! returns the current data content encoding (compression) object or @ref nothing if no encoding option is set
@@ -9498,15 +9546,32 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
     }
 
     #! Sets a token for authentication
-    /** @since %RestClient 2.0
+    /** If @c token_api_key_header is configured, the token is placed in that header instead of \c Authorization.
+        If an explicit \c Authorization header was configured on construction (such as combined OAuth1 credentials),
+        it is preserved while token state is updated.
+
+        @since %RestClient 2.0
     */
     setToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         if (token_type == "bearer") {
             token_type = "Bearer";
         }
+        AutoLock al(headers_lock);
         self.token_type = token_type;
         self.token = token;
-        addDefaultHeaders({"Authorization": sprintf("%s %s", token_type, token)});
+        if (token_api_key_header.val()) {
+            hash<auto> new_headers = headers;
+            if (!custom_auth_header) {
+                removeAuthorizationHeader(\new_headers);
+            }
+            new_headers{token_api_key_header} = token;
+            headers = new_headers;
+        } else if (!custom_auth_header) {
+            hash<auto> new_headers = headers;
+            removeAuthorizationHeader(\new_headers);
+            new_headers.Authorization = sprintf("%s %s", token_type, token);
+            headers = new_headers;
+        }
         if (refresh_token) {
             self.refresh_token = refresh_token;
         }
@@ -9519,6 +9584,25 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             remove oauth2_token_expiry;
             remove oauth2_token_refresh_time;
         }
+    }
+
+    #! Installs a renewed token in place unless a newer expiry is already held
+    /** @param token_type the token type (e.g. \c "Bearer")
+        @param token the access token
+        @param refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @return @ref True if the client holds this token or a newer one
+
+        @since %RestClient 2.52
+    */
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+        AutoLock al(token_update_lock);
+        if (oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry) {
+            return True;
+        }
+        setToken(token_type, token, refresh_token, token_expiry);
+        return True;
     }
 
     #! Returns the token type for any token
@@ -10508,8 +10592,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 h.expires_in);
             remove h.expires_in;
         }
-        setToken(h.token_type, h.access_token, h.refresh_token,
-            h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
+        {
+            AutoLock al(token_update_lock);
+            # a real OAuth2 login response replaces any initial header
+            custom_auth_header = False;
+            setToken(h.token_type, h.access_token, h.refresh_token,
+                h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
+        }
         debug("RestClient: set OAuth2 auth header: %s <redacted>; expires in: %s", h.token_type,
             h.expires_in ?? "n/a");
     }
@@ -10555,18 +10644,20 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         - %RestClient 2.7 invalid OAuth2 options raise \c OAUTH2-ERROR also with \a no_exceptions
     */
     private setupAuth(hash<auto> opts, *bool no_exceptions) {
+        custom_auth_header = hasAuthorizationHeader(opts.headers);
         # set any token
         if (opts.token.val()) {
-            if (opts.token_api_key_header.val()) {
-                headers{opts.token_api_key_header} = opts.token;
-            } else {
-                setToken(opts.token_type ?? "Bearer", opts.token, opts.oauth2_refresh_token, opts.oauth2_token_expiry);
+            setToken(opts.token_type ?? "Bearer", opts.token, opts.oauth2_refresh_token, opts.oauth2_token_expiry);
+            if (custom_auth_header && !opts.token_api_key_header.val()) {
                 # Explicit authentication headers can encode more than the stored token (for example Trello's
-                # consumer key and token). Preserve them while retaining token state for refresh and callbacks.
-                if (hasAuthorizationHeader(opts.headers)) {
-                    removeAuthorizationHeader(\headers);
-                    headers.Authorization = opts.headers.Authorization ?? opts.headers.authorization;
-                }
+                # consumer key and token). Preserve them under canonical "Authorization" casing while retaining
+                # token state for refresh and callbacks.
+                *string auth = opts.headers.Authorization ?? opts.headers.authorization;
+                AutoLock al(headers_lock);
+                hash<auto> new_headers = headers;
+                removeAuthorizationHeader(\new_headers);
+                new_headers.Authorization = auth;
+                headers = new_headers;
             }
             if (opts.custom_token_auth) {
                 setupUserPassword(opts);
@@ -12215,8 +12306,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # remove tokens and Authorization header; make sure and restore on error so that refreshes can be retried
         *string old_token = remove token;
         on_error if (old_token.val()) token = old_token;
-        *string old_auth = remove headers.Authorization;
-        on_error if (old_auth.val()) headers.Authorization = old_auth;
+        *string old_auth;
+        {
+            AutoLock al(headers_lock);
+            if (exists headers.Authorization) {
+                hash<auto> new_headers = headers;
+                old_auth = remove new_headers.Authorization;
+                headers = new_headers;
+            }
+        }
+        on_error if (old_auth.val()) {
+            defer_thread_cancel(sub () { restoreAuthorizationHeader(old_auth); });
+        }
 
         # temporarily remove any schema for the OAuth2 call
         # (the swap and the restore are made under validator_state_lock, as setValidator() changes the validator and

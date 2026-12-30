@@ -80,6 +80,12 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
         #! The REST client object for API calls
         ClickFunnelsRestClient::ClickFunnelsRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *ClickFunnelsRestClient::ClickFunnelsRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *ClickFunnelsRestClient::ClickFunnelsRestConnection conn;
 
@@ -115,6 +121,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
 
     #! Returns the REST client
     ClickFunnelsRestClient::ClickFunnelsRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -129,6 +136,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
 
     #! Returns the connection, if any
     *ClickFunnelsRestClient::ClickFunnelsRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -179,7 +187,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
             url += "?" + buildQueryString(params);
         }
         try {
-            return rest.restGet(url).body;
+            return getActiveRestClient().restGet(url).body;
         } catch (hash<ExceptionInfo> ex) {
             throw ex.err, getApiErrorDesc(ex), ex.arg;
         }
@@ -192,7 +200,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
     */
     auto doPost(string path, *hash<auto> body) {
         try {
-            return rest.restPost(path, body).body;
+            return getActiveRestClient().restPost(path, body).body;
         } catch (hash<ExceptionInfo> ex) {
             throw ex.err, getApiErrorDesc(ex), ex.arg;
         }
@@ -205,7 +213,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
     */
     auto doPut(string path, *hash<auto> body) {
         try {
-            return rest.restPut(path, body).body;
+            return getActiveRestClient().restPut(path, body).body;
         } catch (hash<ExceptionInfo> ex) {
             throw ex.err, getApiErrorDesc(ex), ex.arg;
         }
@@ -217,7 +225,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
     */
     auto doDelete(string path) {
         try {
-            return rest.restDel(path).body;
+            return getActiveRestClient().restDel(path).body;
         } catch (hash<ExceptionInfo> ex) {
             throw ex.err, getApiErrorDesc(ex), ex.arg;
         }
@@ -266,7 +274,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
             if (qparams) {
                 url += "?" + buildQueryString(qparams);
             }
-            hash<auto> response = rest.restGet(url);
+            hash<auto> response = getActiveRestClient().restGet(url);
             auto body = response.body;
             list<auto> page_items = ();
             if (body.typeCode() == NT_LIST) {
@@ -661,7 +669,63 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *ClickFunnelsRestClient::ClickFunnelsRestClientIo cur_rest = rest;
+        *ClickFunnelsRestClient::ClickFunnelsRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private ClickFunnelsRestClient::ClickFunnelsRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof ClickFunnelsRestClient::ClickFunnelsRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ClickFunnelsRestClient::ClickFunnelsRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        ClickFunnelsRestClient::ClickFunnelsRestClientIo r =
+            cast<ClickFunnelsRestClient::ClickFunnelsRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof ClickFunnelsRestClient::ClickFunnelsRestConnection) {
+                self.conn = cast<ClickFunnelsRestClient::ClickFunnelsRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *ClickFunnelsRestClient::ClickFunnelsRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

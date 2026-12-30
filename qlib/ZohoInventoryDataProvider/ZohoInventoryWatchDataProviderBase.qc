@@ -234,6 +234,16 @@ public class ZohoInventoryWatchDataProviderBase inherits ZohoInventoryDataProvid
 
     #! Returns the data type for events
     abstract private AbstractDataProviderType getEventDataType();
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace ZohoInventoryDataProvider

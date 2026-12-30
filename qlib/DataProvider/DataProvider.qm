@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.71";
+    version = "3.72";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2603,6 +2603,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_72 DataProvider v3.72
+    - event-source data providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
+      "AbstractDataProvider::updateConnectionObjects()" by default with \c UPDATE-CONNECTION-UNSUPPORTED
+      (@ref DataProvider::UpdateConnectionUnsupportedReason "UpdateConnectionUnsupportedReason"), enforce caller
+      ownership, and support same-sign-in credential renewal via
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()"
+      and @ref DataProvider::ConnectionTokenInfo "ConnectionTokenInfo"
+    - added @ref DataProvider::DP_HAS_WATCH_ACCOUNT_CHECKPOINT "DP_HAS_WATCH_ACCOUNT_CHECKPOINT",
+      @ref DataProvider::WatchRestartReason "WatchRestartReason",
+      @ref DataProvider::WatchRestartInfo "WatchRestartInfo", and
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler()
+      "AbstractWatchDataProviderBase::setWatchRestartedHandler()" for account-marked watch checkpoints and
+      refused-position recovery
 
     @section dataprovider_v3_71 DataProvider v3.71
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and

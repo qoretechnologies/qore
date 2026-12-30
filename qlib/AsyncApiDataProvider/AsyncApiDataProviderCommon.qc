@@ -75,5 +75,9 @@ public class AsyncApiDataProviderCommon inherits DataProvider::AbstractDataProvi
         SandboxManager::checkObjectOwnedByCaller(self, "change the transport of");
         self.transport = transport;
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
 }
 }

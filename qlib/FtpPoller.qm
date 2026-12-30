@@ -2892,6 +2892,9 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
 
         #! Whether file events deliver binary data (True, default) or text strings (False)
         bool binary = True;
+
+        #! Serializes concurrent connection updates
+        transient Mutex update_lock();
     }
 
     #! Creates the object from constructor options
@@ -2995,6 +2998,11 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         return poller.getLastError();
     }
 
+    #! Opts in to in-place connection updates
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
     #! Update any connection used by the data provider
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself (ex: RestClient for a "rest" connection)
@@ -3002,11 +3010,13 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the data provider
     */
     updateConnectionObjects(object conn, object connobj) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
         if (!(connobj instanceof FtpClient)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"FtpClient\" object; got "
                 "%y instead", self.className(), connobj.className());
         }
         FtpClient ftp = cast<FtpClient>(connobj);
+        AutoLock al(update_lock);
         poller.updateOptions(ftp);
     }
 

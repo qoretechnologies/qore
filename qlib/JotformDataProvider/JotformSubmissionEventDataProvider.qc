@@ -121,6 +121,10 @@ public class JotformSubmissionEventDataProvider inherits JotformWebhookEventData
         # every submission is an event
         return {"answers": getHash(submission.answers)};
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace JotformDataProvider

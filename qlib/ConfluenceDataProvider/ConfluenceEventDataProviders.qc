@@ -94,6 +94,12 @@ public class ConfluenceWatchDataProviderBase inherits DataProvider::AbstractTime
         #! The REST client used for API calls
         *ConfluenceRestClient::ConfluenceRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *ConfluenceRestClient::ConfluenceRestClientIo active_poll_rest;
+
         #! Report only content in this space, if set
         *string space_id;
 
@@ -176,7 +182,7 @@ public class ConfluenceWatchDataProviderBase inherits DataProvider::AbstractTime
                     qargs += sprintf("%s=%s", i.key, encode_url(i.value.toString(), True));
                 }
             }
-            hash<RestClient::RestResponseInfo> resp = rest.restGet(
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(
                 ConfluenceRestClient::ConfluenceRestClientBase::ApiPrefix + path + "?" + join("&", qargs));
             auto results = resp.body.results;
             if (!exists results) {
@@ -253,7 +259,67 @@ public class ConfluenceWatchDataProviderBase inherits DataProvider::AbstractTime
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *ConfluenceRestClient::ConfluenceRestClientIo cur_rest = rest;
+        *ConfluenceRestClient::ConfluenceRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    #! Returns the REST client under @ref rest_lock
+    *ConfluenceRestClient::ConfluenceRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
+        return rest;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private *ConfluenceRestClient::ConfluenceRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and releases it on exit
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof ConfluenceRestClient::ConfluenceRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ConfluenceRestClient::ConfluenceRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        ConfluenceRestClient::ConfluenceRestClientIo r = cast<ConfluenceRestClient::ConfluenceRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *ConfluenceRestClient::ConfluenceRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

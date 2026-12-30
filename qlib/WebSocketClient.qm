@@ -10930,6 +10930,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         #! Observers ready flag
         bool observers_ready;
+
+        #! Serializes concurrent connection updates
+        transient Mutex update_lock();
     }
 
     private:internal {
@@ -11089,6 +11092,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         client.reconnect();
     }
 
+    #! Opts in to in-place connection updates
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
     #! Update any connection used by the data provider
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself
@@ -11122,6 +11130,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
+        AutoLock al(update_lock);
         # the client that is judged is also the one that is replaced
         WebSocketClientWithSerialization old_client = client;
         # decided before anything is changed

@@ -159,6 +159,10 @@ public class JotformPaymentEventDataProvider inherits JotformWebhookEventDataPro
             };
         }
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace JotformDataProvider

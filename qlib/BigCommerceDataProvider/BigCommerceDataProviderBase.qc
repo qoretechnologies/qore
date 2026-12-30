@@ -60,6 +60,12 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         #! The REST client object for API calls
         BigCommerceRestClient::BigCommerceRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *BigCommerceRestClient::BigCommerceRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *BigCommerceRestClient::BigCommerceRestConnection conn;
     }
@@ -92,6 +98,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns the REST client
     BigCommerceRestClient::BigCommerceRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -106,6 +113,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns the connection, if any
     *BigCommerceRestClient::BigCommerceRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -119,9 +127,18 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *BigCommerceRestClient::BigCommerceRestClientIo cur_rest = rest;
+        *BigCommerceRestClient::BigCommerceRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     # ========== V3 API Helpers ==========
@@ -385,7 +402,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 if (!exists send_body) {
                     throw "BIGCOMMERCE-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
 
                 checkResponse(response);
                 return response.body ?? {};
@@ -681,6 +698,51 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     #! Formats a date for BigCommerce V2 API parameters (RFC 2822)
     static string formatDateTimeV2(date dt) {
         return gmtime(dt).format("Dy, DD Mon YYYY HH:mm:SS") + " +0000";
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private BigCommerceRestClient::BigCommerceRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof BigCommerceRestClient::BigCommerceRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"BigCommerceRestClient::BigCommerceRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        BigCommerceRestClient::BigCommerceRestClientIo r =
+            cast<BigCommerceRestClient::BigCommerceRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof BigCommerceRestClient::BigCommerceRestConnection) {
+                self.conn = cast<BigCommerceRestClient::BigCommerceRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *BigCommerceRestClient::BigCommerceRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

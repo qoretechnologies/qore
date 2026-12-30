@@ -72,6 +72,12 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Used for cross-host endpoints (servicepoints subdomain) and v3 prefix calls.
         hash<string, RestClientIo::RestClientIo> base_url_clients;
 
+        #! Lock protecting @ref base_url_clients and @ref token_generation
+        transient Mutex base_url_clients_lock();
+
+        #! Monotonic counter incremented under @ref base_url_clients_lock on each @ref updateConnectionTokenImpl()
+        int token_generation = 0;
+
         #! Cached shipping-method-id → shipping-option-code translations from the v3
         #! compatibility endpoint (process-local; safe to cache as IDs are stable).
         hash<string, *string> shipping_option_code_cache;
@@ -380,9 +386,14 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         @throw SENDCLOUD-ERROR no credentials are available
     */
     private RestClientIo::RestClientIo getBaseUrlClient(string base_url) {
-        *RestClientIo::RestClientIo c = base_url_clients{base_url};
-        if (c) {
-            return c;
+        int gen;
+        {
+            AutoLock al(base_url_clients_lock);
+            *RestClientIo::RestClientIo c = base_url_clients{base_url};
+            if (c) {
+                return c;
+            }
+            gen = token_generation;
         }
         if (!sc_creds) {
             throw "SENDCLOUD-ERROR",
@@ -408,15 +419,77 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 "oauth2_scopes": sc_creds.oauth2_scopes,
                 "oauth2_token_use_basic_auth": True,
             };
+            if (rest) {
+                hash<auto> ro = rest.getOAuth2Options();
+                if (ro.token.val()) {
+                    copts.token = ro.token;
+                    copts.token_type = ro.token_type ?? "Bearer";
+                    if (ro.oauth2_refresh_token.val()) {
+                        copts.oauth2_refresh_token = ro.oauth2_refresh_token;
+                    }
+                    if (ro.oauth2_token_expiry) {
+                        copts.oauth2_token_expiry = ro.oauth2_token_expiry;
+                    }
+                }
+            }
         } else {
             copts += {
                 "username": sc_creds.public_key,
                 "password": sc_creds.secret_key,
             };
         }
-        c = new RestClientIo::RestClientIo(copts);
-        base_url_clients{base_url} = c;
-        return c;
+        RestClientIo::RestClientIo c = createBaseUrlClient(copts);
+        while (True) {
+            int next_gen;
+            {
+                AutoLock al(base_url_clients_lock);
+                if (base_url_clients{base_url}) {
+                    return base_url_clients{base_url};
+                }
+                if (token_generation == gen) {
+                    base_url_clients{base_url} = c;
+                    return c;
+                }
+                next_gen = token_generation;
+            }
+            # updateConnectionTokenImpl() ran while reading rest's token or building c; catch c up to rest's
+            # authoritative token state before retrying insertion so no caller ever observes a stale client
+            gen = next_gen;
+            if (rest) {
+                hash<auto> ro = rest.getOAuth2Options();
+                if (ro.token.val()) {
+                    c.updateToken(ro.token_type ?? "Bearer", ro.token, ro.oauth2_refresh_token,
+                        ro.oauth2_token_expiry);
+                }
+            }
+        }
+    }
+
+    #! Creates a derived RestClientIo instance for @ref getBaseUrlClient()
+    private RestClientIo::RestClientIo createBaseUrlClient(hash<auto> copts) {
+        return new RestClientIo::RestClientIo(copts);
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    #! Updates a renewed token in place on @ref rest and all derived @ref base_url_clients
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        if (!rest) {
+            return False;
+        }
+        bool rv = rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        list<RestClientIo::RestClientIo> derived;
+        {
+            AutoLock al(base_url_clients_lock);
+            ++token_generation;
+            derived = base_url_clients.values() ?? ();
+        }
+        foreach RestClientIo::RestClientIo c in (derived) {
+            c.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        }
+        return rv;
     }
 
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)

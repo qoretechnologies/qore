@@ -209,6 +209,10 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             new WooCommerceWebhooks(client, webhook_logger).deleteWebhook(id);
         }, last, webhook_logger, trigger_name);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 #! Registers and deletes the webhook of a trigger at WooCommerce

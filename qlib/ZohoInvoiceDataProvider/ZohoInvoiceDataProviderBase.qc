@@ -136,6 +136,12 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         #! The REST client object for API calls
         ZohoInvoiceRestClient::ZohoInvoiceRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *ZohoInvoiceRestClient::ZohoInvoiceRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *ZohoInvoiceRestClient::ZohoInvoiceRestConnection conn;
     }
@@ -174,6 +180,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns the REST client
     ZohoInvoiceRestClient::ZohoInvoiceRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -188,6 +195,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns the connection, if any
     *ZohoInvoiceRestClient::ZohoInvoiceRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -201,9 +209,18 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *ZohoInvoiceRestClient::ZohoInvoiceRestClientIo cur_rest = rest;
+        *ZohoInvoiceRestClient::ZohoInvoiceRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Returns the options of the form of an action that creates or updates a record
@@ -263,7 +280,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
     private string getRequiredOrganizationId(*softstring org_id) {
         string rv = trim(org_id ?? "");
         if (!rv) {
-            rv = trim(rest.getOrganizationId() ?? "");
+            rv = trim(getActiveRestClient().getOrganizationId() ?? "");
         }
         if (!hasIdText(rv)) {
             throw "ZOHOINVOICE-ERROR", "organization_id is required: choose an organization";
@@ -393,7 +410,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
                 if (!exists send_body) {
                     throw "ZOHOINVOICE-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
 
                 # Check for rate limiting; there is no wait while a data provider requests example data in this thread
                 # (see DataProviderRetryUtil::runWithoutRetries())
@@ -550,7 +567,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         list<hash<AllowedValueInfo>> rv = ();
         try {
             # Note: /organizations endpoint doesn't require organization_id
-            hash<auto> response = rest.restGet("/organizations");
+            hash<auto> response = getActiveRestClient().restGet("/organizations");
             if (response.body.organizations) {
                 foreach hash<auto> org in (response.body.organizations) {
                     string display_name = org.name ?? sprintf("Organization %s", org.organization_id);
@@ -798,6 +815,51 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
             # Silently ignore errors when fetching reference data
         }
         return rv;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private ZohoInvoiceRestClient::ZohoInvoiceRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof ZohoInvoiceRestClient::ZohoInvoiceRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ZohoInvoiceRestClient::ZohoInvoiceRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
+        }
+        ZohoInvoiceRestClient::ZohoInvoiceRestClientIo r =
+            cast<ZohoInvoiceRestClient::ZohoInvoiceRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof ZohoInvoiceRestClient::ZohoInvoiceRestConnection) {
+                self.conn = cast<ZohoInvoiceRestClient::ZohoInvoiceRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *ZohoInvoiceRestClient::ZohoInvoiceRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

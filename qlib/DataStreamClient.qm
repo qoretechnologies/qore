@@ -1403,9 +1403,10 @@ rest.addDefaultHeaders(("Accept-Encoding": "compress"));
         @see @ref RestClient::RestClient::getDefaultHeaders() "RestClient::getDefaultHeaders()"
     */
     addDefaultHeaders(hash<auto> h) {
-        headers += h;
-        if (h."Accept-Encoding")
-            headers{DataStreamAcceptEncoding} = ds_get_ds_accept_enc_header(h."Accept-Encoding");
+        if (h."Accept-Encoding") {
+            h{DataStreamAcceptEncoding} = ds_get_ds_accept_enc_header(h."Accept-Encoding");
+        }
+        RestClient::addDefaultHeaders(h);
     }
 
     #! sets the request and desired response encoding for the object; see @ref EncodingSupport for valid options
@@ -1420,7 +1421,7 @@ rest.setContentEncoding("gzip");
     */
     setContentEncoding(string enc = "auto") {
         RestClient::setContentEncoding(enc);
-        headers{DataStreamAcceptEncoding} = headers."Accept-Encoding";
+        RestClient::addDefaultHeaders({DataStreamAcceptEncoding: getDefaultHeaders()."Accept-Encoding"});
     }
 
     #! Get the effective protocol for this call

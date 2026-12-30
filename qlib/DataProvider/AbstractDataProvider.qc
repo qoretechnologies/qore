@@ -27,6 +27,43 @@ public namespace DataProvider {
 #! Constant replacement for a sensitive subtree in a request observation
 public const string DataProviderRedactedValue = "[REDACTED]";
 
+#! Reason why a data provider cannot replace its connection client in place
+/** Passed in the \c "reason" key of the exception argument when
+    @ref AbstractDataProvider::updateConnectionObjects() raises \c UPDATE-CONNECTION-UNSUPPORTED.
+
+    When more than one reason applies, the most specific one takes precedence: @ref UCUR_WEBHOOK over
+    @ref UCUR_POSITION over @ref UCUR_CLIENT.
+
+    @since %DataProvider 3.72
+*/
+public enum UpdateConnectionUnsupportedReason : string {
+    #! The provider holds a client or live connection that cannot be swapped in place
+    UCUR_CLIENT = "client",
+
+    #! The provider tracks a persistent account-specific cursor or position
+    UCUR_POSITION = "position",
+
+    #! The provider registered a remote webhook under the previous connection
+    UCUR_WEBHOOK = "webhook",
+}
+
+#! Renewed token information for @ref AbstractDataProvider::updateConnectionToken()
+/** @since %DataProvider 3.72
+*/
+public hashdecl ConnectionTokenInfo {
+    #! The token type (e.g. \c "Bearer")
+    string token_type = "Bearer";
+
+    #! The access token
+    string token;
+
+    #! An optional OAuth2 refresh token
+    *string refresh_token;
+
+    #! An optional token expiry timestamp
+    *date token_expiry;
+}
+
 #! The outcome of one observed request
 public hashdecl DataProviderRequestObservation {
     #! True when the provider returned normally, including a return of NOTHING
@@ -6509,12 +6546,148 @@ if (provider.supportsRequestObservation()) {
 
         This is useful for event-driven providers that require a connection object to generate events.
 
-        Subclasses should implement appropriate logic
+        Event-source providers (those where @ref supportsObservable() is @ref True or that inherit
+        @ref Observable) refuse in-place updates by default with \c UPDATE-CONNECTION-UNSUPPORTED
+        (\c {"reason": UCUR_CLIENT}) unless the subclass explicitly opts in by overriding
+        @ref getUpdateConnectionUnsupportedReasonImpl() to return @ref nothing and implementing
+        @ref updateConnectionObjectsImpl().
 
-        @since DataProvider 3.0
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw UPDATE-CONNECTION-UNSUPPORTED the provider cannot replace its connection in place; the exception
+        argument is \c {"reason": <UpdateConnectionUnsupportedReason>}
+        @throw UPDATE-CONNECTION-ERROR \a connobj has the wrong type for this provider
+
+        @since
+        - %DataProvider 3.0
+        - %DataProvider 3.72 refuses by default for event-source providers unless opted in and checks caller
+          ownership
     */
     updateConnectionObjects(object conn, object connobj) {
-        # intentially blank
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        if (*string reason = getUpdateConnectionUnsupportedReasonImpl()) {
+            throwUpdateConnectionUnsupported(reason);
+        }
+        updateConnectionObjectsImpl(conn, connobj);
+    }
+
+    #! Updates a renewed token in place on the provider's running client without replacing the client
+    /** Used for same-sign-in token renewals (such as OAuth2 access token refresh) so running event sources —
+        including webhook, account-position, and non-swapping providers — keep running without recreating the
+        trigger, re-registering webhooks, or dropping cursors or in-memory caches.
+
+        Neither the token nor any digest of it is logged.
+
+        @param info the renewed token information
+
+        @return @ref True if the running client now holds the renewed token (or already held a token with a later
+        expiry); @ref False if this provider holds no token-bearing client or does not support in-place token
+        updates (nothing changed, no exception)
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+
+        @since %DataProvider 3.72
+    */
+    bool updateConnectionToken(hash<ConnectionTokenInfo> info) {
+        SandboxManager::checkObjectOwnedByCaller(self, "update the connection token of");
+        return updateConnectionTokenImpl(info);
+    }
+
+    #! Selects the highest-precedence unsupported reason from a list of candidate reasons
+    /** Precedence: @ref UCUR_WEBHOOK > @ref UCUR_POSITION > @ref UCUR_CLIENT > @ref nothing.
+
+        @param reasons candidate reason values (entries may be @ref nothing)
+
+        @return the highest-precedence reason, or @ref nothing if none apply
+
+        @since %DataProvider 3.72
+    */
+    static *string selectUpdateConnectionUnsupportedReason(*softlist<*string> reasons) {
+        bool has_pos = False;
+        bool has_client = False;
+        foreach *string r in (reasons) {
+            if (r == UCUR_WEBHOOK) {
+                return UCUR_WEBHOOK;
+            }
+            if (r == UCUR_POSITION) {
+                has_pos = True;
+            } else if (r.val()) {
+                has_client = True;
+            }
+        }
+        if (has_pos) {
+            return UCUR_POSITION;
+        }
+        return has_client ? UCUR_CLIENT : NOTHING;
+    }
+
+    #! Returns the reason why @ref updateConnectionObjects() cannot replace the client in place, or @ref nothing
+    /** Refusing is the default for event sources: returns @ref UCUR_CLIENT if @ref supportsObservable() is
+        @ref True or the object is an @ref Observable, and @ref nothing otherwise.
+
+        Subclasses that hold a client and cannot swap it in place override this to return @ref UCUR_WEBHOOK,
+        @ref UCUR_POSITION, or @ref UCUR_CLIENT (in order of precedence).  Event-source subclasses that safely
+        swap their client in place override this to return @ref nothing and implement
+        @ref updateConnectionObjectsImpl().
+
+        @since %DataProvider 3.72
+    */
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        if (supportsObservable() || self instanceof Observable) {
+            return UCUR_CLIENT;
+        }
+        return NOTHING;
+    }
+
+    #! Throws \c UPDATE-CONNECTION-UNSUPPORTED for the given reason with a matching description
+    /** @param reason one of @ref UpdateConnectionUnsupportedReason
+
+        @since %DataProvider 3.72
+    */
+    private throwUpdateConnectionUnsupported(string reason) {
+        string msg;
+        switch (reason) {
+            case UCUR_WEBHOOK:
+                msg = sprintf("Data provider %y cannot update its connection in place because it registered a "
+                    "webhook under the previous connection", self.className());
+                break;
+            case UCUR_POSITION:
+                msg = sprintf("Data provider %y cannot update its connection in place because it tracks an "
+                    "account-specific cursor or position", self.className());
+                break;
+            default:
+                msg = sprintf("Data provider %y cannot update its connection client in place",
+                    self.className());
+                break;
+        }
+        throw "UPDATE-CONNECTION-UNSUPPORTED", msg, {"reason": reason};
+    }
+
+    #! Subclass hook to replace the provider's connection client in place
+    /** Called by @ref updateConnectionObjects() after ownership and support checks succeed.
+
+        The default implementation is intentionally blank for providers that hold no connection client.
+
+        @param conn the new AbstractConnection object
+        @param connobj the new connection object itself
+
+        @since %DataProvider 3.72
+    */
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        # intentionally blank
+    }
+
+    #! Subclass hook to install a renewed token in place on the provider's running client
+    /** Called by @ref updateConnectionToken() after caller ownership is verified.
+
+        @param info the renewed token information
+
+        @return @ref True if the token was applied (or skipped because a newer expiry is already held);
+        @ref False if the provider has no client that accepts a token
+
+        @since %DataProvider 3.72
+    */
+    private bool updateConnectionTokenImpl(hash<ConnectionTokenInfo> info) {
+        return False;
     }
 
     #! Returns the structured argument for an exception rethrown as a generic data provider error

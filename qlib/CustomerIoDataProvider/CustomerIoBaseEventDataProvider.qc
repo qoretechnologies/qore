@@ -250,6 +250,10 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         }
         return object_type.typeCode() == NT_STRING && object_type + "_" + metric == name;
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 #! Registers and deletes the webhook of a trigger at Customer.io

@@ -26,7 +26,7 @@
 %requires json
 
 %requires(reexport) ConnectionProvider >= 2.2
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.72
 %requires(reexport) FhirRestClient
 %requires(reexport) Mime
 %requires Util

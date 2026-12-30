@@ -256,6 +256,10 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
 
         notifyObservers(event_type, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace EasyPostDataProvider

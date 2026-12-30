@@ -226,6 +226,10 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
 
         notifyObservers(event_type, event_data);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 #! Registers and deletes the webhook of a trigger at Lemlist

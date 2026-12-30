@@ -147,5 +147,9 @@ public class A2aClientDataProviderBase inherits DataProvider::AbstractDataProvid
         }
         return NOTHING;
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
 }
 }

@@ -785,6 +785,10 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             },
         };
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 #! Registers and deletes the webhook of a trigger at ShipStation

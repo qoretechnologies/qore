@@ -231,6 +231,10 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
     private hash<auto> getEventSpecificFields(hash<auto> payload) {
         return {};
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 #! Registers and deletes the webhook of a trigger at Instantly
