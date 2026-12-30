@@ -2247,6 +2247,12 @@
     loggers (the logger itself or any logger below it) and accepts a parent that is already in the logger's chain,
     which it refused before.
 
+    @par Request Parameter Conversion
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" now write boolean query and header values as
+    \c true and \c false and still read \c 1 and \c 0. An operation header overrides a path header even when its
+    case differs. OpenApi3 converts scalar alternatives in declaration order and reads object properties from the
+    query. A generator comment declaring a \c P parameter must name a placeholder in that path.
+
     @par Converted Values of Schema Alternatives
     @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching
     oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
