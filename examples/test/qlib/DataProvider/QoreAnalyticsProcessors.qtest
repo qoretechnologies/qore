@@ -68,6 +68,7 @@ class QoreAnalyticsProcessorsTest inherits QUnit::Test {
         addTestCase("moving-average - EMA update", \movingAvgEmaUpdate());
         addTestCase("moving-average - custom ema_alpha", \movingAvgCustomAlpha());
         addTestCase("moving-average - invalid alpha", \movingAvgInvalidAlpha());
+        addTestCase("record and window flush across fields", \recordFlush());
         addTestCase("moving-average - flush", \movingAvgFlush());
 
         # TrendAnalysis tests
@@ -337,15 +338,54 @@ class QoreAnalyticsProcessorsTest inherits QUnit::Test {
     }
 
     movingAvgFlush() {
-        QoreMovingAverageProcessor proc({"fields": "val", "window_size": 5});
-        proc.processRecord({"val": 10.0});
-        proc.processRecord({"val": 20.0});
-        *list<auto> flushed = proc.flushRecords();
-        assertEq(True, exists flushed);
-        assertEq(1, flushed.size());
-        assertEq("moving-average", flushed[0].event_type);
-        # SMA of [10, 20] = 15.0
-        assertEq(15.0, flushed[0].sma);
+        QoreMovingAverageProcessor proc({"fields": "val", "window_size": 2});
+        list<float> averages;
+        foreach float v in ((1.0, 2.0, 6.0)) {
+            push averages, proc.processRecord({"val": v}).sma;
+        }
+        assertEq((1.0, 1.5, 4.0), averages);
+        assertNothing(proc.flushRecords());
+        assertNothing(proc.flushRecords());
+        hash<auto> next_event = proc.processRecord({"val": 8.0});
+        assertEq(8.0, next_event.sma);
+        assertEq(4, next_event.window_count);
+
+        # An incomplete history must not appear to fill the window at end of input.
+        QoreMovingAverageProcessor partial({"fields": "val", "window_size": 3});
+        list<auto> events;
+        foreach int value in ((90, 91)) {
+            push events, partial.processRecord({"val": value});
+        }
+        events += partial.flushRecords() ?? ();
+        assertEq((1, 2), map $1.window_count, events);
+    }
+
+    recordFlush() {
+        hash<auto> opts = {"fields": ("a", "b"), "window_size": 3};
+        foreach AbstractAnalyticsProcessor proc in ((new QoreMovingAverageProcessor(opts),
+                new QoreRateOfChangeProcessor(opts), new QoreAnomalyDetectionProcessor(opts),
+                new QoreEWMAControlChartProcessor(opts))) {
+            list<auto> emitted;
+            for (int i = 1; i <= 4; ++i) {
+                emitted += proc.processRecord({"a": i, "b": i * 2});
+            }
+            assertEq(8, emitted.size(), proc.getName());
+            proc.flush(sub (auto row) { push emitted, row; });
+            assertEq(8, emitted.size(), proc.getName());
+            assertNothing(proc.flushRecords());
+        }
+
+        # Complete windows emit once, and only the field with a partial window emits on flush.
+        QoreRunningStatsProcessor stats(opts);
+        for (int i = 1; i <= 3; ++i) {
+            stats.processRecord({"a": i, "b": i});
+        }
+        stats.processRecord({"a": 4});
+        auto tail = stats.flushRecords();
+        assertEq(1, tail.size());
+        assertEq("a", tail[0].field);
+        assertEq(4.0, tail[0].avg);
+        assertNothing(stats.flushRecords());
     }
 
     # --- TrendAnalysis Tests ---
@@ -577,6 +617,7 @@ class QoreAnalyticsProcessorsTest inherits QUnit::Test {
         }
         assertEq(3, by_city.NYC.count);
         assertEq(2, by_city.LA.count);
+        assertNothing(proc.flushRecords());
     }
 
     groupBySingleFieldSum() {

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreDecisionTreeClassificationProcessor class definition
 
-/** QoreDecisionTreeClassificationProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreDecisionTreeClassificationProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

@@ -536,11 +536,12 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
     of all the files that the scan reads) gives the classes of the modules for the qualifier of a call (see
     qualified_elsewhere()).
     """
-    params = all_params(params_of(header))
-    names = state_params(params_of(header))
+    param_list = params_of(header)
+    params = all_params(param_list)
+    names = state_params(param_list)
     # the other parameters, which can lead to a Program that the caller gives (an element of a container, a member of
     # an object or what a method of an object returns)
-    carriers = carrier_params(params_of(header)) - set(names)
+    carriers = carrier_params(param_list) - set(names)
     # a member is referred to with or without "self." or "$." (removed with the offsets kept)
     body = re.sub(r"(?:\bself\.|\$\.)(?=\w)", lambda m: " " * len(m.group(0)), code[start:end])
     # the value of a call of a getter that a subclass can override: the call is replaced by a name of the same length
@@ -564,10 +565,14 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
     if not names and not carriers:
         return params, names, [], []
     # the local variables that a parameter, or what one leads to, is assigned to
+    # Only compile alternatives for roots actually used on a right-hand side.
+    assigned = set(re.findall(r"=(?!=)\s*\$?(\w+)", body))
     changed = True
     while changed:
         changed = False
-        roots = sorted(set(names) | carriers)
+        roots = sorted(v for v in set(names) | carriers if v in assigned or not re.fullmatch(r"\w+", v))
+        if not roots:
+            break
         for m in re.finditer(r"(?:(%s)\s+|(?<![\w.$])(?<!::))(\w+)\s*=(?!=)\s*\$?(%s)\b(\s*[.\[{])?"
                              % (VALUE_TYPE, "|".join(map(re.escape, roots))), body):
             decl, var, src, chain = m.group(1), m.group(2), m.group(3), m.group(4)
@@ -588,21 +593,22 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             changed = True
     uses = []
     # a call of a tagged method on what a parameter leads to: p{k}.m(), p[i].m(), p.x.m(), p.get().m()
-    roots = sorted(set(names) | carriers)
-    if roots:
-        alt = "|".join(map(re.escape, sorted(set().union(*(v for k, v in tagged.items() if k in STATE_TYPES)))))
-        if alt:
-            for m in re.finditer(r"(?<![\w.$])(?<!::)\$?(%s)"
-                                 r"((?:\s*(?:\{[^;{}]*\}|\[[^;\[\]]*\]|\.\s*\w+(?:\s*\([^;()]*\))?))+)"
-                                 r"\s*\.\s*(%s)\s*\(" % ("|".join(map(re.escape, roots)), alt), body):
-                uses.append((m.start(), m.group(1), m.group(3)))
+    any_state = set().union(*(v for k, v in tagged.items() if k in STATE_TYPES))
+    called = any_state.intersection(re.findall(r"\.\s*(\w+)\s*\(", body))
+    if called:
+        roots = sorted(set(names) | carriers)
+        for m in re.finditer(r"(?<![\w.$])(?<!::)\$?(%s)"
+                             r"((?:\s*(?:\{[^;{}]*\}|\[[^;\[\]]*\]|\.\s*\w+(?:\s*\([^;()]*\))?))+)"
+                             r"\s*\.\s*(%s)\s*\(" % ("|".join(map(re.escape, roots)),
+                                                   "|".join(map(re.escape, sorted(called)))), body):
+            uses.append((m.start(), m.group(1), m.group(3)))
+    # Collect calls once, then emit in variable order as before.
+    calls = {}
+    for m in re.finditer(r"(?<![\w.$])(?<!::)(\w+)\s*\.\s*(\w+)\s*\(", body):
+        calls.setdefault(m.group(1), []).append((m.start(), m.group(2)))
     for var, vtype in names.items():
-        methods = set().union(*(v for k, v in tagged.items() if k in STATE_TYPES)) if not vtype \
-            else tagged.get(vtype, set())
-        if methods:
-            uses += [(m.start(), var, m.group(1))
-                     for m in re.finditer(r"(?<![\w.$])(?<!::)%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
-                                          "|".join(map(re.escape, sorted(methods)))), body)]
+        methods = any_state if not vtype else tagged.get(vtype, ())
+        uses.extend((off, var, method) for off, method in calls.get(var, ()) if method in methods)
     # the construction of an Expression (new Expression(...) or a declaration Expression e(...)) on a Program that the
     # caller gives, or on what a parameter or a member leads to
     for m in re.finditer(r"(?:\bnew\s+(?:::)?(?:Qore::)?Expression|"
@@ -737,9 +743,13 @@ def module_scans(codes, bases):
     """Returns {path: (scan, exposers)} for {path: code} (path relative to the tree): scan is the
     merge_class_scan_info() of the files of its module, with the base class order of the other modules' classes
     after its own, and exposers the class_exposers() of that scan with bases ({class: {base}} of all the files)."""
+    return scans_from_info({rel: class_scan_info(code) for rel, code in codes.items()}, bases)
+
+
+def scans_from_info(infos_by_path, bases):
     by_module = {}
-    for rel, code in codes.items():
-        by_module.setdefault(source_module(rel), []).append(class_scan_info(code))
+    for rel, info in infos_by_path.items():
+        by_module.setdefault(source_module(rel), []).append(info)
     merged = {m: merge_class_scan_info(infos) for m, infos in by_module.items()}
     all_order = {}
     for m in sorted(merged):
@@ -747,7 +757,7 @@ def module_scans(codes, bases):
             all_order.setdefault(cls, order)
     rv = {}
     cache = {}
-    for rel in codes:
+    for rel in infos_by_path:
         m = source_module(rel)
         if m not in cache:
             public, order, internal = merged[m]
@@ -788,7 +798,10 @@ def visible_members(code):
         names, carriers = {}, set()
         depth = 0
         k = start + 1
-        while k < end:
+        for brace in BRACE.finditer(code, k, end):
+            if brace.start() < k:
+                continue  # already read this member block
+            k = brace.start()
             c = code[k]
             if c == "{":
                 if depth == 0:
@@ -816,7 +829,6 @@ def visible_members(code):
                 depth += 1
             elif c == "}":
                 depth -= 1
-            k += 1
         rv.setdefault(cm.group(1), ({}, set()))
         rv[cm.group(1)][0].update(names)
         rv[cm.group(1)][1].update(carriers)
@@ -860,13 +872,13 @@ def return_type(header, name):
 ABSTRACT_METHOD = re.compile(r"(?<![\w.:$])abstract\s+[^;{}()]*?(\w+)\s*\([^;{}]*\)\s*;")
 
 
-def visible_getters(code):
+def visible_getters(code, spans=None):
     """Returns {class: {method: type}} for the methods of the classes defined in code that a subclass can override (any
     but a private:internal or a static one, also an abstract one) and that return a state type, or an untyped value
     (type "": without a return type, auto or object)."""
     rv = {}
     found = []
-    for start, end, name in inv.definitions_in(code, {}):
+    for start, end, name in (inv.definitions_in(code, {}) if spans is None else spans):
         if "::" in name:
             found.append((name.split("::")[0], name.split("::")[-1], header_before(code, start)))
     for cm in CLASS_DEF.finditer(code):
@@ -952,16 +964,16 @@ def untyped_members(code):
     return rv
 
 
+BRACE = re.compile(r"[{}]")
+
+
 def close_brace(code, start):
     """Returns the offset of the "}" that closes the "{" at start (the end of code if there is none)."""
     depth = 0
-    for k in range(start, len(code)):
-        if code[k] == "{":
-            depth += 1
-        elif code[k] == "}":
-            depth -= 1
-            if not depth:
-                return k
+    for brace in BRACE.finditer(code, start):
+        depth += 1 if brace.group() == "{" else -1
+        if not depth:
+            return brace.start()
     return len(code)
 
 
@@ -981,14 +993,10 @@ def member_uses(code, defs, tagged):
             continue
         cls = name.split("::")[0]
         body = code[start:end]
-        for var, vtypes in types.items():
-            methods = set().union(*(any_state if not t else tagged.get(t, set()) for t in vtypes))
-            if not methods:
-                continue
-            m = re.search(OWN_START + r"%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
-                          "|".join(map(re.escape, sorted(methods)))), body)
-            if m:
-                rv.setdefault(cls, {}).setdefault(var, m.group(1))
+        for m in re.finditer(OWN_START + r"(\w+)\s*\.\s*(\w+)\s*\(", body):
+            var, method = m.groups()
+            if any(method in (any_state if not t else tagged.get(t, ())) for t in types.get(var, ())):
+                rv.setdefault(cls, {}).setdefault(var, method)
     return rv
 
 
@@ -1025,7 +1033,8 @@ SCALAR_TYPES = {"string", "int", "bool", "float", "number", "date", "binary", "s
                 "softfloat", "softnumber", "softdate"}
 
 
-def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None, getters=None, exposers=None):
+def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None, getters=None, exposers=None,
+                spans=None):
     """Returns the proxy sites of a Qore source file (without comments and strings): [(path, line, definition,
     parameter, use)], for each call of a method in tagged, or construction of an Expression, on a parameter of a
     public function or method that can hold a state type that the caller gives, or on a local variable assigned from
@@ -1040,25 +1049,26 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
     members = visible_members(code) if members is None else members
     getters = visible_getters(code) if getters is None else getters
     ctor_classes = ctor_domain_classes(code) if ctor_classes is None else ctor_classes
-    local_bases = {}
     defs = []
-    spans = inv.definitions_in(code, local_bases)
-    all_bases_early = {k: set(v) for k, v in bases.items()}
-    for k, v in local_bases.items():
-        all_bases_early.setdefault(k, set()).update(v)
+    # The whole-tree index already includes these bases. A standalone fragment
+    # can add local bases, but must not mutate the caller's sets.
+    all_bases = bases
+    if spans is None:
+        local_bases = {}
+        spans = inv.definitions_in(code, local_bases)
+        all_bases = dict(bases)
+        for k, v in local_bases.items():
+            all_bases[k] = bases.get(k, set()) | v
     for start, end, name in spans:
         header = header_before(code, start)
         mnames, mcarriers, mgetters = {}, set(), {}
         if "::" in name and not re.search(r"\bstatic\b", header):
-            mnames, mcarriers = class_visible_members(name.split("::")[0], members, all_bases_early)
-            mgetters = class_visible_getters(name.split("::")[0], getters, all_bases_early)
+            mnames, mcarriers = class_visible_members(name.split("::")[0], members, all_bases)
+            mgetters = class_visible_getters(name.split("::")[0], getters, all_bases)
         defs.append((start, name, header) + definition_uses(code, start, end, header, tagged, mnames, mcarriers,
-                                                            mgetters, all_bases_early))
+                                                            mgetters, all_bases))
     members = member_uses(code, spans, tagged)
     ends = {start: end for start, end, _ in spans}
-    all_bases = dict(bases)
-    for k, v in local_bases.items():
-        all_bases.setdefault(k, set()).update(v)
     if exposers is None:
         public, _, internal = class_scan_info(code)
         exposers = class_exposers(public, all_bases, internal)
@@ -1125,35 +1135,69 @@ def qore_sources():
     return files
 
 
-def proxy_problems(tagged, allowed=None):
+class SourceFile:
+    """The declarations of one stripped source, independent of the other files."""
+
+    def __init__(self, code):
+        self.code = code
+        self.bases = {}
+        self.spans = inv.definitions_in(code, self.bases)
+        self.ctors = ctor_domain_classes(code)
+        self.info = class_scan_info(code)
+
+
+class SourceIndex:
+    """One snapshot for the three whole-tree rules. Fragment tests use their own inputs."""
+
+    def __init__(self, texts=None, files=None):
+        if texts is None:
+            texts = {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8", errors="replace")
+                     for f in qore_sources()}
+        self.texts = texts
+        self.files = files if files is not None else {rel: SourceFile(inv.strip(text, True))
+                                                       for rel, text in texts.items()}
+        self.bases = {}
+        self.ctors = set()
+        for source in self.files.values():
+            for cls, bases in source.bases.items():
+                self.bases.setdefault(cls, set()).update(bases)
+            self.ctors.update(source.ctors)
+        self.scans = scans_from_info({rel: source.info for rel, source in self.files.items()}, self.bases)
+
+    def for_objects(self):
+        # Rule 6 alone rewrites literal create_object calls before stripping.
+        # Reparse only those files, keeping the other rules' inputs intact.
+        changed = {rel: SourceFile(rule6_code(text)) for rel, text in self.texts.items()
+                   if "create_object" in text and CREATE_OBJECT.search(text)}
+        return SourceIndex(self.texts, {**self.files, **changed}) if changed else self
+
+
+def proxy_problems(tagged, allowed=None, index=None):
     """Returns the problems of rule 4 for the Qore sources of the modules."""
     allowed = PROXY_ALLOWED if allowed is None else allowed
-    files = qore_sources()
-    codes = {}
-    bases = {}
-    for f in files:
-        code = inv.strip(f.read_text(encoding="utf-8", errors="replace"), True)
-        codes[f] = code
-        inv.definitions_in(code, bases)
+    index = index or SourceIndex()
     members = {}
     getters = {}
-    ctor_classes = set()
-    for code in codes.values():
-        ctor_classes |= ctor_domain_classes(code)
+    for rel, source in index.files.items():
+        code = source.code
         for k, v in visible_members(code).items():
             members.setdefault(k, ({}, set()))
             members[k][0].update(v[0])
             members[k][1].update(v[1])
-        for k, v in visible_getters(code).items():
+        for k, v in visible_getters(code, source.spans).items():
             getters.setdefault(k, {}).update(v)
     problems = []
     found = set()
-    rels = {f: f.relative_to(ROOT).as_posix() for f in codes}
-    scans = module_scans({rels[f]: code for f, code in codes.items()}, bases)
-    for f, code in codes.items():
-        rel = rels[f]
-        for path, line, name, param, use in proxy_sites(code, rel, tagged, bases, members, ctor_classes, getters,
-                                                        scans[rel][1]):
+    # A proxy can forward through helpers only within this file. At least
+    # one tagged call or Expression construction must occur here. Keep the
+    # declarations of every file in the shared class index above.
+    targets = set(tagged.get("args", ())).union(*(v for k, v in tagged.items() if k in STATE_TYPES))
+    for rel, source in index.files.items():
+        code = source.code
+        if "Expression" not in code and targets.isdisjoint(re.findall(r"\b(\w+)\s*\(", code)):
+            continue
+        for path, line, name, param, use in proxy_sites(code, rel, tagged, index.bases, members, index.ctors,
+                                                       getters, index.scans[rel][1], source.spans):
             key = (path, name, param)
             found.add(key)
             if key in allowed:
@@ -1188,7 +1232,7 @@ def rule6_code(text):
 CALLEE = re.compile(r"(?<![\w.$])(?<!::)((?:::)?(?:\w+::)*\w+)\s*\(")
 
 
-def domain_object_sites(code, path, bases, ctor_classes, scan=None):
+def domain_object_sites(code, path, bases, ctor_classes, scan=None, spans=None):
     """Returns the sites of rule 6 in a Qore source file (without comments and strings; see rule6_code()): [(path,
     line, class or definition, the member, "return", "arg:<method>", "callback:<param>" or "ref:<param>", what)] for
     each member that a subclass of a public class can see that holds an object of a class of the domain that the
@@ -1289,7 +1333,8 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
                         off = m.end() + code[m.end():bend].find(name)
                         rv.append((path, code.count("\n", 0, off) + 1, cls, name,
                                    "a member that a subclass can see holds an object of %s" % what))
-        spans = inv.definitions_in(code, {})
+        if spans is None:
+            spans = inv.definitions_in(code, {})
         # the methods of each class that a subclass can override: {class: {method}}
         overridable = {}
         for dstart, dend, name in spans:
@@ -1584,25 +1629,28 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
         inv.BASES = saved
 
 
-def domain_object_problems(allowed=None):
+def domain_object_problems(allowed=None, index=None):
     """Returns the problems of rule 6 for the Qore sources of the modules."""
     allowed = DOMAIN_OBJECT_ALLOWED if allowed is None else allowed
-    codes = {}
-    bases = {}
-    for f in qore_sources():
-        code = rule6_code(f.read_text(encoding="utf-8", errors="replace"))
-        codes[f] = code
-        inv.definitions_in(code, bases)
-    ctor_classes = set()
-    for code in codes.values():
-        ctor_classes |= ctor_domain_classes(code)
-    rels = {f: f.relative_to(ROOT).as_posix() for f in codes}
-    scans = module_scans({rels[f]: code for f, code in codes.items()}, bases)
+    index = (index or SourceIndex()).for_objects()
+    bases = index.bases
+    # Every producer chain in this rule starts with a construction in
+    # the same file. Include all subclasses, even those defined elsewhere.
+    classes = set(DOMAIN_CLASSES)
+    saved = inv.BASES
+    try:
+        inv.BASES = bases
+        classes.update(cls for cls in bases if inv.inherits(cls, DOMAIN_CLASSES))
+    finally:
+        inv.BASES = saved
     problems = []
     found = set()
-    for f, code in codes.items():
-        rel = rels[f]
-        for path, line, name, member, what in domain_object_sites(code, rel, bases, ctor_classes, scans[rel][0]):
+    for rel, source in index.files.items():
+        code = source.code
+        if not any(cls in code for cls in classes):
+            continue
+        for path, line, name, member, what in domain_object_sites(
+                code, rel, bases, index.ctors, index.scans[rel][0], source.spans):
             key = (path, name, member)
             found.add(key)
             if key in allowed:
@@ -1664,16 +1712,21 @@ def module_of(path, texts):
     return None
 
 
-def module_domain_problems(tagged, texts=None, allowed=None):
+def module_domain_problems(tagged, texts=None, allowed=None, index=None):
     """Returns the problems of rule 5 for the sources {path: text} (default: the Qore sources of the modules)."""
     allowed = MODULE_DOMAIN_ALLOWED if allowed is None else allowed
-    if texts is None:
+    if index is not None:
+        texts = index.texts
+    elif texts is None:
         texts = {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8", errors="replace")
                  for f in qore_sources()}
     problems = []
     found = set()
     for path in sorted(texts):
-        sites = module_domain_sites(inv.strip(texts[path], True), tagged)
+        code = index.files[path].code if index is not None else inv.strip(texts[path], True)
+        if not any(t in code for t in STATE_TYPES):
+            continue
+        sites = module_domain_sites(code, tagged)
         if not sites:
             continue
         mod = module_of(path, texts)
@@ -1682,7 +1735,6 @@ def module_domain_problems(tagged, texts=None, allowed=None):
         found.add(mod)
         if mod in allowed:
             continue
-        code = inv.strip(texts[path], True)
         off, var, use = sites[0]
         what = use if use.startswith("new ") else "%s.%s()" % (var, use)
         problems.append("%s:%d: %s calls an API of the %s domain, which module %s does not declare, so the call "
@@ -1756,6 +1808,8 @@ class ProgramStateDomainsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.classes, cls.decls = read_qpp()
+        cls.index = SourceIndex()
+        cls.addClassCleanup(delattr, cls, "index")
 
     def test_classes(self):
         self.assertTrue(self.decls, "no qpp declarations found")
@@ -1800,16 +1854,16 @@ class ProgramStateDomainsTest(unittest.TestCase):
         for name in ("load_user_module_with_program", "forName", "findAllRegex", "addProgram", "assignProgram",
                      "loadUserModuleWithProgram"):
             self.assertIn(name, tagged["args"])
-        self.assertEqual([], proxy_problems(tagged))
+        self.assertEqual([], proxy_problems(tagged, index=self.index))
 
     def test_domain_objects(self):
-        self.assertEqual([], domain_object_problems())
+        self.assertEqual([], domain_object_problems(index=self.index))
         for reason in DOMAIN_OBJECT_ALLOWED.values():
             self.assertTrue(reason.strip())
 
     def test_module_domains(self):
         tagged = tagged_methods(self.classes, self.decls)
-        self.assertEqual([], module_domain_problems(tagged))
+        self.assertEqual([], module_domain_problems(tagged, index=self.index))
         for reason in MODULE_DOMAIN_ALLOWED.values():
             self.assertTrue(reason.strip())
 

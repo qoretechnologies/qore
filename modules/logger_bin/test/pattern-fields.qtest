@@ -1,0 +1,123 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The texts and the fields of a logger pattern, and the widths of the fields.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerPatternFieldsTest
+
+#! a pattern that gives a field the value of the key in the data
+class DataPattern inherits LoggerPattern {
+    constructor(string pattern) : LoggerPattern(pattern) {
+    }
+
+    private *string resolveField(auto data, string key, *string option) {
+        return data{key};
+    }
+}
+
+#! the largest minimum width, as for a field width of sprintf()
+const MaxWidth = 2147482623;
+
+public class LoggerPatternFieldsTest inherits QUnit::Test {
+    constructor() : Test("LoggerPatternFieldsTest", "1.0", \ARGV) {
+        addTestCase("the limit of the minimum width", \widthLimitTest());
+        addTestCase("text with non-ASCII characters", \nonAsciiTest());
+        addTestCase("percent signs", \percentTest());
+        set_return_value(main());
+    }
+
+    private DataPattern newPattern(string pattern) {
+        return new DataPattern(pattern);
+    }
+
+    private LoggerLayoutPattern newLayout(string pattern) {
+        return new LoggerLayoutPattern(pattern);
+    }
+
+    private widthLimitTest() {
+        # the largest width is accepted; no text of this size is made here
+        foreach string pattern in ("%" + MaxWidth + "a", "%-" + MaxWidth + "a", "%" + MaxWidth + ".5a",
+            "%-" + MaxWidth + ".5a") {
+            DataPattern p(pattern);
+            assertEq(MaxWidth, p.getParsedPattern()[0].minWidth, pattern);
+        }
+
+        DataPattern p("[%5a]");
+        foreach string width in ((MaxWidth + 1).toString(), "2147483648", "4294967296", "4294967301",
+            "9223372036854775807", "9223372036854775808", "99999999999999999999999999") {
+            foreach string pattern in ("%" + width + "a", "%-" + width + "a", "%" + width + ".5a",
+                "x %b %-" + width + ".5a") {
+                assertThrows("LOGGER-ERROR", "minimum width .* is larger than " + MaxWidth, \newPattern(), pattern);
+                assertThrows("LOGGER-ERROR", "minimum width .* is larger than " + MaxWidth, \p.setPattern(), pattern);
+                assertThrows("LOGGER-ERROR", "minimum width .* is larger than " + MaxWidth, \newLayout(), pattern);
+            }
+        }
+        # the pattern is unchanged after an error
+        assertEq("[%5a]", p.getPattern());
+        assertEq("[    v]", p.format({"a": "v"}));
+
+        # a maximum width has no limit: it only shortens the text
+        assertEq("[v]", new DataPattern("[%.99999999999999999999a]").format({"a": "v"}));
+        assertEq("[    v]", new DataPattern("[%5.4294967296a]").format({"a": "v"}));
+
+        # the width as before
+        assertEq("[v    ][    v][long text][lon][    lo][lo    ]",
+            new DataPattern("[%-5a][%5a][%5b][%.3b][%6.2b][%-6.2b]").format({"a": "v", "b": "long text"}));
+        assertEq("[v][v][]", new DataPattern("[%0a][%1a][%.0a]").format({"a": "v"}));
+    }
+
+    private nonAsciiTest() {
+        hash<auto> data = {"a": "v", "b": "p\u0159\u00ed\u0161ern\u011b"};
+        # characters of two, three and four bytes before, between and after the fields
+        foreach string c in ("\u00e9", "\u20ac", "\U0001f600", "\u00e9\u20ac\U0001f600 x") {
+            assertEq(c + "[    v]", new DataPattern(c + "[%5a]").format(data), c);
+            assertEq(c + "v" + c + "v    " + c, new DataPattern(c + "%a" + c + "%-5a" + c).format(data), c);
+            assertEq(c + "%" + c + "v%", new DataPattern(c + "%%" + c + "%a%%").format(data), c);
+            assertEq((c, {"key": "a"}), new DataPattern(c + "%a").getParsedPattern(), c);
+            assertThrows("LOGGER-ERROR", "Invalid logger pattern starting at %5\\.", \newPattern(), c + "%5.");
+        }
+
+        # the widths are numbers of characters
+        assertEq(8, data.b.length());
+        assertEq("[  " + data.b + "][" + data.b + "  ][" + data.b + "]",
+            new DataPattern("[%10b][%-10b][%8b]").format(data));
+        assertEq("[   p\u0159\u00ed][p\u0159\u00ed   ]", new DataPattern("[%6.3b][%-6.3b]").format(data));
+
+        # values in other encodings
+        foreach string encoding in ("UTF-16LE", "UTF-16BE", "ISO-8859-2") {
+            hash<auto> other = {"a": convert_encoding("abc", encoding), "b": convert_encoding(data.b, encoding)};
+            assertEq("[  abc][abc  ][ abc][abc][  ab]",
+                new DataPattern("[%5a][%-5a][%4a][%3a][%4.2a]").format(other), encoding);
+            assertEq("[  " + data.b + "][" + data.b + "  ]", new DataPattern("[%10b][%-10b]").format(other), encoding);
+        }
+
+        # a pattern with a field and bytes that are no characters
+        string invalid = binary_to_string(<ff>, "UTF-8");
+        foreach string pattern in (invalid + "%a", "%a" + invalid, "%a" + invalid + "%a", invalid + "%%%a") {
+            assertThrows("INVALID-ENCODING", NOTHING, \newPattern(), pattern);
+        }
+
+        # a layout, with an event
+        LoggerEvent event("fqcn", "cat", LoggerLevel::getLevelInfo(), "zpr\u00e1va");
+        assertEq("\u010das: [   zpr\u00e1va]", new LoggerLayoutPattern("\u010das: [%9m]").format(event));
+    }
+
+    private percentTest() {
+        hash<auto> data = {"a": "v"};
+        hash<auto> patterns = {
+            "": "", "%%": "%", "%%%%": "%%", "x%%": "x%", "%%x": "%x", "%%a": "%a", "%%%a": "%v", "%a%%": "v%",
+            "%a%a": "vv", "%%%%%a%%a": "%%v%a", "100%% of %a": "100% of v",
+        };
+        map assertEq($1.value, new DataPattern($1.key).format(data), $1.key), patterns.pairIterator();
+        foreach string pattern in ("%", "x%", "%a%", "%%%", "% a", "\u00e9%") {
+            assertThrows("LOGGER-ERROR", "Invalid logger pattern", \newPattern(), pattern);
+        }
+    }
+}

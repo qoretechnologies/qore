@@ -492,12 +492,17 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
 
     // Set SSL verify mode and enable certificate capture for client certs
     if (ssl_verify_flags != SSL_VERIFY_NONE) {
-        client_sock->setSslVerifyMode(ssl_verify_flags);
         client_sock->captureRemoteCertificates(true);
     }
 
-    // Configure client certificate acceptance behavior
-    client_sock->acceptAllCertificates(ssl_accept_all_certs);
+    // the verification mode and the acceptance of client certificates; the connection does not go on without them.
+    // Without a mode of its own, the connection keeps the one that it has from its listener
+    if (qore_socket_object_private(client_sock).setSslVerificationForAsyncPoll(
+            ssl_verify_flags != SSL_VERIFY_NONE ? &ssl_verify_flags : nullptr, ssl_accept_all_certs, xsink)) {
+        closeFailedClientSocket();
+        accept_state = AcceptState::COMPLETE;
+        return -1;
+    }
 
     // Set ALPN protocols based on http_version mode
     ReferenceHolder<QoreListNode> alpn(buildAlpnList(), xsink);

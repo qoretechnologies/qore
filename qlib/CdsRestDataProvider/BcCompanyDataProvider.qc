@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore BcCompanyDataProvider class definition
 
-/** BcCompanyDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* BcCompanyDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

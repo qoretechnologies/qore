@@ -2216,7 +2216,9 @@ const SSL_VERIFY_NONE = SSL_VERIFY_NONE;
     certificate is sent, because an anonymous cipher is used, @ref Qore::SSL_VERIFY_PEER is ignored.
 
     @note Since %Qore 3.0, a local certificate verification failure raises \c SOCKET-SSL-ERROR with a hash
-    exception argument containing \c ssl_verify_error, the numeric OpenSSL certificate verification result.
+    exception argument containing \c ssl_verify_error, the numeric OpenSSL certificate verification result, and
+    \c ssl_verify_depth, the position in the certificate chain of the certificate that was refused (\c 0 = the
+    certificate of the peer).  Every exception of the handshake has them, whatever OpenSSL error it reports.
     This distinguishes a refused certificate from an interrupted handshake without parsing the error description.
     This applies to TLS connections over TCP and to QUIC (HTTP/3) connections alike.
 
@@ -2267,6 +2269,8 @@ const SSL_VERIFY_CLIENT_ONCE = SSL_VERIFY_CLIENT_ONCE;
     - FtpClient::verifyPeerCertificate()
     - HTTPClient::verifyPeerCertificate()
     - Socket::verifyPeerCertificate()
+
+    @since %Qore 3.0 every result of the OpenSSL version used has a constant
 */
 ///@{
 //! Verification OK
@@ -2368,7 +2372,196 @@ const X509_V_ERR_KEYUSAGE_NO_CERTSIGN = "X509_V_ERR_KEYUSAGE_NO_CERTSIGN";
 //! Verification failure
 const X509_V_ERR_APPLICATION_VERIFICATION = "X509_V_ERR_APPLICATION_VERIFICATION";
 
-//! maps from varification strings to verification code descriptions
+//! Unspecified certificate verification error
+const X509_V_ERR_UNSPECIFIED = "X509_V_ERR_UNSPECIFIED";
+
+//! Issuer certificate doesn't have a public key
+const X509_V_ERR_NO_ISSUER_PUBLIC_KEY = "X509_V_ERR_NO_ISSUER_PUBLIC_KEY";
+
+//! Unable to get CRL issuer certificate
+const X509_V_ERR_UNABLE_TO_GET_CRL_ISSUER = "X509_V_ERR_UNABLE_TO_GET_CRL_ISSUER";
+
+//! Unhandled critical extension
+const X509_V_ERR_UNHANDLED_CRITICAL_EXTENSION = "X509_V_ERR_UNHANDLED_CRITICAL_EXTENSION";
+
+//! Key usage does not include CRL signing
+const X509_V_ERR_KEYUSAGE_NO_CRL_SIGN = "X509_V_ERR_KEYUSAGE_NO_CRL_SIGN";
+
+//! Unhandled critical CRL extension
+const X509_V_ERR_UNHANDLED_CRITICAL_CRL_EXTENSION = "X509_V_ERR_UNHANDLED_CRITICAL_CRL_EXTENSION";
+
+//! Invalid non-CA certificate (has CA markings)
+const X509_V_ERR_INVALID_NON_CA = "X509_V_ERR_INVALID_NON_CA";
+
+//! Proxy path length constraint exceeded
+const X509_V_ERR_PROXY_PATH_LENGTH_EXCEEDED = "X509_V_ERR_PROXY_PATH_LENGTH_EXCEEDED";
+
+//! Key usage does not include digital signature
+const X509_V_ERR_KEYUSAGE_NO_DIGITAL_SIGNATURE = "X509_V_ERR_KEYUSAGE_NO_DIGITAL_SIGNATURE";
+
+//! Proxy certificates not allowed, please set the appropriate flag
+const X509_V_ERR_PROXY_CERTIFICATES_NOT_ALLOWED = "X509_V_ERR_PROXY_CERTIFICATES_NOT_ALLOWED";
+
+//! Invalid or inconsistent certificate extension
+const X509_V_ERR_INVALID_EXTENSION = "X509_V_ERR_INVALID_EXTENSION";
+
+//! Invalid or inconsistent certificate policy extension
+const X509_V_ERR_INVALID_POLICY_EXTENSION = "X509_V_ERR_INVALID_POLICY_EXTENSION";
+
+//! No explicit policy
+const X509_V_ERR_NO_EXPLICIT_POLICY = "X509_V_ERR_NO_EXPLICIT_POLICY";
+
+//! Different CRL scope
+const X509_V_ERR_DIFFERENT_CRL_SCOPE = "X509_V_ERR_DIFFERENT_CRL_SCOPE";
+
+//! Unsupported extension feature
+const X509_V_ERR_UNSUPPORTED_EXTENSION_FEATURE = "X509_V_ERR_UNSUPPORTED_EXTENSION_FEATURE";
+
+//! RFC 3779 resource not subset of parent's resources
+const X509_V_ERR_UNNESTED_RESOURCE = "X509_V_ERR_UNNESTED_RESOURCE";
+
+//! Permitted subtree violation
+const X509_V_ERR_PERMITTED_VIOLATION = "X509_V_ERR_PERMITTED_VIOLATION";
+
+//! Excluded subtree violation
+const X509_V_ERR_EXCLUDED_VIOLATION = "X509_V_ERR_EXCLUDED_VIOLATION";
+
+//! Name constraints minimum and maximum not supported
+const X509_V_ERR_SUBTREE_MINMAX = "X509_V_ERR_SUBTREE_MINMAX";
+
+//! Unsupported name constraint type
+const X509_V_ERR_UNSUPPORTED_CONSTRAINT_TYPE = "X509_V_ERR_UNSUPPORTED_CONSTRAINT_TYPE";
+
+//! Unsupported or invalid name constraint syntax
+const X509_V_ERR_UNSUPPORTED_CONSTRAINT_SYNTAX = "X509_V_ERR_UNSUPPORTED_CONSTRAINT_SYNTAX";
+
+//! Unsupported or invalid name syntax
+const X509_V_ERR_UNSUPPORTED_NAME_SYNTAX = "X509_V_ERR_UNSUPPORTED_NAME_SYNTAX";
+
+//! CRL path validation error
+const X509_V_ERR_CRL_PATH_VALIDATION_ERROR = "X509_V_ERR_CRL_PATH_VALIDATION_ERROR";
+
+//! Path loop
+const X509_V_ERR_PATH_LOOP = "X509_V_ERR_PATH_LOOP";
+
+//! Suite B: certificate version invalid
+const X509_V_ERR_SUITE_B_INVALID_VERSION = "X509_V_ERR_SUITE_B_INVALID_VERSION";
+
+//! Suite B: invalid public key algorithm
+const X509_V_ERR_SUITE_B_INVALID_ALGORITHM = "X509_V_ERR_SUITE_B_INVALID_ALGORITHM";
+
+//! Suite B: invalid ECC curve
+const X509_V_ERR_SUITE_B_INVALID_CURVE = "X509_V_ERR_SUITE_B_INVALID_CURVE";
+
+//! Suite B: invalid signature algorithm
+const X509_V_ERR_SUITE_B_INVALID_SIGNATURE_ALGORITHM = "X509_V_ERR_SUITE_B_INVALID_SIGNATURE_ALGORITHM";
+
+//! Suite B: curve not allowed for this LOS
+const X509_V_ERR_SUITE_B_LOS_NOT_ALLOWED = "X509_V_ERR_SUITE_B_LOS_NOT_ALLOWED";
+
+//! Suite B: cannot sign P-384 with P-256
+const X509_V_ERR_SUITE_B_CANNOT_SIGN_P_384_WITH_P_256 = "X509_V_ERR_SUITE_B_CANNOT_SIGN_P_384_WITH_P_256";
+
+//! Hostname mismatch
+const X509_V_ERR_HOSTNAME_MISMATCH = "X509_V_ERR_HOSTNAME_MISMATCH";
+
+//! Email address mismatch
+const X509_V_ERR_EMAIL_MISMATCH = "X509_V_ERR_EMAIL_MISMATCH";
+
+//! IP address mismatch
+const X509_V_ERR_IP_ADDRESS_MISMATCH = "X509_V_ERR_IP_ADDRESS_MISMATCH";
+
+//! No matching DANE TLSA records
+const X509_V_ERR_DANE_NO_MATCH = "X509_V_ERR_DANE_NO_MATCH";
+
+//! EE certificate key too weak
+const X509_V_ERR_EE_KEY_TOO_SMALL = "X509_V_ERR_EE_KEY_TOO_SMALL";
+
+//! CA certificate key too weak
+const X509_V_ERR_CA_KEY_TOO_SMALL = "X509_V_ERR_CA_KEY_TOO_SMALL";
+
+//! CA signature digest algorithm too weak
+const X509_V_ERR_CA_MD_TOO_WEAK = "X509_V_ERR_CA_MD_TOO_WEAK";
+
+//! Invalid certificate verification context
+const X509_V_ERR_INVALID_CALL = "X509_V_ERR_INVALID_CALL";
+
+//! Issuer certificate lookup error
+const X509_V_ERR_STORE_LOOKUP = "X509_V_ERR_STORE_LOOKUP";
+
+//! Certificate Transparency required, but no valid SCTs found
+const X509_V_ERR_NO_VALID_SCTS = "X509_V_ERR_NO_VALID_SCTS";
+
+//! Proxy subject name violation
+const X509_V_ERR_PROXY_SUBJECT_NAME_VIOLATION = "X509_V_ERR_PROXY_SUBJECT_NAME_VIOLATION";
+
+//! OCSP verification needed
+const X509_V_ERR_OCSP_VERIFY_NEEDED = "X509_V_ERR_OCSP_VERIFY_NEEDED";
+
+//! OCSP verification failed
+const X509_V_ERR_OCSP_VERIFY_FAILED = "X509_V_ERR_OCSP_VERIFY_FAILED";
+
+//! OCSP unknown cert
+const X509_V_ERR_OCSP_CERT_UNKNOWN = "X509_V_ERR_OCSP_CERT_UNKNOWN";
+
+//! Cannot find certificate signature algorithm
+const X509_V_ERR_UNSUPPORTED_SIGNATURE_ALGORITHM = "X509_V_ERR_UNSUPPORTED_SIGNATURE_ALGORITHM";
+
+//! Subject signature algorithm and issuer public key algorithm mismatch
+const X509_V_ERR_SIGNATURE_ALGORITHM_MISMATCH = "X509_V_ERR_SIGNATURE_ALGORITHM_MISMATCH";
+
+//! Cert info signature and signature algorithm mismatch
+const X509_V_ERR_SIGNATURE_ALGORITHM_INCONSISTENCY = "X509_V_ERR_SIGNATURE_ALGORITHM_INCONSISTENCY";
+
+//! Path length invalid for non-CA cert
+const X509_V_ERR_PATHLEN_INVALID_FOR_NON_CA = "X509_V_ERR_PATHLEN_INVALID_FOR_NON_CA";
+
+//! Path length given without key usage keyCertSign
+const X509_V_ERR_PATHLEN_WITHOUT_KU_KEY_CERT_SIGN = "X509_V_ERR_PATHLEN_WITHOUT_KU_KEY_CERT_SIGN";
+
+//! Key usage keyCertSign invalid for non-CA cert
+const X509_V_ERR_KU_KEY_CERT_SIGN_INVALID_FOR_NON_CA = "X509_V_ERR_KU_KEY_CERT_SIGN_INVALID_FOR_NON_CA";
+
+//! Issuer name empty
+const X509_V_ERR_ISSUER_NAME_EMPTY = "X509_V_ERR_ISSUER_NAME_EMPTY";
+
+//! Subject name empty
+const X509_V_ERR_SUBJECT_NAME_EMPTY = "X509_V_ERR_SUBJECT_NAME_EMPTY";
+
+//! Missing Authority Key Identifier
+const X509_V_ERR_MISSING_AUTHORITY_KEY_IDENTIFIER = "X509_V_ERR_MISSING_AUTHORITY_KEY_IDENTIFIER";
+
+//! Missing Subject Key Identifier
+const X509_V_ERR_MISSING_SUBJECT_KEY_IDENTIFIER = "X509_V_ERR_MISSING_SUBJECT_KEY_IDENTIFIER";
+
+//! Empty Subject Alternative Name extension
+const X509_V_ERR_EMPTY_SUBJECT_ALT_NAME = "X509_V_ERR_EMPTY_SUBJECT_ALT_NAME";
+
+//! Subject empty and Subject Alt Name extension not critical
+const X509_V_ERR_EMPTY_SUBJECT_SAN_NOT_CRITICAL = "X509_V_ERR_EMPTY_SUBJECT_SAN_NOT_CRITICAL";
+
+//! Basic Constraints of CA cert not marked critical
+const X509_V_ERR_CA_BCONS_NOT_CRITICAL = "X509_V_ERR_CA_BCONS_NOT_CRITICAL";
+
+//! Authority Key Identifier marked critical
+const X509_V_ERR_AUTHORITY_KEY_IDENTIFIER_CRITICAL = "X509_V_ERR_AUTHORITY_KEY_IDENTIFIER_CRITICAL";
+
+//! Subject Key Identifier marked critical
+const X509_V_ERR_SUBJECT_KEY_IDENTIFIER_CRITICAL = "X509_V_ERR_SUBJECT_KEY_IDENTIFIER_CRITICAL";
+
+//! CA cert does not include key usage extension
+const X509_V_ERR_CA_CERT_MISSING_KEY_USAGE = "X509_V_ERR_CA_CERT_MISSING_KEY_USAGE";
+
+//! Using cert extension requires at least X509v3
+const X509_V_ERR_EXTENSIONS_REQUIRE_VERSION_3 = "X509_V_ERR_EXTENSIONS_REQUIRE_VERSION_3";
+
+//! Certificate public key has explicit ECC parameters
+const X509_V_ERR_EC_KEY_EXPLICIT_PARAMS = "X509_V_ERR_EC_KEY_EXPLICIT_PARAMS";
+
+//! Raw public key untrusted, no trusted keys configured
+const X509_V_ERR_RPK_UNTRUSTED = "X509_V_ERR_RPK_UNTRUSTED";
+
+//! maps from verification strings to verification code descriptions
 const X509_VerificationReasons = (
     "X509_V_OK": "OK",
     "X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT": "Unable to get issuer certificate",
@@ -2403,6 +2596,69 @@ const X509_VerificationReasons = (
     "X509_V_ERR_AKID_ISSUER_SERIAL_MISMATCH": "Issuer name and serial number of candidate certificate do not match the authority key identifier of the current certificate",
     "X509_V_ERR_KEYUSAGE_NO_CERTSIGN": "The keyUsage extension does not permit certificate signing",
     "X509_V_ERR_APPLICATION_VERIFICATION": "Verification failure",
+    "X509_V_ERR_UNSPECIFIED": "Unspecified certificate verification error",
+    "X509_V_ERR_NO_ISSUER_PUBLIC_KEY": "Issuer certificate doesn't have a public key",
+    "X509_V_ERR_UNABLE_TO_GET_CRL_ISSUER": "Unable to get CRL issuer certificate",
+    "X509_V_ERR_UNHANDLED_CRITICAL_EXTENSION": "Unhandled critical extension",
+    "X509_V_ERR_KEYUSAGE_NO_CRL_SIGN": "Key usage does not include CRL signing",
+    "X509_V_ERR_UNHANDLED_CRITICAL_CRL_EXTENSION": "Unhandled critical CRL extension",
+    "X509_V_ERR_INVALID_NON_CA": "Invalid non-CA certificate (has CA markings)",
+    "X509_V_ERR_PROXY_PATH_LENGTH_EXCEEDED": "Proxy path length constraint exceeded",
+    "X509_V_ERR_KEYUSAGE_NO_DIGITAL_SIGNATURE": "Key usage does not include digital signature",
+    "X509_V_ERR_PROXY_CERTIFICATES_NOT_ALLOWED": "Proxy certificates not allowed, please set the appropriate flag",
+    "X509_V_ERR_INVALID_EXTENSION": "Invalid or inconsistent certificate extension",
+    "X509_V_ERR_INVALID_POLICY_EXTENSION": "Invalid or inconsistent certificate policy extension",
+    "X509_V_ERR_NO_EXPLICIT_POLICY": "No explicit policy",
+    "X509_V_ERR_DIFFERENT_CRL_SCOPE": "Different CRL scope",
+    "X509_V_ERR_UNSUPPORTED_EXTENSION_FEATURE": "Unsupported extension feature",
+    "X509_V_ERR_UNNESTED_RESOURCE": "RFC 3779 resource not subset of parent's resources",
+    "X509_V_ERR_PERMITTED_VIOLATION": "Permitted subtree violation",
+    "X509_V_ERR_EXCLUDED_VIOLATION": "Excluded subtree violation",
+    "X509_V_ERR_SUBTREE_MINMAX": "Name constraints minimum and maximum not supported",
+    "X509_V_ERR_UNSUPPORTED_CONSTRAINT_TYPE": "Unsupported name constraint type",
+    "X509_V_ERR_UNSUPPORTED_CONSTRAINT_SYNTAX": "Unsupported or invalid name constraint syntax",
+    "X509_V_ERR_UNSUPPORTED_NAME_SYNTAX": "Unsupported or invalid name syntax",
+    "X509_V_ERR_CRL_PATH_VALIDATION_ERROR": "CRL path validation error",
+    "X509_V_ERR_PATH_LOOP": "Path loop",
+    "X509_V_ERR_SUITE_B_INVALID_VERSION": "Suite B: certificate version invalid",
+    "X509_V_ERR_SUITE_B_INVALID_ALGORITHM": "Suite B: invalid public key algorithm",
+    "X509_V_ERR_SUITE_B_INVALID_CURVE": "Suite B: invalid ECC curve",
+    "X509_V_ERR_SUITE_B_INVALID_SIGNATURE_ALGORITHM": "Suite B: invalid signature algorithm",
+    "X509_V_ERR_SUITE_B_LOS_NOT_ALLOWED": "Suite B: curve not allowed for this LOS",
+    "X509_V_ERR_SUITE_B_CANNOT_SIGN_P_384_WITH_P_256": "Suite B: cannot sign P-384 with P-256",
+    "X509_V_ERR_HOSTNAME_MISMATCH": "Hostname mismatch",
+    "X509_V_ERR_EMAIL_MISMATCH": "Email address mismatch",
+    "X509_V_ERR_IP_ADDRESS_MISMATCH": "IP address mismatch",
+    "X509_V_ERR_DANE_NO_MATCH": "No matching DANE TLSA records",
+    "X509_V_ERR_EE_KEY_TOO_SMALL": "EE certificate key too weak",
+    "X509_V_ERR_CA_KEY_TOO_SMALL": "CA certificate key too weak",
+    "X509_V_ERR_CA_MD_TOO_WEAK": "CA signature digest algorithm too weak",
+    "X509_V_ERR_INVALID_CALL": "Invalid certificate verification context",
+    "X509_V_ERR_STORE_LOOKUP": "Issuer certificate lookup error",
+    "X509_V_ERR_NO_VALID_SCTS": "Certificate Transparency required, but no valid SCTs found",
+    "X509_V_ERR_PROXY_SUBJECT_NAME_VIOLATION": "Proxy subject name violation",
+    "X509_V_ERR_OCSP_VERIFY_NEEDED": "OCSP verification needed",
+    "X509_V_ERR_OCSP_VERIFY_FAILED": "OCSP verification failed",
+    "X509_V_ERR_OCSP_CERT_UNKNOWN": "OCSP unknown cert",
+    "X509_V_ERR_UNSUPPORTED_SIGNATURE_ALGORITHM": "Cannot find certificate signature algorithm",
+    "X509_V_ERR_SIGNATURE_ALGORITHM_MISMATCH": "Subject signature algorithm and issuer public key algorithm mismatch",
+    "X509_V_ERR_SIGNATURE_ALGORITHM_INCONSISTENCY": "Cert info signature and signature algorithm mismatch",
+    "X509_V_ERR_PATHLEN_INVALID_FOR_NON_CA": "Path length invalid for non-CA cert",
+    "X509_V_ERR_PATHLEN_WITHOUT_KU_KEY_CERT_SIGN": "Path length given without key usage keyCertSign",
+    "X509_V_ERR_KU_KEY_CERT_SIGN_INVALID_FOR_NON_CA": "Key usage keyCertSign invalid for non-CA cert",
+    "X509_V_ERR_ISSUER_NAME_EMPTY": "Issuer name empty",
+    "X509_V_ERR_SUBJECT_NAME_EMPTY": "Subject name empty",
+    "X509_V_ERR_MISSING_AUTHORITY_KEY_IDENTIFIER": "Missing Authority Key Identifier",
+    "X509_V_ERR_MISSING_SUBJECT_KEY_IDENTIFIER": "Missing Subject Key Identifier",
+    "X509_V_ERR_EMPTY_SUBJECT_ALT_NAME": "Empty Subject Alternative Name extension",
+    "X509_V_ERR_EMPTY_SUBJECT_SAN_NOT_CRITICAL": "Subject empty and Subject Alt Name extension not critical",
+    "X509_V_ERR_CA_BCONS_NOT_CRITICAL": "Basic Constraints of CA cert not marked critical",
+    "X509_V_ERR_AUTHORITY_KEY_IDENTIFIER_CRITICAL": "Authority Key Identifier marked critical",
+    "X509_V_ERR_SUBJECT_KEY_IDENTIFIER_CRITICAL": "Subject Key Identifier marked critical",
+    "X509_V_ERR_CA_CERT_MISSING_KEY_USAGE": "CA cert does not include key usage extension",
+    "X509_V_ERR_EXTENSIONS_REQUIRE_VERSION_3": "Using cert extension requires at least X509v3",
+    "X509_V_ERR_EC_KEY_EXPLICIT_PARAMS": "Certificate public key has explicit ECC parameters",
+    "X509_V_ERR_RPK_UNTRUSTED": "Raw public key untrusted, no trusted keys configured",
 );
 ///@}
 
@@ -2641,8 +2897,9 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     sendHTTPResponseHeader(), and by the HTTP/1.1 send methods of earlier versions (ex: sendHTTPMessage(),
     sendHTTPMessageWithCallback(), sendHTTPResponse() and sendHTTPResponseWithCallback()) (since %Qore 3.0).  A
     pseudo-header field can be given only for an HTTP/2 or HTTP/3 request (\c :authority, \c :method, \c :path,
-    \c :protocol, \c :scheme); one is refused by the HTTP/1.1 methods of this class (a request or a response), and is
-    not sent by the HTTP/1.1 client poll operation, which builds its own request line.  Over HTTP/2 and HTTP/3 a
+    \c :protocol, \c :scheme) or an HTTP/2 push promise (\c :authority, \c :scheme; see submitHttp2PushPromise()); one
+    is refused by the HTTP/1.1 methods of this class (a request or a response), and is not sent by the HTTP/1.1 client
+    poll operation, which builds its own request line.  Over HTTP/2 and HTTP/3 a
     string value is sent as UTF-8 text (a string in another encoding is converted to UTF-8, and one that cannot be
     converted is refused, as over HTTP/1.1; the bytes of a string in UTF-8 are sent as they are, also bytes that are
     not valid UTF-8, as obs-text).  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the
@@ -7459,8 +7716,10 @@ bool Socket::isHttp2() [flags=CONSTANT] {
     @endcode
 
     @return A string code giving the result of verifying the peer's certificate. No value is returned if a secure connection has not been established.  The set of possible return values is made up of the keys of the @ref X509_VerificationReasons hash. This hash can also be used to generate a textual description of the verification result.
+
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
 */
-*string Socket::verifyPeerCertificate() [flags=CONSTANT] {
+*string Socket::verifyPeerCertificate() [flags=RET_VALUE_ONLY] {
     const char *c = getSSLCVCode(qore_socket_object_private(s).verifyPeerCertificate(xsink));
     if (*xsink) {
         return QoreValue();
@@ -8348,9 +8607,11 @@ bool b = sock.isSslVerifyModeSet();
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
     - @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
 
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
+
     @since %Qore 3.0
 */
-bool Socket::isSslVerifyModeSet() [flags=CONSTANT] {
+bool Socket::isSslVerifyModeSet() [flags=RET_VALUE_ONLY] {
     int rc = qore_socket_object_private(s).getSslVerifyModeSetting(xsink);
     if (*xsink) {
         return QoreValue();
@@ -8371,10 +8632,16 @@ int mode = sock.getSslVerifyMode();
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
     - @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()"
 
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
+
     @since %Qore 0.8.13
 */
-int Socket::getSslVerifyMode() [guard=none; flags=CONSTANT] {
-    return s->getSslVerifyMode();
+int Socket::getSslVerifyMode() [guard=none; flags=RET_VALUE_ONLY] {
+    int rc = qore_socket_object_private(s).getSslVerifyMode(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rc;
 }
 
 //! with peer verification enabled, all certificates are accepted regardless of the validity of the Certificate Authority
@@ -8427,10 +8694,16 @@ bool b = sock.getAcceptAllCertificates();
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
     - @ref Qore::Socket::getSslVerifyMode() "Socket::getSslVerifyMode()"
 
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
+
     @since %Qore 0.8.13
 */
-bool Socket::getAcceptAllCertificates() [guard=none; flags=CONSTANT] {
-    return s->getAcceptAllCertificates();
+bool Socket::getAcceptAllCertificates() [guard=none; flags=RET_VALUE_ONLY] {
+    bool rc = qore_socket_object_private(s).getAcceptAllCertificates(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rc;
 }
 
 //! Sets the CA certificates that the certificate of the peer is verified against
@@ -8703,7 +8976,8 @@ bool Socket::captureRemoteCertificates(bool enabled = True) [flags=NAMED_ARGS] {
 *SSLCertificate cert = sock.getRemoteCertificate();
     @endcode
 
-    @return any remote certificate captured or @ref nothing if there is none
+    @return any remote certificate captured or @ref nothing if there is none; no certificate is captured for a TLS
+    connection made with the verification mode @ref SSL_VERIFY_NONE (see @ref setSslVerifyMode())
 
     @note the certificate object is created once, when the certificate is captured during the TLS handshake, and kept
     by the socket: every call returns the same object, which is not created for the calling code (see
@@ -9177,12 +9451,14 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
 
     @param stream_id the HTTP/2 stream ID of the associated request
     @param path the path of the resource being pushed
-    @param headers hash of headers for the pushed resource
+    @param headers hash of headers for the pushed resource; \c :authority and \c :scheme can be given, \c Host counts
+    as \c :authority, without them the parent request's authority is taken, and other pseudo-header fields are left out;
+    a client refuses an authority for which the connection is not authoritative (RFC 9113 section 8.4)
 
     @return the promised stream ID on success (positive integer), or -1 on error
 
     @throw SOCKET-NOT-OPEN The socket is not connected
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is an unknown pseudo-header field, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
     @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL, a NEL or another control character than horizontal tab in any encoding, or a space or a horizontal tab (since %Qore 3.0)
 
     @note Server Push can be disabled by clients; check if the push was successful by verifying

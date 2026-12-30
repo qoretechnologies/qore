@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of exception-origin-compiled.qtest: its code has fewer rights than that of the module that it calls
+
+%modern
+%no-filesystem
+
+%requires ExceptionOriginNative
+
+module ExceptionOriginNarrow {
+    version = "1.0";
+    desc = "calls of another module's functions and closures";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+public namespace ExceptionOriginNarrow {
+# the first call enters the other module as any call does, and the ones after it can be made directly in native code;
+# the last one fails
+int sub narrow_loop(code<int(int)> c) {
+    int sum = 0;
+    for (int i = 5; i >= 0; --i) {
+        sum += c(i);
+    }
+    return sum;
+}
+
+public int sub narrow_reference() {
+    return narrow_loop(\module_step());
+}
+
+public int sub narrow_closure() {
+    return narrow_loop(module_stepper());
+}
+}

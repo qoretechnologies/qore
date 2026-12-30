@@ -41,7 +41,7 @@
 module DiscordDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "user module providing a data provider API for Discord messaging services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -156,6 +156,13 @@ module DiscordDataProvider {
     @endverbatim
 
     @section Discorddataprovider_relnotes Release Notes
+
+    @subsection Discorddataprovider_v2_10 DiscordDataProvider v2.10
+    - a gateway data provider that is deleted closes the connection of its client only if the code that created the
+      provider owns the client, and if no other observer and no \c raw_callback option needs the connection; before, the
+      thread that dropped the last reference could decide it
+    - a gateway data provider cannot be copied: \c COPY-ERROR is raised; before, the end of a copy removed the original
+      from its client and could close the connection
 
     @subsection Discorddataprovider_v2_9 DiscordDataProvider v2.9
     - sandboxed code that a gateway data provider is lent to can stop its events: the connection is closed unless other

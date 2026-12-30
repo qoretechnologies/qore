@@ -91,7 +91,7 @@ ASTSymbolKind CSTSearcher::nodeTypeToSymbolKind(const char* type) {
     if (strcmp(type, "class_declaration") == 0) {
         return ASYK_Class;
     }
-    if (strcmp(type, "method_declaration") == 0) {
+    if (strcmp(type, "method_declaration") == 0 || strcmp(type, "copy_method") == 0) {
         return ASYK_Method;
     }
     if (strcmp(type, "constructor_declaration") == 0) {
@@ -147,12 +147,15 @@ bool CSTSearcher::isDeclarationNode(const char* type) {
 std::string CSTSearcher::getNodeName(TSNode node, const AstParseResult* result) {
     const char* type = ts_node_type(node);
 
-    // Constructor and destructor don't have a "name" field — use the keyword
+    // Constructor, destructor and copy method don't have a "name" field — use the keyword
     if (strcmp(type, "constructor_declaration") == 0) {
         return "constructor";
     }
     if (strcmp(type, "destructor_declaration") == 0) {
         return "destructor";
+    }
+    if (strcmp(type, "copy_method") == 0) {
+        return "copy";
     }
 
     // Try "name" field
@@ -236,12 +239,49 @@ static TSNode getNameNode(TSNode node) {
     return ts_node_is_null(nameNode) ? node : nameNode;
 }
 
+//! Returns the node whose children are the parameters of a function, method or closure, or a null node
+/** The grammar has the parameters of a copy method directly in the method.
+*/
+static TSNode getParameterList(TSNode callable, CSTCancelCheck& cancel) {
+    return strcmp(ts_node_type(callable), "copy_method") == 0
+        ? callable
+        : cst_find_named_child(callable, "parameter_list", cancel);
+}
+
+//! Returns the parameter list of a function, method or closure as written in the source, with the parentheses
+static std::string getParameterListText(TSNode callable, const AstParseResult* result, CSTCancelCheck& cancel) {
+    TSNode params = getParameterList(callable, cancel);
+    if (ts_node_is_null(params)) {
+        return "()";
+    }
+    std::string text = result->getNodeText(params);
+    if (!ts_node_eq(params, callable)) {
+        return text;
+    }
+    // only the part from the opening to the closing parenthesis
+    const uint32_t offset = ts_node_start_byte(callable);
+    size_t start = 0;
+    size_t end = 0;
+    cst_for_each_child(callable, false, cancel, [&](TSNode child) {
+        const char* type = ts_node_type(child);
+        if (strcmp(type, "(") == 0) {
+            start = ts_node_start_byte(child) - offset;
+        } else if (strcmp(type, ")") == 0) {
+            end = ts_node_end_byte(child) - offset;
+            return false;
+        }
+        return true;
+    });
+    return end > start && end <= text.size() ? text.substr(start, end - start) : "()";
+}
+
 //! Returns true if the node type has parameters and a body with local variables: functions, methods and closures
 static bool isCallableScope(const char* type) {
     return strcmp(type, "function_declaration") == 0
         || strcmp(type, "method_declaration") == 0
         || strcmp(type, "constructor_declaration") == 0
         || strcmp(type, "destructor_declaration") == 0
+        || strcmp(type, "copy_method") == 0
         || strcmp(type, "closure_expression") == 0;
 }
 
@@ -1992,8 +2032,7 @@ void CSTSearcher::collectParameters(
     std::vector<CSTScopeSymbolInfo>* vec,
     CSTCancelCheck& cancel) {
 
-    // Find parameter_list child by type (it has no field name in the grammar)
-    TSNode params = cst_find_named_child(funcNode, "parameter_list", cancel);
+    TSNode params = getParameterList(funcNode, cancel);
     if (ts_node_is_null(params)) {
         return;
     }
@@ -2125,7 +2164,8 @@ void CSTSearcher::collectScopeSymbolsFromAncestors(
                 if (strcmp(parentType, "function_declaration") == 0 ||
                     strcmp(parentType, "method_declaration") == 0 ||
                     strcmp(parentType, "constructor_declaration") == 0 ||
-                    strcmp(parentType, "destructor_declaration") == 0) {
+                    strcmp(parentType, "destructor_declaration") == 0 ||
+                    strcmp(parentType, "copy_method") == 0) {
                     // Collect locals from this block
                     collectLocalsBeforePosition(ancestors[i], result, line, col,
                                                 scopeLevel, vec, cancel);
@@ -2143,7 +2183,8 @@ void CSTSearcher::collectScopeSymbolsFromAncestors(
         } else if (strcmp(type, "function_declaration") == 0 ||
                    strcmp(type, "method_declaration") == 0 ||
                    strcmp(type, "constructor_declaration") == 0 ||
-                   strcmp(type, "destructor_declaration") == 0) {
+                   strcmp(type, "destructor_declaration") == 0 ||
+                   strcmp(type, "copy_method") == 0) {
             // Already handled via block above, but add the function itself
             // at this scope level if not already in function scope
             if (!inFunction) {
@@ -2289,8 +2330,7 @@ std::vector<CSTParamInfo> CSTSearcher::extractParameters(TSNode funcNode,
                                                           CSTCancelCheck& cancel) {
     std::vector<CSTParamInfo> params;
 
-    // Find parameter_list child by type
-    TSNode paramList = cst_find_named_child(funcNode, "parameter_list", cancel);
+    TSNode paramList = getParameterList(funcNode, cancel);
     if (ts_node_is_null(paramList)) {
         return params;
     }
@@ -2957,6 +2997,15 @@ void CSTSearcher::addOwnClassMembers(TSNode classNode, const AstParseResult* res
             detail.params = extractParameters(child, result, cancel);
             detail.isConstMethod = hasConstMethodQualifier(child, result, cancel);
             vec->push_back(std::move(detail));
+        } else if (kind == ASYK_Field) {
+            // a member outside a member group
+            CSTSymbolDetail detail;
+            detail.symbol = make_symbol_info(child, kind, getNodeName(child, result));
+            detail.symbol.docComment = docComments.get(result);
+            detail.access = extractAccessModifier(child, classNode, result, cancel);
+            detail.isStatic = hasStaticModifier(child, result, cancel);
+            detail.typeName = extractTypeName(child, classNode, result);
+            vec->push_back(std::move(detail));
         } else if (strcmp(type, "constant_declaration") == 0) {
             CSTSymbolDetail detail;
             detail.symbol = make_symbol_info(child, ASYK_Constant, getNodeName(child, result));
@@ -3136,6 +3185,7 @@ static bool isClassMemberDeclaration(const char* type) {
     return strcmp(type, "method_declaration") == 0 ||
         strcmp(type, "constructor_declaration") == 0 ||
         strcmp(type, "destructor_declaration") == 0 ||
+        strcmp(type, "copy_method") == 0 ||
         strcmp(type, "member_declaration") == 0 ||
         strcmp(type, "constant_declaration") == 0;
 }
@@ -3308,7 +3358,7 @@ bool CSTSearcher::findLocalDeclaration(
             if (i + 1 < ancestors.size()) {
                 const char* parentType = ts_node_type(ancestors[i + 1]);
                 if (isCallableScope(parentType)) {
-                    TSNode params = cst_find_named_child(ancestors[i + 1], "parameter_list", cancel);
+                    TSNode params = getParameterList(ancestors[i + 1], cancel);
                     if (!ts_node_is_null(params)) {
                         cst_for_each_child(params, true, cancel, [&](TSNode param) {
                             if (strcmp(ts_node_type(param), "parameter") == 0
@@ -3831,13 +3881,7 @@ std::string CSTSearcher::buildFunctionSignature(TSNode node, const AstParseResul
         ss << getNodeName(node, result);
     }
 
-    // Parameters — find parameter_list by type (no field name in grammar)
-    TSNode params = cst_find_named_child(node, "parameter_list", cancel);
-    if (!ts_node_is_null(params)) {
-        ss << result->getNodeText(params);
-    } else {
-        ss << "()";
-    }
+    ss << getParameterListText(node, result, cancel);
 
     if (hasConstMethodQualifier(node, result, cancel)) {
         ss << " const";

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http1ClientPollOperationImpl.qc HTTP/1.1 client poll operation implementation
 
-/** Http1ClientPollOperationImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http1ClientPollOperationImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

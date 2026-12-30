@@ -1859,21 +1859,20 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
                 SimpleRefHolder<BinaryNode> send_data(new BinaryNode());
                 while (!q->empty()) {
                     bool timed_out = false;
-                    QoreValue val = q->shift(xsink, -1, &timed_out);
+                    ValueHolder val_holder(q->shift(xsink, -1, &timed_out), xsink);
                     if (*xsink) {
                         closed = true;
                         return nullptr;
                     }
-                    if (timed_out || val.isNothing()) {
+                    if (timed_out || val_holder->isNothing()) {
                         break;
                     }
-                    if (val.getType() == NT_BINARY) {
-                        const BinaryNode* bin = val.get<const BinaryNode>();
+                    if (val_holder->getType() == NT_BINARY) {
+                        const BinaryNode* bin = val_holder->get<const BinaryNode>();
                         if (bin && bin->size() > 0) {
                             send_data->append(bin->getPtr(), bin->size());
                         }
                     }
-                    val.discard(xsink);
                 }
                 if (send_data->size() == 0) {
                     // Nothing to send
@@ -2123,7 +2122,7 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
                 return nullptr;
             }
             QoreValue data = b->ctx.extra->getKeyValue(step.target.c_str());
-            BinaryNode* bin = nullptr;
+            SimpleRefHolder<BinaryNode> bin;
             if (data.getType() == NT_BINARY) {
                 bin = data.get<BinaryNode>()->binRefSelf();
             } else if (data.getType() == NT_STRING) {
@@ -2138,7 +2137,7 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
             }
             b->sock_obj->ref();
             ReferenceHolder<SocketSendPollOperation> op(
-                new SocketSendPollOperation(xsink, bin, b->sock_obj), xsink);
+                new SocketSendPollOperation(xsink, bin.release(), b->sock_obj), xsink);
             if (*xsink) {
                 return nullptr;
             }
@@ -2527,7 +2526,7 @@ int PollPipeline::addSslUpgrade() [dom=NETWORK] {
     @since %Qore 3.0
 */
 int PollPipeline::addSend(data payload) [dom=NETWORK; flags=NAMED_ARGS] {
-    BinaryNode* bin;
+    SimpleRefHolder<BinaryNode> bin;
     if (payload.getType() == NT_BINARY) {
         bin = payload.get<BinaryNode>()->binRefSelf();
     } else if (payload.getType() == NT_STRING) {
@@ -2540,7 +2539,7 @@ int PollPipeline::addSend(data payload) [dom=NETWORK; flags=NAMED_ARGS] {
             payload.getFullTypeName());
         return -1;
     }
-    return priv->addSend(bin);
+    return priv->addSend(bin.release());
 }
 
 //! Adds an HTTP header read step
@@ -2928,7 +2927,7 @@ int PollPipeline::addSetContextValue(string context_key, string value) [flags=NA
     @since %Qore 3.0
 */
 int PollPipeline::addSetContextBinary(string context_key, data value) [flags=NAMED_ARGS] {
-    BinaryNode* bin;
+    SimpleRefHolder<BinaryNode> bin;
     if (value.getType() == NT_BINARY) {
         bin = value.get<BinaryNode>()->binRefSelf();
     } else if (value.getType() == NT_STRING) {
@@ -2941,7 +2940,7 @@ int PollPipeline::addSetContextBinary(string context_key, data value) [flags=NAM
             value.getFullTypeName());
         return -1;
     }
-    return priv->addSetContextBinary(context_key->c_str(), bin);
+    return priv->addSetContextBinary(context_key->c_str(), bin.release());
 }
 
 //! Adds a transform step that checks if a context value contains a substring

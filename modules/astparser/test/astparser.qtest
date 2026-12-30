@@ -518,6 +518,10 @@ sub test() {
         addTestCase("scoped find references and receiver filtering", \testScopedFindReferences());
         addTestCase("List assignments with generic types", \testListAssignmentGenericTypes());
         addTestCase("type names, top-level locals and self (qore#9591)", \testTypeNamesLocalsAndSelf());
+        addTestCase("comments after a declaration (qore#10448)", \testTrailingComments());
+        addTestCase("copy methods and members outside a group (qore#10448)", \testCopyMethodsAndSingleMembers());
+        addTestCase("code in copy methods (qore#10448)", \testCopyMethodScope());
+        addTestCase("parameters with default values (qore#10448)", \testParametersWithDefaults());
 %endif
         set_return_value(main());
     }
@@ -3905,6 +3909,247 @@ class MyClass {
         assertTrue(foundPrivateMember, "found privateMember");
         assertTrue(foundMyMethod, "found myMethod");
         assertTrue(foundConstructor, "found constructor");
+    }
+
+    #! Returns the doc comments of symbols or type members by their names
+    private static hash<string, *string> getDocComments(*list<auto> symbols) {
+        hash<string, *string> rv();
+        map rv{$1.name} = $1.docComment, symbols;
+        return rv;
+    }
+
+    #! A comment that documents what precedes it is not the doc comment of the next declaration
+    testTrailingComments() {
+        string code = "
+const A = 1; #!< after A
+const B = 2;
+const C = 3; /**< after C */
+const D = 4;
+const E = 5; #!< after E
+#! doc of F
+const F = 6;
+#! doc of G
+#!< not of G
+const G = 7;
+#!
+const H = 8;
+#! doc of I
+const I = 9; #!< after I
+/***/
+const J = 10;
+
+#! doc of T
+hashdecl T {
+    int a; #!< after a
+    int b;
+    #! doc of c
+    int c; #!< after c
+}
+
+enum N {
+    X = 1, #!< after X
+    Y = 2,
+    #! doc of Z
+    Z = 3,
+}
+
+class K {
+    int m; #!< after m
+    int n;
+    const O = 1; #!< after O
+    const P = 1;
+    public {
+        int q; #!< after q
+        int r;
+    }
+    f() {} #!< after f
+    g() {}
+}
+
+namespace S {
+    sub s1() {} #!< after s1
+    sub s2() {}
+}
+";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertEq(0, parser.getErrorCount());
+        AstTreeSearcher searcher();
+
+        hash<string, *string> docs = getDocComments(searcher.findSymbols(tree, "test.q", True, True));
+        assertEq({
+            "A": NOTHING, "B": NOTHING, "C": NOTHING, "D": NOTHING, "E": NOTHING,
+            "F": "#! doc of F",
+            "G": NOTHING,
+            "H": "#!",
+            "I": "#! doc of I",
+            "J": "/***/",
+        }, map {$1: docs{$1}}, ("A", "B", "C", "D", "E", "F", "G", "H", "I", "J"));
+        foreach string name in (("b", "n", "P", "r", "g", "s2")) {
+            assertTrue(docs.hasKey(name), name);
+            assertNothing(docs{name}, name);
+        }
+
+        assertEq({"a": NOTHING, "b": NOTHING, "c": "#! doc of c"},
+            getDocComments(searcher.findTypeMembers(tree, "test.q", "T")));
+        assertEq({"X": NOTHING, "Y": NOTHING, "Z": "#! doc of Z"},
+            getDocComments(searcher.findTypeMembers(tree, "test.q", "N")));
+        assertEq({"m": NOTHING, "n": NOTHING, "O": NOTHING, "P": NOTHING, "q": NOTHING, "r": NOTHING, "f": NOTHING,
+            "g": NOTHING}, getDocComments(searcher.findTypeMembers(tree, "test.q", "K")));
+        assertEq({"s1": NOTHING, "s2": NOTHING},
+            getDocComments(searcher.findTypeMembers(tree, "test.q", "S")));
+
+        # the names of B and F in the lines 2 and 7
+        assertNothing(searcher.hoverInfo(tree, ASYK_Constant, 2, 6).docComment);
+        assertEq("#! doc of F", searcher.hoverInfo(tree, ASYK_Constant, 7, 6).docComment);
+        docs = getDocComments(searcher.findScopeSymbols(tree, "test.q", 2, 6));
+        assertTrue(docs.hasKey("B"));
+        assertNothing(docs.B);
+        assertEq("#! doc of F", docs.F);
+    }
+
+    #! Copy methods and members outside a member group are members of a class
+    testCopyMethodsAndSingleMembers() {
+        string code = "
+class Base {
+    #! doc of base
+    private:internal *hash<auto> base = {};
+    copy() {}
+}
+
+class C inherits Base {
+    #! doc of a
+    private int a;
+    static string b = \"x\";
+    c;
+    Mutex d(1);
+    public {
+        int e;
+    }
+    #! doc of copy
+    private copy(C old, *hash<auto> opts = {}) {
+        a = old.a;
+    }
+    int f() { return 1; }
+}
+";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertEq(0, parser.getErrorCount());
+        AstTreeSearcher searcher();
+
+        list<auto> members = searcher.findTypeMembers(tree, "test.q", "C", False);
+        assertEq(("a", "b", "c", "d", "e", "copy", "f"), (map $1.name, members));
+        hash<auto> m = map {$1.name: $1}, members;
+        foreach string name in (("a", "b", "c", "d", "e")) {
+            assertEq(ASYK_Field, m{name}.kind, name);
+        }
+        assertEq(("int", "private", False, "#! doc of a"),
+            (m.a.typeName, m.a.access, m.a.isStatic, m.a.docComment));
+        assertEq(9, m.a.location.range.start.line);
+        assertEq(("string", True), (m.b.typeName, m.b.isStatic));
+        assertNothing(m.b.access);
+        assertNothing(m.c.typeName);
+        assertEq("Mutex", m.d.typeName);
+        assertEq("public", m.e.access);
+
+        assertEq((ASYK_Method, "private", "#! doc of copy"), (m."copy".kind, m."copy".access, m."copy".docComment));
+        assertEq((("old", "C"), ("opts", "*hash<auto>")), (map ($1.name, $1.typeName), m."copy".params));
+        assertEq("{}", m."copy".params[1].defaultVal);
+
+        # the members of the parent class come first
+        members = searcher.findTypeMembers(tree, "test.q", "C");
+        assertEq(("base", "copy", "a", "b", "c", "d", "e", "copy", "f"), (map $1.name, members));
+        assertEq(("*hash<auto>", "private:internal", "#! doc of base"),
+            (members[0].typeName, members[0].access, members[0].docComment));
+
+        list<auto> symbols = map $1.name, searcher.findSymbols(tree, "test.q");
+        assertTrue(inlist("Base::copy", symbols));
+        assertTrue(inlist("C::copy", symbols));
+    }
+
+    #! The parameters and local variables of a copy method are found in its code
+    testCopyMethodScope() {
+        string code = "class C {
+    int a;
+    static copy(C old, int num = 1) {
+        int local = num;
+        a = old.a + local;
+    }
+}
+";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertEq(0, parser.getErrorCount());
+        AstTreeSearcher searcher();
+
+        list<auto> names = map $1.name, searcher.findScopeSymbols(tree, "test.q", 4, 12);
+        foreach string name in (("old", "num", "local")) {
+            assertTrue(inlist(name, names), name);
+        }
+        # "num" in line 3 is the parameter in line 2
+        list<auto> def = searcher.resolveDefinition(tree, "test.q", 3, 20);
+        assertEq(2, def[0].range.start.line);
+        # the parameters and variables have the same scopes as in any other method, in the code and in the parameters
+        *AstTree method_tree = parser.parseString(replace(code, "copy", "func"));
+        assertEq(0, parser.getErrorCount());
+        foreach list<int> pos in (((4, 12), (3, 20), (2, 33))) {
+            list<auto> l = searcher.findScopeSymbols(tree, "test.q", pos[0], pos[1]);
+            list<auto> expected = searcher.findScopeSymbols(method_tree, "test.q", pos[0], pos[1]);
+            assertEq((map $1.name + ":" + $1.scope_level, expected),
+                (map replace($1.name, "copy", "func") + ":" + $1.scope_level, l), pos[0].toString());
+            assertTrue(inlist("num", (map $1.name, l)));
+        }
+
+        # a call of the copy method resolves to its declaration in the object's class only
+        tree = parser.parseString(code + "class D {
+    copy(D old) {}
+}
+sub test(C c, D d) {
+    C c1 = c.copy();
+    D d1 = d.copy();
+}
+");
+        assertEq(0, parser.getErrorCount());
+        assertEq(((2, 4),), (map ($1.range.start.line, $1.range.start.character),
+            searcher.resolveDefinition(tree, "test.q", 11, 14)));
+        assertEq(((8, 4),), (map ($1.range.start.line, $1.range.start.character),
+            searcher.resolveDefinition(tree, "test.q", 12, 14)));
+        # the parameters are written as in the source
+        assertEq("static copy(C old, int num = 1)", searcher.hoverInfo(tree, ASYK_Method, 2, 11).description);
+    }
+
+    #! A declaration that ends with ";" has parameters, also with default values before types with arguments
+    testParametersWithDefaults() {
+        string code = "
+class C {
+    abstract int f1(int a = 1, hash<auto> b);
+    abstract int f2(hash<auto> b, int a = 1);
+    public abstract f3(int a = 1, int c = 2, string d = 'x', list<int> b);
+    abstract int f4(hash<string, int> b = {}, int a = 1, list<hash<auto>> c);
+    synchronized int f5(int a = 1, hash<auto> b);
+    private Mutex m(1, x < y);
+    private Counter c(1);
+}
+";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertEq(0, parser.getErrorCount());
+        AstTreeSearcher searcher();
+        hash<auto> m = map {$1.name: $1}, searcher.findTypeMembers(tree, "test.q", "C");
+        hash<string, string> params = {
+            "f1": "int a, hash<auto> b",
+            "f2": "hash<auto> b, int a",
+            "f3": "int a, int c, string d, list<int> b",
+            "f4": "hash<string, int> b, int a, list<hash<auto>> c",
+            "f5": "int a, hash<auto> b",
+        };
+        foreach hash<auto> i in (params.pairIterator()) {
+            assertEq(ASYK_Method, m{i.key}.kind, i.key);
+            assertEq(i.value, (foldl $1 + ", " + $2, (map $1.typeName + " " + $1.name, m{i.key}.params)), i.key);
+        }
+        # constructor arguments of members
+        assertEq((ASYK_Field, ASYK_Field), (m.m.kind, m.c.kind));
     }
 
     testFindTypeMembersHashdecl() {

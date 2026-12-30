@@ -37,7 +37,7 @@
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.12.0";
+    version = "2.13.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -402,6 +402,9 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_13_0 CdsRestDataProvider v2.13.0
+    - Dataverse queries group rows with \c $apply after filtering and apply \c orderby_desc to each sort field
 
     @subsection cdsrestdataprovider_v2_12_0 CdsRestDataProvider v2.12.0
     - a saved position belongs to the condition of the event, and for \c new-custom-entity to the entity, so that an

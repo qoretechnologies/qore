@@ -198,6 +198,7 @@ class WebSocketClientTest inherits QUnit::Test {
         addTestCase("listener stop during WebSocket teardown", \listenerStopDuringTeardownTest());
         addTestCase("reconnect test", \reconnectTest());
         addTestCase("wedged-state reconnect recovery", \wedgedReconnectRecoveryTest());
+        addTestCase("a logger that fails does not start a second reconnect", \failingLoggerReconnectTest());
         addTestCase("data provider test", \dataProviderTest());
         addTestCase("connection data provider is delayed", \connectionDataProviderIsDelayedTest());
         addTestCase("WebSocketClient tests", \webSocketClientTests());
@@ -786,6 +787,45 @@ class WebSocketClientTest inherits QUnit::Test {
             observer.wait(EVENT_WS_CONNECTED);
             assertTrue(c.isOpen(), "wedged-state recovery must reconnect successfully");
         }
+    }
+
+    #! A logger that fails once the thread of the reconnect was started does not remove the mark of the reconnect
+    failingLoggerReconnectTest() {
+        # the server's port refuses connections until the listener is there again, so the reconnect goes on
+        int saved_port = linfo.port;
+        mServer.stopListenerID(linfo.id);
+        bool listening = False;
+        code listen = sub () {
+            if (!listening) {
+                linfo = mServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": saved_port});
+                listening = True;
+            }
+        };
+        on_exit listen();
+
+        Logger failing("reconnect", LoggerLevel::getLevelInfo());
+        ReconnectLogAppender appender();
+        failing.addAppender(appender);
+        MyObserver observer();
+        ReconnectCountingClient c({
+            "url": "ws://127.0.0.1:" + saved_port,
+            "logger": failing,
+            "reconnect": True,
+        });
+        on_exit delete c;
+        c.registerObserver(observer);
+
+        assertTrue(c.reconnect(), "the reconnect is started");
+        assertEq(1, appender.failures, "the logger failed");
+        assertTrue(c.isMarked(), "the reconnect has its mark");
+        # none is started beside it
+        assertTrue(c.reconnect());
+        assertEq(1, appender.failures, "no other thread is started");
+
+        listen();
+        observer.wait(EVENT_WS_CONNECTED);
+        assertTrue(c.isOpen());
+        assertEq(1, c.started.size(), "one reconnect ran");
     }
 
     dataProviderTest() {
@@ -1747,6 +1787,46 @@ class WedgedTestWebSocketClient inherits WebSocketClientWithSerialization {
             throw "TEST-INJECTED-FAILURE", "simulating start_thread() / startReconnect() failure";
         }
         WebSocketClient::startReconnect();
+    }
+}
+
+#! Fails when the start of a reconnect is logged
+class ReconnectLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the number of failures
+        int failures = 0;
+    }
+
+    constructor() : LoggerAppenderWithLayout("reconnect", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params.toString() =~ /starting reconnect in TID/) {
+            ++failures;
+            throw "LOGGER-ERROR", "the logger fails";
+        }
+    }
+}
+
+#! Records the reconnects that run
+class ReconnectCountingClient inherits WebSocketClientWithSerialization {
+    public {
+        #! an entry for each reconnect
+        Queue started();
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    #! Returns @ref True if a reconnect is marked as running
+    bool isMarked() {
+        return do_reconnect ?? False;
+    }
+
+    private doReconnect(int token) {
+        started.push(token);
+        WebSocketClientWithSerialization::doReconnect(token);
     }
 }
 
