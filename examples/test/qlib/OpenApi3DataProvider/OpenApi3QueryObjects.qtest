@@ -103,6 +103,7 @@ class OpenApi3QueryObjectsTest inherits QUnit::Test {
         addTestCase("lists and content", \unchangedTest());
         addTestCase("schemas without the type \"object\"", \schemaTest());
         addTestCase("reading of the delimited forms", \readTest());
+        addTestCase("reading of the properties of two objects", \readTwoObjectsTest());
 
         http = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
         on_error http.stop();
@@ -470,6 +471,25 @@ class OpenApi3QueryObjectsTest inherits QUnit::Test {
             "properties": {"d": {"type": "string", "format": "date"}},
         }),));
         assertEq("/search?d=2026-01-02", schema.processRequest("GET", "/search?d=2026-01-02").uri_path, "date");
+    }
+
+    # a server refuses an argument that is a property of two objects, also if only one of them was sent
+    readTwoObjectsTest() {
+        OpenApi3Schema schema = getSchema((
+            getParam("p", Point),
+            getParam("q", {"type": "object", "properties": {"x": {"type": "integer"}, "z": {"type": "integer"}}}),
+        ));
+        hash<auto> hdr = {};
+        assertEq({"p": {"y": 1}, "q": {"z": 2}}, schema.parseRequest("GET", "/search?y=1&z=2", NOTHING, \hdr).query,
+            "properties of one object");
+        foreach string query in (("x=1", "x=1&y=2", "z=2&x=1")) {
+            assertThrows("SCHEMA-VALIDATION-ERROR", "ambiguous query argument \"x\".*\"p\" and \"q\"",
+                sub () { schema.parseRequest("GET", "/search?" + query, NOTHING, \hdr); }, NOTHING, query);
+        }
+        # with another style, the name of the parameter tells which object has the property
+        schema = getSchema((getParam("p", Point), getParam("q", Point, {"style": "deepObject"})));
+        assertEq({"p": {"x": 1}, "q": {"x": 2}},
+            schema.parseRequest("GET", "/search?x=1&q%5Bx%5D=2", NOTHING, \hdr).query, "form and deepObject");
     }
 
     # an object is checked with its schema, and the other parameters with theirs

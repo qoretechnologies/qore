@@ -581,7 +581,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       delimiters of these styles; a text without the delimiter of the style is read in the form with commas
     - a property with the format \c date of an object in a query is sent as a date
     - a client request with an object or a list in a property of such an object is refused with \c INVALID-REQUEST, as
-      is a property with the delimiter of its style
+      is a property with the delimiter of its style; not every object that can be sent can be read by a server with this
+      module (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
+    - the error for a query argument that is a property of two objects names their parameters
 
     @section openapi3_1_22 OpenApi3 v1.22
     - scalar oneOf and anyOf parameters are converted before validation. Object query parameters retain their
@@ -5237,6 +5239,12 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     }
 
     #! Group object properties before validation. Collect exploded fields separately as one can have its object's name.
+    /** Reads fewer forms than can be sent; see
+        @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()"
+
+        @throw SCHEMA-VALIDATION-ERROR an argument belongs to the properties of two objects, also if the request has a
+        value for only one of them; or an object cannot be read from its text
+    */
     readQueryObjects(string uri, PathItemObject pio, reference<hash<UriQueryInfo>> h) {
         if ((!query_objs && !pio.query_objs) || !h.params) {
             return;
@@ -5283,7 +5291,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     continue;
                 }
                 if (exists owner) {
-                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query property %y", key);
+                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query argument %y: the object query parameters %y "
+                        "and %y both have a property that is sent with this name", key, owner, item.key);
                 }
                 owner = item.key;
             }
@@ -7058,7 +7067,16 @@ public class ParameterObject inherits ParameterBase {
     }
 
     #! Serialize a query object with delimiters outside the encoded property names and values.
-    /** @param value the object; its properties must have single values
+    /** @note More objects can be sent than a server that uses this module can read.  It does not read an object:
+        - whose schema does not have the type \c "object" itself, such as a schema with only \c oneOf
+        - with the style \c spaceDelimited or \c pipeDelimited and \c explode
+        - with the style \c form and \c explode, if a key is not declared in \c properties and the operation has
+          another object in its query parameters, or if two objects declare the key, also when only one of them is sent
+
+        With the style \c form and \c explode, a key that is not declared in \c properties and has the name of another
+        query parameter of the operation is read as that parameter.
+
+        @param value the object; its properties must have single values
         @param separator the separator of the arguments of the query
         @param get_text returns the percent-encoded text of a property for its key, its value and its schema, if it is
         declared; with this argument, \a value has the values of a request and not values read from a query: a property
