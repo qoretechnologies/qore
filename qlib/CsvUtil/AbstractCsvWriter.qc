@@ -100,8 +100,15 @@ public namespace CsvUtil {
           same value back, and with an exponent only if it has more than 15 digits before the decimal point or is
           smaller than <tt>1e-15</tt>
         - a @ref number_type "number" without a number format is written with the digits needed to read the
-          same number back. If the last binary digits of a calculation are a rounding error, as in <tt>1n / 3n</tt>,
-          the result is rounded to 36 or 37 digits
+          same number back. The writer keeps all digits when the longer decimal text
+          reproduces the stored precision, including ambiguous results of calculations. After ten zeros
+          or nines in a row the writer can omit a rounding error of at most one part in 10^20 when
+          the longer text needs more precision and differs from the result by more than one part
+          in 10^38, or omit at most one part in 10^36 when the text needs less precision. For example,
+          <tt>1000.1n - 1000n</tt> gives \c 0.1 and \c 1.00000000000001n keeps its last digit.
+          For calculated values with more than 36 significant digits, the writer may use
+          <tt>string(n)</tt> and omit digits beyond the 36th, so <tt>1n - 1e-40n</tt> can give \c 1.
+          A recurring decimal such as <tt>1n / 3n</tt> still uses 36 or 37 significant digits
         - infinite and undefined numbers are an error
 
         @note the CSV readers of this module read an empty quoted field and an empty unquoted field the same way: as an
@@ -769,7 +776,27 @@ public namespace CsvUtil {
         */
         private static string getNumberText(number n) {
             string s = string(n);
-            return number(s) == n ? s : DataProvider::getNumberText(n) ?? DataProvider::getExactNumberText(n);
+            if (number(s) == n) {
+                return s;
+            }
+            string text = DataProvider::getNumberText(n) ?? DataProvider::getExactNumberText(n);
+            # Decimal inputs recreate their precision. A sum can instead have a short decimal
+            # spelling at its own precision (1 + 1e-21), even if parsing it adds precision.
+            if (text.size() >= s.size() + 10 && text =~ /0{10}|9{10}/) {
+                number parsed = number(text);
+                # A 128-bit operand can introduce a relative error of about 3e-39.
+                # Keep the longer text if it is within a few such errors of the result.
+                if (parsed.prec() > n.prec() && abs(number(s) - n) <= abs(n) * 1e-20n
+                        && abs(parsed - n) > abs(n) * 1e-38n) {
+                    return s;
+                }
+                # Repeated addition can reach the precision limit with a much longer exact
+                # spelling of the accumulated error. Only omit errors below the output precision.
+                if (parsed.prec() < n.prec() && abs(number(s) - n) <= abs(n) * 1e-36n) {
+                    return s;
+                }
+            }
+            return text;
         }
 
         #! Returns how a field is quoted when fields are quoted by type
