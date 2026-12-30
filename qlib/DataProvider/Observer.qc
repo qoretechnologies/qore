@@ -53,4 +53,18 @@ public class Observer {
     */
     abstract update(string event_id, hash<auto> data_);
 }
+
+#! An observer that only forwards the events to the observers of another object
+/** Such an observer needs the events only while that object has an observer; see
+    @ref DataProvider::Observable::hasListeners() "Observable::hasListeners()".
+
+    @since DataProvider 3.70
+*/
+public class ForwardingObserver inherits Observer {
+    #! Returns @ref True if the object that the events are forwarded to has an observer
+    /** Must not call @ref DataProvider::Observable::hasListeners() "hasListeners()" of the object that this observer is
+        registered with, which calls this method.
+    */
+    abstract bool isListening();
+}
 }

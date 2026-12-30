@@ -304,6 +304,60 @@ public class VscDebugAdapterTest inherits QUnit::Test {
             "ended.waitForZero();\n"                                         # 39
             "printf(\"done\\n\");\n";                                         # 40
 
+        #! a program whose main code ends before its background thread; the comments are the line numbers
+        /** the thread runs on when a line can be read from the FIFO that is given as the argument
+        */
+        const LateThreadProgram = "%modern\n"                               # 1
+            "our Counter running(1);\n"                                     # 2
+            "sub late() {\n"                                                # 3
+            "    running.dec();\n"                                          # 4
+            "    ReadOnlyFile f(ARGV[0]);\n"                                # 5
+            "    *string line = f.readLine();\n"                            # 6
+            "    int last = 1;\n"                                           # 7
+            "    printf(\"late\\n\");\n"                                    # 8
+            "}\n"                                                           # 9
+            "background late();\n"                                          # 10
+            "running.waitForZero();\n"                                      # 11
+            "printf(\"main\\n\");\n";                                       # 12
+
+        #! a program whose threads all end at the same time as its main code, which waits only until they have started
+        const ShortThreadsProgram = "%modern\n"
+            "our Counter started(12);\n"
+            "for (int i = 0; i < 12; ++i) {\n"
+            "    background sub () { started.dec(); }();\n"
+            "}\n"
+            "started.waitForZero();\n";
+
+        #! an adapter whose debug server is the script itself; the test sends its events with the "testEvent" request
+        /** with the argument "silent", the server gives two threads and does not answer a later request for them;
+            otherwise it gives none; a "shutdown" command is written as output
+        */
+        const ScriptedAdapter = "%modern\n"
+            "%requires VscDebugAdapter\n"
+            "class ScriptedAdapter inherits VscDebugAdapter {\n"
+            "    private {\n"
+            "        int lists = 0;\n"
+            "    }\n"
+            "    *hash<auto> doCommandImpl(hash<auto> data) {\n"
+            "        if (data.cmd == 'program/=1/list') {\n"
+            "            if (ARGV[0] == 'silent' && lists++) {\n"
+            "                return NOTHING;\n"
+            "            }\n"
+            "            list<auto> threads = ARGV[0] == 'silent' ? (5, 6) : ();\n"
+            "            return {'result': {'1': {'scriptName': 'test.q', 'threads': threads}}};\n"
+            "        }\n"
+            "        if (data.cmd == 'shutdown') {\n"
+            "            pushEvent({'type': 'vsc_output', 'category': 'stdout', 'output': 'shutdown'});\n"
+            "        }\n"
+            "        return {'result': 'ok'};\n"
+            "    }\n"
+            "    vsc_testEvent(hash<auto> args) {\n"
+            "        pushEvent(args);\n"
+            "    }\n"
+            "}\n"
+            "ScriptedAdapter adapter();\n"
+            "adapter.run();\n";
+
         #! a program that raises an exception and catches it; the comments are the line numbers
         const ExceptionProgram = "%modern\n"                                # 1
             "try {\n"                                                        # 2
@@ -447,6 +501,11 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         addTestCase("names of threads", \threadNameTest());
 %ifndef NoProcess
         addTestCase("all threads stop and continue together", \stopAllThreadsTest());
+        addTestCase("a thread that ends after the main code of its program", \lateThreadTest());
+        addTestCase("a late thread that the IDE has not asked for", \lateThreadUnlistedTest());
+        addTestCase("the end of a program with many threads is reported once", \shortThreadsTest());
+        addTestCase("the events of threads after the end of the program", \lateEventsTest());
+        addTestCase("a debug server that does not answer in time", \silentServerTest());
         addTestCase("output written before a stop is sent before it", \outputOrderTest());
         addTestCase("sources are parsed in the mode that the interpreter gives their files", \sourceModeTest());
         addTestCase("stopAllThreads false: only the thread that stops is stopped", \stopOneThreadTest());
@@ -2576,6 +2635,187 @@ string sub gate() {
         assertTrue(proc.wait(30s), "the adapter ends");
         assertEq(0, proc.exitCode());
         assertEq((), dap.stray);
+    }
+
+    #! A thread of a program that runs on after the main code has ended is debugged until it ends
+    lateThreadTest() {
+        lateThread(True);
+    }
+
+    #! The same when the IDE has not requested the threads since the thread started
+    lateThreadUnlistedTest() {
+        lateThread(False);
+    }
+
+    #! Runs a program whose main code ends before its background thread
+    /** @param list_threads True to request the threads while both threads run
+    */
+    private lateThread(bool list_threads) {
+        TmpDir tmp("qore-vda-test-");
+        string path = writeProgram(tmp, LateThreadProgram);
+        string fifo = tmp.path + "/go";
+        assertEq(0, mkfifo(fifo), "the named pipe is created");
+        # opened for reading and writing, so that neither side waits for the other one to open it
+        File go();
+        go.open2(fifo, O_RDWR);
+
+        Process proc = startAdapter();
+        on_exit if (proc.running()) {
+            proc.terminate();
+        }
+        DapClient dap(proc);
+        launch(dap, {"program": path, "args": (fifo,), "stopOnEntry": False});
+        hash<auto> r = dap.request("setBreakpoints", {"source": {"path": path},
+            "breakpoints": ({"line": 7},) + (list_threads ? ({"line": 12},) : ())});
+        assertTrue(r.success, r.message);
+        r = dap.request("configurationDone");
+        assertTrue(r.success, r.message);
+
+        if (list_threads) {
+            hash<auto> stopped = dap.waitForEvent("stopped");
+            assertEq(12, topFrame(dap, stopped.body.threadId).line);
+            r = dap.request("threads", NOTHING, False);
+            assertTrue(r.success, r.message);
+            assertEq(2, r.body.threads.size(), sprintf("%y", r.body));
+            r = dap.request("continue", {"threadId": stopped.body.threadId});
+            assertTrue(r.success, r.message);
+        }
+
+        # the main code has ended; the thread still waits for the line
+        dap.waitForEvent("exited");
+        go.write("go\n");
+
+        # it stops at its breakpoint, and the session ends when it has ended
+        hash<auto> stopped = dap.waitForEvent("stopped");
+        assertEq("breakpoint", stopped.body.reason);
+        hash<auto> frame = topFrame(dap, stopped.body.threadId);
+        assertEq("late", frame.name);
+        assertEq(7, frame.line);
+        assertEq((), dap.getEvents("terminated"));
+        r = dap.request("continue", {"threadId": stopped.body.threadId});
+        assertTrue(r.success, r.message);
+        dap.waitForEvent("terminated");
+        assertEq("main\nlate\n", join("", dap.getOutput("stdout")));
+
+        r = dap.request("disconnect");
+        assertTrue(r.success, r.message);
+        proc.closeStdin();
+        assertTrue(proc.wait(30s), "the adapter ends");
+        assertEq(0, proc.exitCode());
+        assertEq((), dap.stray);
+    }
+
+    #! The end of the program is reported once, however many of its threads end at the same time
+    shortThreadsTest() {
+        TmpDir tmp("qore-vda-test-");
+        string path = writeProgram(tmp, ShortThreadsProgram);
+        Process proc = startAdapter();
+        on_exit if (proc.running()) {
+            proc.terminate();
+        }
+        DapClient dap(proc);
+        launch(dap, {"program": path, "stopOnEntry": False});
+        hash<auto> r = dap.request("configurationDone");
+        assertTrue(r.success, r.message);
+        dap.waitForEvent("terminated");
+        # all threads have been reported as ended before
+        assertEq(1, dap.getEvents("exited").size());
+        assertEq(12, (select dap.getEvents("thread"), $1.body.reason == "exited").size());
+        assertEq((), dap.stray);
+        assertEq(0, endSession(dap, proc));
+    }
+
+    #! The threads of the program that the debug server lists have ended, and their events follow
+    lateEventsTest() {
+        Process proc = startScriptedAdapter("no-threads");
+        on_exit if (proc.running()) {
+            proc.terminate();
+        }
+        DapClient dap(proc);
+        attachScripted(dap);
+        threadEnds(dap, 5);
+        assertEq(1, dap.getEvents("terminated").size());
+        threadEnds(dap, 6);
+        threadEnds(dap, 7);
+        assertEq(1, dap.getEvents("terminated").size(), "the end of the session is reported once");
+        assertEq(("shutdown",), dap.getOutput("stdout"), "and the debugging is ended once");
+        assertEq(1, endSession(dap, proc));
+    }
+
+    #! The threads that are known count when the debug server does not answer the request for the threads
+    silentServerTest() {
+        Process proc = startScriptedAdapter("silent");
+        on_exit if (proc.running()) {
+            proc.terminate();
+        }
+        DapClient dap(proc);
+        attachScripted(dap);
+        # a thread that has attached after the only answer
+        sendEvent(dap, {"cmd": "interrupt", "func": "attach", "tid": 7});
+        threadEnds(dap, 5);
+        assertEq((), dap.getEvents("terminated"), "the threads 6 and 7 run");
+        threadEnds(dap, 6);
+        assertEq((), dap.getEvents("terminated"), "the thread 7 runs");
+        assertEq((), dap.getOutput("stdout"));
+        threadEnds(dap, 7);
+        assertEq(1, dap.getEvents("terminated").size(), "the last known thread has ended");
+        assertEq(1, endSession(dap, proc));
+    }
+
+    #! Starts the script with the adapter whose debug server is the script itself
+    private Process startScriptedAdapter(string arg) {
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        # the text of the script is given in the command line, so that it needs no file
+        return new Process(qore_exe, ("-e", ScriptedAdapter, "--", arg), {
+            "env": Process::getEnvironment() + {
+                "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+            },
+        });
+    }
+
+    #! Attaches to the program of the script and ends the configuration phase
+    private attachScripted(DapClient dap) {
+        hash<auto> r = dap.request("initialize", {"adapterID": "qore", "linesStartAt1": True,
+            "columnsStartAt1": True, "pathFormat": "path"});
+        assertTrue(r.success, r.message);
+        r = dap.request("attach", {"program": "1"});
+        assertTrue(r.success, r.message);
+        r = dap.request("configurationDone");
+        assertTrue(r.success, r.message);
+        # the adapter asks for the program with its first event
+        sendEvent(dap, {"cmd": "none"});
+    }
+
+    #! Sends an event of the debug server to the adapter and waits until it has been handled
+    private sendEvent(DapClient dap, hash<auto> event) {
+        hash<auto> r = dap.request("testEvent", {"type": "event", "pgmid": 1} + event);
+        assertTrue(r.success, r.message);
+        r = dap.request("testEvent", {"type": "vsc_output", "category": "console", "output": "handled"});
+        assertTrue(r.success, r.message);
+        dap.waitFor(bool sub (hash<auto> m) {
+            return m.event == "output" && m.body.category == "console" && m.body.output == "handled";
+        }, "output after the event");
+    }
+
+    #! Sends the event of a thread that has left the program
+    private threadEnds(DapClient dap, int tid) {
+        sendEvent(dap, {"cmd": "run", "runstate": "detach", "tid": tid});
+    }
+
+    #! Ends the session and returns the number of the "terminated" events for the end of the program not yet taken
+    /** the "disconnect" request and the end of the adapter give one more each
+    */
+    private int endSession(DapClient dap, Process proc) {
+        hash<auto> r = dap.request("disconnect");
+        assertTrue(r.success, r.message);
+        proc.closeStdin();
+        # reads all messages until the end of the adapter
+        assertThrows("DAP-ERROR", sub () {
+            dap.waitForEvent("no-such-event");
+        });
+        assertTrue(proc.wait(30s), "the adapter ends");
+        assertEq(0, proc.exitCode());
+        return dap.getEvents("terminated").size() - 2;
     }
 
     stopAllThreadsTest() {

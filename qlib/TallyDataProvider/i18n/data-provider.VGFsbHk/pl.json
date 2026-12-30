@@ -2596,8 +2596,8 @@
           "message": "Interwał odpytywania w sekundach"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "Interwał odpytywania w sekundach (minimum `30`, domyślnie `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "Interwał odpytywania w sekundach (minimum `30`, domyślnie `60`).\n\nJeśli Tally zapisuje częściowe zgłoszenia formularza, każde odpytanie ponownie odczytuje zgłoszenia od najstarszego nieukończonego, maksymalnie z tygodnia. Dla formularza z tysiącami zgłoszeń tygodniowo użyj dłuższego interwału."
         }
       }
     }

@@ -1441,6 +1441,8 @@ public class OwnRestClientsTest inherits QUnit::Test {
         owned -= managers;
         # a client that keeps a connection manager for another origin; see HttpClientIo/OwnedManagers.qtest
         assertTrue(remove owned.OneRecordClient);
+        # a client that keeps its connection and what belongs to it; see WebSocketClient/WebSocketClientOwner.qtest
+        assertTrue(remove owned.WebSocketClient);
         assertEq(sort(keys (found - keys other)), sort(keys owned),
             "a class makes what it keeps for the first request with HttpClientIo::AbstractOwnedObjects");
         # the providers that inherit AbstractGeminiModelProvider; for the models, see localModels()

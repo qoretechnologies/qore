@@ -40,9 +40,9 @@ public class CloseWatchDataProviderBase inherits CloseDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only detect events after this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only detect events after this date/time",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
@@ -50,8 +50,7 @@ public class CloseWatchDataProviderBase inherits CloseDataProviderBase,
     #! Creates the object with a REST client
     constructor(CloseRestClient::CloseRestClientIo rest, *hash<auto> options)
             : CloseDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread

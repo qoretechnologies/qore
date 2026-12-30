@@ -511,9 +511,26 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             return new StreamReader(stream, opts.encoding, opts.encoding_errors);
         }
 
-        # the encoding of the text is determined by the rules shared by all HTTP clients (see
-        # get_http_body_encoding()) from the headers and the start of the body, with the encoding option as the
-        # assumed encoding
+        return FileLocationHandlerHttp::getTextStreamReader(stream, response.headers,
+            opts.encoding ?? HttpIoSupport::DefaultAssumedEncoding, opts.encoding, opts.encoding_errors);
+    }
+
+    #! Returns a stream reader for the text of a decoded response body
+    /** The encoding of the text is determined by the rules shared by all HTTP clients (see
+        @ref Qore::get_http_body_encoding() "get_http_body_encoding()") from the headers and the start of the body
+
+        @param stream the stream of the body
+        @param headers the headers of the response with lower-case names
+        @param assumed the encoding assumed for text whose encoding is not determined otherwise
+        @param encoding the encoding of a body that is not text
+        @param encoding_errors the \c encoding_errors option
+
+        @return a stream reader for the text without its byte order mark, if any
+
+        @since FileLocationHandler 3.25
+    */
+    static Qore::StreamReader getTextStreamReader(Qore::InputStream stream, *hash<auto> headers, string assumed,
+            *string encoding, *string encoding_errors) {
         binary start;
         while (start.size() < HttpIoSupport::EncodingSniffSize) {
             *binary b = stream.read(HttpIoSupport::EncodingSniffSize - start.size());
@@ -522,11 +539,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             }
             start += b;
         }
-        auto content_type = response.headers."content-type";
-        if (content_type.typeCode() == NT_LIST) {
-            content_type = content_type[0];
-        }
-        string assumed = opts.encoding ?? HttpIoSupport::DefaultAssumedEncoding;
+        *string content_type = HttpIoSupport::getHeaderValue(headers."content-type");
         *string enc = get_http_body_encoding(content_type, start, assumed);
         if (enc && start) {
             # a byte order mark is not part of the text: the decoded start of the body is shorter by its size
@@ -542,7 +555,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             stream = new HttpIoPrefixInputStream(start, stream);
         }
         # a body that is not text is read in the encoding option, as before
-        return new StreamReader(stream, enc ?? opts.encoding, opts.encoding_errors);
+        return new StreamReader(stream, enc ?? encoding, encoding_errors);
     }
 
     #! Retrieves a binary file from the given location
@@ -1384,6 +1397,11 @@ class HttpIoSupport {
             throw "SOCKET-TIMEOUT", ex.desc, ex.arg;
         }
         throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Returns the value of a header that has one value; the first one is used if it was sent more than once
+    static *string getHeaderValue(auto value) {
+        return value.typeCode() == NT_LIST ? value[0] : value;
     }
 
     #! Returns the body of a response as a string

@@ -76,6 +76,9 @@ public class CsvProfiler {
         @param opts options:
         - \c max_rows (int): the maximum number of rows read (default @ref DefaultMaxRows); the total row count is
           still reported
+        - \c timeout (timeout): positive milliseconds or a positive relative time for the whole call, including
+          format detection, decoding and counting records after \c max_rows. Checked between stages and records
+          (since CsvUtil 1.20)
         - \c separator (string): the separator, instead of detecting it
         - \c encoding (string): the character encoding, instead of detecting it
         - \c quote (string): the field quote character (default \c "\""); fields are quoted with it and
@@ -83,9 +86,46 @@ public class CsvProfiler {
 
         @return a grid with one sheet named \c "csv", in which every cell is a string and empty lines are empty rows
 
-        @throw CSV-PROFILE-ERROR the \c max_rows option is not positive, or the \c quote option is not one character
+        @throw CSV-PROFILE-ERROR invalid \c max_rows, \c quote or \c timeout
+        @throw CSV-PROFILE-TIMEOUT the time limit expired before the grid was complete
     */
     static hash<TabularWorkbookGrid> readGrid(binary data, *hash<auto> opts) {
+        int start = exists opts.timeout ? clock_getmicros_monotonic() : 0;
+        return readGridImpl(data, opts, start, timeoutMicros(opts));
+    }
+
+    private static int timeoutMicros(*hash<auto> opts) {
+        if (!exists opts.timeout) {
+            return 0;
+        }
+        auto limit = opts.timeout;
+        if (limit.typeCode() == NT_INT && limit > 0 && limit <= 9223372036854775) {
+            return limit * 1000;
+        }
+        if (limit.typeCode() == NT_DATE && limit.relative()) {
+            int us;
+            try {
+                us = get_duration_microseconds(limit);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "INVALID-DATE") {
+                    rethrow;
+                }
+                throw "CSV-PROFILE-ERROR", "timeout is too large to represent in microseconds";
+            }
+            if (us > 0) {
+                return us;
+            }
+        }
+        throw "CSV-PROFILE-ERROR", "timeout must be a positive number of milliseconds or a positive relative time";
+    }
+
+    private static nothing checkTimeout(int start, int us) {
+        if (us && clock_getmicros_monotonic() - start >= us) {
+            throw "CSV-PROFILE-TIMEOUT", sprintf("CSV profiling exceeded the timeout of %d microseconds", us);
+        }
+    }
+
+    private static hash<TabularWorkbookGrid> readGridImpl(binary data, *hash<auto> opts, int start, int us) {
         int max_rows = opts.max_rows ?? DefaultMaxRows;
         if (max_rows <= 0) {
             throw "CSV-PROFILE-ERROR", sprintf("max_rows must be positive; got %d", max_rows);
@@ -94,6 +134,7 @@ public class CsvProfiler {
             throw "CSV-PROFILE-ERROR", sprintf("quote must be one character; got %s",
                 DataProvider::AbstractDataProvider::getErrorValue(opts.quote));
         }
+        checkTimeout(start, us);
         hash<TabularTextFormat> format = sniffTextFormat(data, opts.quote);
         if (opts.encoding) {
             format.encoding = opts.encoding;
@@ -101,7 +142,9 @@ public class CsvProfiler {
         if (opts.separator) {
             format.separator = opts.separator;
         }
+        checkTimeout(start, us);
         string text = decode(data, format.encoding);
+        checkTimeout(start, us);
 
         hash<TabularSheetGrid> sheet({"name": "csv"});
         int rows = 0;
@@ -114,11 +157,15 @@ public class CsvProfiler {
                 "header_lines": 0,
             });
             while (i.next()) {
+                if (us) {
+                    checkTimeout(start, us);
+                }
                 if (++rows <= max_rows) {
                     sheet.rows += (i.getRecordList(),);
                 }
             }
         }
+        checkTimeout(start, us);
         if (rows > max_rows) {
             sheet.row_count = rows;
         }
@@ -136,11 +183,17 @@ public class CsvProfiler {
 
         @return the profile, including the detected text format
 
-        @throw CSV-PROFILE-ERROR the \c max_rows option is not positive
+        @throw CSV-PROFILE-ERROR invalid grid options, see @ref readGrid()
+        @throw CSV-PROFILE-TIMEOUT the time limit expired while reading or profiling the grid (since CsvUtil 1.20)
     */
     static hash<TabularWorkbookProfile> profile(binary data, *hash<auto> opts,
             *hash<TabularProfileOptions> profile_opts) {
-        return TabularProfiler::profile(readGrid(data, opts), profile_opts);
+        int start = exists opts.timeout ? clock_getmicros_monotonic() : 0;
+        int us = timeoutMicros(opts);
+        hash<TabularWorkbookProfile> result = TabularProfiler::profile(readGridImpl(data, opts, start, us),
+            profile_opts);
+        checkTimeout(start, us);
+        return result;
     }
 
     #! Detects the character encoding and byte order mark

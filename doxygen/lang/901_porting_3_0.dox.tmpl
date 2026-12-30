@@ -556,6 +556,11 @@
     @ref hash_complex_types_literals "the types of hash literals").  This applies also if the fold is an operand of
     <tt>? :</tt>, <tt>+</tt>, <tt>-</tt> or <tt>*</tt> and the result of that operator can be no value.
 
+    @par An Iterator Stored as a List Is Read Before the Store
+    A store that makes a list of an iterator, such as an assignment to a <tt>list&lt;int&gt;</tt>, reads it with no lock
+    held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
+    to a list or hash that threads can share, reads it before it checks the other values (issue #9672).
+
     @section porting_3_0_strings Strings, Encodings and Formatting
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
@@ -1213,6 +1218,12 @@
     \c http_fields_at_top_level set to @ref False, as they read the fields of a response at its top level (see
     @ref restclientv2_7 "RestClient v2.7"; issue #6869).
 
+    @par REST Clients Raise a Server's Error Code Only if It Has the Form of One
+    @ref restclientintro "RestClient", @ref restclientiointro "RestClientIo" and the clients based on them raise the
+    code in an answer's body only if it is one according to @ref HttpUtil::RemoteErrorCodeForm "RemoteErrorCodeForm"
+    (ex: \c SOME-ERROR, \c ValueError, but not \c THREAD-CANCELLED, which tells that the calling code was stopped);
+    otherwise they raise their own code, such as \c REST-RESPONSE-ERROR, and the description contains the text.
+
     @par Concurrent Steps of a Socket Poll Operation
     On a native socket or accept operation, @ref Qore::SocketPollOperation::continuePoll() "continuePoll()" raises
     \c SOCKET-POLL-OPERATION-ERROR if another step is running and \c SOCKET-POLL-OPERATION-ENDED after a failure or
@@ -1233,6 +1244,12 @@
     data frame is skipped; the connection stays open, where WebSocketClient 2.3 closed it with code 1011
     (@ref wsc_v2_5 "WebSocketClient 2.5"; issue #8735).
 
+    @par Sandboxed Code Disconnects Only WebSocket Clients of Its Own
+    @ref WebSocketClient::WebSocketClient::disconnect() "WebSocketClient::disconnect()" raises \c PERMISSION-DENIED for
+    sandboxed code that was lent the client, as do sending a close frame and getting its poll operation; a client that
+    the code makes or gets from a connection for itself is its own (@ref wsc_v2_25 "WebSocketClient 2.25"; issue
+    #10065).
+
     @par The WebSocketClient Raw Callback's Return Value Is Ignored for a Ping, a Pong or a Close Frame
     The return value of the \c raw_callback of @ref websocketclientintro "WebSocketClient" for a ping, a pong or a
     close frame is ignored on every protocol, so @ref WebSocketClient::WSC_Continue "WSC_Continue" no longer skips the
@@ -1250,6 +1267,11 @@
     ping, pong, and close frames after handling (including the client's close answer after a server-initiated close)
     with its return value ignored, and once per reassembled fragmented message with \c fin set, where 2.x called it per
     frame before handling and honored its return value (@ref websockethandler_v2_8 "WebSocketHandler 2.8"; issue #9048).
+
+    @par The Close Reason of a WebSocket No Longer Has the Text of an Exception
+    If @ref WebSocketHandler::WebSocketConnection::gotMessage() "WebSocketConnection::gotMessage()" raises an
+    exception, the client gets the code 1011 as before, but a fixed reason instead of the text of the exception, which
+    is not logged either (@ref websockethandler_v2_26 "WebSocketHandler 2.26"; issue #10424).
 
     @par Accepted Sockets Do Not Resolve the Peer's Hostname by Default
     Socket::accept() and Socket::acceptSSL() no longer look up the peer's hostname, so the accepted Socket's
@@ -2116,9 +2138,6 @@
 
     @section porting_3_0_modules Standard Modules and Tools
 
-    @par Literal Dollar Signs in Paths and Other Strings
-    @ref Util::substitute_env_vars() "substitute_env_vars()" now reads <tt>$$</tt> as one literal dollar sign. Use <tt>$$$$</tt> for two.
-
     @anchor porting_3_0_csv_rfc4180
     @par CsvUtil Writes and Reads RFC 4180 CSV Data by Default
     The @ref csvutilintro "CsvUtil" writers escape quotes by doubling them and the readers read a backslash as an
@@ -2337,6 +2356,12 @@
     <a href="https://github.com/qoretechnologies/qore/issues/10342">issue 10342</a>).
 
     @section porting_3_0_sandboxing Sandboxing and Restricted Code
+
+    @par Shared Objects Cannot Be Mutated by Functional-Domain-Restricted Code
+    Code with a functional-domain restriction can no longer change a @ref sandbox_shared_objects "shared object" that it
+    did not create, also with @ref sandbox_shared_builtin_methods "builtin methods" of loggers, \c ThreadPool,
+    \c DataFrame and \c ml (not \c Queue, \c Channel or \c TreeMap), nor share or update objects outside a module, as a
+    \c CaptureAppender (@ref logger_registered_appenders "registered appenders") does (issue #9015).
 
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows

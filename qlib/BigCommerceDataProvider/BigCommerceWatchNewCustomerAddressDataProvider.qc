@@ -26,8 +26,8 @@
 public namespace BigCommerceDataProvider {
 
 #! Watch provider that triggers when a new customer address is created in BigCommerce
-/** The BigCommerce customer addresses API does not support date filtering, so this provider
-    relies on the seen_ids deduplication mechanism in the base class to detect new addresses.
+/** The BigCommerce customer addresses API returns no dates, so every look reads all addresses and reports the ones
+    whose IDs are not known yet; the ones that are there at the first look are not reported.
 */
 public class BigCommerceWatchNewCustomerAddressDataProvider inherits BigCommerceWatchDataProviderBase {
     public {
@@ -37,7 +37,7 @@ public class BigCommerceWatchNewCustomerAddressDataProvider inherits BigCommerce
             "desc": "Triggers when a new customer address is created in BigCommerce",
             "type": "BigCommerceWatchNewCustomerAddressDataProvider",
             "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
+            "constructor_options": WatchConstructorOptions - "start_date",
         };
     }
 
@@ -56,23 +56,17 @@ public class BigCommerceWatchNewCustomerAddressDataProvider inherits BigCommerce
         return "Triggers when a new customer address is created in BigCommerce";
     }
 
-    #! Fetches customer address records
-    /** No date filter available on this endpoint; relies on seen_ids deduplication */
+    #! Fetches all customer addresses
     private list<hash<auto>> fetchRecords(date since) {
-        hash<auto> params = {
-            "limit": string(DefaultPageSize),
-        };
-        hash<auto> response = doGetV3("customers/addresses", params);
-        if (response.data.typeCode() == NT_LIST) {
-            return response.data;
-        }
-        return ();
+        return fetchCustomerAddresses();
     }
 
-    #! Returns the timestamp from a record
-    /** Customer addresses do not have date fields, so return NOTHING to rely on
-        ID-based deduplication only
-    */
+    #! Customer addresses have no date, so they are known by their IDs
+    private string getUndatedRecords() {
+        return WUR_FULL_LIST;
+    }
+
+    #! Customer addresses have no date
     private *date getRecordTimestamp(hash<auto> record) {
         return NOTHING;
     }

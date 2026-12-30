@@ -1,0 +1,354 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests of the streams of rest:// locations and of conn:// locations of REST connections: the body is read while the
+# server sends it, with the request of the matching call that returns the whole file (qore#10318)
+
+%modern
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../RestClientIo"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires FileLocationHandler
+%requires FileLocationTestConnectionProvider
+%requires StagedHttpServer
+
+%exec-class RestLocationStreamsTest
+
+public class RestLocationStreamsTest inherits QUnit::Test {
+    private {
+        StagedServer server;
+
+        #! the start of the locations of a client that the handler makes, and of the client of a connection
+        list<string> bases;
+
+        const Part1 = binary("the first part, ");
+        const Part2 = binary("and the rest");
+        const Whole = Part1 + Part2;
+    }
+
+    constructor() : Test("streams of REST locations", "1.0") {
+        addTestCase("the first part before the rest", \firstPartTest());
+        addTestCase("the request of the whole file", \requestTest());
+        addTestCase("text encodings", \encodingTest());
+        addTestCase("structured and other data", \dataTest());
+        addTestCase("a location with a schema", \schemaTest());
+        addTestCase("error responses", \errorTest());
+        addTestCase("a body that was cut off", \cutTest());
+        addTestCase("timeouts", \timeoutTest());
+        addTestCase("a stream that is not read to its end", \dropTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new StagedServer();
+        TestStore::conns."rest-streams" = new RestConnection("rest-streams", "",
+            regex_subst(server.url, "^http", "rest"), {});
+        TestStore::conns."rest-streams-short" = new RestConnection("rest-streams-short", "",
+            regex_subst(server.url, "^http", "rest"), {}, {"timeout": 2000});
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+            get_script_dir() + "FileLocationTestConnectionProvider.qm"});
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+        bases = (regex_subst(server.url, "^http", "rest"), "conn://rest-streams");
+    }
+
+    globalTearDown() {
+        remove TestStore::conns."rest-streams";
+        remove TestStore::conns."rest-streams-short";
+        server.stop();
+        delete server;
+    }
+
+    setUp() {
+        server.answers = {};
+        server.takeRequests();
+    }
+
+    private binary all(InputStream s) {
+        binary rv = binary();
+        while (*binary b = s.read(4096)) {
+            rv += b;
+        }
+        return rv;
+    }
+
+    private binary take(InputStream s, int size) {
+        binary rv = binary();
+        while (rv.size() < size) {
+            *binary b = s.read(size - rv.size());
+            if (!b) {
+                break;
+            }
+            rv += b;
+        }
+        return rv;
+    }
+
+    firstPartTest() {
+        foreach string base in (bases) {
+            server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "hold": True};
+            InputStream s = FileLocationHandler::getBinaryStreamFromLocation(base + "/a");
+            # the server sends the rest only after this
+            assertEq(Part1, take(s, Part1.size()), base);
+            server.release();
+            assertEq(Part2, all(s), base);
+
+            # a reader reads the start of the text for its encoding first
+            string line = strmul("x", 5000) + "\n";
+            server.answers."/a" = <StagedAnswer>{
+                "headers": {"Content-Type": "text/plain; charset=utf-8"},
+                "parts": (binary(line), Part2),
+                "hold": True,
+            };
+            StreamReader r = FileLocationHandler::getStreamReaderFromLocation(base + "/a");
+            assertEq(line, r.readLine(NOTHING, False), base);
+            server.release();
+            assertEq(Part2.toString(), r.readString(), base);
+        }
+    }
+
+    requestTest() {
+        # a server that answers by Accept gives the same both ways
+        server.answers."/a" = hash<StagedAnswer> sub (hash<auto> hdr) {
+            return <StagedAnswer>{
+                "headers": {"Content-Type": "text/plain; charset=utf-8"},
+                "parts": (binary("accept: " + (hdr.accept ?? "none")),),
+            };
+        };
+        foreach string base in (bases) {
+            foreach string opt in ("", "{headers={Accept=text/csv,X-Test=yes}}") {
+                string loc = base + "/a" + opt;
+                string text = FileLocationHandler::getTextFileFromLocation(loc);
+                assertEq(text, FileLocationHandler::getStreamReaderFromLocation(loc).readString(), loc);
+                binary bin = FileLocationHandler::getBinaryFileFromLocation(loc);
+                assertEq(bin, all(FileLocationHandler::getBinaryStreamFromLocation(loc)), loc);
+                list<hash<auto>> l = server.takeRequests();
+                assertEq(4, l.size(), loc);
+                assertEq(l[0], l[1], loc);
+                assertEq(l[2], l[3], loc);
+                assertEq(opt ? "text/csv" : "*/*", l[1].accept, loc);
+            }
+        }
+    }
+
+    encodingTest() {
+        hash<auto> cases = {
+            "charset": {"type": "text/csv; charset=iso-8859-1", "data": <e4f6fc>},
+            "utf-8": {"type": "text/plain; charset=utf-8", "data": binary("äöü")},
+            "utf-16 with a byte order mark": {
+                "type": "text/plain; charset=utf-16",
+                "data": <fffe> + binary(convert_encoding("äöü", "UTF-16LE")),
+            },
+            "utf-8 with a byte order mark": {"type": "text/plain", "data": <efbbbf> + binary("äöü")},
+            "json": {"type": "application/json", "data": binary("\"äöü\"")},
+        };
+        foreach string base in (bases) {
+            foreach hash<auto> i in (cases.pairIterator()) {
+                binary b = i.value.data;
+                server.answers."/a" = <StagedAnswer>{
+                    "headers": {"Content-Type": i.value.type},
+                    # the first part ends inside a character
+                    "parts": (b.substr(0, b.size() - 1), b.substr(b.size() - 1)),
+                };
+                string text = FileLocationHandler::getStreamReaderFromLocation(base + "/a").readString();
+                assertEq(FileLocationHandler::getTextFileFromLocation(base + "/a"), text, base + ": " + i.key);
+                assertTrue(convert_encoding(text, "UTF-8").find("äöü") >= 0, base + ": " + i.key);
+                assertFalse(convert_encoding(text, "UTF-8") =~ /^\x{feff}/u, base + ": " + i.key);
+            }
+        }
+        # the encoding option of a connection's location
+        server.answers."/a" = <StagedAnswer>{"headers": {"Content-Type": "text/csv"}, "parts": (<e4f6fc>,)};
+        string text = FileLocationHandler::getStreamReaderFromLocation(bases[1] + "/a{encoding=ISO-8859-1}")
+            .readString();
+        assertEq("äöü", convert_encoding(text, "UTF-8"));
+    }
+
+    dataTest() {
+        foreach string base in (bases) {
+            # data that the client of a rest:// location deserializes are the same as with the whole read; those of a
+            # connection are given as received
+            foreach string text in ("\"a string\"", "{\"a\" :  1}", "{not json", "") {
+                server.answers."/a" = <StagedAnswer>{
+                    "headers": {"Content-Type": "application/json"},
+                    "parts": (binary(text),),
+                };
+                string l = sprintf("%s %y", base, text);
+                assertEq(result(\FileLocationHandler::getBinaryFileFromLocation(), base),
+                    result(auto sub (string loc) {
+                        return all(FileLocationHandler::getBinaryStreamFromLocation(loc));
+                    }, base), l);
+                assertEq(result(\FileLocationHandler::getTextFileFromLocation(), base),
+                    result(auto sub (string loc) {
+                        return FileLocationHandler::getStreamReaderFromLocation(loc).readString() ?? "";
+                    }, base), l);
+            }
+            # text and data of other types are read while the server sends them
+            foreach string type in ("application/x-ndjson", "application/zip", "text/csv") {
+                server.answers."/a" = <StagedAnswer>{
+                    "headers": {"Content-Type": type},
+                    "parts": (Part1, Part2),
+                    "hold": True,
+                };
+                InputStream s = FileLocationHandler::getBinaryStreamFromLocation(base + "/a");
+                assertEq(Part1, take(s, Part1.size()), base + " " + type);
+                server.release();
+                assertEq(Part2, all(s), base + " " + type);
+            }
+            # a content encoding is decoded
+            server.answers."/a" = <StagedAnswer>{"headers": {"Content-Encoding": "gzip"}, "parts": (gzip(Whole),)};
+            assertEq(Whole, all(FileLocationHandler::getBinaryStreamFromLocation(base + "/a")), base);
+        }
+        # a client that passes content encodings through: the octets are given as received, also as text; the charset
+        # of the response is that of the decoded text, so it is not applied to them
+        server.answers."/a" = <StagedAnswer>{
+            "headers": {"Content-Type": "text/plain; charset=utf-16", "Content-Encoding": "gzip"},
+            "parts": (gzip(Whole),),
+        };
+        AbstractFileLocationHandler handler = FileLocationHandler::getRestHandlerForClient(new RestClientIo({
+            "url": server.url,
+            "encoding_passthru": True,
+        }));
+        assertEq(gzip(Whole), all(handler.getBinaryStream("rest", "/a", {})));
+        assertEq(gzip(Whole), binary(handler.getStreamReader("rest", "/a", {"encoding": "ISO-8859-1"}).readString()));
+        server.answers."/a" = <StagedAnswer>{
+            "headers": {"Content-Type": "application/json"},
+            "parts": (binary("\"a string\""),),
+        };
+        assertEq("a string", FileLocationHandler::getStreamReaderFromLocation(bases[0] + "/a").readString());
+        assertEq("\"a string\"", FileLocationHandler::getStreamReaderFromLocation(bases[1] + "/a").readString());
+    }
+
+    #! Returns the result of a read or the code of its error
+    private auto result(code read, string base) {
+        try {
+            return read(base + "/a");
+        } catch (hash<ExceptionInfo> ex) {
+            return "error " + ex.err;
+        }
+    }
+
+    #! With a schema, the response is received whole and validated, as with the whole read
+    schemaTest() {
+        TmpDir dir();
+        string path = dir.path + "/schema.json";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("{\"swagger\":\"2.0\",\"info\":{\"title\":\"t\",\"version\":\"1\"},\"paths\":{\"/a\":{\"get\":{"
+                "\"produces\":[\"application/json\"],\"responses\":{\"200\":{\"description\":\"ok\",\"schema\":{"
+                "\"type\":\"string\"}}}}}}}");
+        }
+        string base = bases[0];
+        code get = auto sub (code read) {
+            try {
+                return read(sprintf("%s/a{swagger=%s}", base, path));
+            } catch (hash<ExceptionInfo> ex) {
+                return "error " + ex.err;
+            }
+        };
+        foreach string text in ("\"a string\"", "{\"a\":1}") {
+            server.answers."/a" = <StagedAnswer>{
+                "headers": {"Content-Type": "application/json"},
+                "parts": (binary(text),),
+            };
+            auto whole = get(\FileLocationHandler::getBinaryFileFromLocation());
+            assertEq($# ? NT_STRING : NT_BINARY, whole.typeCode(), sprintf("%y: %y", text, whole));
+            assertEq(whole, get(auto sub (string loc) {
+                return all(FileLocationHandler::getBinaryStreamFromLocation(loc));
+            }), text);
+            assertEq(get(\FileLocationHandler::getTextFileFromLocation()), get(auto sub (string loc) {
+                return FileLocationHandler::getStreamReaderFromLocation(loc).readString() ?? "";
+            }), text);
+        }
+    }
+
+    errorTest() {
+        foreach string base in (bases) {
+            server.answers."/a" = <StagedAnswer>{
+                "status": 404,
+                "headers": {"Content-Type": "application/json"},
+                "parts": (binary("{\"message\":"), binary("\"none\"}")),
+            };
+            *hash<ExceptionInfo> whole;
+            try {
+                FileLocationHandler::getBinaryFileFromLocation(base + "/a");
+            } catch (hash<ExceptionInfo> ex) {
+                whole = ex;
+            }
+            foreach code get in (
+                \FileLocationHandler::getBinaryStreamFromLocation(),
+                \FileLocationHandler::getStreamReaderFromLocation(),
+            ) {
+                try {
+                    get(base + "/a");
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, base);
+                    assertEq(whole.err, ex.err, base);
+                    assertEq(whole.desc, ex.desc, base);
+                    assertEq(404, ex.arg.status_code, base);
+                    assertTrue(exists ex.arg.body, base);
+                }
+            }
+        }
+        # the option returns the body of the error
+        assertEq(binary("{\"message\":\"none\"}"),
+            all(FileLocationHandler::getBinaryStreamFromLocation(bases[0] + "/a{error_passthru=true}")));
+        assertEq("{\"message\":\"none\"}",
+            FileLocationHandler::getStreamReaderFromLocation(bases[0] + "/a{error_passthru=true}").readString());
+        # the other reads deserialize it, which gives no text
+        foreach code get in (
+            \FileLocationHandler::getBinaryFileFromLocation(),
+            \FileLocationHandler::getTextFileFromLocation(),
+        ) {
+            assertThrows("REST-DATA-ERROR", get, bases[0] + "/a{error_passthru=true}");
+        }
+    }
+
+    cutTest() {
+        foreach string base in (bases) {
+            server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "cut": True};
+            InputStream s = FileLocationHandler::getBinaryStreamFromLocation(base + "/a");
+            assertEq(Part1, take(s, Part1.size()), base);
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    auto b = s.read(10);
+                    fail(sprintf("%s: read %d returned %y", base, i, b));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertNeq("SOCKET-TIMEOUT", ex.err, base);
+                }
+            }
+        }
+    }
+
+    timeoutTest() {
+        foreach string loc in (bases[0] + "/a{timeout=2000}", "conn://rest-streams-short/a") {
+            server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "hold": True};
+            InputStream s = FileLocationHandler::getBinaryStreamFromLocation(loc);
+            assertEq(Part1, take(s, Part1.size()), loc);
+            assertThrows("SOCKET-TIMEOUT", \s.read(), 10, loc);
+            assertThrows("SOCKET-TIMEOUT", \s.peek(), (), loc);
+            server.release();
+        }
+    }
+
+    dropTest() {
+        server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "wait_close": True};
+        {
+            InputStream s = FileLocationHandler::getBinaryStreamFromLocation(bases[0] + "/a");
+            assertEq(Part1, take(s, Part1.size()));
+        }
+        assertEq(0, server.dropped.waitForZero(10s));
+    }
+}

@@ -29,7 +29,9 @@
 %requires Util
 %requires QUnit
 %requires ../../ProviderExampleServer.qm
+%requires ../../RestActionTestServer.qm
 %requires ../../LiveProviderTest.qm
+%requires ../../TestInterpreter.qm
 %requires Logger
 %requires DataProvider
 %requires ConnectionProvider
@@ -43,10 +45,135 @@
 
 %exec-class InsightlyDataProviderTest
 
+#! An event for new contacts that reads local records and is polled by the test
+class LocalContactWatch inherits InsightlyWatchNewContactsDataProvider {
+    public {
+        #! the records of the service
+        list<hash<auto>> records = ();
+        #! the requests
+        list<string> requests = ();
+        #! the times from which records were requested
+        list<string> bounds = ();
+        #! the IDs of the reported records
+        list<int> reported = ();
+        #! the errors of the polls
+        list<string> errors = ();
+    }
+
+    constructor(list<hash<auto>> records, *hash<auto> options)
+            : InsightlyWatchNewContactsDataProvider(new InsightlyRestClient::InsightlyRestClientIo({
+                "url": "http://127.0.0.1:1", "apikey": "x"}), options) {
+        self.records = records;
+    }
+
+    #! Continues from a saved position
+    restore(hash<auto> checkpoint) {
+        restoreCheckpoint(checkpoint);
+    }
+
+    #! Answers a page as the service does: only the records updated after the given time
+    list<auto> doGetList(string path, *hash<auto> params) {
+        push requests, path;
+        push bounds, params.updated_after_utc;
+        TimeZone utc("UTC");
+        date bound = utc.date(params.updated_after_utc);
+        list<hash<auto>> records = select self.records,
+            utc.date($1.DATE_UPDATED_UTC ?? $1.DATE_CREATED_UTC) > bound;
+        int top = params.top;
+        int skip = params.skip;
+        # as parsed from the answer of the service
+        return parse_json(make_json(records.size() > skip ? records[skip..(skip + top - 1)] : ()));
+    }
+
+    notifyObservers(string event_id, hash<auto> data_) {
+        push reported, data_.CONTACT_ID;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        push errors, sprintf("%s: %s", ex.err, ex.desc);
+    }
+
+    #! Polls once, and returns the IDs of the records that this poll reported
+    list<int> look() {
+        reported = ();
+        pollOnce();
+        # an error of a poll is only logged
+        if (errors) {
+            throw "POLL-ERROR", errors[0];
+        }
+        return reported;
+    }
+}
+
+#! Keeps the records that a watch provider reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Returns a full page for each request
+class EndlessInsightlyDataProvider inherits InsightlyDataProvider::InsightlyWatchNewContactsDataProvider {
+    public {
+        int requests = 0;
+        list<auto> page = ();
+    }
+
+    constructor(object rest) : InsightlyWatchNewContactsDataProvider(rest) {
+        foreach int id in (xrange(1, 101)) {
+            push page, {"CONTACT_ID": id};
+        }
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        ++requests;
+        return page;
+    }
+}
+
+#! Watches new contacts one look at a time
+class LookInsightlyWatchNewContactsDataProvider inherits InsightlyDataProvider::InsightlyWatchNewContactsDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+
+        #! the time of the first request of the last look
+        *date first_request;
+
+        #! the time that the watch takes for the start of its look
+        *date look_start;
+    }
+
+    constructor(object rest, *hash<auto> options) : InsightlyWatchNewContactsDataProvider(rest, options) {
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        first_request = first_request ?? now_us();
+        return InsightlyWatchNewContactsDataProvider::doGetList(path, params);
+    }
+
+    look() {
+        remove first_request;
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        look_start = start;
+        return InsightlyWatchNewContactsDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
 public class InsightlyDataProviderTest inherits QUnit::Test {
     private {
         #! Insightly REST client (async) for integration tests
         *RestClientIo::RestClientIo client;
+
+        #! The variable that gives a child process of eventZoneTests() the start of 1970 in its time zone
+        const ZoneVariable = "QORE_TEST_INSIGHTLY_EPOCH";
 
         #! Custom command-line options
         const MyOpts = Opts + {
@@ -68,12 +195,21 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
     }
 
     constructor() : Test("InsightlyDataProvider Test", "1.0", \ARGV, MyOpts) {
+        # a child process of eventZoneTests() has only the local rows about times: no other case, no connection
+        if (exists getenv(ZoneVariable)) {
+            addTestCase("events in the time zone of the child", \eventZoneChildTests());
+            set_return_value(main());
+            return;
+        }
+
         # Unit tests (always run, no credentials needed)
         addTestCase("sanity tests", \sanityTests());
         addTestCase("factory tests", \factoryTests());
         addTestCase("metadata tests", \metadataTests());
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("connection tests", \connectionTests());
+        addTestCase("watch tests", \watchTests());
+        addTestCase("dates are sent in UTC", \utcDateTests());
 
         # Integration tests (require Insightly credentials)
         addTestCase("connection ping test", \connectionPingTest());
@@ -88,6 +224,8 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         addTestCase("product CRUD tests", \productCrudTests());
         addTestCase("list contacts tests", \listContactsTests());
         addTestCase("event example data tests", \eventDataTests());
+        addTestCase("events report new records", \eventPollTests());
+        addTestCase("events report new records in other time zones", \eventZoneTests());
         addTestCase("cleanup tests", \cleanupTests());
 
         # Try to set up connection for integration tests
@@ -693,6 +831,85 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! The events report the records that were created from their start on
+    eventPollTests() {
+        date start = 2026-01-02T12:00:00Z;
+        list<hash<auto>> records = (
+            # updated after the start, but created before it
+            {"CONTACT_ID": 1, "DATE_CREATED_UTC": "2026-01-02 11:59:59", "DATE_UPDATED_UTC": "2026-01-02 13:00:00"},
+            {"CONTACT_ID": 2, "DATE_CREATED_UTC": "2026-01-02 12:00:00", "DATE_UPDATED_UTC": "2026-01-02 12:00:00"},
+            {"CONTACT_ID": 3, "DATE_CREATED_UTC": "2026-01-02T12:00:01Z", "DATE_UPDATED_UTC": "2026-01-02T12:00:01Z"},
+            {"CONTACT_ID": 4, "DATE_CREATED_UTC": "?", "DATE_UPDATED_UTC": "2026-01-02 12:00:02"},
+            {"CONTACT_ID": 6, "DATE_UPDATED_UTC": "2026-01-02 12:00:02"},
+        );
+        TimeZone old = TimeZone::get();
+        on_exit TimeZone::set(old);
+        foreach int offset in ((0, 7200, -18000)) {
+            TimeZone::set(new TimeZone(offset));
+            # the same time, given in the time zone of the process
+            LocalContactWatch watch(records, {"start_date": localtime(start)});
+            assertEq((2, 3), watch.look(), sprintf("the new records are reported (offset %d)", offset));
+            assertEq(("2026-01-02T11:59:59Z",), watch.bounds, "the request has the time in UTC");
+            assertEq((), watch.look(), "no record is reported twice");
+            push watch.records, {"CONTACT_ID": 5, "DATE_CREATED_UTC": "2026-01-02 13:00:05"};
+            assertEq((5,), watch.look(), "a later record is reported");
+
+            # the start of the event is the time of the object if no other is given
+            date before = now_us();
+            LocalContactWatch later(records);
+            assertEq(True, later.getLastCheck() >= before && later.getLastCheck() <= now_us(), "the default start");
+            assertEq((), later.look(), "a record before the default start is not reported");
+
+            # a saved position: one record of that second was reported, and the other one was not
+            LocalContactWatch restored(records + {"CONTACT_ID": 8, "DATE_CREATED_UTC": "2026-01-02 12:00:00"});
+            restored.restore({"version": 1, "last_check": localtime(start), "last_ids": ("2",)});
+            assertEq((8, 3), restored.look(), "only new records are reported after a restart");
+            assertEq((), restored.look(), "no record is reported twice after a restart");
+        }
+        TimeZone::set(old);
+
+        # new records on a later page
+        list<hash<auto>> many = (map {"CONTACT_ID": $1} + {"DATE_CREATED_UTC": "2026-01-01 10:00:00",
+            "DATE_UPDATED_UTC": "2026-01-03 09:00:00"}, xrange(0, 700))
+            + ({"CONTACT_ID": 1000, "DATE_CREATED_UTC": "2026-01-03 10:00:00"},);
+        LocalContactWatch paged(many, {"start_date": start});
+        assertEq((1000,), paged.look(), "a record on a later page is reported");
+        assertEq(("Contacts/Search",), keys (map {$1: True}, paged.requests));
+
+        # each event finds the time in its own example record
+        RestClientIo::RestClientIo rest = new InsightlyRestClient::InsightlyRestClientIo({
+            "url": "http://127.0.0.1:1", "apikey": "x"});
+        foreach string name in (("Contacts", "Organisations", "Leads", "Opportunities", "Tasks")) {
+            Class cls = Class::forName("InsightlyDataProvider::InsightlyWatchNew" + name + "DataProvider");
+            InsightlyWatchDataProviderBase event = cast<InsightlyWatchDataProviderBase>(cls.newObject(rest));
+            assertEq(2026-04-01T10:30:00Z, event.getWatchRecordTimestamp(event.getFakeExampleData()), name);
+        }
+    }
+
+    #! The time zone of the process has no effect on the events
+    /** A child process runs the rows again: a time without a time zone is read by the module, which has the time zone
+        of the process and not the one that this program sets
+    */
+    eventZoneTests() {
+        # the sign of a POSIX time zone is reversed: ABC-2 is two hours east of UTC
+        foreach hash<auto> i in (({"zone": "ABC-2", "epoch": -7200}, {"zone": "ABC5", "epoch": 18000})) {
+            int rc;
+            # a selection of test cases for this process does not apply to the child
+            string out = backquote(sprintf("env -u QUNIT_INCLUDE -u QUNIT_EXCLUDE -u QUNIT_SHARD TZ=%s %s=%d "
+                "'%s' '%s/%s' 2>&1", i.zone, ZoneVariable, i.epoch,
+                TestInterpreter::qore_interpreter(), get_script_dir(), get_script_name()), \rc);
+            assertEq(0, rc, sprintf("time zone %s: %s", i.zone, out));
+            assertRegex("Ran 1 test case, 1 succeeded \\(", out, sprintf("time zone %s: only the local case", i.zone));
+        }
+    }
+
+    #! The only case of a child process of eventZoneTests()
+    eventZoneChildTests() {
+        assertEq(int(getenv(ZoneVariable)), get_epoch_seconds(date("1970-01-01 00:00:00")),
+            "the child has its time zone");
+        eventPollTests();
+    }
+
     cleanupTests() {
         skipIfNoCredentials();
 
@@ -727,5 +944,148 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         }
 
         assertTrue(True, "cleanup completed");
+    }
+
+    #! A date is converted before it is marked as UTC
+    utcDateTests() {
+        # the same time written in three time zones
+        foreach date d in ((2026-07-01T10:30:15Z, 2026-07-01T12:30:15+02:00, 2026-06-30T23:30:15-11:00)) {
+            assertEq("2026-07-01T10:30:15Z", InsightlyDataProvider::InsightlyDataProviderBase::formatUtcIso8601(d),
+                d.format("Z"));
+        }
+    }
+
+    #! New records are found by DATE_CREATED_UTC, which has no time zone
+    watchTests() {
+        # the date must be read as UTC wherever the program runs
+        TimeZone tz = TimeZone::get();
+        TimeZone::set(new TimeZone(3600));
+        on_exit TimeZone::set(tz);
+
+        RestActionServer server();
+        RestClientIo::RestClientIo rest = new InsightlyRestClient::InsightlyRestClientIo({
+            "url": server.url,
+            "apikey": "test-key",
+        });
+        foreach string cls in (("Contacts", "Organisations", "Leads", "Opportunities", "Tasks")) {
+            object watch = create_object("InsightlyDataProvider::InsightlyWatchNew" + cls + "DataProvider", rest);
+            foreach string value in (("2026-04-01 10:30:00", "2026-04-01T10:30:00Z", "2026-04-01T12:30:00+02:00")) {
+                assertEq(2026-04-01T10:30:00Z, watch.getWatchRecordTimestamp({"DATE_CREATED_UTC": value}), cls);
+            }
+            assertNothing(watch.getWatchRecordTimestamp({"DATE_CREATED_UTC": NOTHING}));
+        }
+
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        list<hash<auto>> contacts = (
+            {"CONTACT_ID": 1, "DATE_CREATED_UTC": "2026-04-01 09:59:00"},
+            {"CONTACT_ID": 3, "DATE_CREATED_UTC": "2026-04-01 10:45:00"},
+            {"CONTACT_ID": 2, "DATE_CREATED_UTC": "2026-04-01 10:30:00"},
+        );
+        server.handler.setAnswer("GET /v3.1/Contacts/Search", contacts);
+        LookInsightlyWatchNewContactsDataProvider watch(rest, {"start_date": 2026-04-01T10:00:00Z});
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        watch.setCheckpointPersistence(NOTHING, saver);
+        watch.look();
+        assertEq((2, 3), (map $1.CONTACT_ID, obs.records), "the contacts since the start date, the oldest one first");
+        watch.look();
+        assertEq(2, obs.records.size());
+
+        # a restart
+        LookInsightlyWatchNewContactsDataProvider restarted(rest);
+        restarted.registerObserver(obs);
+        restarted.setCheckpointPersistence(saved.last(), saver);
+        restarted.look();
+        assertEq(2, obs.records.size());
+        server.handler.setAnswer("GET /v3.1/Contacts/Search",
+            contacts + {"CONTACT_ID": 4, "DATE_CREATED_UTC": "2026-04-01 11:00:00"});
+        restarted.look();
+        assertEq((2, 3, 4), (map $1.CONTACT_ID, obs.records));
+
+        # 500 older contacts were changed before a new one came; the service lists the oldest ones first
+        code list_contacts = sub (list<hash<auto>> listed) {
+            for (int skip = 0; skip <= listed.size(); skip += 100) {
+                server.handler.setAnswer("GET /v3.1/Contacts/Search?skip=" + skip,
+                    skip < listed.size() ? listed[skip..skip + 99] : ());
+            }
+        };
+        contacts = ();
+        for (int i = 0; i < 500; ++i) {
+            push contacts, {
+                "CONTACT_ID": 1000 + i,
+                "DATE_CREATED_UTC": "2026-03-01 08:00:00",
+                "DATE_UPDATED_UTC": "2026-04-02 08:00:00",
+            };
+        }
+        push contacts, {
+            "CONTACT_ID": 5,
+            "DATE_CREATED_UTC": "2026-04-02 09:00:00",
+            "DATE_UPDATED_UTC": "2026-04-02 09:00:00",
+        };
+        list_contacts(contacts);
+        server.handler.takeRequests();
+        restarted.look();
+        assertEq((2, 3, 4, 5), (map $1.CONTACT_ID, obs.records));
+        assertEq(("0", "100", "200", "300", "400", "500"), (map $1.query.skip, server.handler.takeRequests()));
+        # what comes while the pages are read is newer than the look
+        assertTrue(restarted.look_start <= restarted.first_request, "the look starts before the first request");
+
+        # one page is enough for the example
+        assertEq(1000, restarted.getExampleEventData((keys restarted.getEventTypes())[0]).CONTACT_ID);
+        assertEq(1, server.handler.takeRequests().size());
+
+        # changes of older contacts do not make the list of the next looks longer
+        list_contacts(({"CONTACT_ID": 1000, "DATE_CREATED_UTC": "2026-03-01 08:00:00",
+            "DATE_UPDATED_UTC": "2026-04-03 08:00:00"},));
+        restarted.look();
+        server.handler.takeRequests();
+        restarted.look();
+        assertEq(("2026-04-03T07:54:59Z",), (map $1.query.updated_after_utc, server.handler.takeRequests()));
+
+        # a contact comes after its page was read, and a moment later one that is on a later page
+        code contact = hash<auto> sub (int id, date created) {
+            string value = gmtime(created).format("YYYY-MM-DD HH:mm:SS");
+            return {"CONTACT_ID": id, "DATE_CREATED_UTC": value, "DATE_UPDATED_UTC": value};
+        };
+        date moment = now_us();
+        list_contacts((contact(6, moment - 2m), contact(8, moment)));
+        restarted.look();
+        assertEq((2, 3, 4, 5, 6), (map $1.CONTACT_ID, obs.records), "the newer one waits for the next look");
+        list_contacts((contact(6, moment - 2m), contact(7, moment - 1s), contact(8, moment)));
+        restarted.passed = 2m;
+        restarted.look();
+        assertEq((2, 3, 4, 5, 6, 7, 8), (map $1.CONTACT_ID, obs.records), "none is lost");
+
+        # an error ends the look, and the list without a date is not read
+        const string Search = "GET /v3.1/Contacts/Search";
+        const string Plain = "GET /v3.1/Contacts";
+        hash<auto> error = {"Message": "test"};
+        server.handler.setAnswer(Plain, (contact(9, moment),));
+        server.handler.setAnswer(Search + "?skip=0", error, 500);
+        server.handler.takeRequests();
+        assertThrows("REST-RESPONSE-ERROR", \restarted.look());
+        assertEq(("/v3.1/Contacts/Search",), (map $1.path, server.handler.takeRequests()));
+        # the same on a later page, also if the service refuses it
+        server.handler.setAnswer(Search + "?skip=0", (map contact(100 + $1, moment), xrange(1, 101)));
+        server.handler.setAnswer(Search + "?skip=100", error, 400);
+        assertThrows("REST-RESPONSE-ERROR", \restarted.look());
+        assertEq(2, server.handler.takeRequests().size());
+        assertEq(7, obs.records.size());
+        # the service refuses the search itself
+        foreach int code in ((400, 404)) {
+            server.handler.setAnswer(Plain, (contact(code, moment + 1s),));
+            server.handler.setAnswer(Search + "?skip=0", error, code);
+            restarted.look();
+            assertEq(("/v3.1/Contacts/Search", "/v3.1/Contacts"), (map $1.path, server.handler.takeRequests()));
+            assertEq(code, obs.records.last().CONTACT_ID);
+        }
+
+        # a list that does not end
+        EndlessInsightlyDataProvider endless(rest);
+        assertThrows("PAGINATION-LIMIT-ERROR", sub () { endless.fetchAllPages("Contacts"); });
+        assertEq(10000, endless.requests);
     }
 }

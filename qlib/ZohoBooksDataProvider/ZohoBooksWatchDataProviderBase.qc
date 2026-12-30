@@ -34,6 +34,13 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
 
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
+            "organization_id": <DataProviderOptionInfo>{
+                "display_name": "Organization",
+                "short_desc": "Zoho Books organization",
+                "type": AbstractDataProviderTypeMap."*softstring",
+                "desc": "The ID of the organization to watch; without it, the requests have the "
+                    "organization of the REST client, if it has one",
+            },
             "poll_interval": <DataProviderOptionInfo>{
                 "display_name": "Poll interval",
                 "short_desc": "How often to poll for new records (seconds)",
@@ -50,11 +57,38 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
         };
     }
 
+    private {
+        #! The organization to watch; if not set, the organization of the REST client is used
+        /** The ID is kept here and given to each request, because the REST client can be shared with other providers
+        */
+        *string watch_organization_id;
+    }
+
     #! Creates the object with a REST client
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest, *hash<auto> options)
             : ZohoBooksDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
+        *softstring id = DataProviderDataContextHelper::getOptions(WatchConstructorOptions, options).organization_id;
+        if (id.val()) {
+            watch_organization_id = id;
+        }
+    }
+
+    #! Returns the organization to watch, if one is chosen
+    /** Another organization has other records, so the provider enters the feed anew
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return watch_organization_id ? {"organization_id": watch_organization_id} : {};
+    }
+
+    #! Returns @ref True unless the REST client has another organization than the chosen one
+    /** The triggers watched the organization of the REST client before they used the one of their form.  Without an
+        organization there, it was the only one of the user, because a request needs the ID if there are more.
+    */
+    private bool followsEarlierPosition() {
+        *string client_organization_id = rest.getOrganizationId();
+        return !client_organization_id.val() || !watch_organization_id
+            || client_organization_id == watch_organization_id;
     }
 
     #! Destructor - stops the polling thread
@@ -88,7 +122,8 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
         list<hash<auto>> records = ();
         int page = 1;
         while (True) {
-            hash<auto> response = doGet(getResourcePath(), getQueryParams() + {"page": page});
+            hash<auto> response = doGet(getResourcePath(), getQueryParams() + {"page": page},
+                watch_organization_id);
             list<auto> batch = response{getResourceKey()} ?? ();
             records += batch;
             if (!batch || !response.page_context.has_more_page || reachedCursor(batch, since)) {
@@ -161,7 +196,7 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
             };
             # the example data is requested once, without retries
             hash<auto> response = DataProviderRetryUtil::runWithoutRetries(hash<auto> sub () {
-                return doGet(getResourcePath(), params);
+                return doGet(getResourcePath(), params, watch_organization_id);
             });
             list<auto> records = response{getResourceKey()} ?? ();
             if (records) {

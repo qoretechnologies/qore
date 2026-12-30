@@ -236,16 +236,18 @@ string sub tag_of(object t, string name) {
             "\"" + schema + "\".pub_t", schema.upr() + ".pub_t", schema + ".PUB_T", aux + ".pub_t", "pg_temp.pub_t",
             "secret_t", schema + ".secret_t", "\"Mixed_T\"", "Mixed_T", "mixed_t", schema + ".\"Mixed_T\"",
             "shadow_t", schema + ".shadow_t", "pg_temp.shadow_t");
-        # names are case-sensitive: PgsqlSqlUtil does not fold an unquoted name to lower case
-        assertEq(("pub_t", "\"pub_t\"", schema + ".pub_t", schema + ".\"pub_t\"", "\"" + schema + "\".pub_t"),
+        # unquoted names resolve exact-first then ASCII-lowercase fallback (qore#10432)
+        list<string> pub_expected = ("pub_t", "PUB_T", "Pub_T", "\"pub_t\"", schema + ".pub_t", schema + ".\"pub_t\"",
+            "\"" + schema + "\".pub_t", schema.upr() + ".pub_t", schema + ".PUB_T");
+        assertEq(pub_expected,
             checkNames(ds, "pub_t", (new Table(ds, "pub_t")).getTable(), names));
         # a table named with its schema: the name without the schema resolves in the run's schema
-        assertEq(("pub_t", "\"pub_t\"", schema + ".pub_t", schema + ".\"pub_t\"", "\"" + schema + "\".pub_t"),
+        assertEq(pub_expected,
             checkNames(ds, "schema.pub_t", (new Table(ds, schema + ".pub_t")).getTable(), names));
         # the table of another schema is given only with its schema
         assertEq((aux + ".pub_t",), checkNames(ds, "aux.pub_t", (new Table(ds, aux + ".pub_t")).getTable(), names));
-        # an unquoted name is folded to lower case in the SQL of a query
-        assertEq(("\"Mixed_T\"", schema + ".\"Mixed_T\""),
+        # unquoted Mixed_T resolves exact to "Mixed_T" and quotes it in SQL (qore#10432)
+        assertEq(("\"Mixed_T\"", "Mixed_T", schema + ".\"Mixed_T\""),
             checkNames(ds, "Mixed_T", (new Table(ds, "\"Mixed_T\"")).getTable(), names));
         # a name without a schema gives the temporary table
         assertEq(("shadow_t", "pg_temp.shadow_t"),

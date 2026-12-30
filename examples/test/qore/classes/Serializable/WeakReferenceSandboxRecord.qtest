@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# weak references to lists and hashes that are read from serialized data: they are counted, and recorded as made by a
+# sandbox only if its code read them (qore#9599, qore#10042)
+%modern
+%no-child-restrictions
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class WeakReferenceSandboxRecordTest
+
+#! the strong holder is read before the weak reference
+class WeakRecordHolder inherits Serializable {
+    public {
+        auto l;
+        auto w;
+    }
+}
+
+class WeakReferenceSandboxRecordTest inherits QUnit::Test {
+    constructor() : Test("Weak references read from serialized data and sandboxes", "1.0") {
+        addTestCase("read by the host into an object", \hostObjectTest());
+        addTestCase("read by the host in a hash", \hostHashTest());
+        addTestCase("read by the code of a sandbox", \sandboxTest());
+        set_return_value(main());
+    }
+
+    #! returns "accepted", or the exception of the registration of \a o
+    private static string register(WeakRecordHolder o) {
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("q10042", o);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "accepted";
+    }
+
+    #! the serialized data of a hash with a list and a weak reference to it, which comes first
+    private static binary getData() {
+        hash<auto> h = {};
+        h.w = NOTHING;
+        h.l = (1, "s");
+        h.w := h.l;
+        return Serializable::serialize(h);
+    }
+
+    #! the weak reference is made when the lists of the data have been read: counted at once, and made by no sandbox
+    private hostObjectTest() {
+        WeakRecordHolder o();
+        o.l = (1, "s");
+        o.w := o.l;
+        auto r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq((1, "s"), r.l);
+        assertEq((1, "s"), r.w);
+        # counted: a new holder gets a copy, as with the original
+        hash<auto> original = {"o": o, "n": {"x": o.l}};
+        hash<auto> read = {"o": r, "n": {"x": r.l}};
+        assertEq(Serializable::serializeToData(original)._index.size(),
+            Serializable::serializeToData(read)._index.size());
+        assertEq("accepted", WeakReferenceSandboxRecordTest::register(r));
+    }
+
+    #! the weak reference is made before its list is read, and counted later
+    private hostHashTest() {
+        WeakRecordHolder o();
+        o.l = Serializable::deserialize(WeakReferenceSandboxRecordTest::getData());
+        assertEq((1, "s"), o.l.w);
+        assertEq("accepted", WeakReferenceSandboxRecordTest::register(o));
+    }
+
+    #! the same data read by the code of a sandbox: a registration of the host refuses the weak reference
+    private sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_ALLOW_WEAK_REFERENCES);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse("auto sub get(binary data) { return Serializable::deserialize(data); }", "tenant");
+        WeakRecordHolder o();
+        o.l = p.callFunction("get", WeakReferenceSandboxRecordTest::getData());
+        assertEq((1, "s"), o.l.w);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*weak reference to a hash or a list that code that a sandbox "
+            "governs made", WeakReferenceSandboxRecordTest::register(o));
+    }
+}

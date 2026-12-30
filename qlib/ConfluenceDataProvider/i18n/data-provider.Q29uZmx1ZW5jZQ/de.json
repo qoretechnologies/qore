@@ -2663,6 +2663,10 @@
           "source": "archived",
           "message": "archiviert"
         },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
+        },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c29ydA.display_name": {
           "source": "Sort",
           "message": "Sortierung"
@@ -3575,6 +3579,138 @@
           "source": "The pagination cursor: take the `cursor` query argument out of the `_links.next` URL in the previous response and pass it here.\n\nIt is opaque and must not be constructed by hand.",
           "message": "Der Paginierungs-Cursor: Nehmen Sie das Abfrageargument `cursor` aus der URL `_links.next` in der vorherigen Antwort und übergeben Sie es hier.\n\nEr ist opak und darf nicht manuell erstellt werden."
         },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
+          "source": "New page",
+          "message": "Neue Seite"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
+          "source": "Fires when a page is created",
+          "message": "Wird ausgelöst, wenn eine Seite erstellt wird"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
+          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
+          "message": "Wird für jede neue Seite ausgelöst, über die gesamte Website oder in einem Bereich.\n\nDas Ereignis enthält den von Confluence zurückgegebenen Seitendatensatz: dessen ID, Titel, Bereich, Autor und Status. Eine Seite, die später bearbeitet wird, löst dieses Ereignis nicht erneut aus; es meldet nur die Erstellung."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "Space"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "Nur Inhalte in diesem Bereich melden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "Nur Inhalte melden, die in diesem Bereich erstellt werden; ohne Angabe die ganze Website"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Wie oft abgefragt wird, in Sekunden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Wie oft Confluence abgefragt wird, in Sekunden (mindestens 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Datensätze liefern, die zu diesem Zeitpunkt oder danach erstellt wurden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "Datensätze liefern, die zu diesem Zeitpunkt oder später erstellt wurden.\n\nOhne Angabe beginnt die Position mit dem Start des Abonnements, sodass nichts geliefert wird, was schon auf der Website ist"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
+          "source": "New blog post",
+          "message": "Neuer Blogbeitrag"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
+          "source": "Fires when a blog post is created",
+          "message": "Wird ausgelöst, wenn ein Blogbeitrag erstellt wird"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
+          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
+          "message": "Wird für jeden neuen Blogbeitrag ausgelöst, über die gesamte Website oder in einem Bereich.\n\nDas Ereignis enthält den von Confluence zurückgegebenen Blogbeitragsdatensatz: dessen ID, Titel, Bereich, Autor und Status."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "Space"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "Nur Inhalte in diesem Bereich melden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "Nur Inhalte melden, die in diesem Bereich erstellt werden; ohne Angabe die ganze Website"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Wie oft abgefragt wird, in Sekunden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Wie oft Confluence abgefragt wird, in Sekunden (mindestens 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Datensätze liefern, die zu diesem Zeitpunkt oder danach erstellt wurden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "Datensätze liefern, die zu diesem Zeitpunkt oder später erstellt wurden.\n\nOhne Angabe beginnt die Position mit dem Start des Abonnements, sodass nichts geliefert wird, was schon auf der Website ist"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
+          "source": "New attachment",
+          "message": "Neuer Anhang"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
+          "source": "Fires when a file is attached to a page or blog post",
+          "message": "Wird ausgelöst, wenn eine Datei an Seite oder Blogbeitrag angehängt wird"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
+          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
+          "message": "Wird für jeden neuen Anhang ausgelöst.\n\nDas Ereignis enthält den von Confluence zurückgegebenen Anhangsdatensatz: seine ID, den Dateinamen, den Medientyp, die Größe und den Inhalt, an den er angehängt ist. **Anhänge auflisten** liest dieselben Datensätze, was die durch dieses Modul ersetzte Anwendung überhaupt nicht konnte."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Wie oft abgefragt wird, in Sekunden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Wie oft Confluence abgefragt wird, in Sekunden (mindestens 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Datensätze liefern, die zu diesem Zeitpunkt oder danach erstellt wurden"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "Datensätze liefern, die zu diesem Zeitpunkt oder später erstellt wurden.\n\nOhne Angabe beginnt die Position mit dem Start des Abonnements, sodass nichts geliefert wird, was schon auf der Website ist"
+        },
         "app.Q29uZmx1ZW5jZQ.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "Datensätze suchen"
@@ -3694,46 +3830,6 @@
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `pages`, `blogposts`, `tasks`, `spaces`, `labels` or `attachments`",
           "message": "Die Tabelle, mit der gearbeitet werden soll: `pages`, `blogposts`, `tasks`, `spaces`, `labels` oder `attachments`"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
-          "source": "New page",
-          "message": "Neue Seite"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
-          "source": "Fires when a page is created",
-          "message": "Wird ausgelöst, wenn eine Seite erstellt wird"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
-          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
-          "message": "Wird für jede neue Seite ausgelöst, über die gesamte Website oder in einem Bereich.\n\nDas Ereignis enthält den von Confluence zurückgegebenen Seitendatensatz: dessen ID, Titel, Bereich, Autor und Status. Eine Seite, die später bearbeitet wird, löst dieses Ereignis nicht erneut aus; es meldet nur die Erstellung."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
-          "source": "New blog post",
-          "message": "Neuer Blogbeitrag"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
-          "source": "Fires when a blog post is created",
-          "message": "Wird ausgelöst, wenn ein Blogbeitrag erstellt wird"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
-          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
-          "message": "Wird für jeden neuen Blogbeitrag ausgelöst, über die gesamte Website oder in einem Bereich.\n\nDas Ereignis enthält den von Confluence zurückgegebenen Blogbeitragsdatensatz: dessen ID, Titel, Bereich, Autor und Status."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
-          "source": "New attachment",
-          "message": "Neuer Anhang"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
-          "source": "Fires when a file is attached to a page or blog post",
-          "message": "Wird ausgelöst, wenn eine Datei an Seite oder Blogbeitrag angehängt wird"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
-          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
-          "message": "Wird für jeden neuen Anhang ausgelöst.\n\nDas Ereignis enthält den von Confluence zurückgegebenen Anhangsdatensatz: seine ID, den Dateinamen, den Medientyp, die Größe und den Inhalt, an den er angehängt ist. **Anhänge auflisten** liest dieselben Datensätze, was die durch dieses Modul ersetzte Anwendung überhaupt nicht konnte."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
-          "source": "trashed",
-          "message": "trashed"
         }
       }
     }

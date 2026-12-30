@@ -4467,6 +4467,9 @@ int qore_class_private::enterSourceProgramForInitSlow(QoreDeclaringProgramHelper
             return 0;
         }
     }
+    if (qore_refuse_deleted_module_program(qore_class_source_program_id(this), xsink)) {
+        return -1;
+    }
     xsink->raiseException("PROGRAM-ERROR", "cannot initialize the members of class '%s'; the Program object that "
         "owns class '%s' has already been deleted and therefore cannot be accessed at runtime", cls->getName(),
         name.c_str());
@@ -13605,6 +13608,9 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
 }
 
 void qore_class_private::raiseDeletedOwnerMethodCall(const char* nme, ExceptionSink* xsink) const {
+    if (qore_refuse_deleted_module_program(qore_class_source_program_id(this), xsink)) {
+        return;
+    }
     xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object that owns class '%s' "
         "has already been deleted and therefore cannot be accessed at runtime", name.c_str(), nme, name.c_str());
 }
@@ -19532,6 +19538,8 @@ QoreValue UserMethodVariant::evalCheckedMethod(QoreObject* self, CodeEvaluationH
 QoreValue UserMethodVariant::evalSynchronizedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
         ExceptionSink* xsink) const {
     assert(synchronized);
+    // the object is kept until its gate has been left
+    QoreObjectWeakRefHolder self_hold(self);
     VRMutexOptionalLockHelper vrmolh(self
         ? qore_object_private::get(*self)->getGate()
         : ceh.getClass()->getGate(), xsink);
@@ -22338,7 +22346,7 @@ int QoreVarInfo::checkOwnerReleased(const char* name, ExceptionSink* xsink) cons
     if (!isOwnerReleasedForCaller()) {
         return 0;
     }
-    if (xsink) {
+    if (xsink && !qore_refuse_deleted_module_program(released_by_owner_id.load(std::memory_order_acquire), xsink)) {
         xsink->raiseException("PROGRAM-ERROR", "cannot access static variable '%s::%s'; the Program object that owns "
             "class '%s' has already been deleted and therefore cannot be accessed at runtime", owner_class_name, name,
             owner_class_name);

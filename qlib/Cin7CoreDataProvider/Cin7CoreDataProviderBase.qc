@@ -164,9 +164,9 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
         foreach string key in (keys params) {
             auto val = params{key};
             if (exists val) {
-                # Cin7Core uses ISO format for dates
+                # Cin7Core uses ISO format for dates, in UTC and without a time zone marker
                 if (val.typeCode() == NT_DATE) {
-                    val = format_date("YYYY-MM-DDTHH:mm:SS", val);
+                    val = gmtime(val).format("YYYY-MM-DDTHH:mm:SS");
                 }
                 parts += sprintf("%s=%s", key, encode_url(string(val), True));
             }
@@ -263,7 +263,8 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
         @return the formatted date string in ISO 8601 format without timezone (YYYY-MM-DDTHH:mm:SS)
 
         Cin7Core API expects dates in ISO 8601 format: yyyy-MM-ddTHH:mm:ss.fff
-        This method formats dates consistently for both query strings and request bodies.
+        This method is for request bodies and does not convert the time zone; dates in query strings are sent in UTC (see
+        @ref buildQueryString()).
     */
     static string formatDate(date val) {
         return format_date("YYYY-MM-DDTHH:mm:SS", val);

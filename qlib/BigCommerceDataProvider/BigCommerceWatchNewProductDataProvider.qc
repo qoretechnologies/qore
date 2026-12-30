@@ -59,13 +59,8 @@ public class BigCommerceWatchNewProductDataProvider inherits BigCommerceWatchDat
             "sort": "date_created",
             "direction": "desc",
             "date_created:min": formatDateTimeV3(since),
-            "limit": string(DefaultPageSize),
         };
-        hash<auto> response = doGetV3("catalog/products", params);
-        if (response.data.typeCode() == NT_LIST) {
-            return response.data;
-        }
-        return ();
+        return fetchAllPagesV3("catalog/products", params);
     }
 
     #! Returns the event name

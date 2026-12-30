@@ -50955,6 +50955,30 @@
           "source": "Fires for each contact created or changed in the organisation.\n\nXero positions a contact by `UpdatedDateUTC` and offers no \"created since\" filter, so a contact edited later fires this again. The event carries the contact record Xero returns.",
           "message": "在組織中建立或變更每個聯絡人時觸發。\n\nXero 依據 `UpdatedDateUTC` 定位聯絡人，且不提供「建立時間晚於」的篩選條件，因此稍後編輯聯絡人會再次觸發此事件。此事件會攜帶 Xero 傳回的聯絡人記錄。"
         },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "輪詢 Xero 的頻率,以秒為單位(最少 60)。\n\nXero 允許每個組織每分鐘 60 次、每天 5000 次呼叫;最小值用於保護這些限制。"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "傳送在此時間或之後變更的記錄"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "傳送在此時間或之後變更的記錄。\n\n若未設定,則只傳送事件啟動後變更的記錄。"
+        },
         "app.WGVybw.action.bmV3X2JpbGw.display_name": {
           "source": "New bill",
           "message": "新增帳單"
@@ -50966,6 +50990,30 @@
         "app.WGVybw.action.bmV3X2JpbGw.desc": {
           "source": "Fires for each bill created or changed.\n\nA bill is an invoice of type `ACCPAY`, which is the filter this event applies; a sales invoice (`ACCREC`) does not fire it. The event carries the invoice record Xero returns.",
           "message": "在每筆帳單建立或變更時觸發。\n\n帳單是類型為 `ACCPAY` 的發票，這也是此事件所套用的篩選條件；銷售發票 (`ACCREC`) 則不會觸發此事件。此事件會攜帶 Xero 傳回的發票記錄。"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "輪詢 Xero 的頻率,以秒為單位(最少 60)。\n\nXero 允許每個組織每分鐘 60 次、每天 5000 次呼叫;最小值用於保護這些限制。"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "傳送在此時間或之後變更的記錄"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "傳送在此時間或之後變更的記錄。\n\n若未設定,則只傳送事件啟動後變更的記錄。"
         },
         "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.display_name": {
           "source": "New credit note",
@@ -50979,6 +51027,30 @@
           "source": "Fires for each credit note created or changed.\n\nThe event carries the credit note record Xero returns. The application this module replaces polled credit notes without exporting any way to list or read one; **Find Credit Notes** exists so that this event has a counterpart.",
           "message": "在每筆貸項通知單建立或變更時觸發。\n\n此事件會攜帶 Xero 傳回的貸項通知單記錄。此模組所取代的應用程式會輪詢貸項通知單，但未匯出任何列出或讀取貸項通知單的方法；**Find Credit Notes** 的存在是為了讓此事件有對應動作。"
         },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "輪詢 Xero 的頻率,以秒為單位(最少 60)。\n\nXero 允許每個組織每分鐘 60 次、每天 5000 次呼叫;最小值用於保護這些限制。"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "傳送在此時間或之後變更的記錄"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "傳送在此時間或之後變更的記錄。\n\n若未設定,則只傳送事件啟動後變更的記錄。"
+        },
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.display_name": {
           "source": "New bank transaction",
           "message": "新增銀行交易"
@@ -50990,6 +51062,30 @@
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.desc": {
           "source": "Fires for each bank transaction created or changed - money spent or received against a bank account.\n\nThe event carries the bank transaction record Xero returns.",
           "message": "在每筆銀行交易建立或變更時觸發 - 針對銀行帳戶支出或收取的款項。\n\n此事件會攜帶 Xero 傳回的銀行交易記錄。"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "輪詢 Xero 的頻率,以秒為單位(最少 60)。\n\nXero 允許每個組織每分鐘 60 次、每天 5000 次呼叫;最小值用於保護這些限制。"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "傳送在此時間或之後變更的記錄"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "傳送在此時間或之後變更的記錄。\n\n若未設定,則只傳送事件啟動後變更的記錄。"
         },
         "app.WGVybw.action.bmV3X3BheW1lbnQ.display_name": {
           "source": "New payment",
@@ -51003,6 +51099,30 @@
           "source": "Fires for each payment created or changed against an invoice or a credit note.\n\nThe event carries the payment record Xero returns.",
           "message": "在針對發票或貸項通知單建立或變更每筆付款時觸發。\n\n此事件會攜帶 Xero 傳回的付款記錄。"
         },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "輪詢 Xero 的頻率,以秒為單位(最少 60)。\n\nXero 允許每個組織每分鐘 60 次、每天 5000 次呼叫;最小值用於保護這些限制。"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "傳送在此時間或之後變更的記錄"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "傳送在此時間或之後變更的記錄。\n\n若未設定,則只傳送事件啟動後變更的記錄。"
+        },
         "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.display_name": {
           "source": "New purchase order",
           "message": "新增採購單"
@@ -51015,6 +51135,30 @@
           "source": "Fires for each purchase order created or changed.\n\nThe event carries the purchase order record Xero returns.",
           "message": "在每筆採購單建立或變更時觸發。\n\n此事件會攜帶 Xero 傳回的採購單記錄。"
         },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "輪詢 Xero 的頻率,以秒為單位(最少 60)。\n\nXero 允許每個組織每分鐘 60 次、每天 5000 次呼叫;最小值用於保護這些限制。"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "傳送在此時間或之後變更的記錄"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "傳送在此時間或之後變更的記錄。\n\n若未設定,則只傳送事件啟動後變更的記錄。"
+        },
         "app.WGVybw.action.bmV3X2VtcGxveWVl.display_name": {
           "source": "New employee",
           "message": "新增員工"
@@ -51026,6 +51170,30 @@
         "app.WGVybw.action.bmV3X2VtcGxveWVl.desc": {
           "source": "Fires for each employee added to the organisation's payroll or changed.\n\n**Which payroll API is polled comes from the connection's `payroll_region`**: Australia is served at `payroll.xro/1.0` and New Zealand and the United Kingdom at `payroll.xro/2.0`. A connection with no region set reports that rather than guessing one.\n\nThe application this module replaces polled employees through the **accounting** API, where they do not exist, so this event never fired at all.",
           "message": "在將員工新增至組織的薪資單或變更員工時觸發。\n\n**輪詢哪個薪資 API 取決於連線的 `payroll_region`**：澳洲的服務端點為 `payroll.xro/1.0`，紐西蘭與英國則為 `payroll.xro/2.0`。未設定地區的連線會回報該情況，而非猜測地區。\n\n此模組所取代的應用程式透過 **accounting** API 輪詢員工（但在該處員工並不存在），因此該事件從未被觸發過。"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "輪詢 Xero 的頻率,以秒為單位(最少 60)。\n\nXero 允許每個組織每分鐘 60 次、每天 5000 次呼叫;最小值用於保護這些限制。"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "傳送在此時間或之後變更的記錄"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "傳送在此時間或之後變更的記錄。\n\n若未設定,則只傳送事件啟動後變更的記錄。"
         }
       }
     }

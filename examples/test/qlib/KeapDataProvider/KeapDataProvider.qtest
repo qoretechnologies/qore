@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../RestActionTestServer.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -111,6 +112,115 @@ class FakeKeapHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Keeps the records that a watch provider reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Watches new orders one look at a time
+class LookKeapWatchOrdersDataProvider inherits KeapDataProvider::KeapWatchOrdersDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KeapWatchOrdersDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    #! Returns @ref True if IDs that are too many are forgotten from the lowest one on
+    bool forgetsLowestIds() {
+        return hasAscendingIds();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchOrdersDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new tasks one look at a time
+class LookKeapWatchTasksDataProvider inherits KeapDataProvider::KeapWatchTasksDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KeapWatchTasksDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    #! Returns @ref True if IDs that are too many are forgotten from the lowest one on
+    bool forgetsLowestIds() {
+        return hasAscendingIds();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchTasksDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchContactsAddedDataProvider inherits KeapDataProvider::KeapWatchContactsAddedDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchContactsAddedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchContactsUpdatedDataProvider inherits KeapDataProvider::KeapWatchContactsUpdatedDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchContactsUpdatedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchTagAppliedDataProvider inherits KeapDataProvider::KeapWatchTagAppliedDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchTagAppliedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchOpportunitiesDataProvider inherits KeapDataProvider::KeapWatchOpportunitiesDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchOpportunitiesDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchNotesDataProvider inherits KeapDataProvider::KeapWatchNotesDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchNotesDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
 public class KeapDataProviderTest inherits QUnit::Test {
     private {
         #! Keap REST client for integration tests
@@ -150,6 +260,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("watch order and task tests", \watchOrderTaskTests());
 
         # Integration tests (require Keap credentials)
         addTestCase("integration tests", \integrationTests());
@@ -586,5 +697,168 @@ public class KeapDataProviderTest inherits QUnit::Test {
         AbstractDataProvider products_dp = provider.getChildProvider("products");
         AbstractDataProviderRecordIterator prod_iter = products_dp.searchRecords(NOTHING, {"limit": 5});
         assertEq(True, True, "products list succeeded");
+    }
+
+    #! New orders and tasks are found by their creation date, or by their ID if they have none
+    watchOrderTaskTests() {
+        RestActionServer server();
+        KeapRestClient::KeapRestClientIo rest({"url": server.url, "token": "test-token"});
+        date start = 2026-04-01T10:00:00Z;
+        foreach string key in (("orders", "tasks")) {
+            # the path of the request depends on the client
+            string request = "GET /" + key;
+            code create = object sub () {
+                hash<auto> opts = {"start_date": start};
+                return key == "orders"
+                    ? new LookKeapWatchOrdersDataProvider(rest, opts)
+                    : new LookKeapWatchTasksDataProvider(rest, opts);
+            };
+            list<hash<auto>> saved = ();
+            code saver = sub (hash<auto> checkpoint) {
+                push saved, checkpoint;
+            };
+            code answer = sub (list<auto> records) {
+                server.handler.setAnswer(request, {key: records, "count": records.size()});
+            };
+
+            # with a date
+            answer((
+                {"id": 1, "creation_date": "2026-04-01T09:00:00.000Z"},
+                {"id": 2, "creation_date": "2026-04-01T10:30:00.000Z"},
+            ));
+            object watch = create();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            watch.look();
+            assertEq((2,), (map $1.id, obs.records), key + " since the start date");
+            object restarted = create();
+            restarted.registerObserver(obs);
+            restarted.setCheckpointPersistence(saved.last(), saver);
+            restarted.look();
+            assertEq(1, obs.records.size(), "nothing is reported again after a restart");
+            # version 2 of the API has other names
+            string field = key == "orders" ? "creation_time" : "create_time";
+            answer((
+                {"id": 1, field: "2026-04-01T09:00:00.000Z"},
+                {"id": 2, field: "2026-04-01T10:30:00.000Z"},
+                {"id": 3, field: "2026-04-01T11:00:00.000Z"},
+            ));
+            restarted.look();
+            assertEq((2, 3), (map $1.id, obs.records));
+
+            # a record comes after its page was read, and a moment later one that is on a later page
+            code record = hash<auto> sub (int id, date created) {
+                return {"id": id, field: gmtime(created).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+            };
+            date moment = now_us();
+            answer((record(4, moment - 2m), record(6, moment)));
+            restarted.look();
+            assertEq((2, 3, 4), (map $1.id, obs.records), "the newer one waits for the next look");
+            answer((record(4, moment - 2m), record(5, moment - 1s), record(6, moment)));
+            restarted.passed = 2m;
+            restarted.look();
+            assertEq((2, 3, 4, 5, 6), (map $1.id, obs.records), "none is lost");
+
+            # without a date
+            answer(({"id": 1}, {"id": 2}));
+            watch = create();
+            WatchObserver obs2();
+            watch.registerObserver(obs2);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            assertEq((), obs2.records);
+            answer(({"id": 1}, {"id": 2}, {"id": 3}));
+            watch.look();
+            watch.look();
+            assertEq((3,), (map $1.id, obs2.records));
+
+            # more than 1,000 records: none is left out, so none looks new later
+            list<auto> many = ();
+            foreach int id in (xrange(1, 101)) {
+                push many, {"id": id};
+            }
+            server.handler.setAnswer(request, {key: many, "count": 1100});
+            foreach int page in (xrange(1, 11)) {
+                list<auto> next = map $1 + {"id": $1.id + page * 100}, many;
+                server.handler.setAnswer(sprintf("%s?offset=%d", request, page * 100), {key: next, "count": 1100});
+            }
+            watch = create();
+            watch.registerObserver(obs2);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            server.handler.takeRequests();
+            watch.look();
+            assertEq(11, server.handler.takeRequests().size());
+            assertEq(True, exists watch.getExampleEventData((keys watch.getEventTypes())[0]));
+            assertEq(1, server.handler.takeRequests().size(), "one page is enough for the example");
+            assertEq(1100, saved.last().undated_ids.size());
+            server.handler.setAnswer(request + "?offset=1000", {key: ({"id": 1101},), "count": 1001});
+            watch.look();
+            assertEq((3, 1101), (map $1.id, obs2.records));
+            assertTrue(watch.forgetsLowestIds(), key);
+        }
+
+        # the names of the dates in both versions of the API
+        foreach hash<auto> kind in ((
+            {"cls": "ContactsAdded", "key": "contacts", "fields": ("date_created", "create_time")},
+            {"cls": "ContactsUpdated", "key": "contacts", "fields": ("last_updated", "update_time")},
+            {"cls": "TagApplied", "key": "contacts", "fields": ("date_created",)},
+            {"cls": "Opportunities", "key": "opportunities", "fields": ("date_created", "created_time")},
+            {"cls": "Notes", "key": "notes", "path": "contacts/5/notes", "fields": ("date_created", "create_time")},
+        )) {
+            foreach string field in (kind.fields) {
+                server.handler.setAnswer("GET /" + (kind.path ?? kind.key), {"count": 2, kind.key: (
+                    {"id": 1, field: "2026-04-01T09:00:00.000Z"},
+                    {"id": 2, field: "2026-04-01T10:30:00.000Z"},
+                )});
+                object watch = create_object("LookKeapWatch" + kind.cls + "DataProvider", rest,
+                    {"start_date": start} + (kind.cls == "Notes" ? {"contact_id": "5"} : NOTHING));
+                WatchObserver obs();
+                watch.registerObserver(obs);
+                watch.look();
+                assertEq((2,), (map $1.id, obs.records), kind.cls + ": " + field);
+            }
+        }
+        # the date of the last change goes before the one of the creation
+        server.handler.setAnswer("GET /contacts", {"count": 1, "contacts": (
+            {"id": 1, "create_time": "2026-04-01T09:00:00.000Z", "update_time": "2026-04-01T10:30:00.000Z"},
+        )});
+        LookKeapWatchContactsUpdatedDataProvider watch(rest, {"start_date": start});
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        watch.look();
+        assertEq(1, obs.records.size());
+        # version 2 does not select contacts by a tag: a new contact is not an applied tag
+        server.handler.setAnswer("GET /contacts", {"contacts": (
+            {"id": 1, "create_time": "2026-04-01T10:30:00.000Z"},
+        )});
+        LookKeapWatchTagAppliedDataProvider tags(rest, {"start_date": start, "tag_id": "7"});
+        WatchObserver tag_obs();
+        tags.registerObserver(tag_obs);
+        tags.look();
+        assertEq((), tag_obs.records);
+
+        # version 2 gives no number of records, and the last page has no token: it is not requested again
+        list<auto> orders = ();
+        foreach int id in (xrange(1, 151)) {
+            push orders, {"id": id, "creation_time": "2026-04-01T10:30:00.000Z"};
+        }
+        server.handler.setAnswer("GET /orders", {"orders": orders});
+        LookKeapWatchOrdersDataProvider all(rest, {"start_date": start});
+        WatchObserver order_obs();
+        all.registerObserver(order_obs);
+        server.handler.takeRequests();
+        all.look();
+        assertEq(1, server.handler.takeRequests().size());
+        assertEq(150, order_obs.records.size());
+        # the same after a page with a token
+        server.handler.setAnswer("GET /orders", {"orders": orders[0..49], "next_page_token": "t2"});
+        server.handler.setAnswer("GET /orders?page_token=t2", {"orders": orders[50..149]});
+        LookKeapWatchOrdersDataProvider pages(rest, {"start_date": start});
+        pages.registerObserver(order_obs);
+        pages.look();
+        assertEq(2, server.handler.takeRequests().size());
+        assertEq(300, order_obs.records.size());
     }
 }

@@ -233,8 +233,12 @@ class JitDebugInfoTest inherits QUnit::Test {
                 }
                 list<string> with_dbg = select defs, $1 =~ / !dbg !/;
                 if (on) {
-                    assertEq(defs.size(), with_dbg.size(), ctx + ": each function has debug information: "
+                    # the functions that the code generator adds to a module for its own code ("qore.catch.enter") stand
+                    # for no line of the source, so they have none (qore#6392)
+                    list<string> code = select defs, $1 !~ / @"?qore\./;
+                    assertEq(code.size(), with_dbg.size(), ctx + ": each function has debug information: "
                         + defs.join("\n"));
+                    assertEq(with_dbg, (select code, $1 =~ / !dbg !/), ctx + ": only functions of the source have it");
                 } else {
                     assertEq((), with_dbg, ctx + ": no function has debug information");
                 }

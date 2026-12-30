@@ -167,6 +167,8 @@ public class DataProviderRetryUtil {
         Calls can be nested; retries stay suppressed until the outermost call returns, and the suppression ends then
         also when the code raises an exception.  Other threads are not affected.
 
+        A trigger reads only the first page of its list meanwhile, as one record is enough for the example.
+
         @param c the code to run
 
         @return the value returned by \a c

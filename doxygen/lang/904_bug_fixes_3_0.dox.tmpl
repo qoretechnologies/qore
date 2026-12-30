@@ -1209,6 +1209,8 @@
     - Two threads that remove members of objects held in members of each other's objects, or merge an object into such a
       member or a hash in it with <tt>+=</tt>, no longer wait for each other's locks for ever: the lock of the object
       that holds the member is released first (#9672).
+    - Storing an iterator where a list is expected no longer waits for ever if the iterator uses the target from another
+      thread, or if two iterators read each other's targets (#9672).
     - the destructor of an object that only a module option (see @ref set_module_option() "set_module_option()") holds
       when the script ends now runs instead of raising \c PROGRAM-ERROR and ending the process with exit code 3 (<a
       href="https://github.com/qoretechnologies/qore/issues/9830">issue 9830</a>)
@@ -2019,6 +2021,18 @@
       <a href="https://github.com/qoretechnologies/qore/issues/10079">10079</a>)
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
+    - opening an Oracle table name that matches a quoted mixed-case or lowercase table in the data dictionary now
+      raises \c TABLE-ERROR instead of silently opening the upper-case table of the same folded name (see
+      @ref oracle117 "OracleSqlUtilBase v1.17",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - PostgreSQL objects whose names have capital letters are now resolved once against the catalog (exact match first,
+      ASCII-lowercase fallback for unquoted names) and quoted in generated SQL (see
+      @ref pgsqlsqlutilbasev1_35 "PgsqlSqlUtilBase v1.35",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - PostgreSQL columns whose catalog names have capital letters are now quoted in generated SQL and preserve their
+      case in @ref PgsqlSqlUtilBase::PgsqlTable::getRecordType() "getRecordType()" while all-lowercase tables and
+      aliases emit unchanged SQL (see @ref pgsqlsqlutilbasev1_35 "PgsqlSqlUtilBase v1.35",
+      <a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
     - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
       as in a single-row operation (see @ref pgsqlsqlutilbasev1_25 "PgsqlSqlUtilBase v1.25",
       <a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
@@ -2412,6 +2426,10 @@
       names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions() "FileLocationHandler::FileLocationHandler::checkOptions()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - conditions of updates and deletes with many nested parts are checked faster
+    - fixed an update that was lost although it reported success if it followed a search with a \c limit on the same
+      datasource and the object of the search was kept: the search now ends with its last record; see
+      @ref dbdataprovider_v2_23 "DbDataProvider v2.23"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
 
     @section bug_fixes_3_0_modules Standard Modules
 
@@ -2511,6 +2529,10 @@
 
     @section bug_fixes_3_0_sandboxing Sandboxing and Restricted Code
 
+    - the @ref Qore::SandboxManager::shareObject() "shared-object" write gate now refuses direct writes, removals, and
+      deletions from code with any functional-domain restriction on shared objects that this %Program did not create;
+      writes and update scopes inside an unsandboxed user module's own methods stay allowed, as a module decides what
+      its callers may change (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>)
     - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
       parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
       with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the

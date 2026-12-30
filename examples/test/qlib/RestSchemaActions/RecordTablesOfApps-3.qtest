@@ -1,0 +1,38 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires RestSchemaActions
+%requires StripeDataProvider
+%requires XeroDataProvider
+
+%include RecordTablesOfApps.qc
+
+%exec-class RecordTablesOfAppsPart3
+
+#! Checks the record tables of Stripe and Xero
+class RecordTablesOfAppsPart3 inherits RecordTablesOfAppsBase {
+    constructor() : RecordTablesOfAppsBase("RecordTablesOfAppsPart3") {
+        addTestCase("the tables of Stripe", \stripeTest());
+        addTestCase("the tables of Xero", \xeroTest());
+        set_return_value(main());
+    }
+
+    stripeTest() {
+        checkTables(StripeSchema::getActionSet(), StripeRecordTables::Tables, {
+            # a payment or a charge is needed
+            "refunds": {"payment_intent": "pi_1"},
+        });
+    }
+
+    xeroTest() {
+        checkTables(XeroSchema::getActionSets(), XeroRecordTables::Tables);
+    }
+}

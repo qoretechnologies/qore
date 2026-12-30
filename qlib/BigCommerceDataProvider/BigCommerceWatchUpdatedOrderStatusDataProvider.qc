@@ -68,17 +68,10 @@ public class BigCommerceWatchUpdatedOrderStatusDataProvider inherits BigCommerce
         hash<auto> params = {
             "sort": "date_modified:desc",
             "min_date_modified": formatDateTimeV2(since),
-            "limit": string(DefaultPageSize),
         };
-        auto response = doGetV2("orders", params);
+        list<hash<auto>> orders = fetchAllPagesV2("orders", params);
 
         list<hash<auto>> results = ();
-        list<auto> orders;
-        if (response.typeCode() == NT_LIST) {
-            orders = response;
-        } else {
-            return ();
-        }
 
         foreach hash<auto> order in (orders) {
             string order_id = string(order.id);

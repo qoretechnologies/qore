@@ -50,7 +50,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue StaticMethodVariant_call_VV_impl
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, m->getClass(), v->pgm, xsink)) {
+    if (reflection_check_class_export(caller, m->getClass(), v->pgm, xsink, true)) {
         return QoreValue();
     }
     // the method ptr must be valid
@@ -81,7 +81,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue StaticMethodVariant_callArgs_C15
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, m->getClass(), v->pgm, xsink)) {
+    if (reflection_check_class_export(caller, m->getClass(), v->pgm, xsink, true)) {
         return QoreValue();
     }
     // the method ptr must be valid

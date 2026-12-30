@@ -2104,8 +2104,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.Y29udHJhY3QtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.display_name": {
           "source": "Contract status updated",
@@ -2140,8 +2140,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.display_name": {
           "source": "Contract terminated",
@@ -2176,8 +2176,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.display_name": {
           "source": "Invoice adjustment created",
@@ -2212,8 +2212,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.display_name": {
           "source": "Invoice adjustment reviewed",
@@ -2248,8 +2248,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.display_name": {
           "source": "Timesheet submitted",
@@ -2284,8 +2284,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.display_name": {
           "source": "Timesheet reviewed",
@@ -2320,8 +2320,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.display_name": {
           "source": "Time-off request created",
@@ -2356,8 +2356,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.display_name": {
           "source": "Time-off request updated",
@@ -2392,8 +2392,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.display_name": {
           "source": "Time-off request reviewed",
@@ -2428,8 +2428,8 @@
           "message": "Wykrywaj zdarzenia tylko po tej dacie"
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Wykrywaj tylko zdarzenia utworzone lub zaktualizowane po tej dacie/godzinie. Jeśli nie ustawiono, odpytywanie rozpoczyna się od bieżącego czasu. Gdy wyzwalacz coś dostarczy, kontynuuje od tego miejsca: późniejsza data niczego nie pomija; wcześniejsza lub podana po raz pierwszy data cofa go jednorazowo do tej daty."
         }
       }
     }

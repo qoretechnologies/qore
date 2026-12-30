@@ -58,13 +58,8 @@ public class BigCommerceWatchNewCustomerDataProvider inherits BigCommerceWatchDa
         hash<auto> params = {
             "sort": "date_created:desc",
             "date_created:min": formatDateTimeV3(since),
-            "limit": string(DefaultPageSize),
         };
-        hash<auto> response = doGetV3("customers", params);
-        if (response.data.typeCode() == NT_LIST) {
-            return response.data;
-        }
-        return ();
+        return fetchAllPagesV3("customers", params);
     }
 
     #! Returns the event name

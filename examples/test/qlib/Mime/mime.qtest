@@ -108,6 +108,7 @@ aωb\r
         addTestCase("boundary not in the parts (issue #6307)", \boundaryNotInPartsTest());
         addTestCase("form-data part header values (issue #9094)", \formDataPartHeaderValueTest());
         addTestCase("raw 8-bit part header lines (issue #6326)", \partHeader8bitTest());
+        addTestCase("sandboxed code cannot toggle MimeScanCounter", \mimeScanCounterSandboxTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -1367,5 +1368,15 @@ aωb\r
         string b0 = MultiPartMessage::getBoundary();
         assertRegex("^------Qore-MIME-Boundary[0-9a-f]{32}------$", b0);
         assertNeq(b0, MultiPartMessage::getBoundary());
+    }
+
+    mimeScanCounterSandboxTest() {
+        Program sb(PO_NEW_STYLE);
+        sb.setSandboxManager(new SandboxManager());
+        sb.parse("%modern\n%requires Mime\n"
+            "sub doStart() { MimeScanCounter::start(); }\n"
+            "int sub doStop() { return MimeScanCounter::stop(); }\n", "mime-scan-sb");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \sb.callFunction(), ("doStart",));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \sb.callFunction(), ("doStop",));
     }
 }

@@ -87,6 +87,13 @@ public class CsvProfileRequestDataType inherits HashDataType {
                     "a `partial_profile` finding notes that the file has more rows",
                 "default_value": CsvProfiler::DefaultMaxRows,
             },
+            "timeout": {
+                "display_name": "Timeout",
+                "short_desc": "Time limit for CSV profiling",
+                "type": TimeoutOrNothingType,
+                "desc": "Positive time limit in milliseconds or as a relative time for reading and profiling the CSV "
+                    "data, including counting rows beyond the row limit",
+            },
             "sample_rows": {
                 "display_name": "Sample rows",
                 "short_desc": "The number of sample rows returned",

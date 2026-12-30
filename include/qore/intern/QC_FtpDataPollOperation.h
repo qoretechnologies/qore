@@ -214,8 +214,12 @@ private:
     DLLLOCAL QoreHashNode* handleSending(ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* handleFinishing(ExceptionSink* xsink);
 
-    //! Start receiving data (creates a SocketRecvDataPollOperation)
-    DLLLOCAL int startRecvData(ExceptionSink* xsink);
+    //! Start receiving data (creates a SocketRecvAvailablePollOperation, or a SocketRecvOutputStreamPollOperation)
+    /** @param xsink errors are raised here
+        @param received the size of the data that was received into memory in this call of continuePoll(); the operation
+        receives no more than is left of the turn of this connection
+    */
+    DLLLOCAL int startRecvData(ExceptionSink* xsink, size_t received = 0);
     //! Start sending data (creates a SocketSendPollOperation)
     DLLLOCAL int startSendData(ExceptionSink* xsink);
     //! Ends the data connection after all data was sent: closes it, or with TLS starts a lingering close

@@ -38,20 +38,13 @@ public class KatanaWatchPurchaseOrderRowReceivedDataProvider
     }
 
     #! Overridden fetch: filter on rows that have \c received_date populated.
+    /** The list is requested with the deleted rows: without them, a row that is deleted while the pages are read would
+        move the later ones to a page that was read already
+    */
     list<hash<auto>> fetchRecords(date since) {
-        hash<auto> params = {
-            "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
-            "limit": MaxPageSize,
-        };
         try {
-            list<hash<auto>> all_rows = doGetList(getEndpoint(), params);
-            list<hash<auto>> received = ();
-            foreach hash<auto> r in (all_rows) {
-                if (r.received_date) {
-                    push received, r;
-                }
-            }
-            return received;
+            return select fetchChangedRecordsWith("received_date", since, {"include_deleted": "true"}),
+                !$1.deleted_at.val();
         } catch (hash<ExceptionInfo> ex) {
             LoggerWrapper::error("Error fetching received purchase-order rows: %s",
                 log_get_masked_exception_summary(ex));

@@ -828,7 +828,7 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         list<string> errors = ();
         while (!events.messages.empty()) {
             string msg = events.messages.get().toString();
-            if (msg =~ /exception|error/i) {
+            if (msg =~ /exception|error|failed/i) {
                 errors += msg;
             }
         }
@@ -925,11 +925,17 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         binary frames = ws_encode_message("first", kind == "ping" ? WSOP_Ping : WSOP_Text, True)
             + ws_encode_message("second", WSOP_Text, True)
             + ws_encode_message(4001.encodeMsb(2), WSOP_Close, True);
-        # over HTTP/2 and HTTP/3, an error of gotMessage() ends the stream, as the deletion of the handler does
-        bool goes_on = ver == "1.1" || (kind != "handler" && kind != "message");
+        # an error of gotMessage() fails the connection; over HTTP/2 and HTTP/3, the deletion of the handler ends the
+        # stream
+        bool goes_on = kind != "message" && (ver == "1.1" || kind != "handler");
         # the pong with its five bytes; FIN and the close opcode, two bytes of data, and the code of the client
         binary expected = (kind == "ping" ? <8a05> + binary("first") : binary())
             + (goes_on ? <8802> + 4001.encodeMsb(2) : binary());
+        if (kind == "message") {
+            string reason = "a message could not be processed";
+            expected = (0x8800 | (2 + reason.size())).encodeMsb(2) + WSCC_InternalServerError.encodeMsb(2)
+                + binary(reason);
+        }
         binary answer = ver == "1.1" ? sendFramesOnSocket(h.port, frames, events, expected.size())
             : sendFramesOnStream(ver == "2.0" ? "h2" : "h3", h.port, frames, events, expected.size());
         assertEq(expected, answer, "the client is not left waiting");

@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ImportedFunctionProgramsTest
+
+#! Tests functions imported into another Program, whose signatures name declarations of the Program that defines them
+/** The program is in \c imported-function-programs/.  Every mode, qcc executables included, must print the expected
+    output.  Its first line is the execution mode of the Programs that it makes.
+*/
+class ImportedFunctionProgramsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/imported-function-programs";
+        string expected = ReadOnlyFile::readTextFile(dir + "/imported-functions.expected");
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+    }
+
+    constructor() : QUnit::Test("ImportedFunctionProgramsTest", "1.0", \ARGV) {
+        addTestCase("every execution mode prints the expected output", \testModes());
+        addTestCase("qcc executables print the expected output", \testCompiled());
+        set_return_value(main());
+    }
+
+    testModes() {
+        foreach string mode in (keys Modes) {
+            check(mode, int(Modes{mode}), sprintf("%s -b --enable-debug --exec-mode=%s %s/imported-functions.q",
+                qore_bin, mode, dir));
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-imported-function-programs-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/imported-functions-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s -O%s -o %s %s/imported-functions.q 2>&1", qcc_bin, opt, exe, dir), \rc);
+            assertTrue(!rc && is_file(exe), sprintf("-O%s: compiled (output: %s)", opt, out));
+            if (!rc) {
+                # -b must be the first argument of a compiled program
+                # no mode is requested there, and the Programs get the default mode
+                check("-O" + opt, int(EM_TIERED), exe + " -b");
+            }
+        }
+    }
+
+    private check(string name, int mode, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", name, r.out));
+        assertEq(sprintf("mode: %d\n", mode) + expected, r.stdout, name);
+        assertEq("", r.stderr, name + ": stderr");
+    }
+}

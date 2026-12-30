@@ -67,6 +67,7 @@ class PineconeTablesTest inherits QUnit::Test {
         addTestCase("document projection, full-record fetches and writes", \documentTest());
         addTestCase("a record under the key of another one", \identityTest());
         addTestCase("scope and identity-specific control-plane writes", \scopeTest());
+        addTestCase("tables with a listing that has no parameters", \noParametersTest());
         addTestCase("dynamic metadata filter language", \filterTest());
         if (LiveProvider::get("pinecone", "PINECONE_TABLE_PHASE") && LiveProvider::get("pinecone", "PINECONE_APIKEY")) {
             addTestCase("live: indexes, namespaces, vectors and documents", \liveTest());
@@ -235,6 +236,19 @@ class PineconeTablesTest inherits QUnit::Test {
         assertTrue(sched.getInfo().create_options.index_name.required);
         assertThrows("REST-SCHEMA-RECORD-ERROR", sub () { map $1, sched.searchRecords(); });
         assertEq(2, PineconeTableClient::log.requests.size());
+    }
+    private noParametersTest() {
+        foreach hash<auto> i in ({"indexes": "/indexes", "collections": "/collections"}.pairIterator()) {
+            list<hash<auto>> records = ({"name": "first", "status": "Ready"}, {"name": "second", "status": "Ready"});
+            PineconeDataProvider p = root(({i.key: records}, {i.key: records}, {i.key: ()}));
+            AbstractDataProvider t = p.getChildProviderPath("tables/" + i.key);
+            assertEq(("first", "second"), (map $1.name, t.searchRecords()), i.key);
+            assertEq(("first",), (map $1.name, t.searchRecords(NOTHING, {"limit": 1})), i.key);
+            assertEq((), (map $1, t.searchRecords()), i.key);
+            assertEq((i.value, i.value, i.value), (map $1.path, PineconeTableClient::log.requests), i.key);
+            assertTrue(t.getSearchOptions().hasKey("limit"), i.key);
+            assertNothing(t.getCreateOptions(), i.key);
+        }
     }
     private filterTest() {
         RestSchemaRecordFilter f(PineconeRecordTables::Vectors);

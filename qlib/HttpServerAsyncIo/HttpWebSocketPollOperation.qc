@@ -167,6 +167,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
 
         #! After how many microseconds a drainer tries again to give its work away if the pool took none
         const TurnRetryTime = 1000000;
+
+        #! The reason in the close frame for an exception of the code that processes a message
+        const MessageFailedReason = "a message could not be processed";
     }
 
     #! Creates the poll operation
@@ -230,9 +233,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # The I/O thread may dispatch onPollComplete before setConnection
         # is called; those dispatches return immediately (!wsc check).
         # Drain the queue here to handle any frames that were dropped.
-        # drainInlineLocked() also wakes the controller for any echoes
+        # drainInlineOrFailLocked() also wakes the controller for any echoes
         # processServerFrame() pushed to send_queue.
-        drainInlineLocked();
+        drainInlineOrFailLocked();
     }
 
     #! Sets the completion context, after which the frames run user code only on handler-pool drainers (qore#8484)
@@ -272,9 +275,11 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         @param conn set to the connection to fail, if this call fails it
         @param log_handler set to the connection's handler, which logs the failure
         @param close_err set to the error of the close frame's queueing, if any
+        @param reason the reason in the close frame
     */
     private failConnectionLocked(reference<auto> conn, reference<auto> log_handler,
-            reference<*hash<ExceptionInfo>> close_err) {
+            reference<*hash<ExceptionInfo>> close_err,
+            string reason = "the received messages could not be processed") {
         if (connection_failed || !exists wsc) {
             return;
         }
@@ -282,7 +287,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         conn = wsc;
         log_handler = handler;
         try {
-            sendClose(WSCC_InternalServerError, "the received messages could not be processed");
+            sendClose(WSCC_InternalServerError, reason);
         } catch (hash<ExceptionInfo> ex) {
             close_err = ex;
         }
@@ -484,12 +489,37 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         drainer that is already running when the controller is deleted is not interrupted, as the running work of the
         handler pool is not (qore#8088): it processes the frames that arrive meanwhile on its handler-pool thread until
         the receive queue is empty.
+
+        The callback also does its work if the thread cannot take a lock otherwise, as when the sandbox of the code
+        that set the connection up was interrupted: nothing else would process the frames or fail the connection.
     */
     public onPollComplete() {
-        # pinned for the method: see @ref httpasyncio_lock_pin
-        Mutex dm_pin = dispatch_mutex;
+        # calls the frame callback, which is user code, if there is one
         HttpWebSocketPollOperationBase::onPollComplete();
 
+        # the failure to log, if the connection was failed: the log method of the handler is user code
+        *hash<auto> failure;
+        if (defer_thread_cancel(bool sub () { return dispatchFrames(\failure); }) && !drainInline()) {
+            # the completion context was set meanwhile
+            defer_thread_cancel(sub () { dispatchFrames(\failure); });
+        }
+        if (failure) {
+            logConnectionFailure(failure.log_handler, failure.errors);
+            releaseConnection(\failure.conn, failure.log_handler);
+        }
+    }
+
+    #! Has a drainer process the frames received, or fails the connection if none can; see @ref onPollComplete()
+    /** Called with the cancellation of the thread deferred: no user code runs here but the log of @ref abortDrain()
+
+        @param failure set if the connection was failed: the handler that logs it, the errors to log with it, and the
+        connection, which the caller releases
+
+        @return True if the caller must call @ref drainInline(), as there is no completion context yet
+    */
+    private:internal bool dispatchFrames(reference<*hash<auto>> failure) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex dm_pin = dispatch_mutex;
         *HttpAsyncSocketIoController c;
         *HttpAsyncTarget t;
         auto log_handler;
@@ -499,7 +529,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         {
             AutoLock al(dispatch_mutex);
             if (completed || !wsc) {
-                return;
+                return False;
             }
             if (dispatching) {
                 # An already-running handlerPoolDrain() will pick up new
@@ -509,7 +539,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 if (handle) {
                     push pending_cleanup_work, handle;
                 }
-                return;
+                return False;
             }
             if (completionContextLostLocked()) {
                 # the controller, or the target, is gone: the frames, which run user code, are dropped, and the
@@ -520,9 +550,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 failConnectionLocked(\conn, \log_handler, \close_err);
             } else if (!completion_controller || !completion_target) {
                 # Pre-completionContext fallback (and a context set without a target, see completion_target_set):
-                # drain inline under the mutex.  Mirrors @ref setConnection()'s upgrade-window drain.
-                drainInlineLocked();
-                return;
+                # the caller drains inline under the mutex.  Mirrors @ref setConnection()'s upgrade-window drain.
+                return True;
             } else {
                 c = completion_controller;
                 t = completion_target;
@@ -533,9 +562,15 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         if (!c) {
             # the completion context is gone (see above)
             if (exists conn) {
-                failConnection(\conn, log_handler, close_err);
+                *hash<ExceptionInfo> wake_err = wakeConnection(\conn);
+                failure = {
+                    "log_handler": log_handler,
+                    "errors": (map $1, (close_err, wake_err), exists $1),
+                    # released by the caller, as the destructor of the connection is user code, too
+                    "conn": conn,
+                };
             }
-            return;
+            return False;
         }
         try {
             submitDrainer(c, t, log_handler);
@@ -546,6 +581,62 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             # frames are dropped, and the result of an onComplete() call that arrived meanwhile finishes the
             # operation, or else the connection is failed with close code 1011
             abortDrain();
+        }
+        return False;
+    }
+
+    #! Processes the frames received in this thread, as there is no completion context yet; see @ref onPollComplete()
+    /** @return False if the context was set meanwhile: a drainer is to process the frames then
+    */
+    private:internal bool drainInline() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex dm_pin = dispatch_mutex;
+        # a cancelled thread gets no lock without the deferral, and nothing else would process the frames; the code of
+        # the messages runs outside of it
+        defer_thread_cancel(sub () { dm_pin.lock(); });
+        on_exit dm_pin.unlock();
+        if (completed || !wsc || dispatching) {
+            return True;
+        }
+        if (completionContextLostLocked() || (completion_controller && completion_target)) {
+            return False;
+        }
+        drainInlineOrFailLocked();
+        return True;
+    }
+
+    #! Processes the frames received in this thread and wakes the connection; the caller holds @ref dispatch_mutex
+    /** Fails the connection if the thread is cancelled and frames are left
+    */
+    private:internal drainInlineOrFailLocked() {
+        try {
+            drainInlineLocked();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
+                rethrow;
+            }
+            # the thread was cancelled after a frame: no other thread processes the remaining ones, so the connection
+            # fails and they are dropped, as by abortDrain(); its close frame also answers one of the peer that is
+            # dropped.  Nothing is lost if there is no other frame, and the connection goes on
+            auto failed;
+            defer_thread_cancel(sub () {
+                if (!hasReceivedFrames()) {
+                    return;
+                }
+                failMessageLocked(\failed);
+                dropReceivedFramesLocked();
+                if (exists failed) {
+                    wakeConnection(\failed);
+                }
+            });
+            if (exists failed) {
+                remove failed;
+                logMessageException(handler, ex);
+            }
+        }
+        if (wsc) {
+            # also if the thread was cancelled: the data waits for the next frame otherwise
+            defer_thread_cancel(sub () { wsc.notifyIo(); });
         }
     }
 
@@ -787,16 +878,34 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 # skipped.  If another object was, such as the handler or one that the code of the message uses, the
                 # client's close frame can be among the remaining frames, and nothing else processes and answers it;
                 # without the handler, the messages before it are lost
-                if (ex.err == "OBJECT-ALREADY-DELETED" && !conn) {
-                    deleted = True;
-                    continue;
+                if (ex.err == "OBJECT-ALREADY-DELETED") {
+                    if (!conn) {
+                        deleted = True;
+                        continue;
+                    }
+                    if (isDeletedObject(log_handler)) {
+                        continue;
+                    }
                 }
-                if (handler) {
-                    try {
-                        handler.logError("frame processing error: %s",
-                            log_get_masked_exception_string(ex));
-                    } catch () {}
-                }
+                # the close frame is sent also if the thread was cancelled; the drainer that then follows skips the
+                # messages that wait, and processes the client's close frame
+                auto failed;
+                defer_thread_cancel(sub () {
+                    {
+                        AutoLock al(dispatch_mutex);
+                        failMessageLocked(\failed);
+                    }
+                    if (exists failed) {
+                        try {
+                            failed.notifyIo();
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # the connection was deleted meanwhile
+                            remove ex1;
+                        }
+                    }
+                });
+                releaseConnection(\failed, log_handler);
+                logMessageException(log_handler, ex);
             }
         }
         if (exists result) {
@@ -884,27 +993,86 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         @param close_err the error of the close frame's queueing, if any
     */
     private static failConnection(reference<auto> conn, auto log_handler, *hash<ExceptionInfo> close_err) {
-        if (log_handler) {
-            try {
-                log_handler.logError("WebSocket connection failed: its received frames could not be processed");
-                if (close_err) {
-                    log_handler.logError("WebSocket connection failure error: %s",
-                        log_get_masked_exception_string(close_err));
-                }
-            } catch () {
-            }
-        }
+        *hash<ExceptionInfo> wake_err = wakeConnection(\conn);
+        logConnectionFailure(log_handler, (map $1, (close_err, wake_err), exists $1));
+        releaseConnection(\conn, log_handler);
+    }
+
+    #! Wakes the connection to send the close frame that was queued; returns the error, if there is one
+    private:internal static *hash<ExceptionInfo> wakeConnection(reference<auto> conn) {
         try {
             conn.notifyIo();
         } catch (hash<ExceptionInfo> ex) {
-            if (log_handler) {
-                try {
-                    log_handler.logError("WebSocket connection failure error: %s", log_get_masked_exception_string(ex));
-                } catch () {
-                }
+            return ex;
+        }
+    }
+
+    #! Logs that the frames of a connection could not be processed
+    private:internal static logConnectionFailure(auto log_handler, *list<auto> errors) {
+        if (!log_handler) {
+            return;
+        }
+        try {
+            log_handler.logError("WebSocket connection failed: its received frames could not be processed");
+            map log_handler.logError("WebSocket connection failure error: %s", log_get_masked_exception_string($1)),
+                errors;
+        } catch () {
+        }
+    }
+
+    #! Fails the connection for an exception of the code that processes a message; the caller holds @ref dispatch_mutex
+    /** The close code is 1011 (\c WSCC_InternalServerError, RFC 6455 section 7.4.1), and the messages that wait are not
+        processed (see @ref processServerFrame()), as after any other close of the server (qore#10424).  No close frame
+        is sent if the operation has ended.
+
+        @param conn set to the connection to wake, if this call fails it
+    */
+    private:internal failMessageLocked(reference<auto> conn) {
+        if (completed) {
+            connection_failed = True;
+            return;
+        }
+        auto log_handler;
+        *hash<ExceptionInfo> close_err;
+        failConnectionLocked(\conn, \log_handler, \close_err, MessageFailedReason);
+    }
+
+    #! Returns True for an object that was deleted, and False for any other value
+    private:internal static bool isDeletedObject(auto obj) {
+        return exists obj && !obj;
+    }
+
+    #! Logs the exception that failed the connection, without its description, which can have data of the application
+    private:internal static logMessageException(auto log_handler, hash<ExceptionInfo> ex) {
+        if (!log_handler) {
+            return;
+        }
+        try {
+            log_handler.logError("WebSocket connection failed: a message could not be processed: %s: %s",
+                get_ex_pos(ex), log_get_masked_exception_code(ex));
+        } catch () {
+            # the log does not work, or the thread was cancelled: the connection ends all the same
+        }
+    }
+
+    #! Handles an exception of a method that sees a message before the connection gets it: the message is dropped
+    /** @return False if the caller must raise the exception again, which ends the connection as in the code for the
+        message: the connection was deleted, or a cancellation or the limit of a sandbox ends the work of the thread;
+        the connection stays open otherwise
+    */
+    private:internal bool dropMessage(string method, hash<ExceptionInfo> ex) {
+        if ((ex.err == "OBJECT-ALREADY-DELETED" && !wsc) || ex.err == "THREAD-CANCELLED"
+                || ex.err == "PROGRAM-INTERRUPTED" || ex.err == "SANDBOX-TIMEOUT"
+                || ex.err == "SANDBOX-MEMORY-LIMIT") {
+            return False;
+        }
+        if (handler) {
+            try {
+                handler.logError("%s() error: %s", method, log_get_masked_exception_string(ex));
+            } catch () {
             }
         }
-        releaseConnection(\conn, log_handler);
+        return True;
     }
 
     #! Drops the received frames without processing them; the caller holds @ref dispatch_mutex
@@ -936,6 +1104,11 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 }
             }
         }
+    }
+
+    #! Returns True if one side has started to close the connection, or if it has ended
+    private:internal bool isEnding() {
+        return completed || getState() != "connected";
     }
 
     #! Logs why a message received fails the connection, with the logError() of the handler
@@ -970,19 +1143,23 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 processServerFrame(frame);
             } catch (hash<ExceptionInfo> ex) {
                 # see handlerPoolDrain()
-                if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
-                    return;
+                if (ex.err == "OBJECT-ALREADY-DELETED") {
+                    if (!wsc) {
+                        return;
+                    }
+                    if (isDeletedObject(handler)) {
+                        continue;
+                    }
                 }
-                if (handler) {
-                    try {
-                        handler.logError("frame processing error: %s",
-                            log_get_masked_exception_string(ex));
-                    } catch () {}
+                auto failed;
+                failMessageLocked(\failed);
+                if (exists failed) {
+                    # also if the thread was cancelled
+                    defer_thread_cancel(sub () { wakeConnection(\failed); });
+                    remove failed;
                 }
+                logMessageException(handler, ex);
             }
-        }
-        if (wsc) {
-            wsc.notifyIo();
         }
     }
 
@@ -999,15 +1176,32 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         frames are dropped (qore#8484): the connection's end is signaled once, without running their user code.  When
         the drainer cannot be submitted (its controller was deleted after the check, or the handler pool is stopping),
         the remaining frames are dropped in the same way (see @ref abortDrain()).
+
+        The operation ends also if the thread cannot take a lock otherwise, as when the sandbox of the code that set
+        the connection up was interrupted: a stop of the server waits for that end.
     */
     nothing onComplete(hash<SocketPollResultInfo> result) {
+        # True if the remaining frames are dropped: the completion context is gone (qore#8484)
+        bool drop_frames;
+        if (defer_thread_cancel(bool sub () { return complete(result, \drop_frames); })) {
+            finishCompletion(result, drop_frames);
+        }
+    }
+
+    #! Marks the operation as completed, and hands the result over to a drainer; see @ref onComplete()
+    /** Called with the cancellation of the thread deferred: no user code runs here
+
+        @param result the result of the operation
+        @param drop_frames set to @ref True if the remaining frames are to be dropped
+
+        @return True if there is no drainer: the caller must finish the operation
+    */
+    private:internal bool complete(hash<SocketPollResultInfo> result, reference<bool> drop_frames) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
         *HttpAsyncSocketIoController c;
         *HttpAsyncTarget t;
         auto log_handler;
-        # True if the remaining frames are dropped: the completion context is gone (qore#8484)
-        bool drop_frames;
         {
             AutoLock al(dispatch_mutex);
             completed = True;
@@ -1019,7 +1213,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 if (handle) {
                     push pending_cleanup_work, handle;
                 }
-                return;
+                return False;
             }
             if (completionContextLostLocked()) {
                 # the controller, or the target, is gone: the remaining frames, which run user code, are dropped
@@ -1037,17 +1231,17 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         if (c) {
             try {
                 submitDrainer(c, t, log_handler);
-                return;
+                return False;
             } catch (hash<ExceptionInfo> ex) {
                 # the drainer cannot be submitted: its controller was deleted after the check above, or the handler
                 # pool is stopping or rejected it; the remaining frames, which run user code, never run here, on the
                 # callback dispatcher worker: the drainer's work ends as when its task cannot run it, and the result
                 # handed over to it finishes the operation without them (qore#8484)
                 abortDrain();
-                return;
+                return False;
             }
         }
-        finishCompletion(result, drop_frames);
+        return True;
     }
 
     #! Finishes the operation after the last frame has been dispatched
@@ -1082,7 +1276,13 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                     }
                     try {
                         processServerFrame(frame);
-                    } catch () {}
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the messages that follow are not processed
+                        connection_failed = True;
+                        if (ex.err != "OBJECT-ALREADY-DELETED" || wsc) {
+                            logMessageException(handler, ex);
+                        }
+                    }
                 }
             }
         }
@@ -1125,19 +1325,14 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         const WSC_Break = 2;
     }
 
-    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging any
-    #! exception other than OBJECT-ALREADY-DELETED
+    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging an
+    #! exception that does not end the connection; see @ref dropMessage()
     private callGotRawMessageControl(hash<WsMsgInfo> h) {
         try {
             wsc.gotRawMessage(h);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OBJECT-ALREADY-DELETED") {
+            if (!dropMessage("gotRawMessage", ex)) {
                 rethrow;
-            }
-            if (handler) {
-                try {
-                    handler.logError("gotRawMessage() error: %s", log_get_masked_exception_string(ex));
-                } catch () {}
             }
         }
     }
@@ -1187,6 +1382,14 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
 
         # Data frames (text/binary) — apply extensions and dispatch
         if (frame_type == "text" || frame_type == "binary") {
+            # the connection has failed: the messages that waited behind the one that failed it are dropped
+            if (connection_failed) {
+                return;
+            }
+            # the handler was deleted: its messages are lost; the client's close frame is still answered
+            if (isDeletedObject(frame_target.handler)) {
+                return;
+            }
             # no more messages are exchanged on the connection (qore#9874); objects of other classes have no such state
             if (frame_target.can_refuse && wsc.refusesMessages()) {
                 return;
@@ -1215,7 +1418,15 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             }
 
             # gotRawMessage callback — allows subclasses to inspect/filter raw frames
-            int state = wsc.gotRawMessage(h);
+            int state;
+            try {
+                state = wsc.gotRawMessage(h);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!dropMessage("gotRawMessage", ex)) {
+                    rethrow;
+                }
+                return;
+            }
             if (state == WSC_Continue) {
                 return;
             }
@@ -1262,7 +1473,15 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 sendClose(fail.code, fail.reason);
                 return;
             }
-            call_object_method(wsc, "validateIncomingMessage", \msg);
+            # a message that is not valid is dropped, and the connection stays open (qore#10429)
+            try {
+                call_object_method(wsc, "validateIncomingMessage", \msg);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!dropMessage("validateIncomingMessage", ex)) {
+                    rethrow;
+                }
+                return;
+            }
             # Wrap user-code dispatch in the handler's thread-local save/restore
             # so any framework context (e.g. Qorus service-context tld) is
             # initialized on this worker-pool thread before gotMessage() runs.
@@ -1296,13 +1515,39 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             } else if (tld_other) {
                 call_object_method(frame_handler, "restoreThreadLocalData", tld_save);
             }
-            # the per-message hook runs first; an exception from it propagates to the frame loop, which logs it and
-            # drops the message without closing the connection, as for gotMessage()
+            # the per-message hook runs first; an exception from it is logged, and the message is dropped without
+            # closing the connection
             if (exists frame_handler) {
-                call_object_method(frame_handler, "messageReceived", frame_wsc, msg);
+                try {
+                    call_object_method(frame_handler, "messageReceived", frame_wsc, msg);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!dropMessage("messageReceived", ex)) {
+                        rethrow;
+                    }
+                    return;
+                }
             }
             if (exists frame_wsc) {
-                frame_wsc.gotMessage(msg);
+                try {
+                    # an exception from it propagates to the frame loop, which fails the connection (qore#10424)
+                    frame_wsc.gotMessage(msg);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the handler sent a message after the end of the connection: by the client, whose close frame is
+                    # processed next, and answered, or by the server, which waits for the client's
+                    if (ex.err != "WEBSOCKET-CLOSING-ERROR"
+                            || !(isEnding() || (target.can_refuse && frame_wsc.isClosing()))) {
+                        rethrow;
+                    }
+                    if (frame_handler) {
+                        try {
+                            frame_handler.logDebug("WebSocket message not sent, as the connection is ending: %s",
+                                log_get_masked_exception_desc(ex));
+                        } catch () {
+                            # the end of the connection does not fail because of the log; a handler of another class
+                            # can also have no such method
+                        }
+                    }
+                }
             }
         }
     }

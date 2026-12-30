@@ -1,0 +1,910 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket close frames on HTTP/1.1, HTTP/2 and HTTP/3 connections
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An exception of the code that processes a WebSocket message fails the connection with the close code 1011 over
+# HTTP/1.1, HTTP/2 and HTTP/3 (qore#10424): the messages that wait are not processed, and neither the client nor the
+# log gets the description of the exception.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires AsyncSocketIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketMessageExceptionTest
+
+#! a hang guard only
+const HangGuard = 20s;
+
+#! The time that the server waits for the client's close frame: longer than the hang guard
+const CloseTimeout = 60s;
+
+#! The number of the connections whose threads are cancelled at any point
+const Connections = 25;
+
+#! The data that an exception's description has and that must not leave the handler
+const Secret = "secret-of-the-handler";
+
+class FailingConnection inherits WebSocketConnection {
+    public {
+        #! gets the messages
+        Queue messages();
+        #! gets the close code and the reason when the connection has ended
+        Queue ended();
+    }
+
+    private {
+        FailingHandler test_handler;
+    }
+
+    constructor(FailingHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+    }
+
+    registered() {
+        test_handler.registered.push(self);
+    }
+
+    connectionClosed() {
+        ended.push((getCloseCode(), getCloseReason()));
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        if (msg.op == WSOP_Text && msg.msg == "raw") {
+            throw "RAW-ERROR", Secret;
+        }
+        return WebSocketConnection::gotRawMessage(msg);
+    }
+
+    validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
+        if (msg == "invalid") {
+            throw "VALIDATION-ERROR", "invalid message";
+        }
+    }
+
+    gotMessage(string msg) {
+        messages.push(msg);
+        switch (msg) {
+            case "fail":
+                throw "HANDLER-ERROR", Secret, {"data": Secret};
+
+            case "wait and fail":
+                # until the test has sent what is to wait behind this message
+                test_handler.go.get(HangGuard);
+                waitForFrames();
+                throw "HANDLER-ERROR", Secret, {"data": Secret};
+
+            case "wait and send":
+                test_handler.go.get(HangGuard);
+                waitForFrames();
+                send("late");
+                break;
+
+            case "stop and send":
+                stop(4000, "bye");
+                send("late");
+                break;
+
+            case "forward":
+                # to a connection that has ended
+                test_handler.other.send("message");
+                break;
+
+            case "deleted object": {
+                Mutex m();
+                Mutex deleted = m;
+                delete m;
+                deleted.lock();
+                break;
+            }
+
+            default:
+                send(msg);
+                break;
+        }
+    }
+
+    #! waits until the server has received frames that are not processed yet: no notification tells it, as this thread
+    #! is the one that would process them; the test's HTTP/1.1 client sends the frames together with the message
+    private waitForFrames() {
+        if (!getStreamContext()) {
+            return;
+        }
+        date end = now_us() + HangGuard;
+        while (now_us() < end) {
+            *AsyncSocketIo::AbstractStreamContext ctx = getStreamContext();
+            if (!ctx || ctx.hasUnreadFrames()) {
+                return;
+            }
+            usleep(1ms);
+        }
+        throw "TEST-ERROR", "no frame waits";
+    }
+}
+
+class FailingHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is registered
+        Queue registered();
+        #! lets a message handler go on
+        Queue go();
+        #! a connection that has ended
+        *FailingConnection other;
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger, "close_timeout": CloseTimeout}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new FailingConnection(self);
+    }
+
+    messageReceived(WebSocketConnection conn, data msg) {
+        if (msg == "hook") {
+            throw "HOOK-ERROR", Secret;
+        }
+    }
+}
+
+#! An HTTP/1.1 client that sends several frames at once, so that the server receives them together
+class RawClient {
+    private {
+        Socket s();
+    }
+
+    constructor(int port) {
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
+        s.upgradeClientToSSL();
+        s.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n");
+        hash<auto> hdr = s.readHTTPHeader(HangGuard);
+        if (hdr.status_code != 101) {
+            throw "RAW-CLIENT-ERROR", sprintf("no WebSocket: %y", hdr);
+        }
+    }
+
+    #! sends text messages and then a close frame with the code, if it is given
+    send(softlist<string> msgs, *int code) {
+        binary b = binary();
+        # masked with 0
+        map b += parse_hex_string(sprintf("81%02x00000000", 0x80 | $1.size())) + binary($1), msgs;
+        if (code) {
+            b += <888200000000> + code.encodeMsb(2);
+        }
+        s.send(b);
+    }
+
+    sendClose(int code) {
+        send((), code);
+    }
+
+    #! returns the opcode and the payload of the next frame
+    hash<auto> read() {
+        binary hdr = s.recvBinary(2, HangGuard);
+        return {"op": hdr[0] & 0xf, "payload": hdr[1] ? s.recvBinary(hdr[1], HangGuard) : binary()};
+    }
+
+    #! ends the TCP connection
+    close() {
+        s.close();
+    }
+}
+
+#! Cancels the calling thread, which only another thread can do
+sub cancel_this_thread() {
+    int tid = gettid();
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        cancel_thread(tid);
+    }();
+    # the thread that waits is cancelled when this returns
+    defer_thread_cancel(sub () { done.waitForZero(); });
+}
+
+#! A connection whose threads are cancelled
+class CancelledConnection inherits WebSocketConnection {
+    private {
+        CancelledHandler test_handler;
+    }
+
+    constructor(CancelledHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+    }
+
+    destructor() {
+        # also in a thread that was cancelled
+        defer_thread_cancel(sub () { test_handler.gone.push(True); });
+    }
+
+    registered() {
+        test_handler.registered.push(self);
+    }
+
+    gotMessage(string msg) {
+        switch (msg) {
+            case "wait":
+                test_handler.waiting.push(gettid());
+                test_handler.never.get(HangGuard);
+                break;
+
+            case "work":
+                test_handler.work();
+                send("done");
+                break;
+
+            default:
+                test_handler.messages.push(msg);
+                break;
+        }
+    }
+
+    connectionClosed() {
+        if (test_handler.cancel_in_end) {
+            cancel_this_thread();
+            # the cancellation is deferred while this method runs: it is there for what follows it
+        }
+    }
+}
+
+class CancelledHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is registered
+        Queue registered();
+        #! gets the ID of the thread that waits to be cancelled
+        Queue waiting();
+        #! gets nothing
+        Queue never();
+        #! gets each other message
+        Queue messages();
+        #! gets a value for each connection's object that is destroyed
+        Queue gone();
+        #! True if the thread that calls connectionClosed() is cancelled there
+        bool cancel_in_end = False;
+    }
+
+    private {
+        #! the threads that run work(), by their IDs
+        hash<string, bool> workers;
+        #! protects workers
+        Mutex lck();
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new CancelledConnection(self);
+    }
+
+    #! takes and releases locks for some time: each is a point at which the thread can be cancelled
+    work() {
+        string tid = string(gettid());
+        {
+            AutoLock al(lck);
+            workers{tid} = True;
+        }
+        on_exit defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            remove workers{tid};
+        });
+        Mutex m();
+        date end = now_us() + 5ms;
+        while (now_us() < end) {
+            AutoLock al(m);
+        }
+    }
+
+    #! cancels a thread that runs work(), if there is one: never one that does something else
+    bool cancelOne() {
+        AutoLock al(lck);
+        *string tid = workers.firstKey();
+        if (!tid) {
+            return False;
+        }
+        remove workers{tid};
+        cancel_thread(tid.toInt());
+        return True;
+    }
+}
+
+#! Keeps the text of what is logged
+class KeepAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> lines();
+    }
+
+    constructor() : LoggerAppenderWithLayout("keep", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            lines += params.toString();
+        }
+    }
+
+    #! returns the lines and forgets them
+    list<string> take() {
+        AutoLock al(m);
+        return remove lines ?? ();
+    }
+}
+
+class WebSocketMessageExceptionTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        FailingHandler handler;
+        KeepAppender appender();
+        Logger test_logger;
+        int port;
+    }
+
+    constructor() : QUnit::Test("WebSocketMessageException", "1.0") {
+        foreach string ver in ("1.1", "2.0", "3.0") {
+            string http = "HTTP/" + (ver == "1.1" ? ver : ver[0]) + ": ";
+            addTestCase(http + "the client gets the close code 1011", \testFail(), (ver, "fail"));
+            addTestCase(http + "the same for an object that was deleted", \testFail(), (ver, "deleted object"));
+            bool h1 = ver == "1.1";
+            # HTTP/1.1 drops a message to a connection that has ended without an exception
+            if (!h1) {
+                addTestCase(http + "the same for a message to another connection that has ended", \testForward(), ver);
+            }
+            addTestCase(http + "the messages that wait are not processed", h1 ? \testNextH1() : \testNext(), ver);
+            addTestCase(http + "the client's close waits behind the message", h1 ? \testCloseH1() : \testClose(),
+                (ver, "wait and fail"));
+            addTestCase(http + "a message sent after the client's close is no failure",
+                h1 ? \testCloseH1() : \testClose(), (ver, "wait and send"));
+            addTestCase(http + "a message sent after the handler's own close is no failure", \testStopAndSend(), ver);
+            addTestCase(http + "the connection stays open for an exception before the message is given to it",
+                \testHooks(), ver);
+        }
+        addTestCase("HTTP/1.1: the client leaves without a close frame", \testLeave());
+        foreach string ver in ("1.1", "2.0", "3.0") {
+            foreach string how in ("interrupt", "interrupt before the message", "interrupt of an idle connection",
+                    "time limit", "memory limit", "memory limit in a hook", "memory limit in the validation",
+                    "memory limit in a ping") {
+                # the heartbeat of HTTP/1.1 is in the library, and goes on
+                if (ver == "1.1" && how == "interrupt of an idle connection") {
+                    continue;
+                }
+                addTestCase(sprintf("HTTP/%s: the handler's sandbox ends the message: %s",
+                    ver == "1.1" ? ver : ver[0], how), \testSandbox(), (ver, how));
+            }
+            # the close timeout of HTTP/1.1 is in the library
+            if (ver != "1.1") {
+                addTestCase(sprintf("HTTP/%s: the sandbox is interrupted while the client does not answer the close",
+                    ver[0]), \testSilent(), ver);
+            }
+        }
+        foreach string ver in ("1.1", "2.0", "3.0") {
+            string http = "HTTP/" + (ver == "1.1" ? ver : ver[0]) + ": ";
+            addTestCase(http + "the thread is cancelled when a message and the client's close wait", \testCancelled(),
+                ver);
+            addTestCase(http + "threads are cancelled at any point of a message", \testCancelledAnywhere(), ver);
+            addTestCase(http + "the thread is cancelled in connectionClosed()", \testCancelledInEnd(), ver);
+        }
+        addTestCase("HTTP/1.1: the thread is cancelled when the client has left without a close frame",
+            \testCancelledLeft());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("failing", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        handler = new FailingHandler(logger);
+        test_logger = logger;
+        (server, port) = startServer(handler);
+    }
+
+    private list<auto> startServer(WebSocketHandler ws, *hash<auto> opts) {
+        HttpServer hs(cast<hash<HttpServerOptionInfo>>({"logger": test_logger} + opts));
+        hs.setDefaultHandler("ws", ws);
+        int srv_port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        hs.waitForAsyncIo();
+        return (hs, srv_port);
+    }
+
+    globalTearDown() {
+        if (HttpServer hs = remove server) {
+            hs.stop();
+            delete hs;
+        }
+    }
+
+    setUp() {
+        map $1.clear(), (handler.registered, handler.go);
+        appender.take();
+    }
+
+    private WebSocketClient connect(string ver, Queue msgs, *int srv_port) {
+        WebSocketClient client(sub (*data msg) {
+            msgs.push(msg);
+        }, {
+            "url": sprintf("wss://127.0.0.1:%d/", srv_port ?? port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        });
+        client.connect();
+        assertEq((ver == "2.0", ver == "3.0"), (client.isHttp2(), client.isHttp3()), "the HTTP version");
+        return client;
+    }
+
+    #! checks that the connection was failed, and what was logged for it
+    private checkFailure(WebSocketClient client, FailingConnection conn, Queue msgs, string err) {
+        assertEq(NOTHING, msgs.get(HangGuard), "the client gets no message");
+        assertEq((WSCC_InternalServerError, "a message could not be processed"),
+            (client.getCloseCode(), client.getCloseReason()), "the client knows why");
+        assertEq((WSCC_InternalServerError, "a message could not be processed"), conn.ended.get(HangGuard),
+            "the connection has ended in the server");
+        checkLog(err);
+        client.disconnect();
+    }
+
+    private checkLog(string err) {
+        list<string> lines = appender.take();
+        assertEq(1, (map $1, lines, $1.find(err) >= 0).size(), "the exception is logged once");
+        assertEq((), (map $1, lines, $1.find(Secret) >= 0), "without its description");
+    }
+
+    testFail(string ver, string msg) {
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        FailingConnection conn = handler.registered.get(HangGuard);
+        client.send("first");
+        assertEq("first", msgs.get(HangGuard), "the connection works");
+        client.send(msg);
+        checkFailure(client, conn, msgs, msg == "fail" ? "HANDLER-ERROR" : "OBJECT-ALREADY-DELETED");
+        assertEq("first", conn.messages.get(HangGuard));
+        assertEq(msg, conn.messages.get(HangGuard));
+        assertTrue(conn.messages.empty());
+    }
+
+    testForward(string ver) {
+        {
+            Queue msgs();
+            WebSocketClient client = connect(ver, msgs);
+            handler.other = handler.registered.get(HangGuard);
+            client.disconnect();
+            handler.other.ended.get(HangGuard);
+            appender.take();
+        }
+        on_exit remove handler.other;
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        FailingConnection conn = handler.registered.get(HangGuard);
+        client.send("forward");
+        checkFailure(client, conn, msgs, "WEBSOCKET-CLOSING-ERROR");
+    }
+
+    testNext(string ver) {
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        FailingConnection conn = handler.registered.get(HangGuard);
+        client.send("wait and fail");
+        map client.send("next " + $1), xrange(5);
+        handler.go.push(True);
+        checkFailure(client, conn, msgs, "HANDLER-ERROR");
+        assertEq("wait and fail", conn.messages.get(HangGuard));
+        assertTrue(conn.messages.empty(), "no other message was processed");
+    }
+
+    #! the client's close waits behind the message
+    /** @param msg the message: "wait and fail", or "wait and send", which sends a message after that close
+    */
+    testClose(string ver, string msg) {
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        FailingConnection conn = handler.registered.get(HangGuard);
+        client.send(msg);
+        # the server answers the close only once the handler has returned
+        Counter closing(1);
+        background sub () {
+            on_exit closing.dec();
+            client.disconnect(WSCC_GoingAway);
+        }();
+        handler.go.push(True);
+        # less than the close timeout: the client's close frame is not waited for again
+        assertEq(WSCC_GoingAway, conn.ended.get(HangGuard)[0], "the close code is the client's");
+        assertEq(0, closing.waitForZero(HangGuard), "the client's close returned");
+        checkCloseLog(msg);
+    }
+
+    private checkCloseLog(string msg) {
+        if (msg == "wait and fail") {
+            checkLog("HANDLER-ERROR");
+        } else {
+            assertEq((), (map $1, appender.take(), $1 =~ /could not be processed/), "no failure is logged");
+        }
+    }
+
+    testNextH1(string ver) {
+        RawClient client(port);
+        on_exit client.close();
+        FailingConnection conn = handler.registered.get(HangGuard);
+        handler.go.push(True);
+        client.send(("wait and fail",) + (map "next " + $1, xrange(5)));
+        assertEq({"op": 8, "payload": <03f3> + binary("a message could not be processed")}, client.read());
+        client.sendClose(WSCC_InternalServerError);
+        assertEq(WSCC_InternalServerError, conn.ended.get(HangGuard)[0], "the connection has ended in the server");
+        checkLog("HANDLER-ERROR");
+        assertEq("wait and fail", conn.messages.get(HangGuard));
+        assertTrue(conn.messages.empty(), "no other message was processed");
+    }
+
+    testCloseH1(string ver, string msg) {
+        RawClient client(port);
+        on_exit client.close();
+        FailingConnection conn = handler.registered.get(HangGuard);
+        handler.go.push(True);
+        client.send(msg, WSCC_GoingAway);
+        hash<auto> frame = client.read();
+        if (msg == "wait and send" && frame.op == 1) {
+            # the server had not read the client's close frame when the message was sent
+            frame = client.read();
+        }
+        # 1011 or the client's code
+        assertEq(msg == "wait and fail"
+            ? {"op": 8, "payload": <03f3> + binary("a message could not be processed")}
+            : {"op": 8, "payload": <03e9>}, frame, "the server's close frame");
+        assertEq(WSCC_GoingAway, conn.ended.get(HangGuard)[0], "the close code is the client's");
+        checkCloseLog(msg);
+    }
+
+    testHooks(string ver) {
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        FailingConnection conn = handler.registered.get(HangGuard);
+        map client.send($1), ("raw", "hook", "invalid", "last");
+        assertEq("last", msgs.get(HangGuard), "the connection goes on");
+        assertEq("last", conn.messages.get(HangGuard));
+        assertTrue(conn.messages.empty(), "the three messages were dropped");
+        client.disconnect();
+        assertEq(WSCC_GoingAway, conn.ended.get(HangGuard)[0]);
+    }
+
+    #! the connection ends while the message is processed: the message behind it is not processed any more
+    testStopAndSend(string ver) {
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        FailingConnection conn = handler.registered.get(HangGuard);
+        client.send("stop and send");
+        assertEq(NOTHING, msgs.get(HangGuard), "the client gets no message");
+        assertEq((4000, "bye"), (client.getCloseCode(), client.getCloseReason()));
+        assertEq((4000, "bye"), conn.ended.get(HangGuard));
+        assertEq((), (map $1, appender.take(), $1 =~ /connection failed/), "a message after the close is no failure");
+        client.disconnect();
+    }
+
+    testLeave() {
+        RawClient client(port);
+        FailingConnection conn = handler.registered.get(HangGuard);
+        client.send(("wait and fail", "next"));
+        client.close();
+        handler.go.push(True);
+        assertEq(Type::Int, conn.ended.get(HangGuard)[0].type(), "the connection has ended in the server");
+        assertEq("wait and fail", conn.messages.get(HangGuard));
+        assertTrue(conn.messages.empty(), "no other message was processed");
+    }
+
+    #! returns a Program with a WebSocket handler that runs in the sandbox
+    private Program getSandboxed(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+%requires WebSocketHandler
+%requires WebSocketUtil
+%requires Logger
+
+class SandboxedConnection inherits WebSocketConnection {
+    private {
+        Queue started;
+    }
+
+    constructor(WebSocketHandler handler, Queue started) : WebSocketConnection(handler) {
+        self.started = started;
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        if (msg.op == WSOP_Ping) {
+            started.push(True);
+            string str = \"" + Secret + "\";
+            while (True) {
+                str += str;
+            }
+        }
+        return WSC_Process;
+    }
+
+    validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
+        if (msg == \"memory limit in the validation\") {
+            started.push(True);
+            string str = \"" + Secret + "\";
+            while (True) {
+                str += str;
+            }
+        }
+    }
+
+    gotMessage(string msg) {
+        started.push(True);
+        if (msg == \"first\") {
+            return;
+        }
+        if (msg == \"fail\") {
+            throw \"HANDLER-ERROR\";
+        }
+        string str = \"" + Secret + "\";
+        while (True) {
+            if (msg == \"memory limit\") {
+                str += str;
+            }
+        }
+    }
+}
+
+class SandboxedHandler inherits WebSocketHandler {
+    private {
+        Queue started;
+    }
+
+    constructor(LoggerInterface logger, Queue started, *hash<auto> opts)
+            : WebSocketHandler(NOTHING, {\"logger\": logger} + opts) {
+        self.started = started;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new SandboxedConnection(self, started);
+    }
+
+    messageReceived(WebSocketConnection conn, data msg) {
+        if (msg == \"memory limit in a hook\") {
+            started.push(True);
+            string str = \"" + Secret + "\";
+            while (True) {
+                str += str;
+            }
+        }
+    }
+}
+
+WebSocketHandler sub get(LoggerInterface logger, Queue started, *hash<auto> opts) {
+    return new SandboxedHandler(logger, started, opts);
+}
+", "sandboxed-websocket");
+        return p;
+    }
+
+    testSandbox(string ver, string how) {
+        SandboxManager sm();
+        if (how =~ /^memory limit/) {
+            sm.setMemoryLimit(20000000);
+        } else if (how == "time limit") {
+            # the time of the connection's setup counts, too
+            sm.setWallTimeLimit(6000);
+        }
+        Program p = getSandboxed(sm);
+        Queue started();
+        # one thread: a message is processed when the connection's setup has ended
+        (HttpServer hs, int srv_port) = startServer(p.callFunction("get", test_logger, started,
+            how == "interrupt of an idle connection" ? {"heartbeat": 1} : NOTHING), {"max_handler_threads": 1});
+        on_exit {
+            hs.stop();
+            delete hs;
+        }
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs, srv_port);
+        appender.take();
+        # an interrupt of the setup, which runs in another thread, would end the connection as a failed setup
+        client.send("first");
+        assertTrue(started.get(HangGuard), "the connection is set up");
+        if (how == "interrupt before the message") {
+            sm.requestInterrupt();
+            try {
+                client.send(how);
+            } catch (hash<ExceptionInfo> ex) {
+                # the interrupt can also end the processing of the first message: the server closes at once then
+                if (ex.err != "WEBSOCKET-CLOSING-ERROR") {
+                    rethrow;
+                }
+            }
+        } else if (how == "interrupt of an idle connection") {
+            # the heartbeat finds it
+            sm.requestInterrupt();
+        } else {
+            if (how == "memory limit in a ping") {
+                client.ping();
+            } else {
+                client.send(how);
+            }
+            started.get(HangGuard);
+            if (how == "interrupt") {
+                sm.requestInterrupt();
+            }
+        }
+        assertEq(NOTHING, msgs.get(HangGuard), "the client gets no message");
+        assertEq(WSCC_InternalServerError, client.getCloseCode(), "the client knows why");
+        # HTTP/1.1: also "the received messages ..." if no thread could take the message
+        assertRegex("^(a message|the received messages) could not be processed$", client.getCloseReason());
+        assertEq((), (map $1, appender.take(), $1.find(Secret) >= 0), "without the handler's data");
+        client.disconnect();
+        # the connection ends in the server also while the sandbox is interrupted; a stop gives each 15 seconds to end
+        date start = now_us();
+        hs.stop();
+        assertLt(10s, now_us() - start, "the server stops at once");
+        sm.clearInterrupt();
+    }
+
+    #! The sandbox is interrupted while the server waits for the close frame of a client that never sends one
+    testSilent(string ver) {
+        SandboxManager sm();
+        Program p = getSandboxed(sm);
+        Queue started();
+        (HttpServer hs, int srv_port) = startServer(p.callFunction("get", test_logger, started,
+            # a heartbeat would end the stream as well
+            {"close_timeout": 5s, "heartbeat": 3600}), {"max_handler_threads": 1});
+        on_exit {
+            hs.stop();
+            delete hs;
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": ver == "2.0" ? "h2" : "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+        });
+        code<HttpClientStreamHandle()> open = HttpClientStreamHandle sub () {
+            HttpClientStreamHandle rv = mgr.acquireStream(sprintf("https://127.0.0.1:%d/", srv_port));
+            rv.startStreaming("CONNECT", "/", {
+                ":protocol": "websocket",
+                "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+                "Sec-WebSocket-Version": "13",
+            }, True);
+            assertEq(200, rv.readData(HangGuard).status_code);
+            return rv;
+        };
+        HttpClientStreamHandle s = open();
+        on_exit s.cancel();
+        s.sendData(ws_encode_message("first", WSOP_Text, True));
+        assertTrue(started.get(HangGuard), "the connection is set up");
+        s.sendData(ws_encode_message("fail", WSOP_Text, True));
+        auto data = s.readData(HangGuard);
+        assertEq(<88>, (data.typeCode() == NT_HASH ? data.body : data).substr(0, 1), "the server's close frame");
+        # the server has one thread, so the one that failed the connection has returned when this one is set up
+        HttpClientStreamHandle next = open();
+        on_exit next.cancel();
+        sm.requestInterrupt();
+        # nothing is returned if the time is over
+        data = s.readData(HangGuard);
+        assertEq(True, exists data && data.end_stream, "the server ends the stream");
+        sm.clearInterrupt();
+    }
+
+    #! checks that the server has no connection any more, and that its stop does not wait for one (qore#9824)
+    private checkGone(HttpServer hs, CancelledHandler ws, int count = 1) {
+        map assertTrue(ws.gone.get(HangGuard), "the connection's object is gone"), xrange(count);
+        date start = now_us();
+        hs.stop();
+        # a stop gives each connection 15 seconds to end
+        assertLt(10s, now_us() - start, "the server stops at once");
+    }
+
+    testCancelled(string ver) {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        if (ver == "1.1") {
+            RawClient client(srv_port);
+            on_exit client.close();
+            # the server reads them together
+            client.send(("wait", "next"), WSCC_GoingAway);
+            cancel_thread(ws.waiting.get(HangGuard));
+            assertEq({"op": 8, "payload": <03f3> + binary("a message could not be processed")}, client.read());
+        } else {
+            Queue msgs();
+            WebSocketClient client = connect(ver, msgs, srv_port);
+            client.send("wait");
+            int tid = ws.waiting.get(HangGuard);
+            client.send("next");
+            Counter closing(1);
+            background sub () {
+                on_exit closing.dec();
+                client.disconnect();
+            }();
+            {
+                AsyncSocketIo::AbstractStreamContext ctx = ws.registered.get(HangGuard).getStreamContext();
+                date end = now_us() + HangGuard;
+                while (!ctx.hasUnreadFrames() && now_us() < end) {
+                    usleep(1ms);
+                }
+                assertTrue(ctx.hasUnreadFrames(), "a message waits");
+            }
+            cancel_thread(tid);
+            assertEq(0, closing.waitForZero(HangGuard), "the client's close returned");
+        }
+        ws.registered.clear();
+        checkGone(hs, ws);
+        assertTrue(ws.messages.empty(), "no other message was processed");
+    }
+
+    testCancelledLeft() {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        RawClient client(srv_port);
+        client.send(("wait", "next"));
+        int tid = ws.waiting.get(HangGuard);
+        client.close();
+        cancel_thread(tid);
+        ws.registered.clear();
+        checkGone(hs, ws);
+        assertTrue(ws.messages.empty(), "no other message was processed");
+    }
+
+    testCancelledAnywhere(string ver) {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        Queue msgs();
+        list<WebSocketClient> clients = map connect(ver, msgs, srv_port), xrange(Connections);
+        map $1.send("work"), clients;
+        map $1.send("work"), clients;
+        int cancelled = 0;
+        date end = now_us() + HangGuard;
+        while (cancelled < Connections / 2 && now_us() < end) {
+            if (ws.cancelOne()) {
+                ++cancelled;
+            } else {
+                try {
+                    # a client whose connection has ended cannot send
+                    clients[rand() % Connections].send("work");
+                } catch (hash<ExceptionInfo> ex) {
+                    remove ex;
+                }
+            }
+            usleep(rand() % 1000);
+        }
+        assertGt(0, cancelled, "threads were cancelled");
+        map $1.disconnect(), clients;
+        ws.registered.clear();
+        checkGone(hs, ws, Connections);
+    }
+
+    testCancelledInEnd(string ver) {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        ws.cancel_in_end = True;
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs, srv_port);
+        client.send("message");
+        assertEq("message", ws.messages.get(HangGuard));
+        ws.registered.clear();
+        client.disconnect();
+        checkGone(hs, ws);
+    }
+}

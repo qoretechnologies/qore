@@ -37,6 +37,7 @@
 %requires RestClient
 
 %requires json
+%requires reflection
 
 %requires GoHighLevelRestClient
 %requires GoHighLevelDataProvider
@@ -45,7 +46,172 @@
 
 %exec-class GoHighLevelDataProviderTest
 
+#! An event for appointments whose clock can be put forward
+class LaterGoHighLevelAppointments inherits
+        GoHighLevelDataProvider::GoHighLevelWatchNewAppointmentDataProvider {
+    public {
+        #! the time that passed since the records were made
+        date passed = 0s;
+    }
+
+    constructor(GoHighLevelRestClient::GoHighLevelRestClientIo rest, *hash<auto> options)
+            : GoHighLevelWatchNewAppointmentDataProvider(rest, options) {
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return GoHighLevelWatchNewAppointmentDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! An event for messages whose clock can be put forward
+class LaterGoHighLevelMessages inherits GoHighLevelDataProvider::GoHighLevelWatchNewMessageDataProvider {
+    public {
+        #! the time that passed since the records were made
+        date passed = 0s;
+    }
+
+    constructor(GoHighLevelRestClient::GoHighLevelRestClientIo rest, *hash<auto> options)
+            : GoHighLevelWatchNewMessageDataProvider(rest, options) {
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return GoHighLevelWatchNewMessageDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
 #! A local GoHighLevel API server that records requests
+#! The service with calendars, conversations and contacts, which takes the parameters as its documentation describes
+/** https://marketplace.gohighlevel.com/docs/2021-07-28/ghl/ (calendars/get-calendar-events,
+    contacts/search-contacts-advanced, conversations/search-conversation and conversations/get-messages), read on
+    29 December 2026
+*/
+class LocalGoHighLevelService inherits AbstractHttpRequestHandler {
+    public {
+        #! the appointments by calendar
+        hash<string, list<auto>> calendars;
+        #! the messages by conversation, the last one at the end
+        hash<string, list<auto>> conversations;
+        #! the contacts in the order of their time
+        list<auto> contacts = ();
+        #! the paths of the requests
+        list<string> requests = ();
+        #! the part of a path that is refused, if any
+        *string refused;
+        #! the code of a refusal
+        int refused_code = 400;
+        #! called with the path of each request after it was answered
+        *code answered;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        push requests, hdr.path;
+        on_exit if (answered) {
+            call_function(answered, hdr.path);
+        }
+        if (refused && hdr.path.find(refused) >= 0) {
+            return answer(refused_code, {"message": "refused by the test"});
+        }
+        hash<auto> params = parse_uri_query(hdr.path).params ?? {};
+        string path = (hdr.path =~ x/^\/?([^?]+)/)[0];
+        if (hdr.method == "GET" && path == "calendars") {
+            return answer(200, {"calendars": (map {"id": $1} + {"name": "x"}, keys calendars)});
+        }
+        if (hdr.method == "GET" && path == "calendars/events") {
+            if (!params.locationId || !params.calendarId || params.startTime !~ /^\d{13}$/
+                    || params.endTime !~ /^\d{13}$/) {
+                return answer(400, {"message": "calendarId, startTime and endTime are required"});
+            }
+            return answer(200, {"events": (select calendars{params.calendarId},
+                getTime($1.startTime) >= params.startTime.toInt() && getTime($1.startTime) <= params.endTime.toInt())});
+        }
+        if (hdr.method == "GET" && path == "conversations/search") {
+            int limit = int(params.limit ?? 20);
+            if (!params.locationId || limit > 100 || (params.lastMessageDateStart ?? "0") !~ /^\d+$/
+                    || (params.startAfterDate ?? "0") !~ /^\d+$/) {
+                return answer(400, {"message": "invalid parameters"});
+            }
+            list<auto> all = map {"id": $1} + {
+                "lastMessageDate": conversations{$1}.last().dateAdded,
+                "sort": (getTime(conversations{$1}.last().dateAdded),),
+            }, keys conversations;
+            all = sort(all, int sub (hash<auto> l, hash<auto> r) { return l.sort[0] <=> r.sort[0]; });
+            if (params.sort != "asc") {
+                all = reverse(all);
+            }
+            all = select all, $1.sort[0] >= int(params.lastMessageDateStart ?? 0);
+            return answer(200, {"conversations": all ? all[0..(limit - 1)] : (), "total": all.size()});
+        }
+        *list<*string> id = (path =~ x/^conversations\/([^\/]+)\/messages$/);
+        if (hdr.method == "GET" && id) {
+            int limit = int(params.limit ?? 20);
+            list<auto> all = reverse(conversations{id[0]});
+            if (params.lastMessageId) {
+                while (all && all[0].id != params.lastMessageId) {
+                    shift all;
+                }
+                shift all;
+            }
+            list<auto> page = all ? all[0..(limit - 1)] : ();
+            return answer(200, {"messages": {
+                "lastMessageId": page.last().id,
+                "nextPage": page.size() == limit,
+                "messages": page,
+            }});
+        }
+        if (hdr.method == "POST" && path == "contacts/search") {
+            hash<auto> req = parse_json(body.toString());
+            *hash<auto> filter = req.filters[0];
+            if (!req.locationId || !req.pageLimit || req.pageLimit > 500 || (exists req.query && req.query.size() < 3)
+                    || (filter && (filter.field != "dateAdded" || filter.operator != "range"
+                        || filter.value.gte !~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/))) {
+                return answer(400, {"message": "invalid search"});
+            }
+            list<auto> all = select contacts, !filter || getTime($1.dateAdded) >= getTime(filter.value.gte);
+            if (req.sort[0].direction != "asc") {
+                all = reverse(all);
+            }
+            if (req.searchAfter) {
+                while (all && all[0].id != req.searchAfter[1]) {
+                    shift all;
+                }
+                shift all;
+            }
+            all = all ? all[0..(req.pageLimit - 1)] : ();
+            return answer(200, {"contacts": (map $1 + {"searchAfter": (getTime($1.dateAdded), $1.id)}, all),
+                "total": contacts.size()});
+        }
+        return answer(404, {"message": "not found"});
+    }
+
+    #! Returns a time as the service gives and takes it in filters
+    static int getTime(string time) {
+        date dt = date(time);
+        return get_epoch_seconds(dt) * 1000 + get_milliseconds(dt);
+    }
+
+    private static hash<HttpResponseInfo> answer(int code, hash<auto> body) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(body),
+        };
+    }
+}
+
+#! Collects the records that an event reports
+class LocalGoHighLevelObserver inherits Observer {
+    public {
+        list<hash<auto>> reported = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push reported, data_;
+    }
+}
+
 class FakeGoHighLevelHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received
@@ -144,6 +310,10 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("events of a local service", \localEventTests());
+        addTestCase("appointments that are added during a look", \appointmentArrivalTests());
+        addTestCase("messages that are received during a look", \messageArrivalTests());
+        addTestCase("the saved positions of the events", \positionTests());
 
         # Integration tests (require GoHighLevel credentials)
         addTestCase("integration tests", \integrationTests());
@@ -224,6 +394,270 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
     }
 
     #! Requests against a local server
+    #! Polls the event once and returns the records that it reports
+    private static list<hash<auto>> look(object event, LocalGoHighLevelObserver observer) {
+        observer.reported = ();
+        cast<NormalMethod>(Class::getClass(event).findMethod("pollOnce").method).call(event);
+        return observer.reported;
+    }
+
+    #! Returns a time as the service writes it
+    private static string getTime(date time) {
+        return gmtime(time).format("YYYY-MM-DDTHH:mm:SS.ms") + "Z";
+    }
+
+    #! Creates an event with the start as a time in a zone east of UTC
+    private static object getEvent(GoHighLevelRestClient::GoHighLevelRestClientIo rest, string name, date start,
+            LocalGoHighLevelObserver observer) {
+        object event = GoHighLevelEventsDataProvider::ChildMap{name}.newObject(rest,
+            {"start_date": (new TimeZone(7200)).date(start)});
+        event.registerObserver(observer);
+        return event;
+    }
+
+    localEventTests() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalGoHighLevelService service();
+        server.setDefaultHandler("gohighlevel", service);
+        GoHighLevelRestClient::GoHighLevelRestClientIo rest({"url": "http://127.0.0.1:" + port, "token": "x",
+            "location_id": "loc1"});
+        LocalGoHighLevelObserver observer();
+        # a whole second one hour ago
+        date start = localtime(date(get_epoch_seconds(now()) - 3600));
+        assertEq(3, GoHighLevelEventsDataProvider::ChildMap.size());
+
+        # appointments: the time when one was added counts, and not its start
+        {
+            code appointment = hash<auto> sub (string id, date added, date time) {
+                return {"id": id} + {
+                    "title": id,
+                    "appointmentStatus": "confirmed",
+                    "startTime": getTime(time),
+                    "endTime": getTime(time + 1h),
+                    "dateAdded": getTime(added),
+                };
+            };
+            service.calendars = {
+                "c1": (
+                    appointment("before", start - 1ms, start + 3D),
+                    appointment("at", start, start + 3D),
+                    appointment("next year", start + 1m, start + 300D),
+                    appointment("too late", start + 1m, start + 400D),
+                    appointment("past", start + 2m, start - 20D),
+                ),
+                "c2": (
+                    appointment("series_2", start + 3m, start + 9D) + {"masterEventId": "series"},
+                    appointment("series_1", start + 3m, start + 8D) + {"masterEventId": "series"},
+                    appointment("deleted", start + 3m, start + 8D) + {"deleted": True},
+                ),
+                "c3": (),
+            };
+            object event = getEvent(rest, "new-appointment", start, observer);
+            # nothing is reported if one calendar cannot be read
+            service.refused = "calendarId=c3";
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 400", \look(), (event, observer));
+            assertEq((), observer.reported);
+            delete service.refused;
+            service.requests = ();
+            list<hash<auto>> records = look(event, observer);
+            assertEq(("at", "next year", "past", "series_1"), (map $1.id, records));
+            assertEq("confirmed", records[0].status);
+            # one request for the calendars and one for each of them
+            assertEq(4, service.requests.size());
+            assertEq((), look(event, observer));
+            # a new one with the time of the last one, and one more of the known series
+            service.calendars.c3 = (
+                appointment("same time", start + 3m, start + 1D),
+                appointment("series_3", start + 3m, start + 7D) + {"masterEventId": "series"},
+            );
+            assertEq(("same time",), (map $1.id, look(event, observer)));
+        }
+
+        # messages: 250 conversations, three with their last message at the end of the first page at the same time
+        {
+            code message = hash<auto> sub (string id, date added, string direction = "inbound") {
+                return {"id": id} + {"type": 1} + {
+                    "messageType": "TYPE_SMS",
+                    "direction": direction,
+                    "body": id,
+                    "dateAdded": getTime(added),
+                };
+            };
+            service.conversations = map {sprintf("v%03d", $1): (
+                message(sprintf("old%03d", $1), start - 1D),
+                message(sprintf("m%03d", $1), start + seconds($1 >= 98 && $1 <= 100 ? 98 : $1)),
+            )}, xrange(250);
+            service.conversations.silent = (message("silent", start - 1s),);
+            object event = getEvent(rest, "new-message", start, observer);
+            service.requests = ();
+            list<hash<auto>> records = look(event, observer);
+            assertEq((map sprintf("m%03d", $1), xrange(250)), sort(map $1.id, records));
+            assertEq({"type": "SMS", "messageType": "TYPE_SMS", "body": "m000"},
+                records[0]{"type", "messageType", "body"});
+            assertEq((), (select service.requests, $1 =~ /silent/));
+            assertEq((), look(event, observer));
+            # 230 messages in one conversation, the last one is outbound; and a message with the time of the last one
+            date next = start + 10m;
+            service.conversations.v001 += map message(sprintf("n%03d", $1), next + seconds($1)), xrange(230);
+            push service.conversations.v001, message("answer", next + 230s, "outbound");
+            push service.conversations.v002, message("other", next + 229s);
+            # nothing is reported if a later page of a conversation cannot be read
+            service.refused = "lastMessageId";
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 400", \look(), (event, observer));
+            assertEq((), observer.reported);
+            delete service.refused;
+            assertEq((map sprintf("n%03d", $1), xrange(230)) + ("other",), sort(map $1.id, look(event, observer)));
+            assertEq((), look(event, observer));
+        }
+
+        # contacts: more than the 1000 that were read before, and one before the start
+        {
+            service.contacts = map {"id": sprintf("%04d", $1)} + {"dateAdded": getTime(start + seconds($1 - 1))},
+                xrange(1250);
+            object event = getEvent(rest, "new-contact", start, observer);
+            service.requests = ();
+            list<hash<auto>> records = look(event, observer);
+            assertEq((map sprintf("%04d", $1), xrange(1, 1250)), (map $1.id, records));
+            assertEq(("id", "dateAdded"), keys records[0]);
+            assertEq(13, service.requests.size());
+            assertEq((), look(event, observer));
+            push service.contacts, service.contacts.last() + {"id": "same time"};
+            assertEq(("same time",), (map $1.id, look(event, observer)));
+        }
+    }
+
+    #! Records that are made while an event reads one part of its list after the other
+    /** One comes into the part that was just read, and a newer one into a part that is read later.  If the newer one
+        was reported at once, the position would be behind the other one
+
+        @param cls the class of the event
+        @param request the pattern of the request for the first part
+        @param fill sets the lists of the service: the service, whether the late records are there, and their time
+    */
+    private arrivalTest(string cls, string request, code fill) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalGoHighLevelService service();
+        server.setDefaultHandler("gohighlevel", service);
+        GoHighLevelRestClient::GoHighLevelRestClientIo rest({"url": "http://127.0.0.1:" + port, "token": "x",
+            "location_id": "loc1"});
+        LocalGoHighLevelObserver observer();
+        date start = localtime(date(get_epoch_seconds(now()) - 3600));
+        fill(service, start);
+        service.answered = sub (string path) {
+            if (path.find(request) >= 0) {
+                remove service.answered;
+                fill(service, start, now_us());
+            }
+        };
+        object event = create_object(cls, rest, {"start_date": start});
+        event.registerObserver(observer);
+        list<auto> ids = map $1.id, look(event, observer);
+        # the late records are there
+        assertNothing(service.answered);
+        event.passed = 2m;
+        ids += map $1.id, look(event, observer);
+        assertEq(("a1", "b1", "a2", "b2"), ids);
+        assertEq((), look(event, observer));
+    }
+
+    appointmentArrivalTests() {
+        arrivalTest("LaterGoHighLevelAppointments", "calendarId=c1",
+            sub (LocalGoHighLevelService service, date start, *date late) {
+                code appointment = hash<auto> sub (string id, date added) {
+                    return {"id": id} + {"startTime": getTime(start + 3D), "dateAdded": getTime(added)};
+                };
+                service.calendars = {
+                    "c1": (appointment("a1", start + 1s),) + (late ? (appointment("a2", late),) : ()),
+                    "c2": (appointment("b1", start + 2s),) + (late ? (appointment("b2", late + 10ms),) : ()),
+                };
+            });
+    }
+
+    messageArrivalTests() {
+        arrivalTest("LaterGoHighLevelMessages", "conversations/v1/messages",
+            sub (LocalGoHighLevelService service, date start, *date late) {
+                code message = hash<auto> sub (string id, date added) {
+                    return {"id": id} + {"messageType": "TYPE_SMS", "direction": "inbound",
+                        "dateAdded": getTime(added)};
+                };
+                service.conversations = {
+                    "v1": (message("a1", start + 1s),) + (late ? (message("a2", late),) : ()),
+                    "v2": (message("b1", start + 2s),) + (late ? (message("b2", late + 10ms),) : ()),
+                };
+            });
+    }
+
+    #! The saved positions of the events: which feed they belong to, and how an event goes on from one
+    positionTests() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalGoHighLevelService service();
+        server.setDefaultHandler("gohighlevel", service);
+        GoHighLevelRestClient::GoHighLevelRestClientIo rest({"url": "http://127.0.0.1:" + port, "token": "x",
+            "location_id": "loc1"});
+        LocalGoHighLevelObserver observer();
+        date start = localtime(date(get_epoch_seconds(now()) - 3600));
+        string added = getTime(start + 1m);
+        # two records with the same time, and a third one for later
+        list<hash<auto>> appointments = map {"id": $1} + {"startTime": getTime(start + 3D), "dateAdded": added},
+            ("a", "b", "c");
+        list<hash<auto>> messages = map {"id": $1} + {"direction": "inbound", "dateAdded": added}, ("a", "b", "c");
+        list<hash<auto>> contacts = map {"id": $1} + {"dateAdded": added}, ("a", "b", "c");
+
+        # the identity that all three events had when their positions were by other times
+        hash<auto> old_identity = {"start_date": start};
+        hash<string, hash<auto>> identities = {
+            "new-appointment": old_identity + {"version": 2},
+            "new-message": old_identity + {"version": 2},
+            "new-contact": old_identity,
+        };
+        foreach hash<auto> i in (identities.pairIterator()) {
+            service.calendars = {"c1": appointments[0..1]};
+            service.conversations = {"v1": messages[0..1]};
+            service.contacts = contacts[0..1];
+            object event = getEvent(rest, i.key, start, observer);
+            assertEq(i.value, event.getWatchStreamIdentity(), i.key);
+            hash<auto> position;
+            event.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) { position = checkpoint; });
+            assertEq(("a", "b"), sort(map $1.id, look(event, observer)), i.key);
+            assertEq({"version": 1, "last_check": date(added), "last_ids": ("a", "b")},
+                position{"version", "last_check"} + {"last_ids": sort(position.last_ids)}, i.key);
+            assertEq(i.value, event.getWatchStreamIdentity(), i.key + ": the identity stays");
+
+            # another event goes on from there; the new record has the time of the known ones
+            service.calendars = {"c1": appointments};
+            service.conversations = {"v1": messages[0..1], "v2": (messages[2],)};
+            service.contacts = contacts;
+            object next = getEvent(rest, i.key, start, observer);
+            next.setCheckpointPersistence(position, sub (hash<auto> checkpoint) { position = checkpoint; });
+            assertEq(("c",), (map $1.id, look(next, observer)), i.key);
+            assertEq(("a", "b", "c"), sort(position.last_ids), i.key);
+            assertEq((), look(next, observer), i.key);
+        }
+
+        # a refusal of the messages names the scope; another error stays as it is
+        object event = getEvent(rest, "new-message", start, observer);
+        service.refused = "/messages";
+        foreach int code in ((401, 403)) {
+            service.refused_code = code;
+            assertThrows("GOHIGHLEVEL-SCOPE-ERROR", "conversations/message.readonly.*HTTP " + code, \look(),
+                (event, observer));
+        }
+        service.refused_code = 404;
+        assertThrows("REST-RESPONSE-ERROR", "HTTP 404", \look(), (event, observer));
+        # the conversations need another scope
+        service += {"refused": "conversations/search", "refused_code": 403};
+        assertThrows("REST-RESPONSE-ERROR", "HTTP 403", \look(), (event, observer));
+        assertEq((), observer.reported);
+        delete service.refused;
+        assertEq(3, look(event, observer).size(), "nothing was lost");
+    }
+
     localServerTests() {
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),

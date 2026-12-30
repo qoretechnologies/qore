@@ -93,7 +93,26 @@ public class AnthropicBatchCreateDataProvider inherits AnthropicDataProviderComm
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("POST", "messages/batches", req).body;
+        hash<auto> headers = {};
+        req.requests = map prepareItem($1, \headers), req.requests;
+        return doRestCommand("POST", "messages/batches", req, headers).body;
+    }
+
+    #! Prepares the message request of an item as a single message is prepared
+    /** @param item the item of the batch
+        @param headers the headers that the message request needs are added here
+
+        @return the item to send
+    */
+    private static hash<auto> prepareItem(hash<auto> item, reference<hash<auto>> headers) {
+        on_error rethrow $1.err, sprintf("%s (while processing the request with the custom ID %y)", $1.desc,
+            item.custom_id), $1.arg;
+        hash<auto> info = {};
+        item.params = AnthropicMessageCreateDataProvider::prepareRequest(item.params, NOTHING, \info);
+        # a batch does not stream its responses
+        delete item.params.stream;
+        headers += info.extra_headers;
+        return item;
     }
 }
 

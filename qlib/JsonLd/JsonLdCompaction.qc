@@ -95,7 +95,7 @@ public class JsonLdCompaction {
 
         # 5. If element is a list object
         if (isListObject(elem)) {
-            return compactListObject(active_context, active_property, elem);
+            return compactListObject(active_context, active_property, elem, compact_arrays);
         }
 
         # 5b. If element is a simple @id reference and active property has @type: @id/@vocab,
@@ -149,11 +149,11 @@ public class JsonLdCompaction {
 
     #! Compacts a list object
     private auto compactListObject(hash<JsonLdActiveContext> active_context,
-            *string active_property, hash<auto> elem) {
+            *string active_property, hash<auto> elem, bool compact_arrays) {
         # Compact the list items
         list<auto> compacted_items = ();
         foreach auto item in (elem."@list") {
-            auto compacted = compact(active_context, active_property, item);
+            auto compacted = compact(active_context, active_property, item, compact_arrays);
             if (exists compacted) {
                 push compacted_items, compacted;
             }
@@ -468,9 +468,23 @@ public class JsonLdCompaction {
 
                 # Per-value term selection for reverse properties
                 hash<string, list<auto>> term_groups = {};
+                # The items of a reverse term with an index map; each is compacted once, below, without its index
+                hash<string, list<auto>> index_items = {};
                 foreach auto item in (items) {
                     string item_alias = JsonLdIri::compactIri(active_context,
                         prop, item, True, True);
+                    *hash<JsonLdTermDefinition> item_td = active_context.termDefinitions{item_alias};
+                    if (item.typeCode() == NT_HASH && item_td.reverse && item_td.containerMapping
+                            && inlist("@index", item_td.containerMapping)) {
+                        if (!exists term_groups{item_alias}) {
+                            term_groups{item_alias} = ();
+                        }
+                        if (!exists index_items{item_alias}) {
+                            index_items{item_alias} = ();
+                        }
+                        push index_items{item_alias}, item;
+                        continue;
+                    }
                     auto compacted_item = compact(active_context, item_alias,
                         item, compact_arrays);
                     if (!exists term_groups{item_alias}) {
@@ -504,11 +518,7 @@ public class JsonLdCompaction {
                                     active_context, alias_td.indexProperty, True);
                                 idx_prop = exp_idx_prop;
                             }
-                            foreach auto orig in (items) {
-                                if (orig.typeCode() != NT_HASH) {
-                                    continue;
-                                }
-                                hash<auto> orig_hash = orig;
+                            foreach hash<auto> orig_hash in (index_items{grp_alias}) {
                                 string oidx;
                                 hash<auto> clean = orig_hash;
                                 if (exists idx_prop) {
@@ -567,7 +577,7 @@ public class JsonLdCompaction {
                                 auto cv = compact(active_context, grp_alias,
                                     clean, compact_arrays);
                                 if (!exists idx_map{oidx}) {
-                                    idx_map{oidx} = cv;
+                                    idx_map{oidx} = compact_arrays ? cv : (cv,);
                                 } else if (idx_map{oidx}.typeCode() == NT_LIST) {
                                     push idx_map{oidx}, cv;
                                 } else {
@@ -716,8 +726,8 @@ public class JsonLdCompaction {
                         NOTHING, True);
                 }
                 auto lang_val = item."@value";
-                # Wrap in array if @set container
-                bool lang_has_set = inlist("@set", td.containerMapping);
+                # Wrap in array if @set container or without compactArrays
+                bool lang_has_set = !compact_arrays || inlist("@set", td.containerMapping);
                 if (lang_has_set) {
                     lang_val = (lang_val,);
                 }
@@ -846,8 +856,8 @@ public class JsonLdCompaction {
                 auto compacted_item = compact(active_context,
                     idx_was_removed ? NOTHING : alias, clean_item, compact_arrays);
 
-                # Wrap in array if @set container
-                bool idx_has_set = inlist("@set", td.containerMapping);
+                # Wrap in array if @set container or without compactArrays
+                bool idx_has_set = !compact_arrays || inlist("@set", td.containerMapping);
                 if (idx_has_set) {
                     compacted_item = compacted_item.typeCode() == NT_LIST
                         ? compacted_item : (compacted_item,);
@@ -889,8 +899,8 @@ public class JsonLdCompaction {
                 auto compacted_item = compact(active_context, alias, clean_item,
                     compact_arrays);
 
-                # Wrap in array if @set container
-                bool id_has_set = inlist("@set", td.containerMapping);
+                # Wrap in array if @set container or without compactArrays
+                bool id_has_set = !compact_arrays || inlist("@set", td.containerMapping);
                 if (id_has_set) {
                     compacted_item = compacted_item.typeCode() == NT_LIST
                         ? compacted_item : (compacted_item,);
@@ -1143,8 +1153,8 @@ public class JsonLdCompaction {
                     compact_arrays);
             }
 
-            # Wrap in array if @set container
-            bool type_has_set = inlist("@set", td.containerMapping);
+            # Wrap in array if @set container or without compactArrays
+            bool type_has_set = !compact_arrays || inlist("@set", td.containerMapping);
             if (type_has_set) {
                 compacted_item = compacted_item.typeCode() == NT_LIST
                     ? compacted_item : (compacted_item,);
@@ -1156,7 +1166,11 @@ public class JsonLdCompaction {
                 if (!exists type_map{type_key}) {
                     type_map{type_key} = compacted_item;
                 } else if (type_map{type_key}.typeCode() == NT_LIST) {
-                    push type_map{type_key}, compacted_item;
+                    if (compacted_item.typeCode() == NT_LIST) {
+                        type_map{type_key} += compacted_item;
+                    } else {
+                        push type_map{type_key}, compacted_item;
+                    }
                 } else {
                     type_map{type_key} = (type_map{type_key}, compacted_item);
                 }

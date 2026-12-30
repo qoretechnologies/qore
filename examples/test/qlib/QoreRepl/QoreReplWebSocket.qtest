@@ -71,6 +71,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         addTestCase("Multi-line input", \testMultiLine());
         addTestCase("Commands", \testCommands());
         addTestCase("Ping/Pong", \testPingPong());
+        addTestCase("Values of a wrong type", \testWrongType());
         addTestCase("Authentication callback", \testAuthCallback());
         addTestCase("Max connections", \testMaxConnections());
         addTestCase("Program output stays in its WebSocket session", \testOutput());
@@ -339,6 +340,38 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         assertRegex("Unknown command", error_msg.description, "Should mention unknown command");
 
         wsc.disconnect();
+    }
+
+    #! a value of a wrong type is answered with an error, and the session stays open (qore#10424)
+    testWrongType() {
+        checkModule();
+        Queue msgs();
+        WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
+            "logger": logger,
+        });
+        wsc.connect();
+        on_exit wsc.disconnect();
+        code<hash<auto>(string)> next = hash<auto> sub (string type) {
+            while (True) {
+                *data raw = msgs.get(20s);
+                if (!exists raw) {
+                    throw "TEST-ERROR", "the session has ended";
+                }
+                hash<auto> msg = parse_json(raw);
+                if (msg.type == type) {
+                    return msg;
+                }
+            }
+        };
+        wsc.send(make_json({"type": "ping", "id": 1}));
+        hash<auto> msg = next("error");
+        assertEq(("INVALID-REQUEST", NOTHING), (msg.error, msg.id));
+        wsc.send(make_json({"type": "eval", "id": "code", "code": 1}));
+        msg = next("error");
+        assertEq(("INVALID-REQUEST", "code"), (msg.error, msg.id));
+        wsc.send(make_json({"type": "ping", "id": "after"}));
+        assertEq("after", next("pong").id);
     }
 
     testPingPong() {

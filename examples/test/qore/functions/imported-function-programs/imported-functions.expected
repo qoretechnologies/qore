@@ -1,0 +1,63 @@
+deleted: False
+ret_class: parsed, returned
+ret_hashdecl: parsed, returned
+ret_enum: parsed, returned
+ret_list: parsed, returned
+par_class: parsed, class
+par_hashdecl: parsed, hashdecl
+par_enum: parsed, enum
+par_nothing: parsed, nothing
+par_list: parsed, list
+par_union: parsed, union
+par_code: parsed, code
+par_generic: parsed, generic
+over: parsed, over D
+bound: parsed, bound
+deflt: parsed, deflt
+no variant: PARSE-TYPE-ERROR: no variant matching 'over(string)' can be found; the following variants were tested:
+   over(object<::C> v)
+   over(object<::D> v)
+parsed before, ret_class: parsed, returned
+parsed before, par_class: parsed, class
+parsed before, bound: parsed, bound
+other: parsed, returned
+Ns::other: parsed, returned
+injected: parsed, returned
+imported again: parsed, bound
+text of ret_list: True True
+text of par_union: True True
+text of par_generic: True True
+reference: returned
+each other: PROGRAM-ERROR, returned
+deleted: True
+ret_class: parsed, PROGRAM-ERROR
+ret_hashdecl: parsed, PROGRAM-ERROR
+ret_enum: parsed, PROGRAM-ERROR
+ret_list: parsed, PROGRAM-ERROR
+par_class: parsed, PROGRAM-ERROR
+par_hashdecl: parsed, PROGRAM-ERROR
+par_enum: parsed, PROGRAM-ERROR
+par_nothing: parsed, PROGRAM-ERROR
+par_list: parsed, PROGRAM-ERROR
+par_union: parsed, PROGRAM-ERROR
+par_code: parsed, PROGRAM-ERROR
+par_generic: parsed, PROGRAM-ERROR
+over: parsed, PROGRAM-ERROR
+bound: parsed, PROGRAM-ERROR
+deflt: parsed, PROGRAM-ERROR
+no variant: PARSE-TYPE-ERROR: no variant matching 'over(string)' can be found; the following variants were tested:
+   over(object<::C> v)
+   over(object<::D> v)
+parsed before, ret_class: parsed, PROGRAM-ERROR
+parsed before, par_class: parsed, PROGRAM-ERROR
+parsed before, bound: parsed, PROGRAM-ERROR
+other: parsed, PROGRAM-ERROR
+Ns::other: parsed, PROGRAM-ERROR
+injected: parsed, PROGRAM-ERROR
+imported again: parsed, PROGRAM-ERROR
+text of ret_list: True True
+text of par_union: True True
+text of par_generic: True True
+reference: PROGRAM-ERROR
+each other: PROGRAM-ERROR, returned
+end
