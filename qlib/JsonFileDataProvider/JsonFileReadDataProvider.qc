@@ -24,6 +24,19 @@
 
 #! Contains all public definitions in the JsonFileDataProvider module
 public namespace JsonFileDataProvider {
+# keeps the object that counts the data of the records for a limit as long as the records
+class JsonFileRecordIterator inherits DefaultRecordIterator {
+    private:internal {
+        # a copy of the iterator has the same object
+        transient *object kept;
+    }
+
+    constructor(object kept, AbstractIterator i, *hash<auto> where_cond, *hash<auto> search_options)
+            : DefaultRecordIterator(i, where_cond, search_options) {
+        self.kept = kept;
+    }
+}
+
 #! Data provider for reading standard JSON file data
 /** This data provider allows reading standard JSON data from files, streams, or strings
     using the DataProvider API.
@@ -141,6 +154,12 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
         /** Each search reads @ref path in at least this mode; it is not serialized, and a derived class cannot set it
         */
         transient UrlParseMode creator_url_mode = get_url_parse_mode();
+
+        # the objects that count what is read for a limit, by thread
+        transient hash<string, object> counting = {};
+
+        # the size of the blocks read if there is a limit
+        const int CountedBlockSize = 1024 * 1024;
     }
 
     #! Creates the provider from constructor options
@@ -197,7 +216,9 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
     */
     private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        string json_str = readContent();
+        # with a limit, counts the data until the iterator with the records ends
+        *object kept = keep_limited ? countKeptData("json-file-read") : NOTHING;
+        string json_str = kept ? readCountedContent(kept) : readContent();
         auto parsed = parse_json(json_str);
         list<hash<auto>> records;
         if (parsed.typeCode() == NT_LIST) {
@@ -207,7 +228,9 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
         } else {
             records = ({"value": parsed},);
         }
-        return new DefaultRecordIterator(new ListIterator(records), where_cond, search_options);
+        return kept
+            ? new JsonFileRecordIterator(kept, new ListIterator(records), where_cond, search_options)
+            : new DefaultRecordIterator(new ListIterator(records), where_cond, search_options);
     }
 
     #! Returns an open record type because JSON object fields are data-dependent
@@ -224,6 +247,28 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
         return NOTHING;
     }
 
+    # calls readContent() with the object that counts for this call; it has no argument for it, as a derived class can
+    # have a method of its own
+    private:internal string readCountedContent(object kept) {
+        string tid = gettid().toString();
+        # code of the stream can start another search
+        *object old = counting{tid};
+        counting{tid} = kept;
+        on_exit {
+            if (old) {
+                counting{tid} = old;
+            } else {
+                remove counting{tid};
+            }
+        }
+        string rv = readContent();
+        if (kept.empty()) {
+            # inline data, or a method of a derived class has read the data
+            kept.add(rv.size());
+        }
+        return rv;
+    }
+
     #! Reads all content from the configured input source
     /** @return the JSON string content
 
@@ -237,7 +282,9 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
 
     #! Reads the content in its encoding
     private string readContentIntern() {
+        *object kept = keep_limited ? counting{gettid().toString()} : NOTHING;
         if (exists data) {
+            # readCountedContent() counts it
             return data;
         }
         Qore::InputStream is;
@@ -249,12 +296,25 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
                 return FileLocationHandler::getBinaryStreamFromLocation(path);
             });
         }
+        if (kept) {
+            is = new BinaryInputStream(readCounted(is, kept));
+        }
         StreamReader reader(is, encoding, encoding_errors);
         *string content = reader.readString(-1);
         if (!exists content) {
             throw "JSON-FILE-READ-ERROR", "empty input from stream";
         }
         return content;
+    }
+
+    # reads all data in blocks, and asks the limit for each one before it is added to those before
+    private:internal static binary readCounted(Qore::InputStream is, object kept) {
+        binary rv = binary();
+        while (*binary block = is.read(CountedBlockSize)) {
+            kept.add(block.size());
+            rv += block;
+        }
+        return rv;
     }
 
     #! Returns static provider info

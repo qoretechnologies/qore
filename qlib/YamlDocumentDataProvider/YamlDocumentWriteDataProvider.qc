@@ -237,7 +237,15 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         # nothing is added if the record cannot be converted
-        buffer += "---\n" + (opts.flow_style ? make_yaml(rec) : make_yaml(rec, YAML::BlockStyle));
+        if (keep_limited) {
+            string document = "---\n" + (opts.flow_style ? make_yaml(rec) : make_yaml(rec, YAML::BlockStyle));
+            keepValue("yaml-document-write", document);
+            on_error cancelKeptRecord();
+            buffer += document;
+            acceptKeptRecord();
+        } else {
+            buffer += "---\n" + (opts.flow_style ? make_yaml(rec) : make_yaml(rec, YAML::BlockStyle));
+        }
         ++created;
         return rec;
     }
@@ -266,6 +274,8 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
           (see @ref filelocationhandler_cancel), and the call can be repeated
         - if writing to the output stream of the \c stream option fails, the stream may have a part of the data: only
           the code that owns the stream can know whether the call can be repeated
+
+        The documents stay in memory until the provider ends.
     */
     commit() {
         binary data = getData();

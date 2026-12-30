@@ -2607,7 +2607,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     @section dataprovider_v3_72 DataProvider v3.72
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()": trusted code can
-      count and limit the values that the processors without a bound of their own keep until a flush
+      count and limit the values that the processors without a bound of their own keep until a flush, and the data that
+      the data providers for JSON, YAML and CSV files keep in memory
 
     @section dataprovider_v3_71_1 DataProvider v3.71.1
     - fixed the \c group-by processor: records given with

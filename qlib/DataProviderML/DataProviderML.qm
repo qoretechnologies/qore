@@ -2001,6 +2001,7 @@ list<string> generated = replies.getColumn("generated_text").toList();
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()" before it keeps a record
     - added the \c max_records option to the rerank-text processor: a record beyond the limit raises an error; without
       the option, the limit is 10,000 records, or \c top_k if that is larger, where there was none before
+    - data that the rerank-text processor refuses as a whole no longer changes the form of its output
 
     @section dataproviderml_v1_4 DataProviderML v1.4
     - added the \c max_pages option to the document-ocr and pdf-ocr processors; documents with more than 1,000 pages are
