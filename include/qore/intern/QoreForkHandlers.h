@@ -93,6 +93,10 @@ enum QoreForkLockRank : int {
     //! the lock that serializes the deferred initialization of closures: held while a closure is initialized, which can
     //! take any lock; reset only (never acquired)
     QFLR_DEFERRED_CLOSURE_INIT = 80,
+    //! the gate of the interpreter's analysis of IR functions (see ensureInterpreterLocalAnalysis()): held shared while
+    //! a function is analyzed, which runs no Qore code and can take any lock below, but none above; no lock above is
+    //! acquired before fork(), so that a fork() that waits for the analyses with its handlers' locks cannot deadlock
+    QFLR_IR_ANALYSIS = 90,
     //! the signal manager (QSM.mutex): starting the signal thread takes the thread list and the signal thread counter
     QFLR_SIGNAL_MANAGER = 100,
     //! the signal manager's thread counter (QSM.tcount)
@@ -136,8 +140,11 @@ enum QoreForkLockRank : int {
     //! published (qore_class_private::markReachable()), when the data of classes are completed, when abstract methods
     //! are resolved and when the map of abstract methods of a class whose data are not final is read; its holders take
     //! the lock of the member additions (QFLR_CLASS_MEMBER_ADD), the class data locks and leaf locks, and the lock of
-    //! the registry of ancestries (not registered)
+    //! the registry of ancestries (QFLR_CLASS_ANCESTRY_REGISTRY)
     QFLR_CLASS_DATA_REGISTRY = 940,
+    //! the lock of the registry of the subclasses of classes whose ancestries are not final (AncestryRegistry::lck,
+    //! qore#7614): its holders take the class data locks and no other lock
+    QFLR_CLASS_ANCESTRY_REGISTRY = 945,
     //! the lock that serializes the member additions of classes with their publication (qore_class_private::
     //! addMemberApi()): its holders add the member, which creates types and takes leaf locks
     QFLR_CLASS_MEMBER_ADD = 950,
@@ -169,7 +176,7 @@ enum QoreForkLockRank : int {
     //! the stripes of the locks of the caches of generics that belong to one object each (the cache of the concrete
     //! declarations of a generic hashdecl, the specialized IR of a user variant, the extended type counts of an IR type
     //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; also of the changes of
-    //! a TreeMap; their holders take no other registered lock, and only the lock of the reference counts of an object
+    //! a TreeMap and of the other caches of one object listed in design/fork-handlers.md; their holders take no other registered lock, and only the lock of the reference counts of an object
     //! besides (RObject::rlck, not registered)
     QFLR_CACHE_STRIPES = 1025,
     //! the registry of the armed epoch holds of type retirement (QoreTypeEpochHold): taken with the JIT's background
@@ -412,11 +419,12 @@ private:
 */
 DLLLOCAL extern std::atomic<void (*)(const char* name)> qore_fork_prepare_hook;
 
-//! a test hook called when a fork prepare handler tries to lock a std::mutex and finds it contended
+//! a test hook called when a fork prepare handler tries to lock a std::mutex or std::shared_mutex and finds it
+//! contended
 /** The hook runs in the forking thread with the registry lock and all fork locks taken so far held, so it must not
     take any fork-registered lock; see the fork unit tests in ql_debug.cpp
 */
-DLLLOCAL extern std::atomic<void (*)(const std::mutex* m) noexcept> qore_fork_contended_hook;
+DLLLOCAL extern std::atomic<void (*)(const void* m) noexcept> qore_fork_contended_hook;
 
 //! returns the registered handler with the given name, or nullptr; for tests
 DLLLOCAL QoreForkHandler* qore_fork_find_handler(const char* name);

@@ -59,6 +59,7 @@
 #include <qore/SystemEnvironment.h>
 #include <qore/TypedHashDecl.h>
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreRetryableOnce.h"
 #include "qore/intern/SyncParseOptions.h"
 
 class AbstractQoreNode;
@@ -2480,7 +2481,7 @@ struct QoreAOTDecodedMetadata {
     size_t section_count = 0;
 
     //! Serializes the decompression of the sections
-    std::mutex section_mutex;
+    QoreForkSafeMutex section_mutex;
 };
 
 class QoreAOTBinaryReader;

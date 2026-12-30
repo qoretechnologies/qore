@@ -40,6 +40,8 @@
 #include <utility>
 #include <functional>
 #include "qore/intern/QoreTypeOwner.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreRetryableOnce.h"
 #include <atomic>
 #include <memory>
 #include <unordered_set>
@@ -2750,9 +2752,9 @@ DLLLOCAL extern std::atomic<uint64_t> qore_decl_location_generation;
 //! Generation-tracked dynamic path cache for derived container/wrapper types (qore#8847)
 /** Fast path is two lock-free atomic loads; slow path runs only when a binary-module hashdecl or enum publishes its
     located namespace path. Retired strings are owned until destruction so prior const char* views remain valid.
+    A new path is published with the lock of qore_cache_stripe_lock() held, which a child process of fork() gets free.
 */
 struct QoreDynamicPathCache {
-    mutable std::mutex lock;
     mutable std::vector<std::unique_ptr<std::string>> retired;
     mutable std::atomic<const std::string*> current{nullptr};
     mutable std::atomic<uint64_t> generation;
@@ -2764,10 +2766,10 @@ struct QoreDynamicPathCache {
     DLLLOCAL const char* get(const char* initial_path, MakePath&& make_path) const {
         uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
         if (generation.load(std::memory_order_acquire) != cur_gen) {
-            std::lock_guard<std::mutex> lck(lock);
-            cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
-            if (generation.load(std::memory_order_relaxed) != cur_gen) {
-                std::string next = make_path();
+            // made without the lock, as it takes other locks; dropped if another thread published it or a later one
+            std::string next = make_path();
+            std::lock_guard<std::mutex> lck(qore_cache_stripe_lock(this));
+            if (generation.load(std::memory_order_relaxed) < cur_gen) {
                 const std::string* prev = current.load(std::memory_order_relaxed);
                 const char* cur_cstr = prev ? prev->c_str() : initial_path;
                 if (next != cur_cstr) {
@@ -3477,7 +3479,7 @@ public:
             return ref_type;
         }
 
-        AutoLocker al(ref_lock);
+        std::lock_guard<QoreForkSafeMutex> al(ref_lock);
         // check again in the lock
         if (ref_type) {
             return ref_type;
@@ -3490,14 +3492,14 @@ public:
     /** Read in the lock after the type's specs were orphaned: one made afterwards is made from the orphaned specs
     */
     DLLLOCAL const QoreTypeInfo* getCreatedHardReference() const {
-        AutoLocker al(ref_lock);
+        std::lock_guard<QoreForkSafeMutex> al(ref_lock);
         return ref_type;
     }
 
 protected:
     QoreString pname;
     QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
-    mutable QoreThreadLock ref_lock;
+    mutable QoreForkSafeMutex ref_lock;
     mutable const QoreTypeInfo* ref_type = nullptr;
 
     DLLLOCAL QoreComplexReferenceTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,

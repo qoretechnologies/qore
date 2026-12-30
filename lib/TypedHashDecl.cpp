@@ -1128,12 +1128,13 @@ const std::vector<QoreTypeOwner*>& typed_hash_decl_private::getBuiltinModuleName
     assert(type_owner.isTypeOwnerSystem());
     // the members of a builtin hashdecl are complete when it is first copied; an exception leaves the list to the next
     // call
-    std::call_once(builtin_module_names_once, [this] () {
+    builtin_module_names_once.call([this] () {
         std::vector<QoreTypeOwner*> names;
         addMemberModuleNames(names);
         addBuiltinParentModuleNames(names);
         qore_type_owner_add_module_class_names(names);
         builtin_module_names.swap(names);
+        return true;
     });
     return builtin_module_names;
 }
@@ -2245,7 +2246,7 @@ void typed_hash_decl_private::setLocationPath(const std::string& ns_path) {
 
 void typed_hash_decl_private::refreshParameterizedPath() const {
     assert(parameterized_base);
-    std::lock_guard<std::mutex> lck(path_lock);
+    std::lock_guard<QoreForkSafeMutex> lck(path_lock);
     if (dynamic_path_frozen.load(std::memory_order_acquire)) {
         return;
     }
@@ -2258,25 +2259,21 @@ void typed_hash_decl_private::refreshParameterizedPath() const {
     const std::string* cur_loc = location_path.load(std::memory_order_relaxed);
     const std::string& cur_str = cur_loc ? *cur_loc : path;
     if (new_path != cur_str) {
-        auto p_decl = std::make_unique<std::string>(new_path);
-        auto p_ti = std::make_unique<std::string>("hash<" + new_path + ">");
-        auto p_opt = std::make_unique<std::string>("*hash<" + new_path + ">");
-        const std::string* decl_ptr = p_decl.get();
-        const std::string* ti_ptr = p_ti.get();
-        const std::string* opt_ptr = p_opt.get();
-        retired_paths.reserve(retired_paths.size() + 3);
-        retired_paths.push_back(std::move(p_decl));
-        retired_paths.push_back(std::move(p_ti));
-        retired_paths.push_back(std::move(p_opt));
-        location_path.store(decl_ptr, std::memory_order_release);
-        type_info_path.store(ti_ptr, std::memory_order_release);
-        or_nothing_type_info_path.store(opt_ptr, std::memory_order_release);
+        std::unique_ptr<DynamicPath> p(new DynamicPath{new_path, "hash<" + new_path + ">", "*hash<" + new_path + ">",
+            dynamic_paths});
+        const DynamicPath* published = p.get();
+        dynamic_paths = p.release();
+        // the path that is compared above last: if a thread does not get there because it does not exist in this child
+        // process of fork(), the next one publishes all three
+        type_info_path.store(&published->type, std::memory_order_release);
+        or_nothing_type_info_path.store(&published->or_nothing_type, std::memory_order_release);
+        location_path.store(&published->decl, std::memory_order_release);
     }
     path_generation.store(cur_gen, std::memory_order_release);
 }
 
 void typed_hash_decl_private::freezeDynamicPath() const {
-    std::lock_guard<std::mutex> lck(path_lock);
+    std::lock_guard<QoreForkSafeMutex> lck(path_lock);
     dynamic_path_frozen.store(true, std::memory_order_release);
 }
 

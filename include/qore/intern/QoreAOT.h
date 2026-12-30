@@ -56,6 +56,7 @@
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/QoreCallTargetCheckCache.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreRetryableOnce.h"
 
 class AbstractStatement;
 
@@ -362,8 +363,8 @@ struct QoreAOTMethodDispatchCacheEntry {
 //! Bounded polymorphic cache owned by one AOT call target.
 struct QoreAOTMethodDispatchCache {
     static constexpr size_t SIZE = 4;
+    //! the entries; written with the lock of qore_cache_stripe_lock() for this cache held, as \ref owned_entries is
     std::atomic<const QoreAOTMethodDispatchCacheEntry*> entries[SIZE];
-    std::mutex write_mutex;
     std::vector<std::unique_ptr<const QoreAOTMethodDispatchCacheEntry>>
         owned_entries;
     //! the entries in the slots whose admission (QoreAOTMethodDispatchCacheEntry::native_scalar_uvb) is set
@@ -557,7 +558,7 @@ struct QoreAOTContext {
     int num_globals = 0;
     std::vector<std::string> global_names; //!< Runtime fallback names for lazily resolving globals
     std::vector<uint8_t> global_required_imports; //!< Nonzero when missing globals are required imports
-    std::mutex global_resolution_mutex; //!< Guards lazy global slot resolution
+    QoreForkSafeMutex global_resolution_mutex; //!< Guards lazy global slot resolution
     uint64_t* exprs = nullptr;      //!< NaN-boxed QoreValue for Invoke/Call/CallMethod/CallStatic/LValue
     int num_exprs = 0;
     //! Always 0: kept in the native function descriptor layout; see QORE_AOT_BACKGROUND_HELPER_VERSION
@@ -599,23 +600,21 @@ struct QoreAOTContext {
     //! Lazily resolved hashdecl paths used by source-stripped AOT typed-container helpers.
     //! The generation distinguishes TLS front-cache entries after context address reuse.
     uint64_t hashdecl_cache_generation = 0;
-    std::mutex hashdecl_path_cache_mutex;
     //! The entries are keyed by the receiver's type and the serial of its class, which is never reused, and hold at
-    //! most QORE_AOT_PATH_CACHE_MAX_ENTRIES entries; guarded by hashdecl_path_cache_mutex
+    //! most QORE_AOT_PATH_CACHE_MAX_ENTRIES entries; guarded by the lock of qore_cache_stripe_lock() for the context
     std::unordered_map<QoreAOTHashDeclPathCacheKey, const TypedHashDecl*, QoreAOTHashDeclPathCacheKeyHash>
         hashdecl_path_cache;
     //! The keys of hashdecl_path_cache in the order they were added, evicted first in first out once it is full
-    //! (they point into the map's nodes, which do not move); guarded by hashdecl_path_cache_mutex
+    //! (they point into the map's nodes, which do not move); guarded by the lock of qore_cache_stripe_lock() for the context
     QoreAOTPathCacheOrder hashdecl_path_cache_order;
 
     //! Allocated only for concrete hashdecl construction. Entries need neither TLS nor receiver epoch checks:
     //! this context owns the cache and its Program owns the declarations. No-Program contexts do not use it.
-    //! Publication is guarded by hashdecl_path_cache_mutex; readers acquire the immutable cache/entry pointers.
+    //! Publication is guarded by the lock of qore_cache_stripe_lock() for the context; readers acquire the immutable cache/entry pointers.
     std::atomic<QoreAOTConcreteHashDeclCache*> concrete_hashdecl_cache{nullptr};
 
     //! Lazily resolved full type paths used by source-stripped AOT typed-container helpers.
-    std::mutex type_path_cache_mutex;
-    //! Keyed as hashdecl_path_cache; guarded by type_path_cache_mutex
+    //! Keyed as hashdecl_path_cache; guarded by the lock of qore_cache_stripe_lock() for the context
     std::unordered_map<QoreAOTHashDeclPathCacheKey, const QoreTypeInfo*, QoreAOTHashDeclPathCacheKeyHash>
         type_path_cache;
     //! The keys of type_path_cache in the order they were added; see hashdecl_path_cache_order

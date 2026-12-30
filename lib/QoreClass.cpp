@@ -9151,7 +9151,7 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
         return nullptr;
     }
     {
-        std::lock_guard<std::mutex> lock(runtime_default_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         if (index < runtime_default_types.size() && runtime_default_types[index]) {
             return runtime_default_types[index];
         }
@@ -9190,7 +9190,7 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
     }
     // a type that could not be made is looked up again
     if (rv && !QoreTypeInfo::isRefused(rv)) {
-        std::lock_guard<std::mutex> lock(runtime_default_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         if (runtime_default_types.size() < type_params.size()) {
             runtime_default_types.resize(type_params.size(), nullptr);
         }
@@ -9686,6 +9686,11 @@ AncestryRegistry& ancestry_registry() {
     static AncestryRegistry* r = new AncestryRegistry;
     return *r;
 }
+
+//! a child of fork() gets the lock of the registry free, and the links complete: it is taken while a module adds the
+//! base classes of its classes and when a class is dropped; never destroyed, like the registry (qore#8458)
+QoreNeverDestroyed<QoreForkStdMutex> ancestry_registry_fork_handler(ancestry_registry().lck,
+    QFLR_CLASS_ANCESTRY_REGISTRY, "class_ancestry_registry");
 }
 
 #ifdef DEBUG
