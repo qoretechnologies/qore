@@ -2592,8 +2592,8 @@
           "message": "當包裹狀態變更時觸發"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.desc": {
-          "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "每當 SendCloud 包裹的狀態變更時觸發。輪詢間隔可設定；系統會強制執行最小間隔以符合 SendCloud API 限制。"
+          "source": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time is only noted. A parcel whose time of change cannot be read is left out and logged. An event that was not completely delivered before a restart comes again. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "每當 SendCloud 包裹的狀態變更時觸發。首次發現的包裹僅會記錄。無法讀取變更時間的包裹會略過並記入日誌。重新啟動前未完整傳送的事件會再次傳送。輪詢間隔可設定；系統會強制執行最小間隔以符合 SendCloud API 限制。"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2612,12 +2612,12 @@
           "message": "開始日期"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events at or after this date",
+          "message": "僅回報此日期或之後的事件"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間或之後的事件。若未提供,則從現在開始。"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
@@ -2628,8 +2628,8 @@
           "message": "當建立或更新退貨時觸發"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
-          "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "每當在 SendCloud 中建立或更新退貨記錄時觸發。輪詢間隔可設定；系統會強制執行最小間隔以符合 SendCloud API 限制。"
+          "source": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The returns that are there at the first look are not reported; at most 10,000 returns can be watched. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "當 SendCloud 中建立退貨，或其狀態、配送或退款變更時觸發。首次查詢時已存在的退貨不會回報；最多可監看 10,000 筆退貨。輪詢間隔可設定；系統會強制執行最小間隔以符合 SendCloud API 限制。"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2642,18 +2642,6 @@
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum `30`, default `60`)",
           "message": "輪詢間隔（秒，最小值 `30`，預設值 `60`）"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "開始日期"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
         }
       }
     }

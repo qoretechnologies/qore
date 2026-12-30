@@ -188,8 +188,16 @@ class HttpServerRecvGrowFailureTest inherits QUnit::Test {
                     assertEq(500, hdr.status_code, "Content-Length: status");
                     assertEq("close", hdr.connection, "Content-Length: connection");
                 } else {
-                    # the I/O thread closes the connection
-                    assertThrows("SOCKET-CLOSED", \c.readHTTPHeader(), 30s);
+                    # when the body bytes already buffered in the socket exceed the limit, startPollRecvAvailableBinary()
+                    # fails without losing them (qore#10028) and the handler answers 500 + close; if the I/O thread
+                    # starts the read and fails on a subsequent packet, it closes the connection
+                    try {
+                        hash<auto> hdr = c.readHTTPHeader(30s);
+                        assertEq(500, hdr.status_code, "Content-Length (I/O): status");
+                        assertEq("close", hdr.connection, "Content-Length (I/O): connection");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("SOCKET-CLOSED", ex.err, "Content-Length (I/O): closed");
+                    }
                 }
             }
             checkServed(sprintf("after a failure with %d bytes", length), "served body 1",

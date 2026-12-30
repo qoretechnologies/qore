@@ -5006,6 +5006,8 @@ static bool qore_call_reference_attest_tagged(const ResolvedCallReferenceNode* r
 
 static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCallReferenceNode* callback,
         bool trusted, ExceptionSink* xsink, bool& attest, int64 relief_classes);
+//! Returns true if the call reference is a capability of SandboxManager::createExceptionOriginCall()
+static bool qore_is_exception_origin_call(const ResolvedCallReferenceNode* callback);
 
 ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
         ExceptionSink* xsink, int64 relief_classes) {
@@ -5105,6 +5107,12 @@ static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCa
             }
             callback = bound->getCallback();
         }
+        if (qore_is_exception_origin_call(callback)) {
+            // it answers only to the code that handles the exception, which a capability would call it for
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "an exception origin capability cannot be registered as "
+                "a system-policy callback");
+            return nullptr;
+        }
     } else if (const auto* bound = dynamic_cast<const SandboxBoundCallReference*>(callback)) {
         if (!bound->isTrusted()) {
             // Bind repeatedly without building a recursive forwarding chain; retain all prior provenance.
@@ -5169,30 +5177,114 @@ static const ResolvedCallReferenceNode* qore_system_thread_call_callback(const R
     return r ? r->getCallback() : nullptr;
 }
 
-ResolvedCallReferenceNode* qore_create_trusted_build_call(const ResolvedCallReferenceNode* callback,
-        ExceptionSink* xsink, bool caller_policy) {
+namespace {
+//! A capability that calls a fixed callback with the exception being handled and its places in trusted code
+/** See SandboxManager::createExceptionOriginCall(); the callback and the Program whose code can call the capability are
+    fixed when it is created
+*/
+class ExceptionOriginCallReference final : public ResolvedCallReferenceNode {
+public:
+    ExceptionOriginCallReference(const ResolvedCallReferenceNode* callback, QoreProgram* pgm)
+            : callback(callback->refRefSelf()), pgm(pgm) {
+        pgm->depRef();
+    }
+
+    QoreValue execValue(const QoreListNode* args, ExceptionSink* xsink) const override {
+        return dispatchValue(args, xsink);
+    }
+
+    QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override {
+        if (args && !args->empty()) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "an exception origin capability takes no arguments");
+            return QoreValue();
+        }
+        // only code of the Program that created the capability, whoever else holds it: not restricted code, not a
+        // callback or a module that runs for it, and not a call by name or by reflection that it makes
+        if (::getProgram() != pgm || qore_calling_code_is_restricted()) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "an exception origin capability can only be called by "
+                "the code of the Program that created it");
+            return QoreValue();
+        }
+        ExceptionSink* owner;
+        const QoreException* ex = catch_get_current_exception(owner);
+        if (!ex) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "an exception origin capability was called with no "
+                "exception being handled on the current thread");
+            return QoreValue();
+        }
+        if (ex->handler_pgm != pgm) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "an exception origin capability was called for an "
+                "exception that the code of another Program handles");
+            return QoreValue();
+        }
+        // released after the arguments, when the callback has returned
+        QoreOriginHeldValues held;
+        ReferenceHolder<QoreListNode> call_args(xsink);
+        try {
+            call_args = new QoreListNode(autoTypeInfo);
+            call_args->push(ex->makeExceptionObjectForOrigin(held), xsink);
+        } catch (std::bad_alloc&) {
+            xsink->outOfMemory();
+            return QoreValue();
+        }
+        return *xsink ? QoreValue() : callback->execValue(*call_args, xsink);
+    }
+
+    QoreFunction* getFunction() const override { return callback->getFunction(); }
+    QoreProgram* getProgram() const override { return callback->getProgram(); }
+    //! the fixed callback, for the registration walks (qore_get_call_reference_held_callback(), qore#8245)
+    const ResolvedCallReferenceNode* getCallback() const {
+        return callback;
+    }
+
+protected:
+    bool derefImpl(ExceptionSink* xsink) override {
+        callback->deref(xsink);
+        pgm->depDeref();
+        return ResolvedCallReferenceNode::derefImpl(xsink);
+    }
+
+private:
+    ResolvedCallReferenceNode* const callback;
+    //! the Program that created the capability, whose code can call it; with a dependency reference
+    QoreProgram* const pgm;
+};
+}
+
+static bool qore_is_exception_origin_call(const ResolvedCallReferenceNode* callback) {
+    return dynamic_cast<const ExceptionOriginCallReference*>(callback);
+}
+
+//! Checks the creation of a capability that restricted code must not make, and its callback
+/** @param callback the callback
+    @param what the kind of capability, with its article, for the messages
+    @param xsink the reason of a refusal is raised here
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+static int qore_check_capability_creation(const ResolvedCallReferenceNode* callback, const char* what,
+        ExceptionSink* xsink) {
     // restricted code, whatever policy barrier is active, and sandboxed code that no manager governs (a Program
-    // sandboxed by its flag): the capability removes the caller's sandbox from what its callback builds; code that a
-    // trusted (governed) sandbox governs is trusted, and its sandbox still governs the build as that of the Program
-    // that created the capability (qore#7737)
+    // sandboxed by its flag); code that a trusted (governed) sandbox governs is trusted (qore#7737)
     if (qore_caller_is_restricted()) {
-        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "a trusted build capability cannot be created by code "
-            "that a restricting sandbox governs or that is restricted");
-        return nullptr;
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "%s capability cannot be created by code that a "
+            "restricting sandbox governs or that is restricted", what);
+        return -1;
     }
     if (QoreSandboxContext* creation = qore_get_call_reference_provenance(callback)) {
         const bool restricted = qore_sandbox_context_is_restricted(creation);
         creation->deref();
         if (restricted) {
-            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the callback of a trusted build capability must not "
-                "have restricted sandbox provenance");
-            return nullptr;
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the callback of %s capability must not have "
+                "restricted sandbox provenance", what);
+            return -1;
         }
     }
-    if (qore_get_sandbox_bound_callback(callback) || dynamic_cast<const SystemThreadCallReference*>(callback)) {
-        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the callback of a trusted build capability must be a plain "
-            "callback, not a bound callback or a capability");
-        return nullptr;
+    if (qore_get_sandbox_bound_callback(callback) || dynamic_cast<const SystemThreadCallReference*>(callback)
+            || qore_is_exception_origin_call(callback)) {
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the callback of %s capability must be a plain "
+            "callback, not a bound callback or a capability", what);
+        return -1;
     }
     // the code of the callback must not be restricted code either (a function of a Program that restricted code
     // created, imported into a trusted Program)
@@ -5200,16 +5292,36 @@ ResolvedCallReferenceNode* qore_create_trusted_build_call(const ResolvedCallRefe
     bool code_restricted;
     int rc = qore_call_reference_code_parse_options(callback, code_po, xsink, &code_restricted);
     if (*xsink) {
-        return nullptr;
+        return -1;
     }
     if (rc < 0) {
-        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the Program of the callback of a trusted build capability "
-            "has been deleted");
-        return nullptr;
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the Program of the callback of %s capability has "
+            "been deleted", what);
+        return -1;
     }
     if (rc > 0 && code_restricted) {
-        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the callback of a trusted build capability belongs to a "
-            "restricted Program");
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the callback of %s capability belongs to a "
+            "restricted Program", what);
+        return -1;
+    }
+    return 0;
+}
+
+ResolvedCallReferenceNode* qore_create_exception_origin_call(const ResolvedCallReferenceNode* callback,
+        ExceptionSink* xsink) {
+    if (qore_check_capability_creation(callback, "an exception origin", xsink)) {
+        return nullptr;
+    }
+    QoreProgram* pgm = ::getProgram();
+    assert(pgm);
+    return new ExceptionOriginCallReference(callback, pgm);
+}
+
+ResolvedCallReferenceNode* qore_create_trusted_build_call(const ResolvedCallReferenceNode* callback,
+        ExceptionSink* xsink, bool caller_policy) {
+    // the capability removes the caller's sandbox from what its callback builds; the sandbox of code that a trusted
+    // (governed) sandbox governs still governs the build as that of the Program that created the capability (qore#7737)
+    if (qore_check_capability_creation(callback, "a trusted build", xsink)) {
         return nullptr;
     }
     return new SandboxBoundCallReference(callback, true, true, 0, caller_policy);
@@ -5233,7 +5345,8 @@ ResolvedCallReferenceNode* qore_create_system_thread_call(const ResolvedCallRefe
             return nullptr;
         }
     }
-    if (qore_get_sandbox_bound_callback(callback) || dynamic_cast<const SystemThreadCallReference*>(callback)) {
+    if (qore_get_sandbox_bound_callback(callback) || dynamic_cast<const SystemThreadCallReference*>(callback)
+            || qore_is_exception_origin_call(callback)) {
         xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the callback of a system thread capability must be a plain "
             "callback, not a bound callback or a capability");
         return nullptr;
@@ -5296,6 +5409,7 @@ qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const ResolvedCal
         // the callback of a bound callback or capability
         {&typeid(SandboxBoundCallReference), QCRK_HOLDER},
         {&typeid(SystemThreadCallReference), QCRK_HOLDER},
+        {&typeid(ExceptionOriginCallReference), QCRK_HOLDER},
         {&typeid(ThreadCapabilityGuardReferenceNode), QCRK_HOLDER},
         // bound to an object, or called on the current object
         {&typeid(RunTimeObjectMethodReferenceNode), QCRK_BOUND_METHOD},
@@ -5330,6 +5444,9 @@ const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(const Res
         return bound;
     }
     if (const SystemThreadCallReference* cap = qore_exact_node_cast<SystemThreadCallReference>(ref)) {
+        return cap->getCallback();
+    }
+    if (const ExceptionOriginCallReference* cap = qore_exact_node_cast<ExceptionOriginCallReference>(ref)) {
         return cap->getCallback();
     }
     if (const ThreadCapabilityGuardReferenceNode* guard

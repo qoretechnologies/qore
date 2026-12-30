@@ -335,6 +335,9 @@ class RaceManager inherits HttpClientConnectionManager {
 
         #! called with the key when a call of abandonAsyncHEByKey() is about to take the lock of the races
         *code<nothing(string)> abandon_hook;
+
+        #! called at the points of the hook of dbgSetAsyncRaceStepHook() for this manager only
+        *code<nothing(string, string)> own_step_hook;
     }
 
     constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
@@ -367,6 +370,22 @@ class RaceManager inherits HttpClientConnectionManager {
     #! Sets or removes the hook called when a call of abandonAsyncHEByKey() is about to take the lock of the races
     setAbandonHook(*code<nothing(string)> hook) {
         abandon_hook = hook;
+    }
+
+    #! Sets or removes the step hook of this manager only
+    /** The hook of dbgSetAsyncRaceStepHook() is called for every manager of the process, also for one of an earlier
+        test case that is deleted late, when a callback gives up the last reference to it
+    */
+    setOwnStepHook(*code<nothing(string, string)> hook) {
+        own_step_hook = hook;
+    }
+
+    #! Calls the hook of this manager, if any
+    private callAsyncRaceStepHook(string key, string point) {
+        if (*code<nothing(string, string)> hook = own_step_hook) {
+            hook(key, point);
+        }
+        HttpClientConnectionManager::callAsyncRaceStepHook(key, point);
     }
 
     #! Calls the hook, if any, then tears down the race of the key
@@ -1112,7 +1131,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         Mutex hm();
         bool held_watch;
         bool held_stepped2;
-        setStepHook(sub (string hook_key, string point) {
+        mgr.setOwnStepHook(nothing sub (string hook_key, string point) {
             if (hook_key == "" && point == "closing") {
                 closing.push(True);
             } else if (hook_key == key1) {
@@ -1146,7 +1165,15 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
                 }
             }
         });
-        on_exit setStepHook();
+        on_exit if (mgr) {
+            mgr.setOwnStepHook();
+        }
+        {
+            # that of another manager is not seen
+            RaceManager other = newManager();
+            delete other;
+        }
+        assertEq(0, closing.size(), "the closing of another manager is not that of this one");
         # every hold is released, and the threads of the case are waited for, also when an assertion fails
         Counter caller_done();
         Counter close_done();
@@ -1209,7 +1236,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(0, mgr.getInFlight(), "nothing is left in flight");
         assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
             "the drain of closeAll() waited for the held step and did not time out");
-        setStepHook();
+        mgr.setOwnStepHook();
         delete mgr;
     }
 
@@ -1387,10 +1414,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         *int call_tid;
         *int in_flight_own_draining;
         Queue other_draining();
-        # the step hook is process-wide: it reads the manager through a call reference bound to it, as the
-        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
         code get_in_flight = \mgr.getInFlight();
-        setStepHook(sub (string hook_key, string point) {
+        mgr.setOwnStepHook(nothing sub (string hook_key, string point) {
             if (hook_key == "" && point == "draining") {
                 AutoLock al(hm);
                 if (gettid() == call_tid) {
@@ -1400,7 +1425,15 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
                 }
             }
         });
-        on_exit setStepHook();
+        on_exit if (mgr) {
+            mgr.setOwnStepHook();
+        }
+        {
+            # that of another manager is not seen
+            RaceManager other = newManager();
+            delete other;
+        }
+        assertEq(0, other_draining.size(), "the drain of another manager is not that of this one");
 
         Counter close_done(1);
         Queue reached();

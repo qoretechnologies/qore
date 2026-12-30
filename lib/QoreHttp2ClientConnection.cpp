@@ -116,6 +116,13 @@ Http2ClientConnection::~Http2ClientConnection() {
     xsink.clear();
 }
 
+QoreSocketObject* Http2ClientConnection::getReferencedSocket() const {
+    if (sock_priv) {
+        sock_priv->ref();
+    }
+    return sock_priv;
+}
+
 int Http2ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     QoreProgram* pgm = getProgram();
 
@@ -143,8 +150,10 @@ int Http2ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
 
     // 1b. Apply the TLS configuration to the socket before connecting; it takes effect when the poll op starts the
     //     TLS handshake, so the server certificate is verified as with any other connection
-    sock_priv_raw->setSslVerifyMode(ssl_config_.verify_mode);
-    sock_priv_raw->acceptAllCertificates(ssl_config_.accept_all);
+    if (qore_socket_object_private(sock_priv_raw).setSslVerificationForAsyncPoll(&ssl_config_.verify_mode,
+            ssl_config_.accept_all, xsink)) {
+        return -1;
+    }
     if (ssl_config_.cert) {
         ssl_config_.cert->ref();
         sock_priv_raw->setCertificate(ssl_config_.cert);

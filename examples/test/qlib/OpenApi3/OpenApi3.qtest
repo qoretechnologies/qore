@@ -5634,7 +5634,7 @@ public class OpenApi3Test inherits QUnit::Test {
             assertEq(number(0), numSchema.minimum);
         }
 
-        # Test multiple non-null types in type array (first type used)
+        # Test multiple non-null types in type array
         {
             hash<auto> schema = {
                 "openapi": "3.1.0",
@@ -5651,8 +5651,9 @@ public class OpenApi3Test inherits QUnit::Test {
             OpenApi3::OpenApi3Schema so = new OpenApi3::OpenApi3Schema("", schema);
             OpenApi3::SchemaObject multiSchema = so.components.schemas.MultiType;
 
-            # First non-null type should be used
-            assertEq("string", multiSchema.type);
+            assertEq(("string", "integer"), map $1.type, multiSchema.anyOf);
+            assertEq(5, multiSchema.getDataType().acceptsValue(5));
+            assertEq("abc", multiSchema.getDataType().acceptsValue("abc"));
             assertFalse(multiSchema.nullable);
         }
     }

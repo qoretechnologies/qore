@@ -392,10 +392,10 @@
     operators use its codepoint, and a codepoint sum takes \c int(); see @ref char.
 
     @par Parse-Time Type Narrowing
-    The element and value types of variables declared as @ref list_type "list<auto>" or
-    @ref hash_type "hash<auto>" are narrowed at parse time, so a later assignment of an incompatible type raises a
-    \c PARSE-TYPE-ERROR; use @ref auto_no_narrow "auto!" or the
-    @ref broken-narrowed-types "%broken-narrowed-types" parse directive to keep the old behavior.
+    Uncaptured, unreferenced function- and method-local @ref list_type "list<auto>" and
+    @ref hash_type "hash<auto>" variables narrow at parse time (global, \c thread_local, top-level,
+    captured, and referenced variables check container types at run time); use @ref auto_no_narrow "auto!" or
+    @ref broken-narrowed-types "%broken-narrowed-types" to keep the old behavior.
 
     @par A Typed List Whose Value Type Does Not Accept NOTHING Cannot Hold NOTHING
     Assigning past the end of such a list (ex: <tt>list&lt;int&gt;</tt>, also held by \c auto) so that a gap would be
@@ -564,6 +564,12 @@
     A store that makes a list of an iterator, such as an assignment to a <tt>list&lt;int&gt;</tt>, reads it with no lock
     held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
     to a list or hash that threads can share, reads it before it checks the other values (issue #9672).
+
+    @par Serialized Typed Lists with Missing Elements Widen to Nullable Element Types
+    A typed list (<tt>list&lt;int&gt;</tt>) serialized by %Qore 2.2 with missing elements deserializes as
+    <tt>list&lt;*int&gt;</tt>, so an enclosing hashdecl, class, or typed hash member declared <tt>list&lt;int&gt;</tt>
+    raises \c RUNTIME-TYPE-ERROR naming it (issue #10043).  Declare the member <tt>list&lt;*int&gt;</tt>, or populate
+    the missing elements before upgrading.
 
     @section porting_3_0_strings Strings, Encodings and Formatting
 
@@ -1186,6 +1192,12 @@
     closed, requests raise \c PERSISTENCE-ERROR until @ref Qore::HTTPClient::connect() "connect()" is called or
     persistence is ended; before, the flag was reset and the next request reconnected
     (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
+
+    @par HTTPClient Describes a Connection Only If It Is Bound to One
+    @ref Qore::HTTPClient::getRemoteCertificate() "HTTPClient::getRemoteCertificate()", \c getPeerInfo() and the like
+    raise \c SOCKET-NOT-OPEN if the client is not @ref Qore::HTTPClient::setPersistent() "persistent" and its own socket
+    is not open; %Qore 2 described the client's only connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9702">issue 9702</a>).
 
     @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
     Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
@@ -2235,6 +2247,15 @@
     loggers (the logger itself or any logger below it) and accepts a parent that is already in the logger's chain,
     which it refused before.
 
+    @par Converted Values of Schema Alternatives
+    @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching
+    oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
+    Remove any second conversion in application code.
+
+    @par OpenAPI 3.1 Lists of Types
+    @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
+    \c 007 and \c abc now stay strings. With boolean before integer, \c 1 now gives the integer 1.
+
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
     external references of a document; give the directory of relative references with the \c def_path option (see
@@ -2336,6 +2357,10 @@
     callback must return completed words; see @ref line_completion "Line Completion" and the
     @ref linenoisereleasehistory "linenoise release notes" for the changes since the separate module's version 1.0.1.
 
+    @par LoggerLayoutPattern Shows Public Members and Pads by Characters
+    The \c %%x field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" shows objects with their public
+    members only, and the minimum width of a field is a number of characters, not of bytes.
+
     @par LoggerAppenderQueue Default Memory Limit
     A \c LoggerAppenderQueue created without arguments has a 10 MiB memory limit and blocks producers when it is full;
     pass \c -1 to the constructor for an unlimited queue; see
@@ -2368,6 +2393,22 @@
     The @ref fixedlengthutilintro "FixedLengthUtil" writers round no \c float value to 9 digits: a value that has no
     room in its field, such as <tt>1.0 / 3</tt> in 12 bytes, raises \c FIELD-INPUT-ERROR unless a number format is
     given; see @ref fixedlengthnumericvalues "Numeric Field Values" (issue #10419).
+
+    @par Numeric OpenAPI Cookies
+    The @ref openapi3intro "OpenApi3" client and server raise \c SCHEMA-VALIDATION-ERROR for cookie integers outside
+    the signed 64-bit range and numbers that overflow a floating-point value (issue #10355).
+
+    @par Query Array Separators
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" keep \c %2C in string items. Use literal commas
+    between CSV items. Numeric, boolean and date items still accept escaped commas as CSV separators.
+    An integer array with \c pipeDelimited rejects \c 1,2. Use \c 1%7C2. For Swagger \c collectionFormat
+    \c multi, use <tt>?m=1&amp;m=2</tt> for integers. The form <tt>?m=1,2</tt> is refused (issue #10355).
+
+    @par Data Provider Path Parameters
+    OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it
+    previously raised \c INVALID-REQUEST. Object properties must be non-null scalars. Empty arrays and objects in
+    simple style raise \c INVALID-REQUEST. SwaggerDataProvider uses the declared \c collectionFormat for path arrays
+    (issue #10355).
 
     @par Swagger Path and Query Parameters Must Be Values of Their Type
     A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
@@ -2554,6 +2595,12 @@
     event connection (\c PERMISSION-DENIED), and the HTTP clients that it gets connect only to the target of the code
     that created the connection (see @ref sandbox_lent_connections;
     <a href="https://github.com/qoretechnologies/qore/issues/7262">issue 7262</a>).
+
+    @par Database Search Results and File Pollers Cannot Be Copied
+    \c copy() raises \c COPY-ERROR for \c AbstractDbRecordIterator, \c DbSelectRecordIterator,
+    \c DbTableRecordIterator, \c DbSelectBulkRecordInterface, \c DbTableBulkRecordInterface and the data providers of
+    the FilePoller and FtpPoller modules, also for their subclasses; create a second object instead.  Code with sandbox
+    restrictions cannot copy a \c WebSocketClientWaitForMessageDataProvider.
 
     @par Library Code Does Not Use the Terminal for Code That Is Restricted From It
     The builtins that use the terminal refuse a caller restricted with @ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"

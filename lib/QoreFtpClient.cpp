@@ -70,6 +70,7 @@
 
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_url_authority.h"
 
 #define FTPDEBUG 5
@@ -241,13 +242,13 @@ public:
         if (!count) {
             return;
         }
-        BinaryNode* b = new BinaryNode;
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
         b->append(ptr, count);
         std::lock_guard<std::mutex> lck(m);
         if (queue) {
-            queue->pushAndTakeRef(b);
+            queue->pushAndTakeRef(b.release());
         } else {
-            pending.push_back(b);
+            pending.push_back(b.release());
         }
     }
 
@@ -1126,6 +1127,13 @@ struct qore_ftp_private {
         return sock ? sock->verifyPeerCertificate() : control.verifyPeerCertificate();
     }
 
+    DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink) const {
+        Locker al(*this);
+        QoreSocketObject* sock = getAsyncControlSocketUnlocked();
+        return sock ? qore_socket_object_private(sock).verifyPeerCertificate(xsink)
+            : qore_socket_ops(control).verifyPeerCertificate(xsink);
+    }
+
     DLLLOCAL bool isControlConnectedUnlocked() const {
         return ctrl_op && ctrl_op->isReady();
     }
@@ -1790,12 +1798,12 @@ struct qore_ftp_private {
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
                 false, send_input_stream);
         } else if (!recv_mode) {
-            BinaryNode* send_bin = new BinaryNode;
+            SimpleRefHolder<BinaryNode> send_bin(new BinaryNode);
             if (send_len) {
                 send_bin->append(send_data_ptr, send_len);
             }
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                false, send_bin);
+                false, send_bin.release());
         } else if (recv_output_stream) {
             recv_output_stream->ref();
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
@@ -2128,7 +2136,7 @@ struct qore_ftp_private {
         }
 
         // 3. Create send data binary
-        BinaryNode* send_bin = new BinaryNode;
+        SimpleRefHolder<BinaryNode> send_bin(new BinaryNode);
         if (data_len) {
             send_bin->append(data_ptr, data_len);
         }
@@ -2137,11 +2145,11 @@ struct qore_ftp_private {
         QoreObject* data_op_obj = nullptr;
         QoreObject* data_queue_obj = nullptr;
         FtpDataPollOperationPriv* data_op = createAndSubmitDataOp(
-            dhost.c_str(), dport, false, send_bin, nullptr, nullptr, data_op_obj, data_queue_obj, xsink);
+            dhost.c_str(), dport, false, *send_bin, nullptr, nullptr, data_op_obj, data_queue_obj, xsink);
         if (!data_op) {
-            send_bin->deref();
             return -1;
         }
+        send_bin.release();
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
         FtpDataStatsGuard data_stats_guard(this, data_op);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);
@@ -3222,6 +3230,10 @@ const char* QoreFtpClient::getSSLCipherVersion() const {
 
 long QoreFtpClient::verifyPeerCertificate() const {
     return priv->verifyPeerCertificate();
+}
+
+long qore_ftp_client_ops::verifyPeerCertificateImpl(QoreFtpClient* b, ExceptionSink* xsink) {
+    return b->priv->verifyPeerCertificate(xsink);
 }
 
 void QoreFtpClient::setModeAuto() {

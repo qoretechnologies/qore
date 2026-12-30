@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AsyncApiDataProvider module definition
 
-/** AsyncApiDataProviderBase.qc Copyright 2025 Qore Technologies, s.r.o.
+/* AsyncApiDataProviderBase.qc Copyright 2025 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

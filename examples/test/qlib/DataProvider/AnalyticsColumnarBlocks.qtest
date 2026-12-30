@@ -197,14 +197,14 @@ public class AnalyticsColumnarBlocksTest inherits QUnit::Test {
         }
     }
 
-    #! a record-level processor emits an event per value, so it was not affected: it stays the same
+    #! A record-level processor emits exactly one event per value across blocks.
     recordLevelTest() {
         list<list<float>> blocks = ((1.0,), (2.0, 3.0), (4.0,));
         code factory = QoreMovingAverageProcessor sub (string field, int window) {
             return new QoreMovingAverageProcessor({"fields": (field,), "window_size": window});
         };
         list<hash<auto>> expected = runRows("value", 2, blocks, factory);
-        assertEq(5, expected.size(), "an event per value and the flushed window");
+        assertEq(4, expected.size(), "one event per value");
         foreach string shape in (ColumnarShapes) {
             assertEq(expected, runBlocks(shape, "value", 2, blocks, factory), shape);
         }

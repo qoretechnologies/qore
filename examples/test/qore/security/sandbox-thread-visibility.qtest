@@ -117,7 +117,7 @@ class GatedOp inherits AbstractPollOperation<auto> {
         return <SocketPollInfo>{\"events\": SOCK_POLLIN, \"socket\": notifier};
     }
     onComplete(hash<SocketPollResultInfo> result) {
-        started.push(True);
+        started.push(gettid());
         gate.waitForZero(60s);
     }
 }
@@ -209,6 +209,7 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
         Program a;
         Program a2;
         Program b;
+        Program c;
         Program g;
         Program gd;
         Program r;
@@ -218,6 +219,7 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
         a = getTenant("tv-a");
         a2 = getTenant("tv-a");
         b = getTenant("tv-b");
+        c = getTenant("tv-c");
         g = getTenant(NOTHING, True);
         gd = getTenant("tv-gd", True);
         r = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_INFO);
@@ -225,6 +227,7 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
 
         # the first case starts the async I/O controller from a tenant's code
         addTestCase("shared workers that a tenant's call starts", \sharedWorkerTest());
+        addTestCase("a callback worker in a tenant's call", \callbackWorkerTest());
         addTestCase("threads, counts, names and call stacks", \threadTest());
         addTestCase("a thread of the host that runs a tenant's code", \hostThreadTest());
         addTestCase("a thread of the host in a tenant's code with a fast entry", \hostFastEntryTest());
@@ -241,18 +244,41 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
     }
 
     #! the I/O threads of the controller, which serve every caller, are no tenant's threads
+    /** The operation is C's: its abort() can still run on a callback worker when cancelByKey() has returned, and C
+        lists the worker for that time (qore#9279).  No case compares all threads that C sees
+    */
     sharedWorkerTest() {
         if (AsyncIoController::running()) {
             testSkip("the async I/O controller is running already");
         }
-        b.callFunction("submit_wait", "tv-shared");
+        c.callFunction("submit_wait", "tv-shared");
         on_exit AsyncIoController::cancelByKey("tv-shared");
         list<int> io_tids = map $1.tid, AsyncIoController::getInfo().threads, $1.tid;
         assertGt(0, io_tids.size(), "the controller runs I/O threads");
-        list<int> b_tids = b.callFunction("tl");
+        list<int> c_tids = c.callFunction("tl");
         foreach int tid in (io_tids) {
             assertTrue(inlist(tid, thread_list()), "host: I/O thread " + tid);
-            assertFalse(inlist(tid, b_tids), "B: the I/O thread " + tid + " that its submission started");
+            assertFalse(inlist(tid, c_tids), "C: the I/O thread " + tid + " that its submission started");
+        }
+    }
+
+    #! a callback worker of the controller is in the thread list of the tenant whose call it runs, and in no other
+    #! tenant's (qore#9279)
+    callbackWorkerTest() {
+        Counter gate(1);
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        Queue started();
+        c.callFunction("submit_gated", started, gate);
+        int worker = started.get(HangGuard);
+        assertNeq(gettid(), worker, "the callback runs in another thread");
+        assertTrue(inlist(worker, thread_list()), "host");
+        assertTrue(inlist(worker, c.callFunction("tl")), "C, whose call it runs");
+        foreach hash<auto> i in ({"name": "A", "p": a}, {"name": "B", "p": b},
+                {"name": "a governed sandbox without a domain", "p": g}) {
+            assertEq((gettid(),), i.p.callFunction("tl"), i.name);
+            assertEq(1, i.p.callFunction("nt"), i.name + ": count");
         }
     }
 
@@ -486,6 +512,11 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the flush and the processing wait are observed with test hooks of a debug build");
         }
+        # an I/O thread that has been idle for a while ends by itself, and then none is there to be held below
+        bool autostop = AsyncIoController::getAutostop();
+        AsyncIoController::setAutostop(False);
+        on_exit AsyncIoController::setAutostop(autostop);
+
         # B's callback runs and is held
         Counter gate(1);
         on_exit if (gate.getCount()) {
@@ -493,7 +524,7 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
         }
         Queue started();
         b.callFunction("submit_gated", started, gate);
-        assertTrue(started.get(HangGuard), "B's callback runs");
+        assertGt(0, started.get(HangGuard), "B's callback runs");
 
         # A's flush does not wait for B's callback
         Queue flushed();
@@ -521,7 +552,7 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
         }
         Queue a_started();
         a.callFunction("submit_gated", a_started, a_gate);
-        assertTrue(a_started.get(HangGuard), "A's callback runs");
+        assertGt(0, a_started.get(HangGuard), "A's callback runs");
         Queue a_flushed();
         background sub () {
             try {
@@ -587,7 +618,7 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
         }
         Queue started();
         b.callFunction("submit_gated", started, gate);
-        assertTrue(started.get(HangGuard), "B's callback runs");
+        assertGt(0, started.get(HangGuard), "B's callback runs");
 
         # A's flush of the same owner returns while B's callback is held
         Queue flushed();
@@ -615,7 +646,7 @@ list<hash<ThreadCpuTimeInfo>> sub process_thread_cpu_times() { return ThreadVisL
         }
         Queue a_started();
         a.callFunction("submit_gated", a_started, a_gate);
-        assertTrue(a_started.get(HangGuard), "A's callback runs");
+        assertGt(0, a_started.get(HangGuard), "A's callback runs");
         Queue a_flushed();
         background sub () {
             try {

@@ -1,0 +1,793 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Objects whose destructor ends a resource (the transaction of a search, a poller, a scroll context, a response, an
+# event stream, a client, a debug session or a registration) cannot be copied, and the destructor of a copy that was
+# refused or that failed leaves the resource of the original alone.  A log appender can be copied, but not by sandboxed
+# code.  Each case tries to copy an object and then uses the original
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires DbDataProvider
+%requires FilePoller
+%requires FtpPoller
+%requires RestClient
+%requires RestClientIo
+%requires ElasticSearchDataProvider
+%requires OpenSearchDataProvider
+%requires FileLocationHandler
+%requires OpenAiDataProvider
+%requires AnthropicDataProvider
+%requires Connect
+%requires ConnectDataProvider
+%requires DebugMcpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ElasticSearchLoggerAppender
+%requires OpenSearchLoggerAppender
+
+%exec-class SharedResourceCopiesTest
+
+#! the most time that a case waits for an event
+const Guard = 60s;
+
+#! The first base class of the test classes: ends a copy before the copy() method of the second base class runs
+/** The object of such a copy has the members of the original, and its destructor runs, as with any copy that fails
+*/
+class CopyStopper {
+    public {
+        bool stop_copy = False;
+    }
+
+    copy() {
+        if (stop_copy) {
+            throw "COPY-STOPPED", "the copy ends before the other classes are copied";
+        }
+    }
+}
+
+class TestSelectIterator inherits CopyStopper, DbSelectRecordIterator {
+    constructor(Datasource ds, hash<auto> opts) : DbSelectRecordIterator(ds, NOTHING, opts) {
+    }
+}
+
+class TestSelectBulk inherits CopyStopper, DbSelectBulkRecordInterface {
+    constructor(Datasource ds, hash<auto> opts) : DbSelectBulkRecordInterface(2, ds, NOTHING, opts) {
+    }
+}
+
+class TestTableBulk inherits CopyStopper, DbTableBulkRecordInterface {
+    constructor(SqlUtil::AbstractTable table) : DbTableBulkRecordInterface(2, table) {
+    }
+}
+
+class TestFilePollerProvider inherits CopyStopper, FileDelayedPollerDataProvider {
+    constructor(hash<auto> opts) : FileDelayedPollerDataProvider(opts) {
+    }
+
+    object getPoller() {
+        return poller;
+    }
+}
+
+class TestFtpPollerProvider inherits CopyStopper, FtpDelayedPollerDataProvider {
+    constructor(hash<auto> opts) : FtpDelayedPollerDataProvider(opts) {
+    }
+
+    object getPoller() {
+        return poller;
+    }
+
+    #! uses the poller, which raises an exception if it was deleted
+    int getPollCount() {
+        return poller.getPollCount();
+    }
+}
+
+#! Answers the requests of a scrolling search with two pages of one document and records the scroll contexts that end
+class ScrollClient inherits RestClientIo::RestClientIo {
+    public {
+        list<string> ended = ();
+        int page = 0;
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1:1", "data": "json"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        ++page;
+        list<auto> hits = page < 3 ? ({"_id": page.toString(), "_score": 1.0, "_source": {"a": "x"}},) : ();
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "headers": {},
+            "body": {"_scroll_id": "scroll-1", "hits": {"hits": hits}},
+        };
+    }
+
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        push ended, body.scroll_id;
+        return <RestClient::RestResponseInfo>{"status_code": 200, "headers": {}, "body": {}};
+    }
+}
+
+class TestElasticScroll inherits CopyStopper, ElasticSearchScrollRecordIterator {
+    constructor(ScrollClient rest) : ElasticSearchScrollRecordIterator(rest, "idx", {}, {}) {
+    }
+}
+
+class TestOpenSearchScroll inherits CopyStopper, OpenSearchScrollRecordIterator {
+    constructor(ScrollClient rest) : OpenSearchScrollRecordIterator(rest, "idx", {}, {}) {
+    }
+}
+
+#! Records the end of the stream of an action session
+class StreamCalls {
+    public {
+        list<string> calls = ();
+    }
+}
+
+class TestAnthropicStream inherits AnthropicMessageStreamDataProvider {
+    public {
+        StreamCalls c();
+    }
+
+    constructor(RestClientIo rest) : AnthropicMessageStreamDataProvider(rest) {
+    }
+
+    stopEvents() {
+        push c.calls, "stopped";
+    }
+}
+
+class TestAnthropicSession inherits CopyStopper, AnthropicMessageActionSession {
+    constructor(hash<auto> opts, TestAnthropicStream s) : AnthropicMessageActionSession(opts) {
+        stream = s;
+    }
+}
+
+class TestOpenAiStream inherits OpenAiResponseStreamDataProvider {
+    public {
+        StreamCalls c();
+    }
+
+    constructor(RestClientIo rest) : OpenAiResponseStreamDataProvider(rest) {
+    }
+
+    stopEvents() {
+        push c.calls, "stopped";
+    }
+}
+
+class TestOpenAiSession inherits CopyStopper, OpenAiResponseActionSession {
+    constructor(hash<auto> opts, TestOpenAiStream s) : OpenAiResponseActionSession(opts) {
+        stream = s;
+    }
+}
+
+#! Records that it was shut down
+class TestConnectClient inherits Connect::ConnectClient {
+    public {
+        StreamCalls c();
+    }
+
+    constructor(string url) : ConnectClient(url) {
+    }
+
+    shutdown() {
+        push c.calls, "shutdown";
+        ConnectClient::shutdown();
+    }
+}
+
+class TestConnectProvider inherits CopyStopper, ConnectMethodDataProvider {
+    constructor(hash<ConnectDataProviderOptions> opts, TestConnectClient client)
+            : ConnectMethodDataProvider("svc", "method", opts, {}) {
+        m_client = client;
+    }
+}
+
+#! A debug session without a program that counts its ends
+class TestDebugSession inherits DebugMcpSession {
+    public {
+        int closed = 0;
+    }
+
+    public bool isProgramEnded() {
+        return False;
+    }
+
+    public close() {
+        ++closed;
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data_) {
+    }
+}
+
+class TestDebugServer inherits CopyStopper, DebugMcpServer {
+    public {
+        StreamCalls c;
+    }
+
+    constructor(StreamCalls c) : DebugMcpServer(new Logger("test", LoggerLevel::getLevelFatal()),
+            new PermissiveAuthenticator()) {
+        self.c = c;
+    }
+
+    endSession() {
+        push c.calls, "ended";
+        DebugMcpServer::endSession();
+    }
+
+    openSession(DebugMcpSession session) {
+        self.session = session;
+    }
+}
+
+class TestWaitProvider inherits CopyStopper, WebSocketClientWaitForMessageDataProvider {
+    constructor(WebSocketClientDataProviderBase base) : WebSocketClientWaitForMessageDataProvider(base) {
+    }
+}
+
+class TestConnectNameProvider inherits CopyStopper, ConnectMethodDataProvider {
+    constructor(hash<ConnectDataProviderOptions> opts, TestConnectClient client)
+            : ConnectMethodDataProvider("svc", "method", opts) {
+        m_client = client;
+    }
+}
+
+#! Reads the rows of a statement that has been executed
+class TestStatementBulk inherits CopyStopper, DbSelectBulkRecordInterface {
+    constructor(Datasource ds, SQLStatement stmt)
+            : DbSelectBulkRecordInterface(2, True, stmt, NOTHING, NOTHING, NOTHING, NOTHING, ds) {
+    }
+}
+
+#! Confirms the batches of a log appender and gives them to the test
+class BulkClient inherits RestClientIo::RestClientIo {
+    public {
+        Queue batches();
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string m, string path, auto body, *hash<auto> hdr,
+            *reference<hash<auto>> info, *bool decode_errors) {
+        batches.push(body.typeCode() == NT_BINARY ? body.toString() : body);
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "headers": {},
+            "body": {"errors": False, "items": ()},
+        };
+    }
+}
+
+class TestElasticAppender inherits CopyStopper, ElasticSearchLoggerAppender {
+    constructor(BulkClient rest, hash<auto> opts)
+            : ElasticSearchLoggerAppender("test", new LoggerLayoutPattern("%m"), rest, opts) {
+    }
+}
+
+class TestOpenSearchAppender inherits CopyStopper, OpenSearchLoggerAppender {
+    constructor(BulkClient rest, hash<auto> opts)
+            : OpenSearchLoggerAppender("test", new LoggerLayoutPattern("%m"), rest, opts) {
+    }
+}
+
+#! Gives file events to a queue
+class EventQueue inherits DataProvider::Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push(data_);
+    }
+}
+
+#! Sends a body in parts; the second part waits for the test
+class PartHandler inherits AbstractHttpRequestHandler {
+    public {
+        const Parts = ("first ", "second");
+        #! the rest of the response is sent when it reaches zero
+        Counter rest(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        int part = 0;
+        s.sendHTTPResponseWithCallback(auto sub () {
+            if (part == 1) {
+                rest.waitForZero(Guard);
+            }
+            return Parts[part++];
+        }, 200, "OK", "1.1", {"Content-Type": MimeTypeOctetStream, "Transfer-Encoding": "chunked"}, Guard);
+        return <HttpResponseInfo>{"reply_sent": True, "code": 200};
+    }
+}
+
+public class SharedResourceCopiesTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+
+        const TableName = "shared_copy_test";
+        const Select = {"sql": "select id from " + TableName + " order by id"};
+
+        const AppenderOptions = {
+            "index": "test",
+            "batch_size": 100,
+            "flush_interval_ms": 1000,
+        };
+    }
+
+    constructor() : Test("SharedResourceCopies", "1.0") {
+        addTestCase("the rows of SQL text", \selectRowsTest());
+        addTestCase("the blocks of SQL text", \selectBlocksTest());
+        addTestCase("the blocks of a statement", \statementBlocksTest());
+        addTestCase("the blocks of a table", \tableBlocksTest());
+        addTestCase("a file poller", \filePollerTest());
+        addTestCase("an FTP poller", \ftpPollerTest());
+        addTestCase("a scrolling search: ElasticSearch", \elasticScrollTest());
+        addTestCase("a scrolling search: OpenSearch", \openSearchScrollTest());
+        addTestCase("the stream of an HTTP location", \httpStreamTest());
+        addTestCase("an Anthropic action session", \anthropicTest());
+        addTestCase("an OpenAI action session", \openAiTest());
+        addTestCase("a method of a Connect service", \connectTest());
+        addTestCase("a debug server", \debugServerTest());
+        addTestCase("a debug server with an open session", \debugSessionTest());
+        addTestCase("a copy in a cancelled thread", \cancelledTest());
+        addTestCase("the messages of a WebSocket client", \waitTest());
+        addTestCase("a log appender: ElasticSearch", \elasticAppenderTest());
+        addTestCase("a log appender: OpenSearch", \openSearchAppenderTest());
+        addTestCase("copies by sandboxed code", \sandboxTest());
+        set_return_value(main());
+    }
+
+    #! Tries to copy an object: once its class refuses the copy, once the copy ends before
+    private tryCopies(object o, string err = "COPY-ERROR") {
+        assertThrows(err, sub () { object c = o.copy(); }, NOTHING, "refused");
+        CopyStopper s = cast<CopyStopper>(o);
+        s.stop_copy = True;
+        on_exit s.stop_copy = False;
+        assertThrows("COPY-STOPPED", sub () { object c = o.copy(); }, NOTHING, "ended before");
+    }
+
+    #! Returns a new SQLite database with a table of five rows
+    private Datasource database(string name) {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the sqlite3 driver is not available");
+        }
+        Datasource ds("sqlite3:@" + join_paths(tmp.path, name + ".db"));
+        ds.exec("create table " + TableName + " (id integer not null primary key)");
+        map ds.exec("insert into " + TableName + " values (%v)", $1), xrange(1, 6);
+        ds.commit();
+        return ds;
+    }
+
+    selectRowsTest() {
+        Datasource ds = database("rows");
+        on_exit ds.close();
+        TestSelectIterator i(ds, Select);
+        assertTrue(i.next());
+        assertEq(1, i.getValue().id);
+        assertTrue(ds.currentThreadInTransaction());
+        tryCopies(i);
+        assertTrue(ds.currentThreadInTransaction(), "the transaction of the search is open");
+        list<int> ids = ();
+        while (i.next()) {
+            push ids, i.getValue().id;
+        }
+        assertEq((2, 3, 4, 5), ids);
+        delete i;
+        assertFalse(ds.currentThreadInTransaction(), "the original ends the transaction");
+    }
+
+    #! Checks the blocks of a search
+    private checkBlocks(Datasource ds, AbstractDataProviderBulkRecordInterface bulk) {
+        assertEq((1, 2), bulk.getValue().id);
+        assertTrue(ds.currentThreadInTransaction());
+        tryCopies(bulk);
+        assertTrue(ds.currentThreadInTransaction(), "the transaction of the search is open");
+        assertEq((3, 4), bulk.getValue().id);
+        assertEq((5,), bulk.getValue().id);
+    }
+
+    selectBlocksTest() {
+        Datasource ds = database("blocks");
+        on_exit ds.close();
+        TestSelectBulk bulk(ds, Select);
+        checkBlocks(ds, bulk);
+        delete bulk;
+        assertFalse(ds.currentThreadInTransaction(), "the original ends the transaction");
+    }
+
+    statementBlocksTest() {
+        Datasource ds = database("statement");
+        on_exit ds.close();
+        SQLStatement stmt(ds);
+        stmt.prepare(Select.sql);
+        stmt.exec();
+        TestStatementBulk bulk(ds, stmt);
+        checkBlocks(ds, bulk);
+        delete bulk;
+        assertFalse(ds.currentThreadInTransaction(), "the original ends the transaction");
+    }
+
+    tableBlocksTest() {
+        Datasource ds = database("table");
+        on_exit ds.close();
+        TestTableBulk bulk((new SqlUtil::Table(ds, TableName)).getTable());
+        checkBlocks(ds, bulk);
+        delete bulk;
+        assertFalse(ds.currentThreadInTransaction(), "the original ends the transaction");
+    }
+
+    filePollerTest() {
+        TmpDir dir();
+        TestFilePollerProvider fp({"path": dir.path, "poll_interval": 1});
+        EventQueue q();
+        fp.registerObserver(q);
+        tryCopies(fp);
+        File f();
+        f.open2(join_paths(dir.path, "invoice.txt"), O_CREAT | O_WRONLY);
+        f.write("text");
+        f.close();
+        fp.observersReady();
+        assertEq("invoice.txt", q.events.get(Guard).name);
+        checkPollerEnd(fp, fp.getPoller());
+    }
+
+    #! Checks that the end of a provider ends its poller
+    private checkPollerEnd(object provider, object poller) {
+        assertGe(1, poller.getPollCount());
+        delete provider;
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { poller.getPollCount(); });
+    }
+
+    ftpPollerTest() {
+        FtpServer serv(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir dir();
+        TestFtpPollerProvider fp({
+            "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", serv.getPort(), dir.path),
+            "poll_interval": 1,
+        });
+        assertEq(0, fp.getPollCount());
+        tryCopies(fp);
+        assertEq(0, fp.getPollCount(), "the poller exists");
+        # the original still polls the server
+        EventQueue q();
+        fp.registerObserver(q);
+        File f();
+        f.open2(join_paths(dir.path, "invoice.txt"), O_CREAT | O_WRONLY);
+        f.write("text");
+        f.close();
+        fp.observersReady();
+        assertEq("invoice.txt", q.events.get(Guard).name);
+        checkPollerEnd(fp, fp.getPoller());
+    }
+
+    private checkScroll(ScrollClient rest, AbstractDataProviderRecordIterator i) {
+        assertTrue(i.next());
+        tryCopies(i);
+        assertEq((), rest.ended, "the scroll context is open");
+        assertTrue(i.next(), "the next page is read");
+        assertEq(2, rest.page);
+        assertEq((), rest.ended);
+    }
+
+    elasticScrollTest() {
+        ScrollClient rest();
+        TestElasticScroll i(rest);
+        checkScroll(rest, i);
+        delete i;
+        assertEq(("scroll-1",), rest.ended, "the original ends the scroll context");
+    }
+
+    openSearchScrollTest() {
+        ScrollClient rest();
+        TestOpenSearchScroll i(rest);
+        checkScroll(rest, i);
+        delete i;
+        assertEq(("scroll-1",), rest.ended, "the original ends the scroll context");
+    }
+
+    httpStreamTest() {
+        PartHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        bool open;
+        code send_rest = sub () {
+            if (!open) {
+                open = True;
+                handler.rest.dec();
+            }
+        };
+        on_exit {
+            send_rest();
+            server.stop();
+        }
+        server.setHandler("test", "", NOTHING, handler);
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        InputStream s = FileLocationHandler::getBinaryStreamFromLocation(sprintf("http://127.0.0.1:%d/file", port));
+        assertEq("HttpIoInputStream", s.className());
+        assertEq(binary("first "), s.read(6));
+        # the class of the stream is not public, so that no other class can end the copy before
+        assertThrows("COPY-ERROR", sub () { object c = s.copy(); });
+        send_rest();
+        assertEq(binary("second"), s.read(6), "the original reads the rest of the response");
+        assertNothing(s.read(1));
+    }
+
+    private static RestClientIo restClient() {
+        return new RestClientIo({"url": "http://127.0.0.1:1"});
+    }
+
+    anthropicTest() {
+        TestAnthropicStream stream(SharedResourceCopiesTest::restClient());
+        StreamCalls c = stream.c;
+        TestAnthropicSession session({"apikey": "k", "restclient_options": {"url": "http://127.0.0.1:1"}}, stream);
+        tryCopies(session);
+        assertEq((), c.calls, "the stream is open");
+        assertEq("stream", stream.getName(), "the stream exists");
+        delete session;
+        assertEq(("stopped",), c.calls, "the original ends the stream");
+    }
+
+    openAiTest() {
+        TestOpenAiStream stream(SharedResourceCopiesTest::restClient());
+        StreamCalls c = stream.c;
+        TestOpenAiSession session({"api_key": "k", "restclient_options": {"url": "http://127.0.0.1:1"}}, stream);
+        tryCopies(session);
+        assertEq((), c.calls, "the stream is open");
+        assertEq("stream", stream.getName(), "the stream exists");
+        delete session;
+        assertEq(("stopped",), c.calls, "the original ends the stream");
+    }
+
+    connectTest() {
+        string url = "http://127.0.0.1:1";
+        TestConnectClient client(url);
+        TestConnectProvider prov(<ConnectDataProviderOptions>{"url": url}, client);
+        tryCopies(prov);
+        assertEq((), client.c.calls, "the client is open");
+        delete prov;
+        assertEq(("shutdown",), client.c.calls, "the original shuts its client down");
+
+        # the provider that is made from the names of the service and the method
+        client = new TestConnectClient(url);
+        TestConnectNameProvider named(<ConnectDataProviderOptions>{"url": url}, client);
+        tryCopies(named);
+        assertEq((), client.c.calls, "the client is open");
+        delete named;
+        assertEq(("shutdown",), client.c.calls, "the original shuts its client down");
+    }
+
+    debugServerTest() {
+        StreamCalls c();
+        TestDebugServer server(c);
+        tryCopies(server);
+        assertEq((), c.calls, "the session goes on");
+        delete server;
+        assertEq(("ended",), c.calls, "the original ends its session");
+    }
+
+    debugSessionTest() {
+        TestDebugServer server(new StreamCalls());
+        TestDebugSession session();
+        server.openSession(session);
+        tryCopies(server);
+        assertEq(0, session.closed, "the session is open");
+        assertTrue(server.getSession() == session, "the original has its session");
+        delete server;
+        assertEq(1, session.closed, "the original ends its session");
+    }
+
+    #! The destructor of the copy runs in a thread whose cancellation is pending
+    cancelledTest() {
+        TestDebugServer server(new StreamCalls());
+        TestDebugSession session();
+        server.openSession(session);
+        Queue ready();
+        Queue go();
+        Queue errors();
+        foreach bool stop in (False, True) {
+            server.stop_copy = stop;
+            background sub () {
+                ready.push(gettid());
+                defer_thread_cancel(sub () { go.get(Guard); });
+                string err = "none";
+                try {
+                    object c = server.copy();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                defer_thread_cancel(sub () { errors.push(err); });
+            }();
+            cancel_thread(ready.get(Guard), "test");
+            go.push(True);
+            assertEq(stop ? "COPY-STOPPED" : "COPY-ERROR", errors.get(Guard));
+            assertEq(0, session.closed, "the session is open");
+        }
+        delete server;
+        assertEq(1, session.closed, "the original ends its session");
+    }
+
+    waitTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        WebSocketHandler handler();
+        server.setHandler("test", "", NOTHING, handler);
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        WebSocketClientDataProvider base({"url": sprintf("ws://127.0.0.1:%d", port)});
+        TestWaitProvider w(base);
+        Queue q = base.getQueue();
+        # code that no sandbox restricts can copy a provider of this class; the copy does not end the registration
+        {
+            object c = w.copy();
+            assertEq("wait-for-message", c.getName());
+        }
+        assertTrue(q === base.getQueue(), "after a copy was deleted");
+        w.stop_copy = True;
+        assertThrows("COPY-STOPPED", sub () { object c = w.copy(); });
+        assertTrue(q === base.getQueue(), "after a copy ended before");
+        # code that a sandbox restricts cannot copy it
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("auto sub copy_it(object o) { return o.copy(); }", "tenant");
+        w.stop_copy = False;
+        assertThrows("COPY-ERROR", \p.callFunction(), ("copy_it", w));
+        assertTrue(q === base.getQueue(), "after a refused copy");
+        # another provider can be registered after the end of the original
+        delete w;
+        TestWaitProvider w2(base);
+        assertEq("wait-for-message", w2.getName());
+    }
+
+    #! Checks an appender that sends its events after a time
+    private checkAppender(BulkClient rest, LoggerAppender a) {
+        Logger log("test", LoggerLevel::getLevelInfo());
+        log.addAppender(a);
+        a.open();
+        log.info("first");
+        CopyStopper s = cast<CopyStopper>(a);
+        s.stop_copy = True;
+        assertThrows("COPY-STOPPED", sub () { object c = a.copy(); });
+        s.stop_copy = False;
+        # only the timer sends the events: the batch is not full, and the appender is open
+        assertRegex("first", rest.batches.get(Guard));
+        log.info("second");
+        string batch = rest.batches.get(Guard);
+        assertRegex("second", batch);
+        assertNRegex("first", batch, "sent once");
+        # a copy has a timer and events of its own
+        log.info("third");
+        {
+            object c = a.copy();
+        }
+        batch = rest.batches.get(Guard);
+        assertRegex("third", batch);
+        log.info("fourth");
+        assertRegex("fourth", rest.batches.get(Guard));
+        a.close();
+        assertEq(0, rest.batches.size(), "each event was sent once");
+    }
+
+    elasticAppenderTest() {
+        BulkClient rest();
+        checkAppender(rest, new TestElasticAppender(rest, AppenderOptions));
+    }
+
+    openSearchAppenderTest() {
+        BulkClient rest();
+        checkAppender(rest, new TestOpenSearchAppender(rest, AppenderOptions));
+    }
+
+    #! Copies objects of the host in a restricted Program, also with no stack left for the copy
+    sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("
+            our hash<string, int> errs;
+            sub copy_it(object o) {
+                try {
+                    object c = o.copy();
+                    ++errs.none;
+                } catch (hash<ExceptionInfo> ex) {
+                    ++errs{ex.err};
+                }
+            }
+            sub deep(object o) {
+                try {
+                    deep(o);
+                } catch (hash<ExceptionInfo> ex) {
+                    copy_it(o);
+                    rethrow;
+                }
+                copy_it(o);
+            }
+            sub start(object o, int depth) {
+                if (depth) {
+                    start(o, depth - 1);
+                    return;
+                }
+                try {
+                    deep(o);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the end of the call depth, not that of a copy
+                    ++errs{'depth: ' + ex.err};
+                }
+            }
+            hash<string, int> sub copies(object o) {
+                errs = {};
+                copy_it(o);
+                # the stack left for the last copies depends on where the calls start
+                int depth = 0;
+                while (!errs.'STACK-LIMIT-EXCEEDED' && depth < 32) {
+                    start(o, depth++);
+                }
+                return errs;
+            }", "tenant");
+
+        BulkClient rest();
+        ElasticSearchLoggerAppender ea("test", new LoggerLayoutPattern("%m"), rest, AppenderOptions);
+        checkSandbox(p, rest, ea, "ELASTICSEARCH-APPENDER-ERROR");
+        BulkClient rest2();
+        OpenSearchLoggerAppender oa("test", new LoggerLayoutPattern("%m"), rest2, AppenderOptions);
+        checkSandbox(p, rest2, oa, "OPENSEARCH-APPENDER-ERROR");
+
+        Datasource ds = database("sandbox");
+        on_exit ds.close();
+        DbSelectRecordIterator i(ds, NOTHING, Select);
+        assertTrue(i.next());
+        checkCopies(p.callFunction("copies", i), "COPY-ERROR");
+        assertTrue(ds.currentThreadInTransaction(), "the transaction of the search is open");
+        assertEq(1, i.getValue().id);
+        delete i;
+        assertFalse(ds.currentThreadInTransaction(), "the original ends the transaction");
+    }
+
+    #! Checks the errors of the copies made in the restricted Program
+    private checkCopies(hash<string, int> errs, string err) {
+        assertEq(NOTHING, errs.none, "no copy was made");
+        assertGt(1, errs{err});
+        # at least one copy ended before the class could refuse it
+        assertGe(1, errs."STACK-LIMIT-EXCEEDED");
+        assertGe(1, errs."depth: STACK-LIMIT-EXCEEDED");
+    }
+
+    private checkSandbox(Program p, BulkClient rest, LoggerAppender a, string err) {
+        Logger log("test", LoggerLevel::getLevelInfo());
+        log.addAppender(a);
+        a.open();
+        log.info("first");
+        checkCopies(p.callFunction("copies", a), err);
+        assertRegex("first", rest.batches.get(Guard));
+        log.info("second");
+        string batch = rest.batches.get(Guard);
+        assertRegex("second", batch);
+        assertNRegex("first", batch, "sent once");
+        a.close();
+        assertEq(0, rest.batches.size(), "each event was sent once");
+    }
+}

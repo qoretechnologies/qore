@@ -338,9 +338,10 @@ $function$
 
 
     @section pgsqlsqlutilbasev1_35 PgsqlSqlUtilBase v1.35
-    - resolved PostgreSQL table, schema, sequence, view, materialized view, index, and foreign-key target names once
-      against the catalog (exact match first, ASCII-lowercase fallback for unquoted names with capital letters) and
-      quoted mixed-case catalog names in generated SQL so statements always target the described object
+    - the name \c Orders without quotes now means the table <tt>"Orders"</tt> if it exists, and otherwise \c orders, in
+      the description of the table and in all SQL; before, the table <tt>"Orders"</tt> could be described while the SQL
+      used \c orders, or failed if there was no such table.  The same holds for the names of schemas, sequences, views,
+      materialized views, indexes and foreign key targets; a name in quotes is used exactly as it is written
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
     - quoted PostgreSQL column names containing capital letters from the table's catalog description across DML,
       DDL, joins, subqueries, upserts, bulk/COPY operations, and @ref PgsqlSqlUtilBase::PgsqlTable::getRecordType()

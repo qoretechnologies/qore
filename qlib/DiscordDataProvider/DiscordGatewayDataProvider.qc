@@ -1,11 +1,11 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DiscordGatewayDataProvider module definition
 
-/** DiscordGatewayDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* DiscordGatewayDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
-    to deal in the Software without wsriction, including without limitation
+    to deal in the Software without restriction, including without limitation
     the rights to use, copy, modify, merge, publish, distribute, sublicense,
     and/or sell copies of the Software, and to permit persons to whom the
     Software is furnished to do so, subject to the following conditions:
@@ -138,10 +138,17 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
         /** For sandboxed code that this object is lent to; see @ref stopEvents() (qore#10065)
         */
         *code<nothing()> stop_call;
+
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy
+            that failed does nothing
+        */
+        *string holder_id;
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         ws = getWebSocketConnection(copts, logger);
         observeClient();
@@ -150,6 +157,7 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
 
     #! Creates the object from a DiscordWebSocketClient
     constructor(DiscordWebSocketClient::DiscordWebSocketClient ws) {
+        holder_id = get_object_unique_hash(self);
         self.ws = ws;
         observeClient();
         takeStopCall();
@@ -157,14 +165,33 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
 
     #! Creates the object from a DiscordWebSocketConnection
     constructor(DiscordWebSocketClient::DiscordWebSocketConnection conn) {
+        holder_id = get_object_unique_hash(self);
         self.conn = conn;
         self.ws = conn.get();
         observeClient();
         takeStopCall();
     }
 
+    #! An object of this class cannot be copied
+    /** A copy would share the client and the registration for its events with the original, and get no events.  The
+        destructor of a subclass can also run for the refused copy, whose members are those of the original
+
+        @throw COPY-ERROR the object cannot be copied; the original stays as it is
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied: it is registered for the events of its client",
+            self.className());
+    }
+
     #! Deletes the object
+    /** The connection of the client is closed if the code that created this object owns the client, unless the client
+        has another observer that needs its events or was made with a \c raw_callback option: the connection stays open
+        for them then.  It makes no difference which code or thread drops the last reference to this object.
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (ws && forwarder) {
             ws.deregisterObserver(forwarder);
         }
@@ -178,17 +205,11 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
             # thread).  The ws -> self observer reference is released when the ws object's own
             # destructor tears down its observer map, so there is no reference cycle or leak.
             on_exit remove ws;
-            try {
-                ws.disconnect();
-            } catch (hash<ExceptionInfo> ex) {
-                # the client of other code, which this code may not disconnect: it stays connected for its owner
-                if (ex.err != "PERMISSION-DENIED") {
-                    rethrow;
-                }
-                # the last code that held this object was lent it by the owner of the client
-                if (stop_call && !ws.isNeeded()) {
-                    stop_call();
-                }
+            # The thread that drops the last reference says nothing about whose object this is: it can be one of
+            # sandboxed code that the object was lent to, or a thread that has just delivered an event for the owner
+            # of the client.  Without the call, this object was made by code that the client was lent to.
+            if (stop_call && !ws.isNeeded()) {
+                stop_call();
             }
         }
     }

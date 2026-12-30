@@ -430,10 +430,10 @@ int FtpDataPollOperationPriv::startSendData(ExceptionSink* xsink) {
     }
     // Create a binary node for the remaining data
     size_t remaining = (*send_data)->size() - send_offset;
-    BinaryNode* chunk = new BinaryNode;
+    SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
     chunk->append(static_cast<const char*>((*send_data)->getPtr()) + send_offset, remaining);
     data_sock->ref();  // ref for inner op
-    current_op = new SocketSendPollOperation(xsink, chunk, data_sock, true);
+    current_op = new SocketSendPollOperation(xsink, chunk.release(), data_sock, true);
     if (*xsink) {
         closeAndSetClosed(xsink);
         return -1;

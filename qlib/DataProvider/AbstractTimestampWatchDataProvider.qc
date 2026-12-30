@@ -177,7 +177,7 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         /** Kept separately from @ref last_check, which starts here but then moves with the cursor
             and is replaced wholesale when a checkpoint is restored.  The stream identity must
             report the configured value: reporting the cursor would make the identity change on
-            every poll, and reporting the @c now_us() default would make it change on every
+            every poll, and reporting the @c now() default would make it change on every
             restart — either way the checkpoint would never be found again.
 
             @since DataProvider 3.6
@@ -237,9 +237,15 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
     /** @param poll_interval_secs the polling interval in seconds
         @param start_date do not deliver records earlier than this timestamp; a record at exactly
         this timestamp <i>is</i> delivered, because nothing has been delivered at that position yet.
-        When not given, the cursor starts at the current time, so only records that arrive after the
-        provider starts are delivered.  A date that is a value of the action that the provider is made for is used as in
-        the other constructor
+        When not given, the cursor starts at the current time truncated to the whole second
+        (@ref Qore::now() "now()"), so that a record created in the start second on a service whose
+        timestamps have whole-second precision is not dropped; a record created up to one second
+        before the start can therefore be delivered.  If the local clock is ahead of the service's
+        clock, records created while the service's clock is still behind the start position can be
+        missed until the first delivery moves the cursor to a timestamp from the service.  An
+        explicit \a start_date is kept with its own precision, including any fractional seconds.  A
+        date that is a value of the action that the provider is made for is used as in the other
+        constructor
 
         @throw WATCH-CHECKPOINT-ERROR the start date is no absolute date/time value and no text with one
     */
@@ -278,7 +284,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             ?? DataProviderDataContextHelper::getHash().start_date);
     }
 
-    #! Enters the feed at the given start date, or at the current time if there is none
+    #! Enters the feed at the given start date, or at the current whole second if there is none
     private:internal setStartDate(auto value) {
         *date start_date = AbstractWatchDataProviderBase::getStartDate(value);
         if (AbstractWatchDataProviderBase::isActionStartDate(start_date)) {
@@ -286,7 +292,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         } else {
             configured_start_date = start_date;
         }
-        last_check = start_date ?? now_us();
+        last_check = start_date ?? now();
     }
 
     #! Returns the configuration that defines which scan this provider follows

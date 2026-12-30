@@ -1,0 +1,371 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A connection of a manager that sandboxed code made leaves the pool when it ends, also when the time of the call that
+# opened it is over or when the sandbox was stopped
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires Logger
+%requires Mime
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class HttpClientConnectionEndSandboxTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! Answers one request for each connection, unless it is for "/wait", and keeps the connections open for the test
+class KeepAliveServer {
+    public {
+        int port;
+        Queue connections();
+    }
+
+    private {
+        Socket listener();
+        Counter threads(1);
+        bool stop = False;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    shutdown() {
+        stop = True;
+        threads.waitForZero(HangGuard);
+    }
+
+    private run() {
+        on_exit threads.dec();
+        while (!stop) {
+            try {
+                *Socket s = listener.accept(100ms);
+                if (!s) {
+                    continue;
+                }
+                if (s.readHTTPHeader(HangGuard).path != "/wait") {
+                    s.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+                }
+                connections.push(s);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-TIMEOUT") {
+                    stderr.printf("server: %s: %s\n", ex.err, ex.desc);
+                }
+            }
+        }
+    }
+}
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! Tells the test that the end of a connection was logged
+class EndAppender inherits LoggerAppenderWithLayout {
+    public {
+        Queue ends();
+    }
+
+    constructor() : LoggerAppenderWithLayout("ends", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params.toString() =~ /connection [0-9]+ (closed$|error: |drained after GOAWAY)/) {
+            ends.push(True);
+        }
+    }
+}
+
+class HttpClientConnectionEndSandboxTest inherits QUnit::Test {
+    constructor() : Test("HttpClientConnectionEndSandbox", "1.0") {
+        foreach string protocol in (("h1", "h2", "h3")) {
+            addTestCase(protocol + ", no limit", \endTest(), ("none", protocol, False));
+            addTestCase(protocol + ", the time of the call is over", \endTest(), ("limit", protocol, False));
+            addTestCase(protocol + ", the sandbox was stopped", \endTest(), ("stopped", protocol, False));
+            addTestCase(protocol + ", the I/O fails after the sandbox was stopped", \endTest(),
+                ("stopped", protocol, True));
+        }
+        foreach bool stopped in ((False, True)) {
+            string label = stopped ? ", the sandbox was stopped" : ", no limit";
+            addTestCase("the server closes while a request waits" + label, \requestTest(), (stopped, False));
+            addTestCase("a request gets no HTTP answer" + label, \requestTest(), (stopped, True));
+        }
+        foreach string how in (("limit", "stopped")) {
+            addTestCase("an answer arrives after " + (how == "limit"
+                ? "the time of the call is over"
+                : "the sandbox was stopped"), \dataTest(), how);
+        }
+        foreach string how in (("none", "limit", "stopped")) {
+            addTestCase("h2, a stream goes on after GOAWAY, " + {
+                "none": "no limit",
+                "limit": "the time of the call is over",
+                "stopped": "the sandbox was stopped",
+            }{how}, \goawayTest(), how);
+        }
+        set_return_value(main());
+    }
+
+    #! Returns a sandbox with a connection manager of its own
+    private static Program getSandbox(string protocol, EndAppender appender, *int limit) {
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        if (limit) {
+            sandbox.setWallTimeLimit(limit);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sandbox);
+        p.loadModule("HttpClientIo");
+        p.parse("our HttpClientConnectionManager mgr;\n"
+            "sub create(object logger, string protocol) {\n"
+            "    mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{\n"
+            "        'protocol': protocol, 'max_connections_per_host': 1, 'connect_timeout': 15s,\n"
+            "        'request_timeout': 15s, 'ssl_verify_mode': SSL_VERIFY_NONE, 'logger': logger});\n"
+            "}\n"
+            "int sub request(string url, string path, string method) {\n"
+            "    return mgr.request(url, method, path, {}).status_code;\n"
+            "}\n"
+            "Socket sub connect(string url) {\n"
+            "    HttpClientStreamHandle stream = mgr.acquireStream(url);\n"
+            "    stream.request('GET', '/');\n"
+            "    return stream.getConnection().getSocket();\n"
+            "}\n"
+            "our object waiting;\n"
+            "Future sub start(string url) {\n"
+            "    waiting = mgr.acquireStream(url);\n"
+            "    return waiting.requestAsync('GET', '/wait');\n"
+            "}\n"
+            "hash<auto> sub stats() { return mgr.getStats(); }\n"
+            "sub done() { mgr.closeAll(); }", "sandbox");
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        p.callFunction("create", logger, protocol);
+        return p;
+    }
+
+    #! Checks that the connection has left the pool, and that it ended for the expected reason
+    private checkEnd(Program p, EndAppender appender, bool stopped, string reason) {
+        # the connection leaves the pool in the callback that logs its end
+        *bool ended;
+        try {
+            ended = appender.ends.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("QUEUE-TIMEOUT", ex.err);
+        }
+        AsyncIoController::flushCallbacks();
+        if (stopped) {
+            p.getSandboxManager().clearInterrupt();
+        }
+        hash<auto> stats = p.callFunction("stats");
+        assertEq(0, stats.total_connections);
+        assertEq(1, stats.recent_closes.size());
+        assertRegex(reason, stats.recent_closes[0].reason);
+        assertTrue(ended, "the end was logged");
+    }
+
+    #! The connection ends while no request uses it
+    /** @param how what happened to the code that made the manager before the end
+        @param protocol the protocol of the connection
+        @param fail if the I/O operation of the connection fails, as its socket is deleted; otherwise the server closes
+        the connection
+    */
+    endTest(string how, string protocol, bool fail) {
+        if (protocol == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        string url;
+        code<nothing()> end_connection;
+        *KeepAliveServer h1_server;
+        *HttpServer server;
+        on_exit {
+            if (h1_server) {
+                h1_server.shutdown();
+            }
+            if (server) {
+                server.stop();
+            }
+        }
+        if (protocol == "h1") {
+            h1_server = new KeepAliveServer();
+            url = "http://127.0.0.1:" + h1_server.port;
+            end_connection = sub () { cast<Socket>(h1_server.connections.get(HangGuard)).close(); };
+        } else {
+            server = new HttpServer(<HttpServerOptionInfo>{});
+            server.setDefaultHandler("ok", new OkHandler());
+            hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": protocol == "h3",
+            });
+            url = "https://127.0.0.1:" + info.port;
+            end_connection = sub () { server.stop(); };
+        }
+        EndAppender appender();
+        Program p = getSandbox(protocol, appender, how == "limit" ? 5000 : NOTHING);
+        on_exit p.callFunction("done");
+        *Socket sock;
+        if (fail) {
+            # taken now and by the owner of the connection: a stopped sandbox does not give it out
+            sock = p.callFunction("connect", url);
+        } else {
+            assertEq(200, p.callFunction("request", url, "/", "GET"));
+        }
+        assertEq(1, p.callFunction("stats").total_connections);
+        if (how == "limit") {
+            # not a guess: the time of the call that opened the connection is over for certain
+            usleep(5200ms);
+        } else if (how == "stopped") {
+            p.getSandboxManager().requestInterrupt();
+        }
+        if (fail) {
+            delete sock;
+        } else {
+            end_connection();
+        }
+        checkEnd(p, appender, how == "stopped", fail
+            ? "^its I/O operation failed: SOCKET-CLOSED"
+            : "^its I/O operation closed: ");
+    }
+
+    #! A connection that did not end goes on: it stays in the pool, and leaves it when it ends
+    /** @param how what happened to the code that made the manager before
+    */
+    dataTest(string how) {
+        KeepAliveServer server();
+        on_exit server.shutdown();
+        EndAppender appender();
+        Program p = getSandbox("h1", appender, how == "limit" ? 5000 : NOTHING);
+        on_exit p.callFunction("done");
+        Future answer = p.callFunction("start", "http://127.0.0.1:" + server.port);
+        Socket s = server.connections.get(HangGuard);
+        assertEq(1, p.callFunction("stats").total_connections);
+        if (how == "limit") {
+            # not a guess, as above
+            usleep(5200ms);
+        } else {
+            p.getSandboxManager().requestInterrupt();
+        }
+        s.send("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc");
+        if (how == "stopped") {
+            # no code of a stopped sandbox gets the answer
+            assertThrows("PROGRAM-INTERRUPTED", sub () { answer.get(HangGuard); });
+        } else {
+            assertEq(200, answer.get(HangGuard).status_code);
+        }
+        AsyncIoController::flushCallbacks();
+        assertTrue(appender.ends.empty());
+        s.close();
+        checkEnd(p, appender, how == "stopped", "^its I/O operation closed: ");
+    }
+
+    #! A connection that drains ends when its last stream has ended, not before
+    /** @param how what happened to the code that made the manager before
+    */
+    goawayTest(string how) {
+        RawHttp2Listener server();
+        on_exit server.close();
+        EndAppender appender();
+        Program p = getSandbox("h2", appender, how == "limit" ? 5000 : NOTHING);
+        on_exit p.callFunction("done");
+        Queue started();
+        background sub () {
+            try {
+                started.push(p.callFunction("start", server.getUrl()));
+            } catch (hash<ExceptionInfo> ex) {
+                started.push(ex.err);
+            }
+        }();
+        RawHttp2Connection conn = server.accept(HangGuard);
+        on_exit conn.close();
+        Future answer = started.get(HangGuard);
+        int stream_id = conn.readRequest(HangGuard);
+        assertEq(1, p.callFunction("stats").total_connections);
+        if (how == "limit") {
+            # not a guess, as above
+            usleep(5200ms);
+        } else if (how == "stopped") {
+            p.getSandboxManager().requestInterrupt();
+        }
+        conn.goaway(stream_id);
+        # the client has processed the GOAWAY and reads on: it answers the second of two pings, as it reads the first
+        # one with the GOAWAY at the latest
+        foreach binary data in ((<0000000000000001>, <0000000000000002>)) {
+            conn.sendFrame(FramePing, 0, 0, data);
+            hash<auto> f;
+            do {
+                f = conn.readFrame(HangGuard);
+            } while (f.type != FramePing);
+            assertEq(data, f.payload);
+        }
+        assertTrue(appender.ends.empty());
+        conn.respond(stream_id, "abc");
+        if (how == "stopped") {
+            # no code of a stopped sandbox gets the answer
+            assertThrows("PROGRAM-INTERRUPTED", sub () { answer.get(HangGuard); });
+        } else {
+            hash<auto> resp = answer.get(HangGuard);
+            assertEq(200, resp.status_code);
+            assertEq("abc", resp.body);
+        }
+        # the poll operation of an HTTP/2 connection that drains ends itself after the last stream
+        checkEnd(p, appender, how == "stopped", "^its I/O operation closed");
+    }
+
+    #! The connection ends while a request waits for its answer
+    /** The request is one that is not repeated on another connection
+
+        @param stopped if the sandbox is stopped before the end
+        @param garbage if the connection ends with an error, as the answer is no HTTP message
+    */
+    requestTest(bool stopped, bool garbage) {
+        KeepAliveServer server();
+        on_exit server.shutdown();
+        EndAppender appender();
+        Program p = getSandbox("h1", appender);
+        on_exit p.callFunction("done");
+        Queue result();
+        background sub () {
+            try {
+                result.push(p.callFunction("request", "http://127.0.0.1:" + server.port, "/wait",
+                    "POST").toString());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        Socket s = server.connections.get(HangGuard);
+        if (stopped) {
+            p.getSandboxManager().requestInterrupt();
+        }
+        if (garbage) {
+            s.send("no HTTP\r\n\r\n");
+        } else {
+            s.close();
+        }
+        string err = result.get(HangGuard);
+        if (stopped) {
+            # the error of the interruption or of the connection, whichever comes first
+            assertRegex("^[A-Z]", err);
+        } else {
+            assertRegex(garbage ? "HTTP" : "^SOCKET-CLOSED$", err);
+        }
+        # the operation of a stopped sandbox can end with the interruption, before it sees what the server did
+        checkEnd(p, appender, stopped, stopped
+            ? "^its I/O operation (closed|failed): "
+            : "^its I/O operation closed: ");
+    }
+}

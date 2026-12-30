@@ -48,7 +48,7 @@ module DbDataProvider {
     # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
     # search is ended also in a cancelled thread
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.24";
+    version = "2.25";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -568,6 +568,8 @@ mv.doRequest({"concurrent": True});
       change by a data provider, the search ends its transaction with a rollback
     - an error of the commit is raised by the read that ends the search, or by the deletion of its object; if another
       exception is active, it follows that exception in the \c next key of the exception hash
+    - if the time limit of sandboxed code ends the search, \c SANDBOX-TIMEOUT is raised once, and the changes are stored
+      only if the driver can still commit them: the SQLite driver can, but the PostgreSQL driver cannot
     - if an operation fails, the transaction is rolled back at the end of the search, and if there were changes before
       it, the end of the search raises \c SEARCH-CHANGES-LOST; an operation that a savepoint undid, such as an update of
       a single record that matched more than one, does not affect the earlier changes.  An error of the database while
@@ -598,6 +600,10 @@ while (*hash<auto> block = search.getValue()) {
     transaction.
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_25 DbDataProvider v2.25
+    - the record iterators and bulk record interfaces of a search cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @subsection dbdataprovider_v2_24 DbDataProvider v2.24
     - fixed lost changes: an operation that changed records while a search with an implicit transaction was open
