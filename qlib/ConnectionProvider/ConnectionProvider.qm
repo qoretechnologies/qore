@@ -439,6 +439,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     @section connectionprovider_3_37 ConnectionProvider 3.37
     - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" postpones a ping that is refused as
       its sandbox has too many waiting tasks
+    - connection classes can tell that a trust store of a client was read from the paths of CA certificates in the
+      options of the connection, with \c AbstractConnection::getReadCaPaths()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9811">issue 9811</a>)
 
     @section connectionprovider_3_36 ConnectionProvider 3.36
     - the \c max_response_body_size option of @ref ConnectionProvider::FtpConnection "FtpConnection" limits the size of

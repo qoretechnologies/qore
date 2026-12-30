@@ -410,7 +410,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 + {"url_path_mask_source": rest}
             : {});
         if (sc_creds.oauth2) {
-            # the client requests its own token with the client credentials of the connection
+            # the client requests its own token with the client credentials of the connection; for the origin of the
+            # provider's client, it shares the login of that client
             copts += {
                 "oauth2_grant_type": SendCloudRestClient::SendCloudRestClientBase::DefaultGrantType,
                 "oauth2_client_id": sc_creds.public_key,

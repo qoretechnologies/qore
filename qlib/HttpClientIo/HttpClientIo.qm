@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.49";
+    version = "1.50";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_50 Version 1.50
+    - @ref HttpClientIo::HttpClientConnectionManager::checkLimitedTarget()
+      "HttpClientConnectionManager::checkLimitedTarget()" also checks the target in a thread that has no caller, such as
+      one that renews the login for an asynchronous request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10156">issue 10156</a>)
 
     @subsection httpclientio_v1_49 Version 1.49
     - a connection that ends leaves the pool of its connection manager also when the time limit of the sandboxed code

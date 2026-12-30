@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.14";
+    version = "1.16";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -193,12 +193,21 @@ module EmpathicBuildingDataProvider {
 
     @section empathicbuildingdataprovider_relnotes Release Notes
 
-    @subsection empathicbuildingdataprovider_v1_14 EmpathicBuildingDataProvider v1.14
+    @subsection empathicbuildingdataprovider_v1_16 EmpathicBuildingDataProvider v1.16
     - a running event source takes over a changed connection with
       @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()", and a renewed
       token with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
     - a changed connection raises an event for an unchanged sensor reading only if the server or the login is
       another one than that of the connection before it; a client that has only a token does not tell its login
+
+    @subsection empathicbuildingdataprovider_v1_15 EmpathicBuildingDataProvider v1.15
+    - a new login is not lost if the thread is stopped after the server has answered (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>)
+
+    @subsection empathicbuildingdataprovider_v1_14 EmpathicBuildingDataProvider v1.14
+    - threads that use one client share one login or renewal of its token (see @ref restclient_token_state); if the
+      server refuses it, each request of the asynchronous client tries again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
 
     @subsection empathicbuildingdataprovider_v1_13 EmpathicBuildingDataProvider v1.13
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
