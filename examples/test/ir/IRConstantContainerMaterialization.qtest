@@ -587,6 +587,7 @@ printf(\"%%y:%%y:%%y:%%y:%%y:%%y\\n\", readS(\"k1\"), readTS(\"k2\"), readSL(3),
         if (guarded) {
             reads = replace(reads, "int sink = 0;", "try { int sink = 0;");
             reads = replace(reads, "return sink;", "return sink; } catch (hash<ExceptionInfo> ex) { rethrow; }");
+            assertTrue(reads =~ /try \{/);
         }
         write(path, sprintf("%%modern
 const hash<string, int> T = {%s};

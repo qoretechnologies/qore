@@ -10718,7 +10718,9 @@ static bool qoreIrContainerLiteralMayRaise(const QoreTypeInfo* ti, bool hash, si
     if (!ti) {
         return false;
     }
-    if (qore_type_contains_type_parameter(ti)) {
+    // A class or hashdecl has its own checks even when it has no unique container element type.
+    if (qore_type_contains_type_parameter(ti) || QoreTypeInfo::getUniqueReturnClass(ti)
+            || QoreTypeInfo::getUniqueReturnHashDecl(ti)) {
         return true;
     }
     const QoreTypeInfo* vt = hash ? QoreTypeInfo::getUniqueReturnComplexHash(ti)
@@ -17124,9 +17126,7 @@ LocalVar* QoreIRLowering::backgroundLeafParam(const QoreValue& expr, const QoreT
     // shadows or is shadowed by a variable of the code
     std::string name = "%background_" + std::to_string(bg_helper_index) + "_"
         + std::to_string(bg_helper->leaves.size());
-    std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> param(new LocalVar(name.c_str(),
-        type_info ? type_info : autoTypeInfo));
-    bg_helper->params.push_back(std::move(param));
+    bg_helper->params.push_back(qore_ir_make_local(name.c_str(), type_info ? type_info : autoTypeInfo));
     bg_helper->leaves.push_back(expr);
     return bg_helper->params.back().get();
 }

@@ -3858,8 +3858,11 @@ enum class QoreIRBackgroundKind : uint8_t {
 /** Defined where LocalVar is complete, so that QoreIR.h does not need its definition.
 */
 struct QoreIROwnedLocalVarDeleter {
-    DLLLOCAL void operator()(LocalVar* lv) const;
+    void operator()(LocalVar* lv) const;
 };
+
+//! Creates a compiler-owned local without requiring the definition of LocalVar at the call site
+std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> qore_ir_make_local(const char* name, const QoreTypeInfo* ti);
 
 //! Native background-call instruction metadata.
 /** With QoreIRBackgroundKind::Helper, the expression given to \c background is evaluated in the new thread by
