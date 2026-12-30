@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.13";
+    version = "1.14";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,18 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_14 HttpClientStreamingIo v1.14
+    - the events of an @ref HttpClientStreamingIo::SseObservable "SseObservable" belong to the code that created it: if
+      sandboxed code that the object is lent to starts the stream, the observers are called without the limits of that
+      code, and the events go on when it is stopped (if the code that created the object is not sandboxed itself; see
+      @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects"); an observer of sandboxed code is called in its
+      own sandbox.  An
+      event that is reported before the call that starts the stream returns, or by a call that stops it, still has
+      the limits of that call, and a REST stream that waits for the headers of the response ends with the code that
+      started it
+    - added the \c delivery option of @ref HttpClientStreamingIo::SseObservable "SseObservable": the object whose
+      threads call the observers
 
     @subsection httpclientstreamingio_v1_13 HttpClientStreamingIo v1.13
     - @ref HttpClientStreamingIo::SseObservable "SseObservable" honors the AsyncAPI document's \c x-qore-perspective

@@ -334,7 +334,7 @@ public hashdecl McpToolCallResult {
     client.close();
     @endcode
 */
-public class McpClient {
+public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
 
     private:internal {
         #! the identity of the object that the connections belong to
@@ -505,6 +505,15 @@ public class McpClient {
 
         #! Listener lock
         Mutex listener_lck();
+
+        #! Runs the callbacks for notifications on the threads of the application that created this client
+        AsyncSocketIo::ApplicationDelivery app_delivery();
+
+        #! Protects owned_listener; never taken with another lock of this class held
+        Mutex owned_listener_lck();
+
+        #! The parameters of @ref makeOwned() and what it made; see makeListener()
+        *hash<auto> owned_listener;
 
         #! Pending requests waiting for responses
         hash<string, hash<auto>> pending_requests;
@@ -1924,11 +1933,7 @@ public class McpClient {
         HttpClientStreamingIo::SseObservable obs;
         object observer;
         try {
-            obs = new HttpClientStreamingIo::SseObservable(mgr, url, "POST", url_path,
-                getModernHeaders("subscriptions/listen", request.params), body,
-                {"serialization": "none"});
-            observer = new McpClientSseObserver(self);
-            obs.registerObserver(observer);
+            (obs, observer) = makeListener("POST", getModernHeaders("subscriptions/listen", request.params), body);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
             logDebug("subscriptions/listen failed: %s", log_get_masked_exception_summary(ex));
@@ -1996,11 +2001,7 @@ public class McpClient {
         HttpClientStreamingIo::SseObservable obs;
         object observer;
         try {
-            obs = new HttpClientStreamingIo::SseObservable(mgr, url, "GET",
-                url_path, headers, NOTHING, {"serialization": "none"});
-            # Adapter: translate SseObservable events to McpClient callbacks
-            observer = new McpClientSseObserver(self);
-            obs.registerObserver(observer);
+            (obs, observer) = makeListener("GET", headers);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
             logDebug("Listener start failed: %s", log_get_masked_exception_summary(ex));
@@ -2015,6 +2016,35 @@ public class McpClient {
             listener_started = True;
         }
         return True;
+    }
+
+    #! Makes the observable of a notification stream and its observer, as code of the owner of this client
+    /** The notifications belong to the owner of the client, also when sandboxed code that the client is lent to starts
+        the stream: they go on when that code is stopped.  The stream is opened with the rights of the caller
+    */
+    private:internal list<auto> makeListener(string method, hash<auto> headers, *string body) {
+        AutoLock al(owned_listener_lck);
+        owned_listener = {
+            "method": method,
+            "headers": headers,
+            "body": body,
+        };
+        on_exit remove owned_listener;
+        makeForOwner("listener");
+        return (owned_listener.obs, owned_listener.observer);
+    }
+
+    #! See makeListener()
+    private nothing makeOwned(string what) {
+        HttpClientStreamingIo::SseObservable obs(mgr, url, owned_listener.method, url_path, owned_listener.headers,
+            owned_listener.body, {"serialization": "none", "delivery": app_delivery});
+        # Adapter: translate SseObservable events to McpClient callbacks
+        McpClientSseObserver observer(self);
+        obs.registerObserver(observer);
+        owned_listener += {
+            "obs": obs,
+            "observer": observer,
+        };
     }
 
     #! Stops the notification listener
