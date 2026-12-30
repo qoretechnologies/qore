@@ -887,8 +887,10 @@ if (!info.complete) {
                         return;
                     }
                     # at the end of the process, the module cleanup can refuse the task, whose cancel callback has
-                    # taken the ping back then (qore#7116)
+                    # taken the ping back then (qore#7116); any other refusal (the controller's pool stopped, for
+                    # example) runs no cancel callback, so take the ping back here so waiting does not retain it
                     if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
+                        work.takeBack(gen);
                         rethrow;
                     }
                 }
