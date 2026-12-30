@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
-    version = "3.25";
+    version = "3.26";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -724,6 +724,11 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_26 FileLocationHandler v3.26
+    - added @ref FileLocationHandler::FileLocationHandler::isReadOnceLocation()
+      "FileLocationHandler::isReadOnceLocation()", which tells whether a location, such as a named pipe, can be read
+      only once (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @section filelocationhandler_v3_25 FileLocationHandler v3.25
     - the input streams and stream readers of \c rest:// and \c rests:// locations, and of locations of REST

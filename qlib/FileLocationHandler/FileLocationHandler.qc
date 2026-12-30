@@ -590,6 +590,23 @@ public class AbstractFileLocationHandler {
         return getBinaryStreamImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
+    #! Returns @ref True if the data at the given location can be read only once
+    /** @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return @ref True if the data can be read only once; see
+        @ref FileLocationHandler::FileLocationHandler::isReadOnceLocation() "FileLocationHandler::isReadOnceLocation()"
+
+        @throw LOCATION-ERROR see getBinaryStream()
+
+        @since %FileLocationHandler 3.26
+    */
+    bool isReadOnce(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
+        return isReadOnceImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
+    }
+
     #! Writes data to a file at the given location
     /** @param scheme the scheme being used
         @param location the location string without the scheme
@@ -1523,6 +1540,21 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
     */
     private abstract Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts);
 
+    #! Returns @ref True if the data at the given location can be read only once
+    /** This method returns @ref False; a handler whose locations can have such data overrides it
+
+        @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return @ref True if the data can be read only once
+
+        @since %FileLocationHandler 3.26
+    */
+    private bool isReadOnceImpl(string scheme, string location, *hash<auto> opts) {
+        return False;
+    }
+
     #! Writes data to a file at the given location
     /** @param scheme the scheme being used
         @param location the location string without the scheme
@@ -2131,6 +2163,28 @@ hash<FileResourceResult> res = op.getOutput();
     static Qore::InputStream getBinaryStreamFromLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True);
         return info.handler.getBinaryStream(info.scheme, info.location, info.opts);
+    }
+
+    #! Returns @ref True if the data at the given location can be read only once
+    /** This is the case for a local file that is neither a regular file nor a directory, such as a named pipe: opening
+        it again waits for another writer, and the data written to a stream that was closed are lost.  Code that opens
+        a location to check it and reads it later keeps the stream of such a location; it calls this method after it
+        has opened the location.
+
+        @param location the location of the file data
+
+        @return @ref True if the data can be read only once; @ref False also if a local file does not exist
+
+        @throw LOCATION-ERROR the location string cannot be parsed; unknown location scheme; invalid location option
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
+
+        @since %FileLocationHandler 3.26
+    */
+    static bool isReadOnceLocation(string location) {
+        hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True);
+        return info.handler.isReadOnce(info.scheme, info.location, info.opts);
     }
 
     #! Writes data to a file at the given location

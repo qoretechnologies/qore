@@ -25,7 +25,8 @@
 #! Hl7v2Util module namespace
 public namespace Hl7v2Util {
     #! HL7 v2 read data provider
-    /** Each search reads the file or data from the beginning.
+    /** Each search reads the file or data from the beginning.  A path that is not a regular file, such as a named pipe,
+        supports one search; a second search raises HL7V2-READ-ERROR.
 
         The constructor opens a file, so that it raises the errors of the path, but reads no data; errors in the data
         are raised by the search.
@@ -73,6 +74,15 @@ public namespace Hl7v2Util {
             *string data;
         }
 
+        private:internal {
+            # the path is not a regular file, such as a named pipe: its data can be read only once.  Not kept with a
+            # serialized provider, as the one made from it has not opened the path
+            transient *bool read_once;
+
+            # the stream that the constructor opened on such a path, until it is searched
+            transient *Qore::InputStream stream;
+        }
+
         #! Creates the read provider from options
         constructor(*hash<auto> opts) {
             # a plain copy without a hashdecl, as reading a member that a typed hash does not declare raises an
@@ -86,7 +96,14 @@ public namespace Hl7v2Util {
                 path = absolute_path(h.path) ? h.path : getcwd2() + DirSep + h.path;
                 encoding_errors = h.encoding_errors;
                 # errors of the path and of the option are raised at construction
-                getReader(new FileInputStream(path));
+                Qore::InputStream is = new FileInputStream(path);
+                getReader(is);
+                *string type = hstat(path).type;
+                if (exists type && type != "REGULAR" && type != "DIRECTORY") {
+                    # opening a pipe again would wait for another writer and lose what was written to this stream
+                    read_once = True;
+                    stream = is;
+                }
             } else {
                 throw "HL7V2-READ-ERROR", "one of `path` or `data` must be provided";
             }
@@ -132,11 +149,18 @@ public namespace Hl7v2Util {
                 }
                 return data;
             }
-            Qore::InputStream is = new FileInputStream(path);
+            Qore::InputStream is = read_once ? takeStream() : new FileInputStream(path);
             if (kept) {
                 is = new BinaryInputStream(kept.readAll(is));
             }
             return getReader(is).readString(-1) ?? "";
+        }
+
+        private:internal synchronized Qore::InputStream takeStream() {
+            if (!stream) {
+                throw "HL7V2-READ-ERROR", sprintf("%y is not a regular file and can be searched only once", path);
+            }
+            return remove stream;
         }
 
         private:internal StreamReader getReader(Qore::InputStream is) {

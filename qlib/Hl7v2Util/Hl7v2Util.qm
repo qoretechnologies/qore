@@ -322,6 +322,9 @@ printf("%s defines %d segments\n", summary.version, summary.counts.segments);
     - the constructor of \c Hl7v2ReadDataProvider opens a file, but no longer reads it, and each search reads the data:
       errors in the data are raised by the search
       (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - a path of \c Hl7v2ReadDataProvider that is not a regular file, such as a named pipe, can be searched once, and a
+      second search raises \c HL7V2-READ-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     Version 1.4
     - the write provider accepts a parsed message (@ref Hl7v2Util::Hl7v2MessageInfo "Hl7v2MessageInfo"), a parsed

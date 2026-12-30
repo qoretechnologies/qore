@@ -295,6 +295,22 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         });
     }
 
+    #! Returns @ref True if the file is neither a regular file nor a directory, such as a named pipe
+    /** @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return @ref True if the file exists and its data can be read only once
+
+        @since %FileLocationHandler 3.26
+    */
+    private bool isReadOnceImpl(string scheme, string location, *hash<auto> opts) {
+        return AbstractFileLocationHandler::callMasked(location, bool sub (string path) {
+            *string type = hstat(path).type;
+            return exists type && type != "REGULAR" && type != "DIRECTORY";
+        });
+    }
+
     #! Writes data to a file at the given location
     /** @param scheme the scheme being used
         @param location the location string without the scheme

@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires EdifactUtil
+%requires FileLocationHandler
+%requires FsUtil
+%requires Hl7v2Util
+%exec-class ReadPipeProvidersTest
+
+#! Counts the size of the data that a provider keeps
+class SizeLimit inherits AbstractDataKeepLimit {
+    public {
+        int count = 0;
+        int total = 0;
+    }
+
+    int keep(string what, auto value) {
+        return keepSize(what, 1);
+    }
+
+    int keepSize(string what, int bytes) {
+        ++count;
+        total += bytes;
+        return bytes;
+    }
+
+    release(string what, int count, int size) {
+        self.count -= count;
+    }
+}
+
+#! Writes data to a named pipe in a thread of its own
+/** The pipe is opened when the reader opens it; the data are written after start()
+*/
+class PipeWriter {
+    private {
+        Counter begin(1);
+        Queue results();
+    }
+
+    constructor(string path, string head, string rest) {
+        background sub () {
+            string rv = "written";
+            try {
+                File f();
+                f.open2(path, O_WRONLY);
+                begin.waitForZero();
+                f.write(head);
+                results.push("head written");
+                f.write(rest);
+                f.close();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            results.push(rv);
+        }();
+    }
+
+    #! Writes the start of the data, which fit into the pipe, and returns "head written" or the error
+    string start() {
+        begin.dec();
+        return results.get();
+    }
+
+    #! Returns the result of the rest, which is written while the reader reads it
+    string finish() {
+        return results.get();
+    }
+}
+
+#! Tests the providers that open their file when they are created with a path that can be read only once
+class ReadPipeProvidersTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+
+        # how each provider is made from a path, its data ("rest" is more than a pipe holds) and what a search finds
+        hash<string, hash<auto>> providers = {
+            "HL7 v2": {
+                "make": AbstractDataProvider sub (string path) {
+                    return new Hl7v2ReadDataProvider({"path": path});
+                },
+                "head": "MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\r",
+                "rest": strmul("ZZZ|" + strmul("x", 4000) + "\r", 20) + "PID|1||123\r",
+                "found": ("MSH",) + (map "ZZZ", xrange(20)) + ("PID",),
+                "err": "HL7V2-READ-ERROR",
+                "keeps": True,
+            },
+            "EDIFACT": EdifactCase + {
+                "make": AbstractDataProvider sub (string path) {
+                    return new EdifactReadDataProvider(path);
+                },
+            },
+            "EDIFACT options": EdifactCase + {
+                "make": AbstractDataProvider sub (string path) {
+                    return new EdifactReadDataProvider({"path": path});
+                },
+            },
+            "EDIFACT location": EdifactCase + {
+                "make": AbstractDataProvider sub (string path) {
+                    return new EdifactReadDataProvider({"path": "file://" + path});
+                },
+            },
+        };
+
+        const EdifactCase = {
+            "head": "UNH+1+ORDERS:D:96A:UN'",
+            "rest": strmul("FTX+" + strmul("x", 4000) + "'", 20) + "DTM+2'",
+            "found": ("UNH",) + (map "FTX", xrange(20)) + ("DTM",),
+            "err": "EDIFACT-READ-ERROR",
+            "keeps": True,
+        };
+    }
+
+    constructor() : QUnit::Test("ReadPipeProviders", "1.0") {
+        addTestCase("searches of a pipe", \searchTest());
+        addTestCase("a provider dropped without a search", \dropTest());
+        addTestCase("files that can be read again", \fileTest());
+        addTestCase("locations", \locationTest());
+        set_return_value(main());
+    }
+
+    #! Makes a new named pipe and returns its path
+    private string makePipe() {
+        string path = dir.path + "/" + get_random_string();
+        mkfifo(path, 0600);
+        return path;
+    }
+
+    #! Returns what a record is known by
+    private static string getMark(hash<auto> rec) {
+        return rec.tag;
+    }
+
+    #! Searches the provider in another thread and returns what it finds, or the error
+    private auto searchElsewhere(AbstractDataProvider provider) {
+        Queue q();
+        background sub () {
+            try {
+                q.push(map ReadPipeProvidersTest::getMark($1), provider.searchRecords());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        return q.get();
+    }
+
+    searchTest() {
+        foreach hash<auto> c in (providers.pairIterator()) {
+            hash<auto> v = c.value;
+            foreach bool limited in ((False, True)) {
+                foreach bool other_thread in ((False, True)) {
+                    string label = sprintf("%s, limit: %y, other thread: %y", c.key, limited, other_thread);
+                    string path = makePipe();
+                    PipeWriter writer(path, v.head, v.rest);
+                    AbstractDataProvider provider = v.make(path);
+                    SizeLimit limit();
+                    if (limited) {
+                        provider.setKeepLimit(limit);
+                    }
+                    # nobody reads a pipe that the constructor has closed, and then the search would wait for ever
+                    assertEq("head written", writer.start(), label);
+                    auto found = other_thread
+                        ? searchElsewhere(provider)
+                        : (map ReadPipeProvidersTest::getMark($1), provider.searchRecords());
+                    assertEq(v.found, found, label);
+                    assertEq("written", writer.finish(), label);
+                    assertEq(limited && v.keeps ? v.head.size() + v.rest.size() : 0, limit.total, label);
+
+                    # a second search is refused at once
+                    assertThrows(v.err, "only once", sub () { provider.searchRecords(); }, NOTHING, label);
+                    assertEq(v.err, searchElsewhere(provider), label);
+                    delete provider;
+                    assertEq(0, limit.count, label);
+                }
+            }
+        }
+    }
+
+    dropTest() {
+        foreach hash<auto> c in (providers.pairIterator()) {
+            string path = makePipe();
+            PipeWriter writer(path, c.value.head, c.value.rest);
+            AbstractDataProvider provider = c.value.make(path);
+            delete provider;
+            # the stream was closed with the provider
+            assertEq("FILE-WRITE-ERROR", writer.start(), c.key);
+        }
+    }
+
+    fileTest() {
+        foreach hash<auto> c in (providers.pairIterator()) {
+            hash<auto> v = c.value;
+            string path = dir.path + "/" + get_random_string();
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY);
+            f.write(v.head + v.rest);
+            f.close();
+            # a symbolic link to a regular file is read as the file
+            string link = path + "-link";
+            symlink(path, link);
+            foreach string p in ((path, link)) {
+                AbstractDataProvider provider = v.make(p);
+                for (int i = 0; i < 2; ++i) {
+                    assertEq(v.found, (map ReadPipeProvidersTest::getMark($1), provider.searchRecords()), c.key);
+                    assertEq(v.found, searchElsewhere(provider), c.key);
+                }
+            }
+        }
+    }
+
+    locationTest() {
+        string pipe = makePipe();
+        string path = dir.path + "/file";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY);
+        f.close();
+        # neither call opens the pipe, which would wait
+        assertTrue(FileLocationHandler::isReadOnceLocation("file://" + pipe));
+        assertTrue(FileLocationHandler::isReadOnceLocation(pipe));
+        assertTrue(FileLocationHandler::isReadOnceLocation("file://" + pipe + "{stream_nonblock_open=true}"));
+        assertFalse(FileLocationHandler::isReadOnceLocation("file://" + path));
+        assertFalse(FileLocationHandler::isReadOnceLocation(dir.path));
+        assertFalse(FileLocationHandler::isReadOnceLocation(dir.path + "/none"));
+        assertFalse(FileLocationHandler::isReadOnceLocation("http://localhost/file"));
+        assertThrows("LOCATION-ERROR", sub () {
+            FileLocationHandler::isReadOnceLocation("file://" + path + "{bogus=1}");
+        });
+    }
+}

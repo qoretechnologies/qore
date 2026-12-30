@@ -27,7 +27,7 @@
 
 %requires Util
 %requires(reexport) DataProvider >= 3.72
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) FileLocationHandler >= 3.26
 
 %modern
 
@@ -639,6 +639,9 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
       (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
     - the constructor of \c EdifactReadDataProvider opens a file, but no longer reads it, and it does not read a stream:
       errors in the data are raised by the search
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - a path of \c EdifactReadDataProvider that is not a regular file, such as a named pipe, can be searched once, and
+      a second search raises \c EDIFACT-READ-ERROR; before, the search waited without an end
       (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @section edifactutil_v1_5 Version 1.5
