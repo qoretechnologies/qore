@@ -221,6 +221,7 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       \c DATASTREAM-CLIENT-RECEIVE-ERROR with that text in the description; see
       @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
+    - the error of a stream keeps its own code when its argument cannot be masked, which is then not given
 
     @subsection datastreamclient_v1_22 DataStreamClient v1.22
     - Connect streams require HTTP 200. The client reports errors from refusal bodies and DataStream error end records.
@@ -961,7 +962,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
 
         # an incomplete response is never returned as a complete one (qore#10016)
         if (exists send_error) {
-            throwSendError(send_error, rhdr, chunked, rmd, getEchoRequestHeaders(info.headers ?? hdr));
+            throwSendError(send_error, rhdr, chunked, rmd, info.headers ?? hdr);
         }
 
         # rethrow exceptions returned from the sender
@@ -976,10 +977,11 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         if (send_aborted) {
             # the response headers can hold a URL with credentials, as in a Location header (qore#8885),
             # and echoed credential-derived header values (qore#9536)
-            *hash<auto> req_hdrs = getEchoRequestHeaders(info.headers ?? hdr);
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
-                "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr, req_hdrs),
-                "data": getSafeDiagnostic(rmd, req_hdrs));
+                "aborted", rhdr.status_code), {
+                    "hdr": getSafeResponse(rhdr, info.headers ?? hdr),
+                    "data": getSafeResponse(rmd, info.headers ?? hdr),
+                };
         }
 
         return rhdr + ("body": rmd);
@@ -1582,12 +1584,12 @@ rest.setContentEncoding("gzip");
         @param rhdr the response header
         @param list_response @ref True if \a data is the list of the parts, @ref False if it is the only one, if any
         @param data the parts of the response received before the error
-        @param req_hdrs the request headers whose values are masked in the exception
+        @param hdr the request headers, whose values are masked in the exception
 
         @throw DATASTREAM-SEND-ERROR always; the argument is a hash with the response header in \c hdr and the list of
         the parts in \c data
     */
-    private nothing throwSendError(string err, hash<auto> rhdr, *bool list_response, auto data, *hash<auto> req_hdrs) {
+    private nothing throwSendError(string err, hash<auto> rhdr, *bool list_response, auto data, *hash<auto> hdr) {
         list<auto> parts = ();
         if (exists data) {
             if (list_response) {
@@ -1598,9 +1600,23 @@ rest.setContentEncoding("gzip");
         }
         # masked as the argument of SEND-ABORTED
         throw "DATASTREAM-SEND-ERROR", err, {
-            "hdr": getSafeDiagnostic(rhdr, req_hdrs),
-            "data": getSafeDiagnostic(parts, req_hdrs),
+            "hdr": getSafeResponse(rhdr, hdr),
+            "data": getSafeResponse(parts, hdr),
         };
+    }
+
+    #! Returns a part of a response for the argument of an exception, with the values of the request headers masked
+    /** A part that cannot be masked is not given out, and the exception is still raised with its own error code
+
+        @param value the part of the response
+        @param hdr the request headers
+
+        @return the masked value, or @ref nothing if it could not be masked
+    */
+    private:internal auto getSafeResponse(auto value, *hash<auto> hdr) {
+        return MaskingLoggerWrapper::maskHandledValue(value, auto sub (auto v) {
+            return getSafeDiagnostic(v, getEchoRequestHeaders(hdr));
+        });
     }
 
     #! Returns the lower one of a size limit of the client, where 0 is no limit, and that of the request, if any
@@ -1843,7 +1859,7 @@ rest.setContentEncoding("gzip");
 
         # an incomplete response is never returned as a complete one (qore#10016)
         if (exists send_error) {
-            throwSendError(send_error, rhdr, chunked, rmd, getEchoRequestHeaders(info.headers ?? hdr));
+            throwSendError(send_error, rhdr, chunked, rmd, info.headers ?? hdr);
         }
 
         # we can get a binary response if we received a chunked non-DataStream message
@@ -1874,10 +1890,11 @@ rest.setContentEncoding("gzip");
         if (send_aborted) {
             # the response headers can hold a URL with credentials, as in a Location header (qore#8885),
             # and echoed credential-derived header values (qore#9536)
-            *hash<auto> req_hdrs = getEchoRequestHeaders(info.headers ?? hdr);
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
-                "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr, req_hdrs),
-                "data": getSafeDiagnostic(rmd, req_hdrs));
+                "aborted", rhdr.status_code), {
+                    "hdr": getSafeResponse(rhdr, info.headers ?? hdr),
+                    "data": getSafeResponse(rmd, info.headers ?? hdr),
+                };
         }
 
         hash<auto> rv = rhdr + {"body": rmd};
@@ -1909,12 +1926,13 @@ rest.setContentEncoding("gzip");
             }
             # the response headers and status message can hold a URL with credentials (qore#8885, qore#9392)
             # and echoed credential-derived header values (qore#9536); RestDiagnostics::redact() masks both
-            *hash<auto> req_hdrs = getEchoRequestHeaders(info.headers ?? hdr);
-            *string safe_status_msg = exists rhdr.status_message
-                ? RestDiagnostics::redact(rhdr.status_message, req_hdrs, sens, val_hdrs)
-                : NOTHING;
+            # a value that cannot be masked is not given out, and the error keeps its code
+            code redact = auto sub (auto v) {
+                return RestDiagnostics::redact(v, getEchoRequestHeaders(info.headers ?? hdr), sens, val_hdrs);
+            };
+            *string safe_status_msg = MaskingLoggerWrapper::maskHandledValue(rhdr.status_message, redact);
             throw "DATASTREAM-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %y",
-                rhdr.status_code, safe_status_msg), RestDiagnostics::redact(rv, req_hdrs, sens, val_hdrs);
+                rhdr.status_code, safe_status_msg), MaskingLoggerWrapper::maskHandledValue(rv, redact);
         }
 
         return rv;

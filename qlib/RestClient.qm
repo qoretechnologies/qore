@@ -366,9 +366,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     reported as well.
 
     A client waits for the renewal of another one for as long as its own time limit allows (see the \c timeout option),
-    and then gets the error \c REST-LOGIN-TIMEOUT.  If other code changes the settings or the login of a client while it
-    is about to renew the shared login, no request is made for the others with the changed settings: the client renews
-    its own login, if it still needs and has one that can be renewed, or gets the error \c REST-LOGIN-ERROR.
+    and then gets the error \c REST-LOGIN-TIMEOUT; so does a thread that waits for the token request of another thread
+    with the same client.  If other code changes the settings or the login of a client while it is about to renew the
+    shared login, no request is made for the others with the changed settings: the client renews its own login, if it
+    still needs and has one that can be renewed, or gets the error \c REST-LOGIN-ERROR.  If the settings that decide
+    where the client sends its requests change while the token request is running, the answer is a login of this client
+    only, without the refresh token, and the others keep the login that they have.
 
     If the token server refuses the renewal, the clients that waited for it get the error \c REST-LOGIN-ERROR with the
     HTTP status and the OAuth2 error code (a request of @ref restclientiointro "RestClientIo" ends with the refused
@@ -506,6 +509,12 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
       renewed, leave the header to the client (see @ref restclient_caller_authentication)
     - the text of a failed request is withheld in the exception and the log if the headers of the request cannot be read
       for the redaction of credentials
+    - a thread that waits for the token request of another thread with the same client gets the error
+      \c REST-LOGIN-TIMEOUT when the time limit of the client ends (see @ref restclient_shared_login)
+    - a new login is not lost if the logger of the client or a method of its class raises an exception when the token
+      server has answered (see @ref restclient_token_state)
+    - a request that an override of \c sendAndDecodeResponse() makes before it sends a token request goes to its own
+      target; before, it was sent to the token endpoint
 
     @section restclientv2_54 RestClient v2.54
     - clients that have the same OAuth2 login share its renewals: a client and its copies for the same origin, and the
@@ -1507,6 +1516,19 @@ thread_local *hash<string, hash<auto>> rest_client_login_answers;
 /** Also with an answer that other code gives the client: it is one for the client's own login (qore#9811)
 */
 thread_local *hash<string, int> rest_client_login_infos;
+
+# What takes the response to the token request that a client is about to send in the thread, before any code that the
+# client calls sees the response, such as its logger; by the unique hash of the client (qore#10057)
+thread_local *hash<string, code> rest_client_response_receivers;
+
+# The URL of the token request that a client sends in the thread (url), and what takes the response to it (receiver),
+# from RestClient::doRequestIntern() until RestClient::sendAndDecodeResponse() takes them; by the unique hash of the
+# client.  Not a part of the state above, so that a request that a subclass makes in an override of the second method is
+# not sent as the token request
+thread_local *hash<string, hash<auto>> rest_client_sent_token_requests;
+
+# What takes the decoded answer to a token request that a client makes in the thread; see RestClient::runTokenRequest()
+thread_local *hash<string, code> rest_client_answer_receivers;
 
 # the renewals of shared logins that the thread makes, by the unique hash of the client (qore#9811)
 thread_local *hash<auto> rest_shared_login_renewals;
@@ -5178,6 +5200,21 @@ public const UnsharedLoginOptions = (
     "swagger_lax_parsing", "timeout", "token_api_key_header", "update_options", "validator", "validator_base_path",
 );
 
+#! Stands for the body of a token response that cannot be read: neither valid JSON nor valid form data (qore#9811)
+const UnreadableTokenResponse = "%";
+
+#! The settings of a shared login that a token request has got when it is sent (qore#9811)
+/** Changing them afterwards does not concern the answer; any other setting can decide where the request goes: see
+    AbstractRestClient::publishSharedLogin()
+*/
+const RequestLoginSettings = (
+    "custom_token_auth", "custom_token_location", "custom_token_method", "custom_token_path",
+    "oauth2_alt_token_url", "oauth2_client_assertion", "oauth2_client_assertion_provider",
+    "oauth2_client_assertion_type", "oauth2_client_id", "oauth2_client_secret", "oauth2_grant_type",
+    "oauth2_scope_separator_char", "oauth2_scopes", "oauth2_sealed_credentials", "oauth2_token_args",
+    "oauth2_token_auth_secret_only", "oauth2_token_expiry_hint", "oauth2_token_url", "oauth2_token_use_basic_auth",
+);
+
 #! Reserves the methods for shared logins for the code of the \c RestClient and \c RestClientIo modules (qore#9811)
 /** A private method can be called by every subclass, also on a client that was lent to its code
 */
@@ -5382,8 +5419,9 @@ class SharedLoginPollOperation inherits Qore::AbstractPollOperation<auto> {
 
     A renewal has three steps: start() gives one client the right to renew the login, and lets the others wait; the
     client confirms that the request that it is about to send has the settings of the shared login (see
-    AbstractRestClient::confirmSharedRenewal()); the answer to such a request is the login of all, also if the client
-    has left meanwhile.  The settings are not compared at the answer: they decide what was sent, not what came back.
+    AbstractRestClient::confirmSharedRenewal()); the answer to this request, and to no other one that the thread makes
+    meanwhile, is the login of all, also if the client has left meanwhile.  The settings that decide where the request
+    goes are compared again at the answer: other code can have changed them when it was sent.
 
     The object stays in @ref AbstractRestClient, whose methods for it take only calls with the object of
     @ref SharedLoginAccess: no other code gets it, it is not in the options, the information or the serialized form of a
@@ -5701,6 +5739,51 @@ class OAuth2SharedLogin {
         list<EventNotifier> notifiers = waiting;
         waiting = ();
         map $1.notify(), notifiers;
+    }
+}
+
+#! The token request that renews a shared login: only its answer is the login of the others (qore#9811)
+/** Made by AbstractRestClient::confirmSharedRenewal() for the code of the module that sends the request, which gives it
+    back with the answer; no other code gets it
+*/
+class SharedRenewalRequest {
+    public {
+        OAuth2SharedLogin shared;
+
+        #! The number of the renewal
+        int ticket;
+
+        #! @ref True if the request has the refresh token of the login, which its answer replaces
+        bool refresh;
+    }
+
+    private:internal {
+        bool answered = False;
+    }
+
+    constructor(OAuth2SharedLogin shared, int ticket, bool refresh) {
+        self.shared = shared;
+        self.ticket = ticket;
+        self.refresh = refresh;
+    }
+
+    #! Returns @ref True if the answer is one of the server that the clients share the login of
+    /** @param now the settings of the client when the answer is there
+    */
+    bool isFor(hash<auto> now) {
+        now -= RequestLoginSettings;
+        hash<auto> then = shared.settings - RequestLoginSettings;
+        if (refresh) {
+            # The server has replaced the refresh token of the others, whatever other headers the request had; without
+            # the answer, none of them could renew the login any more
+            return now.headers.host === then.headers.host && now - "headers" === then - "headers";
+        }
+        return now === then;
+    }
+
+    #! Returns @ref True for the first answer
+    bool answer() {
+        return answered ? False : (answered = True);
     }
 }
 
@@ -6483,13 +6566,19 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         @param used the settings that the request has got, with the keys of getSharedLoginSettings()
         @param refresh_token the refresh token that the request has got, if any: other code can have given the client
         another one, with the access token that it has
+        @param form the arguments of the request, if it has any that its caller gave: other code that runs in the
+        renewing thread can make a token request of its own, which is not the one that the renewal has made up
+
+        @return the request, for publishSharedLogin(), if its answer is for all clients that share the login
 
         @throw REST-LOGIN-ERROR the settings are other ones; the request must not be sent
     */
-    final private confirmSharedRenewal(object access, *hash<auto> used, *string refresh_token) {
+    final private *object confirmSharedRenewal(object access, *hash<auto> used, *string refresh_token,
+            *hash<auto> form) {
         SharedLoginAccess::check(access);
         string id = get_object_unique_hash(self);
-        if (!rest_shared_login_renewals || !rest_shared_login_renewals{id}.ticket) {
+        if (!rest_shared_login_renewals || !rest_shared_login_renewals{id}.ticket
+                || (form && form !== rest_shared_login_renewals{id}.form)) {
             return;
         }
         *OAuth2SharedLogin shared = rest_shared_login_renewals{id}.shared;
@@ -6500,6 +6589,17 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             AbstractRestClient::throwLoginNotShared();
         }
         AbstractRestClient::checkUsedSettings(shared, used);
+        # a renewal has one request
+        return new SharedRenewalRequest(shared, remove rest_shared_login_renewals{id}.ticket, refresh_token.val());
+    }
+
+    #! Notes the arguments that the client has made up for a token request; see confirmSharedRenewal()
+    final private noteSharedRenewalForm(object access, hash<auto> form) {
+        SharedLoginAccess::check(access);
+        string id = get_object_unique_hash(self);
+        if (rest_shared_login_renewals && rest_shared_login_renewals{id}.ticket) {
+            rest_shared_login_renewals{id}.form = form;
+        }
     }
 
     private:internal static checkUsedSettings(OAuth2SharedLogin shared, *hash<auto> used) {
@@ -6518,27 +6618,36 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Gives the answer of the token server to all clients that share the login, and ends the renewal
     /** Called as soon as the answer is there, with the thread cancellation deferred that protects the request: what the
         client does with the answer afterwards does not concern the others.  The others get it also if this client has
-        left the shared login since the request was sent, as the server does not accept the old refresh token again.
+        left the shared login since the request was sent, as the server does not accept the old refresh token again;
+        but not if the client goes to another place now: the request can have been sent there already, so its answer is
+        not one of the server that all clients trust.
 
         The shared login reports the renewal, and not the client: what other code does with the client from now on, such
         as giving it another token, does not concern the login of the others.  See callSharedLoginReport().
 
         @param access the object of the module that permits the call (see SharedLoginAccess)
+        @param request the request that got the answer, from confirmSharedRenewal(); without it, nothing is done
         @param answer the answer, which has not been checked
         @param published set to @ref True if the shared login reports the answer
 
         @return the answer for this client: without the refresh token, if it does not share the login any more
     */
-    final private hash<auto> publishSharedLogin(object access, hash<auto> answer, reference<bool> published) {
+    final private hash<auto> publishSharedLogin(object access, *object request, hash<auto> answer,
+            reference<bool> published) {
         SharedLoginAccess::check(access);
-        string id = get_object_unique_hash(self);
-        *hash<auto> renewal = rest_shared_login_renewals ? rest_shared_login_renewals{id} : NOTHING;
-        if (!renewal.ticket) {
+        if (!request) {
             return answer;
         }
-        # another answer that the client gets in this renewal is not for the others
-        remove rest_shared_login_renewals{id};
-        OAuth2SharedLogin shared = cast<OAuth2SharedLogin>(renewal.shared);
+        SharedRenewalRequest renewal = cast<SharedRenewalRequest>(request);
+        if (!renewal.answer()) {
+            return answer;
+        }
+        string id = get_object_unique_hash(self);
+        OAuth2SharedLogin shared = renewal.shared;
+        if (!renewal.isFor(getSharedLoginSettings(access) ?? {})) {
+            leaveSharedLoginIntern(access);
+            return AbstractRestClient::removeRefreshToken(answer);
+        }
         *string token = getSharedLoginState(access).token;
         string old_type = shared.getLogin().token_type ?? "";
         *hash<auto> login = getLoginOfAnswer(answer);
@@ -6561,6 +6670,11 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             return answer;
         }
         # the refresh token is not for a client that has left
+        return AbstractRestClient::removeRefreshToken(answer);
+    }
+
+    #! Returns an answer of the token server without its refresh token
+    private:internal static hash<auto> removeRefreshToken(hash<auto> answer) {
         if (answer.OAuth.typeCode() == NT_HASH) {
             answer.OAuth -= "refresh_token";
         } else {
@@ -6650,6 +6764,38 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             : NOTHING;
     }
 
+    #! Returns an answer that has no login without its values
+    /** The error for such an answer names the keys and the types of the values: they are the same in the returned one,
+        without the refresh token. The members that describe an error keep their text.
+    */
+    private:internal static auto getAnswerWithoutLogin(auto answer) {
+        if (answer.typeCode() != NT_HASH) {
+            return AbstractRestClient::getEmptyAnswerValue(answer);
+        }
+        if (answer.OAuth.typeCode() == NT_HASH) {
+            answer = answer.OAuth;
+        }
+        return {} + (map {
+            $1.key: $1.value.typeCode() == NT_STRING
+                    && ($1.key == "error" || $1.key == "error_description" || $1.key == "error_uri")
+                ? $1.value
+                : AbstractRestClient::getEmptyAnswerValue($1.value),
+        }, answer.pairIterator(), $1.key != "refresh_token");
+    }
+
+    #! Returns an empty value of the type of a value of an answer
+    private:internal static auto getEmptyAnswerValue(auto value) {
+        switch (value.typeCode()) {
+            case NT_HASH: return {};
+            case NT_LIST: return ();
+            case NT_STRING: return "";
+            case NT_INT: return 0;
+            case NT_FLOAT: return 0.0;
+            case NT_BOOLEAN: return False;
+        }
+        return;
+    }
+
     #! Returns the login of an answer of the token server, or @ref nothing if it has none
     private:internal static *hash<auto> getLoginOfAnswer(auto answer) {
         if (answer.typeCode() != NT_HASH) {
@@ -6723,11 +6869,16 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
 
     #! Returns an answer of the token server in the form of the output of a token request
     private:internal static hash<auto> getSharedLoginOutput(hash<auto> answer, *hash<auto> info) {
+        return getSharedLoginOutput(make_json(answer), info, {"content-type": MimeTypeJson});
+    }
+
+    #! Returns the body of an answer in the form of the output of a token request
+    private:internal static hash<auto> getSharedLoginOutput(string body, *hash<auto> info, *hash<auto> headers) {
         return {
             "code": 200,
-            "response-body": make_json(answer),
+            "response-body": body,
             "info": {} + info{"response-uri", "request-uri"} + {
-                "response-headers": {"content-type": MimeTypeJson},
+                "response-headers": headers,
             },
         };
     }
@@ -6800,15 +6951,21 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
                 answer = RestDiagnostics::parseTokenResponse(output.info."response-headers"."content-type",
                     RestClient::getPollResponseBodyText(output), "REST-LOGIN-ERROR");
             } catch () {
-                # as below
+                # as below; the body can have a refresh token, which is not for this client only: it gets one that
+                # cannot be read either, so that the caller raises the same error
+                *string type = output.info."response-headers"."content-type";
+                # without its parameters, which can have any text
+                output = getSharedLoginOutput(UnreadableTokenResponse, output.info,
+                    exists type ? {"content-type": (type =~ x/^([^;]*)/)[0]} : NOTHING);
                 return;
             }
             *hash<auto> login = getLoginOfAnswer(answer);
             if (!login) {
-                # the caller processes it as any answer, which gives the error
+                # the caller processes it as any answer, which gives the error; the answer can have a refresh token at
+                # any place
+                output = getSharedLoginOutput(make_json(getAnswerWithoutLogin(answer)), output.info,
+                    {"content-type": MimeTypeJson});
                 if (*string refresh_token = getRefreshTokenOfAnswer(answer)) {
-                    answer = answer.OAuth.typeCode() == NT_HASH ? answer.OAuth : answer;
-                    output = getSharedLoginOutput(answer - "refresh_token", output.info);
                     if (int n = shared.setRefreshToken(ticket, refresh_token)) {
                         shared.reportOptions(n,
                             AbstractRestClient::getReportedLogin(shared, NOTHING, refresh_token, ""),
@@ -10622,6 +10779,9 @@ hash<auto> ans = rest.del("/orders/1");
             "encoded_path": encoded_path,
         };
         on_exit pop rest_client_pre_encoded_target_stack;
+        # not the token request that a subclass sends when it calls this method
+        *hash<auto> outer_sent = RestClient::replaceSentTokenRequest(id);
+        on_exit RestClient::replaceSentTokenRequest(id, outer_sent);
         return makeRestResponse(sendAndDecodeResponse(body, method, raw_path, hdr, \info, True));
     }
 
@@ -12139,7 +12299,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_exit exitTokenRequest(max_redirects);
         hash<auto> auth_hdr;
         *hash<auto> body = setupCustomGetToken(\auth_hdr);
-        confirmSharedRenewal(SharedLoginAccess::get());
+        *object shared_request = confirmSharedRenewal(SharedLoginAccess::get());
         hash<auto> resp;
         if (custom_token_location == "body-plain") {
             # the body of this request is sent as text
@@ -12169,9 +12329,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             "token_type": "Bearer",
             "access_token": resp.body,
         };
-        # the request went to the URL that the client had when it was sent
-        confirmSharedRenewal(SharedLoginAccess::get());
-        return runTokenRequest(False, hash<auto> sub () { return rv; }, refresh);
+        return runTokenRequest(False, hash<auto> sub () { return noteTokenAnswer(shared_request, rv); }, refresh);
     }
 
     #! Gets a new token using the refresh token
@@ -12272,6 +12430,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         rest_client_logins{id} = {"renewals": login_result.count, "auth": ""};
         # a token request has a URL and settings of its own (see oauth2AuthIntern())
         *hash<auto> token_request = rest_client_token_requests{id};
+        # neither has a request that the methods that prepare this one make the receiver of its response
+        *code response_receiver = remove rest_client_response_receivers{id};
+        # this can also be a request that a subclass makes while it sends a token request
+        *hash<auto> outer_sent = RestClient::replaceSentTokenRequest(id);
+        on_exit RestClient::replaceSentTokenRequest(id, outer_sent);
         prepareMsg(m, path, \body, \hdr);
         on_exit if (exists body) {
             info += {
@@ -12295,12 +12458,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         rest_client_restore_response_limits(prepared);
 
-        if (token_request.url) {
+        if (token_request.url || response_receiver) {
             # taken by sendAndDecodeResponse()
-            rest_client_token_requests{id}.url = token_request.url;
-        }
-        on_exit if (token_request.url) {
             remove rest_client_token_requests{id}.url;
+            RestClient::replaceSentTokenRequest(id, {"url": token_request.url, "receiver": response_receiver});
         }
         return sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr, signer,
             no_auth_retry);
@@ -12471,6 +12632,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             };
         }
 
+        # not the token request that a subclass sends when it calls this method
+        *hash<auto> outer_sent = RestClient::replaceSentTokenRequest(id);
+        on_exit RestClient::replaceSentTokenRequest(id, outer_sent);
         return sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors);
     }
 
@@ -13645,8 +13809,16 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Takes the lock of the token requests of the client
+    /** @throw REST-LOGIN-TIMEOUT the token request of another thread did not end within the time limit of the client
+    */
     private:internal enterTokenRequestGate() {
-        token_request_gate.enter();
+        int timeout_ms = getTimeout();
+        if (timeout_ms <= 0) {
+            token_request_gate.enter();
+        } else if (token_request_gate.enter(timeout_ms)) {
+            throw "REST-LOGIN-TIMEOUT", sprintf("another thread is getting a login for this client; its request did "
+                "not end within the time limit of the client (%d ms)", timeout_ms);
+        }
         ++token_gate_depth;
         token_gate_tid = gettid();
     }
@@ -13860,6 +14032,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         callback with the rest of a renewed login before the thread ends, and the next request of the client completes
         the login without another token request (qore#10057).
 
+        The login is one of this client only: the other clients that share its login get only the answer to a request
+        that this module makes to renew the shared login, also if a class calls this method during the renewal.
+
         @param single_use @ref True if the server can accept the request only once, as it has a refresh token: a request
         that has been started is then finished, within the time limit of the client, before a stop of the thread takes
         effect, as only its answer can replace the refresh token.  A client without a time limit has no such protection.
@@ -13898,12 +14073,23 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 }
             }
         }, $1.err);
+        # the code of this class that makes the request gives the answer here as soon as it has it
+        string id = get_object_unique_hash(self);
+        *code outer_receiver = rest_client_answer_receivers{id};
+        on_exit {
+            if (outer_receiver) {
+                rest_client_answer_receivers{id} = outer_receiver;
+            } else {
+                remove rest_client_answer_receivers{id};
+            }
+        }
+        rest_client_answer_receivers{id} = sub (hash<auto> new_answer, bool is_published) {
+            answer = new_answer;
+            published = is_published;
+        };
         # The deferral is as long as the token request, which its time limit bounds, and it waits for no thread of the
         # client: the request has the lock of the token requests already
-        code<nothing ()> run = sub () {
-            answer = request();
-            answer = publishSharedLogin(SharedLoginAccess::get(), answer, \published);
-        };
+        code<nothing ()> run = sub () { answer = request(); };
         if (single_use && getTimeout() > 0) {
             defer_thread_cancel(run);
         } else {
@@ -15448,9 +15634,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (*SealedOAuth2Credentials creds = sealed_creds) {
             return runTokenRequest(login.refresh_token.val(), hash<auto> sub () {
                 *string proxy = getProxyURL();
-                confirmSharedRenewal(SharedLoginAccess::get(), {} + {"oauth2_sealed_credentials": creds},
-                    getSentRefreshToken(login));
-                return creds.requestToken(login, proxy);
+                *object shared_request = confirmSharedRenewal(SharedLoginAccess::get(),
+                    {} + {"oauth2_sealed_credentials": creds}, getSentRefreshToken(login), login);
+                return noteTokenAnswer(shared_request, creds.requestToken(login, proxy));
             }, refresh);
         }
         # the token request does not follow redirects, and the changes of the client's state are serialized with the
@@ -15625,6 +15811,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
         *hash<auto> hdr;
+        # as the renewal of a shared login has made it up
+        hash<auto> form = login;
         # the secrets of the form of the request (client secret, refresh token, password, authorization code or
         # client assertion), which a token endpoint can echo in an error (qore#9536)
         list<auto> form_secrets = RestDiagnostics::getSecretFieldValues(login);
@@ -15709,21 +15897,43 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 login -= ("client_id", "client_secret");
             }
         }
+        *object shared_request;
         if (isSharedRenewal(SharedLoginAccess::get())) {
-            confirmSharedRenewal(SharedLoginAccess::get(), {} + {
+            shared_request = confirmSharedRenewal(SharedLoginAccess::get(), {} + {
                 "oauth2_token_url": RestClient::getTokenRequestUrl(getURL(), real_url ?? url),
-            }, getSentRefreshToken(login));
+            }, getSentRefreshToken(login), form);
         }
-        try {
-            if (token_client) {
-                auto body = token_client.doRequestIntern("POST", url, login, \info, NOTHING, hdr, NOTHING,
-                    as.alt_token_signer_header, as.alt_token_signer, True).body;
-                # the token endpoint can return the signature with the token
-                return exists signature
-                    ? RestDiagnostics::redactSignature(body, as.alt_token_signer_header, signature)
-                    : body;
+        # the answer is kept as soon as it is there: the server does not accept the refresh token again, and the code
+        # that the client calls from then on, such as a logger, can raise an exception (qore#10057)
+        *hash<auto> noted;
+        code<nothing (hash<auto>)> receiver = sub (hash<auto> resp) {
+            *hash<auto> answer = RestClient::decodeTokenAnswer(resp);
+            if (!answer) {
+                # as below
+                return;
             }
-            return doOwnTokenRequest(real_url ?? url, login, \info, hdr);
+            if (exists signature) {
+                answer = RestDiagnostics::redactSignature(answer, as.alt_token_signer_header, signature);
+            }
+            noted = noteTokenAnswer(shared_request, answer);
+        };
+        try {
+            auto body;
+            if (token_client) {
+                body = token_client.doForeignTokenRequest(url, login, \info, hdr, as.alt_token_signer_header,
+                    as.alt_token_signer, receiver);
+                # the token endpoint can return the signature with the token
+                if (exists signature) {
+                    body = RestDiagnostics::redactSignature(body, as.alt_token_signer_header, signature);
+                }
+            } else {
+                body = doOwnTokenRequest(real_url ?? url, login, \info, hdr, receiver);
+            }
+            if (body.typeCode() == NT_HASH && !noted) {
+                return noteTokenAnswer(shared_request, body);
+            }
+            # a client that does not share the login any more gets the answer without the refresh token
+            return shared_request ? noted : body;
         } catch (hash<ExceptionInfo> ex) {
             if (!as || ex.err != "DESERIALIZATION-ERROR") {
                 rethrow;
@@ -15734,16 +15944,89 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             "deserialized with its Content-Type", info."response-code");
     }
 
+    #! Returns the answer in a response to a token request, or @ref nothing if it has none that can be read
+    /** With the code of the modules only: no method of the client and no logger is called.  An error is raised where
+        the response is processed.
+    */
+    private:internal static *hash<auto> decodeTokenAnswer(hash<auto> resp) {
+        if (resp.status_code / 100 != 2 || !resp.body.val()) {
+            return;
+        }
+        try {
+            NullRestSchemaValidator v();
+            auto body = v.parseResponse("POST", "/", resp.status_code, resp.body, resp.headers ?? resp).body;
+            if (body.typeCode() == NT_HASH) {
+                return body;
+            }
+        } catch () {
+        }
+    }
+
+    #! Keeps the answer to a token request, also if the request ends with an exception afterwards (qore#10057)
+    /** Called as soon as the answer is there, before the client calls any other code; see runTokenRequest()
+
+        @param shared_request the request that renews a login for all clients that share it, if it is one; see
+        confirmSharedRenewal()
+        @param answer the answer
+
+        @return the answer for this client
+    */
+    private:internal hash<auto> noteTokenAnswer(*object shared_request, hash<auto> answer) {
+        *code receiver = rest_client_answer_receivers
+            ? rest_client_answer_receivers{get_object_unique_hash(self)}
+            : NOTHING;
+        if (receiver) {
+            receiver(answer, False);
+        }
+        if (shared_request) {
+            bool published = False;
+            answer = publishSharedLogin(SharedLoginAccess::get(), shared_request, answer, \published);
+            if (receiver) {
+                receiver(answer, published);
+            }
+        }
+        return answer;
+    }
+
+    #! Sets what takes the next response of a client in this thread to what it was before a token request
+    private:internal static restoreResponseReceiver(string id, *code receiver) {
+        if (receiver) {
+            rest_client_response_receivers{id} = receiver;
+        } else {
+            remove rest_client_response_receivers{id};
+        }
+    }
+
+    #! Replaces the token request that sendAndDecodeResponse() takes in this thread; returns the replaced one
+    private:internal static *hash<auto> replaceSentTokenRequest(string id, *hash<auto> token_request) {
+        *hash<auto> rv = remove rest_client_sent_token_requests{id};
+        if (token_request) {
+            rest_client_sent_token_requests{id} = token_request;
+        }
+        return rv;
+    }
+
+    #! Makes a token request with this client, which another one has made for it
+    private:internal auto doForeignTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info,
+            *hash<auto> hdr, *string shdr, *code signer, code receiver) {
+        string id = get_object_unique_hash(self);
+        *code outer_receiver = rest_client_response_receivers{id};
+        on_exit RestClient::restoreResponseReceiver(id, outer_receiver);
+        rest_client_response_receivers{id} = receiver;
+        return doRequestIntern("POST", url, login, \info, NOTHING, hdr, NOTHING, shdr, signer, True).body;
+    }
+
     #! Makes a token request with this client, whose URL and other settings do not change (see oauth2AuthIntern())
     /** @param url the URL of the token endpoint on the origin of the client, or its path there
         @param login the form arguments of the request
         @param info the information of the request and the response
         @param hdr the headers of the request
+        @param receiver gets the response before any other code
 
         @return the deserialized body of the response
     */
     private:internal auto doOwnTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info,
-            *hash<auto> hdr) {
+            *hash<auto> hdr, code receiver) {
         string path;
         if (url =~ /^https?:\/\//i) {
             # the user information of the URL are the credentials for it
@@ -15770,6 +16053,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
         }
         rest_client_token_requests{id} = outer_request + {"url": url};
+        *code outer_receiver = rest_client_response_receivers{id};
+        on_exit RestClient::restoreResponseReceiver(id, outer_receiver);
+        rest_client_response_receivers{id} = receiver;
         return RestClient::doRequestIntern("POST", path, login, \info, NOTHING, hdr, NOTHING, NOTHING, NOTHING,
             True).body;
     }
@@ -15827,6 +16113,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 "password": password ?? getPassword() ?? "",
             };
         }
+        noteSharedRenewalForm(SharedLoginAccess::get(), login);
         return login;
     }
 
@@ -15843,6 +16130,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (oauth2_alt_token_url) {
             rv.oauth2_token_url = oauth2_token_url;
         }
+        noteSharedRenewalForm(SharedLoginAccess::get(), rv);
         return rv;
     }
 
@@ -16285,7 +16573,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         bool use_pre_encoded = exists pre_encoded_path && needsPreEncodedTargetSend(pre_encoded_path);
         string id = get_object_unique_hash(self);
         # the URL of a token request; a request that a method of a subclass makes from here on is not the token request
-        *string token_request_url = remove rest_client_token_requests{id}.url;
+        *hash<auto> sent_token_request = RestClient::replaceSentTokenRequest(id);
+        *string token_request_url = sent_token_request.url;
+        *code response_receiver = sent_token_request.receiver;
         # a renewal that ended since the request started; later attempts count from their own start
         *int start_renewals = rest_client_logins{id}.renewals;
         while (True) {
@@ -16378,6 +16668,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     h = use_pre_encoded
                         ? send(send_body, send_method, send_path, hdr, False, \info, True)
                         : send(send_body, send_method, send_path, hdr, False, \info);
+                }
+                # before anything that can raise an exception
+                if (response_receiver) {
+                    response_receiver(h);
                 }
                 info."response-code" = h.status_code;
                 # a response body is a string only when its media type carries text; any other type is binary

@@ -5943,20 +5943,23 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Refuses the target of a request that library code makes with another manager in a limited step (qore#9992)
     /** Library code calls this before it makes a client of its own for a part of a request of this manager's client,
-        such as the token request before it: the client can have another manager, which the limit does not bind
+        such as the token request before it: the client can have another manager, which the limit does not bind.  The
+        target is also checked in a thread that has no caller, such as one that renews the login for an asynchronous
+        request (qore#10156): it is refused if a request with this manager would be refused there
 
         @param request_url the URL of the request
 
         @throw PERMISSION-DENIED the calling thread is in a call of
         @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() "HttpClientOwnerIdentity::callLimited()" that limits
-        it, and the URL is on another origin than the client that this manager belongs to
+        it, or in a thread without a caller that goes on with a request of restricted code, and the URL is on another
+        origin than the client that this manager belongs to
 
-        In a limited step, the errors of an invalid URL are raised as for a request with this manager.
+        Where the target is checked, the errors of an invalid URL are raised as for a request with this manager.
 
         @since HttpClientIo 1.26
     */
     checkLimitedTarget(string request_url) {
-        if (http_client_request_limit) {
+        if (http_client_request_limit || !exists SandboxManager::getCallerProgramId()) {
             parseRequestUrl(request_url);
         }
     }

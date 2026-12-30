@@ -279,6 +279,9 @@ resp = rc.restGet("/api/data");
     - an answer that reports the refusal only in the body of a successful response
     - requests of sandboxed code with a token server of another origin than that of the client: as with redirects of
       asynchronous requests, no other thread sends a request to another origin for such code
+    - requests of a client whose renewal would run code of a sandboxed %Program that may not control threads
+      (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"): the class of the client, or its \c update_options,
+      \c oauth2_client_assertion_provider or \c alt_token_signer option; such code runs only in its own thread
 
     @section restclientio_relnotes Release Notes
 
@@ -286,6 +289,12 @@ resp = rc.restGet("/api/data");
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
       the caller, without a new token and without a second request with the login of the client; to have the token
       renewed, leave the header to the client (see @ref restclient_caller_authentication)
+    - a thread that waits for the token request of another thread with the same client gets the error
+      \c REST-LOGIN-TIMEOUT when the time limit of the client ends (see @ref restclient_shared_login)
+    - a new login is not lost if a method of the class of the client raises an exception when the token server has
+      answered (see @ref restclient_token_state)
+    - a request that is refused after a renewal of the login failed does not ask the token server again if it was sent
+      before the renewal ended
 
     @subsection restclientio_v1_39 Version 1.39
     - asynchronous requests and poll operations renew a login that the server refuses, and are sent again: before, they
@@ -728,6 +737,13 @@ thread_local *hash<auto> rest_io_other_origin_copy;
 /** Each request in progress has an entry, which is empty if the caller gave the request its own header (qore#9980)
 */
 thread_local *hash<string, list<string>> rest_io_logins;
+
+# For each request in rest_io_logins, the number of renewals that had ended when it was started (qore#9980)
+thread_local *hash<string, list<int>> rest_io_renewals;
+
+# What takes the decoded answer to a token request that a client makes in the thread; see
+# RestClientIo::runTokenRequest()
+thread_local *hash<string, code> rest_io_answer_receivers;
 
 #! The answers of token servers that the current thread processes: client -> the options that the login has changed so
 #! far (opts), the number of tokens given to the client when it started (given), and the kept answer (kept), if it is
@@ -4720,9 +4736,12 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
         #! Starts the record of the login that the client gives a request of the current thread (see isLoginReplaced())
         /** @param login the login that the client has already given the request, if another thread prepared it
         */
-        private:internal enterRequestLogin(string login = "") {
+        private:internal enterRequestLogin(string login = "", *int renewals) {
             string id = get_object_unique_hash(self);
             rest_io_logins{id} = rest_io_logins{id} ? rest_io_logins{id} + login : (login,);
+            # read without the lock: it only grows
+            int count = renewals ?? login_renewals;
+            rest_io_renewals{id} = rest_io_renewals{id} ? rest_io_renewals{id} + count : (count,);
         }
 
         #! Ends the record started by enterRequestLogin()
@@ -4730,8 +4749,10 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             string id = get_object_unique_hash(self);
             if (rest_io_logins{id}.size() <= 1) {
                 remove rest_io_logins{id};
+                remove rest_io_renewals{id};
             } else {
                 splice rest_io_logins{id}, -1, 1;
+                splice rest_io_renewals{id}, -1, 1;
             }
         }
 
@@ -5563,7 +5584,38 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             RestClientIoRenewalAccess::check(access);
             enterRequestLogin(login);
             on_exit leaveRequestLogin();
-            return canRenewToken(resp, hdr);
+            return canRenewToken(resp, hdr) && canRenewInPool();
+        }
+
+        #! Returns False if a renewal would run code of a sandboxed Program that may not control threads
+        /** Such code does not run in another thread than its own: the class of the client, and the code that makes up,
+            signs or reports the token request
+        */
+        private:internal bool canRenewInPool() {
+            *code provider;
+            *code callback;
+            {
+                AutoReadLock al(config_lock);
+                provider = oauth2_client_assertion_provider;
+                callback = update_options;
+            }
+            *code signer = oauth2_alt_token_url ? getTokenSigner().alt_token_signer : NOTHING;
+            try {
+                if (SandboxManager::isFromRestrictedProgram(self)) {
+                    check_thread_callable(self, "RestClientIo");
+                }
+                foreach *code c in ((provider, callback, signer)) {
+                    if (c && SandboxManager::isCodeFromRestrictedProgram(c)) {
+                        check_thread_callable(c, "RestClientIo");
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "PERMISSION-DENIED") {
+                    rethrow;
+                }
+                return False;
+            }
+            return True;
         }
 
         #! Returns True if a response refuses the authentication of the request; see isRefusedResponse()
@@ -5654,7 +5706,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             try {
                 HttpClientIo::HttpClientOwnerIdentity::callLimited(wait.starter, sub () {
                     HttpClientIo::HttpClientRequestScope scope(mgr, wait.starter);
-                    enterRequestLogin(wait.login);
+                    enterRequestLogin(wait.login, wait.renewals);
                     on_exit leaveRequestLogin();
                     refreshTokenForRequest(wait.hdr);
                 });
@@ -5721,16 +5773,30 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         private:internal *hash<auto> renewLogin(string why, *hash<auto> hdr) {
             bool waited;
+            int renewals;
             {
-                AutoLock al(oauth2_mutex);
-                if (oauth2_refreshing && login_renewal_tid == gettid()) {
+                # only this thread sets and clears its own ID: see login_renewal_tid
+                if (login_renewal_tid == gettid()) {
                     # a request that the renewal itself makes with this client
                     return why == "new" ? getNewTokenIntern() : NOTHING;
                 }
-                int renewals = login_renewals;
+                AutoLock al(oauth2_mutex);
+                *list<int> started = rest_io_renewals{get_object_unique_hash(self)};
+                renewals = started ? started.last() : login_renewals;
                 waited = oauth2_refreshing;
+                int timeout_ms = getTimeout();
+                int end = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0;
                 while (oauth2_refreshing) {
-                    oauth2_cond.wait(oauth2_mutex);
+                    if (!end) {
+                        oauth2_cond.wait(oauth2_mutex);
+                    } else {
+                        int left = end - clock_get_monotonic_us();
+                        if (left <= 0) {
+                            throw "REST-LOGIN-TIMEOUT", sprintf("another thread is getting a login for this client; "
+                                "its request did not end within the time limit of the client (%d ms)", timeout_ms);
+                        }
+                        oauth2_cond.wait(oauth2_mutex, max(1, left / 1000));
+                    }
                     if (why != "new" && login_renewals > renewals && login_renewal_error) {
                         throw login_renewal_error.err, login_renewal_error.desc, login_renewal_error.arg;
                     }
@@ -5777,6 +5843,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             };
             if (!needed()) {
                 return;
+            }
+            if (why != "new") {
+                AutoLock al(oauth2_mutex);
+                # the token server refused a renewal that ended after the request had been sent
+                if (login_renewals > renewals && login_renewal_error) {
+                    throw login_renewal_error.err, login_renewal_error.desc, login_renewal_error.arg;
+                }
             }
             renewed = True;
             *string old_token = getToken();
@@ -5854,14 +5927,23 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     }
                 }
             }, $1.err);
+            # the code of this class that makes the request gives the answer here as soon as it has it
+            string id = get_object_unique_hash(self);
+            *code outer_receiver = rest_io_answer_receivers{id};
+            on_exit {
+                if (outer_receiver) {
+                    rest_io_answer_receivers{id} = outer_receiver;
+                } else {
+                    remove rest_io_answer_receivers{id};
+                }
+            }
+            rest_io_answer_receivers{id} = sub (hash<auto> new_answer, bool is_published) {
+                answer = new_answer;
+                published = is_published;
+            };
             # The deferral is as long as the token request, which its time limit bounds, and it holds no lock and waits
             # for no other thread that uses the client
-            code<nothing ()> run = sub () {
-                answer = request();
-                if (*object access = getLoginAccess()) {
-                    answer = publishSharedLogin(access, answer, \published);
-                }
-            };
+            code<nothing ()> run = sub () { answer = request(); };
             if (single_use && getTimeout() > 0) {
                 defer_thread_cancel(run);
             } else {
@@ -6542,6 +6624,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             return prepared + {
                 "request_headers": hdr,
                 "request_login": rest_io_logins{get_object_unique_hash(self)}.last(),
+                "request_renewals": rest_io_renewals{get_object_unique_hash(self)}.last(),
             };
         }
 
@@ -10149,6 +10232,10 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Returns True if the caller gave the authentication header of a request
+        /** Asked once, when the request is made up and before the headers of the client are added; the renewal uses the
+            answer kept with the request.  Not for subclasses, unlike the method of @ref RestClient::RestClient: no
+            subclass of this class has requests with other headers for the login
+        */
         private:internal bool hasOwnAuthentication(*hash<auto> hdr) {
             AutoReadLock al(config_lock);
             return AbstractRestClient::hasAuthenticationHeader(hdr, token_api_key_header_val);
@@ -10244,13 +10331,22 @@ rest.addSensitiveHeaders("Qorus-Token");
             @param used the settings that the request has got, with the keys of getSharedLoginSettings()
             @param login the arguments of the request
 
+            @return the request, for noteTokenAnswer(), if its answer is for all clients that share the login
+
             @throw REST-LOGIN-ERROR other code has changed the settings meanwhile: the request must not be sent
         */
-        private:internal confirmLoginRequest(hash<auto> used, *hash<auto> login) {
+        private:internal *object confirmLoginRequest(hash<auto> used, *hash<auto> login) {
             if (*object access = getLoginAccess()) {
                 # not a refresh token of the token arguments
-                confirmSharedRenewal(access, used,
-                    oauth2_token_args.hasKey("refresh_token") ? NOTHING : login.refresh_token);
+                return confirmSharedRenewal(access, used,
+                    oauth2_token_args.hasKey("refresh_token") ? NOTHING : login.refresh_token, login);
+            }
+        }
+
+        #! Notes the arguments of a token request that this client has made up; see confirmLoginRequest()
+        private:internal noteLoginRequest(hash<auto> login) {
+            if (*object access = getLoginAccess()) {
+                noteSharedRenewalForm(access, login);
             }
         }
 
@@ -10262,10 +10358,46 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw OAUTH2-ERROR if the token request fails
         */
         private hash<auto> doOAuth2TokenRequest(hash<auto> login) {
+            *object shared_request;
+            hash<auto> answer = doOAuth2TokenRequestIntern(login, \shared_request);
+            return noteTokenAnswer(shared_request, answer);
+        }
+
+        #! Keeps the answer to a token request, also if the request ends with an exception afterwards (qore#10057)
+        /** Called as soon as the answer is there; see runTokenRequest()
+
+            @param shared_request the request that renews a login for all clients that share it, if it is one; see
+            confirmLoginRequest()
+            @param answer the answer
+
+            @return the answer for this client
+        */
+        private:internal hash<auto> noteTokenAnswer(*object shared_request, hash<auto> answer) {
+            *code receiver = rest_io_answer_receivers
+                ? rest_io_answer_receivers{get_object_unique_hash(self)}
+                : NOTHING;
+            if (receiver) {
+                receiver(answer, False);
+            }
+            if (shared_request) {
+                bool published = False;
+                answer = publishSharedLogin(getLoginAccess(), shared_request, answer, \published);
+                if (receiver) {
+                    receiver(answer, published);
+                }
+            }
+            return answer;
+        }
+
+        #! Makes the request of doOAuth2TokenRequest()
+        /** @param login the login parameters
+            @param shared_request set to the request if its answer is for all clients that share the login
+        */
+        private:internal hash<auto> doOAuth2TokenRequestIntern(hash<auto> login, reference<*object> shared_request) {
             # a request with sealed credentials is made by them, with a client of their own
             # (qoretechnologies/qore#7248)
             if (*RestClient::SealedOAuth2Credentials creds = sealed_creds) {
-                confirmLoginRequest({} + {"oauth2_sealed_credentials": creds}, login);
+                shared_request = confirmLoginRequest({} + {"oauth2_sealed_credentials": creds}, login);
                 return creds.requestToken(login, saved_opts.proxy);
             }
             # Read token URL and auth config under config lock
@@ -10282,7 +10414,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 use_basic_auth = oauth2_token_use_basic_auth;
                 auth_secret_only = oauth2_token_auth_secret_only;
             }
-            confirmLoginRequest({} + {
+            shared_request = confirmLoginRequest({} + {
                 "oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(url, token_url),
             }, login);
 
@@ -10506,6 +10638,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     "password": pwd ?? "",
                 };
             }
+            noteLoginRequest(login);
             return login;
         }
 
@@ -10554,6 +10687,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     rv.oauth2_token_auth_secret_only = True;
                 }
             }
+            noteLoginRequest(rv);
             return rv;
         }
 
@@ -10720,7 +10854,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             # a redirect is not followed, as it would send the user name and password again to its target (qore#9035)
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
             req_opts.max_redirects = 0;
-            confirmLoginRequest({} + {"custom_token_method": c_method, "custom_token_location": c_location});
+            *object shared_request = confirmLoginRequest({} + {
+                "custom_token_method": c_method,
+                "custom_token_location": c_location,
+            });
             hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True, req_opts);
             login_answer_tid = gettid();
             if (raw.status_code < 200 || raw.status_code >= 300) {
@@ -10811,10 +10948,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
 
             return runTokenRequest(False, hash<auto> sub () {
-                return {
+                return noteTokenAnswer(shared_request, {
                     "token_type": "Bearer",
                     "access_token": token_text,
-                };
+                });
             });
         }
 
@@ -11742,6 +11879,9 @@ class RestClientIoRenewalWait {
         #! The login that the client gave the request
         string login;
 
+        #! The number of renewals of the login that had ended when the request was sent
+        *int renewals;
+
         #! Whom the request is made for
         *HttpClientIo::HttpClientOwnerIdentity starter;
     }
@@ -11753,9 +11893,10 @@ class RestClientIoRenewalWait {
         *hash<ExceptionInfo> error;
     }
 
-    constructor(*hash<auto> hdr, *string login, *HttpClientIo::HttpClientOwnerIdentity starter) {
+    constructor(*hash<auto> hdr, *string login, *int renewals, *HttpClientIo::HttpClientOwnerIdentity starter) {
         self.hdr = hdr;
         self.login = login ?? "";
+        self.renewals = renewals;
         self.starter = starter;
     }
 
@@ -12469,6 +12610,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         #! The login that the client gave the request
         *string request_login;
 
+        #! The number of renewals of the login that had ended when the request was sent
+        *int request_renewals;
+
         #! The wait for a new login
         *RestClientIoRenewalWait renewal_wait;
 
@@ -13077,7 +13221,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             return False;
         }
         refused_response = resp;
-        RestClientIoRenewalWait wait(hdr, request_login, starter);
+        RestClientIoRenewalWait wait(hdr, request_login, request_renewals, starter);
         {
             AutoLock al(m);
             if (promise_done) {
@@ -13264,6 +13408,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         # headers: it stays the login that the client gave (isLoginReplaced() compares it with the header)
         if (prepared_attempt.request_login.val() || !exists request_login) {
             request_login = prepared_attempt.request_login;
+            request_renewals = prepared_attempt.request_renewals;
         }
         request_body = prepared_attempt.serialized_body;
         request_error_passthru = prepared_attempt.error_passthru;

@@ -12,6 +12,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires json
+%requires ../../TestCertificates.qm
 
 %exec-class AsyncLoginRenewalTest
 
@@ -330,6 +331,13 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         addTestCase("a request is renewed only once", \onceTest());
         addTestCase("the renewals of a client need one thread", \oneThreadTest());
         addTestCase("the renewal for sandboxed code with a token server of another origin", \restrictedTest());
+        foreach string kind in (("a pinned certificate", "no verification", "a token signer")) {
+            addTestCase("the renewal for sandboxed code with an https token server of another origin and " + kind,
+                \restrictedTlsTest(), kind);
+        }
+        foreach string code in (("class", "update_options", "oauth2_client_assertion_provider")) {
+            addTestCase("the renewal runs code that may not control threads: " + code, \threadRightsTest(), code);
+        }
         foreach list<auto> args in (((307, "same", True, "POST redirect/307/same", "POST"),
                 (303, "same", True, "GET api/target", "GET"), (302, "same", True, NOTHING, NOTHING),
                 (303, "other", False, NOTHING, NOTHING), (307, "other", True, NOTHING, NOTHING))) {
@@ -903,6 +911,173 @@ string sub request(hash<auto> opts, bool async) {
                     # no thread acts for sandboxed code at another origin, also if its sandbox allows the address
                     assertEq(allowed && !async ? 1 : 0, token_server.getTokenRequests().size(),
                         sprintf("allowed: %y async: %y", allowed, async));
+                }
+            }
+        });
+    }
+
+    restrictedTlsTest(string kind) {
+        TokenServer server();
+        # the API does not accept a token of this server
+        TokenServer token_server();
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit delete srv;
+        srv.setDefaultHandler("test", token_server);
+        int port;
+        try {
+            port = srv.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "::1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("no IPv6 loopback address: " + ex.err);
+        }
+        run(server, sub (string url) {
+            string token_url = "https://[::1]:" + port + "/oauth/token";
+            hash<auto> opts = {
+                "url": url,
+                "data": "json",
+                "oauth2_client_id": "client",
+                "oauth2_client_secret": "secret",
+                "oauth2_token_url": token_url,
+                "oauth2_grant_type": "authorization_code",
+                "token": "given",
+                "oauth2_refresh_token": "refresh-0",
+                "oauth2_auth_url": url + "/oauth/auth",
+                "oauth2_redirect_url": url + "/redirect",
+                "skip_login": True,
+                "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
+            };
+            # so that the client makes the token request with a connection manager of its own for the other origin
+            switch (kind) {
+                case "a pinned certificate":
+                    opts.ssl_pinned_cert = TestCertificates::CertPem;
+                    break;
+                case "no verification":
+                    opts.ssl_verify_mode = SSL_VERIFY_NONE;
+                    break;
+                case "a token signer":
+                    opts += {
+                        "oauth2_alt_token_url": token_url,
+                        "alt_token_signer_header": "X-Sign",
+                    };
+                    break;
+            }
+            foreach int i in (xrange(0, 4)) {
+                bool async = (i % 2).toBool();
+                # if the sandbox allows the address
+                bool allowed = i > 1;
+                Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+                if (allowed) {
+                    sm.addNetworkAllowedIPRange("::1/128");
+                }
+                p.setSandboxManager(sm);
+                p.parse("%modern
+%requires RestClientIo
+string sub sign(hash<auto> h) {
+    return 'signature';
+}
+string sub request(hash<auto> opts, bool async, bool signer) {
+    if (signer) {
+        opts.alt_token_signer = \\sign();
+    }
+    RestClientIo client(opts);
+    try {
+        if (async) {
+            client.restGetAsync('/api').get(30s);
+        } else {
+            client.restGet('/api');
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'ok';
+}", "restricted");
+                token_server.reset();
+                assertEq("REST-RESPONSE-ERROR", p.callFunction("request", opts, async, kind == "a token signer"));
+                # as with a token server without TLS: the caller asks for the token itself, and no other thread does
+                assertEq(allowed && !async ? 1 : 0, token_server.getTokenRequests().size(),
+                    sprintf("allowed: %y async: %y", allowed, async));
+            }
+        });
+    }
+
+    threadRightsTest(string code) {
+        TokenServer server();
+        run(server, sub (string url) {
+            foreach string rights in (("sandbox", "option", "both")) {
+                foreach bool async in ((False, True)) {
+                    Program p(PO_NO_CHILD_PO_RESTRICTIONS | (rights == "sandbox" ? 0 : PO_NO_THREAD_CONTROL));
+                    if (rights != "option") {
+                        SandboxManager sm();
+                        sm.setNetworkDefaultPolicy(False);
+                        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+                        p.setSandboxManager(sm);
+                    }
+                    p.parse("%modern
+%requires RestClientIo
+class OwnClient inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+    private hash<auto> doOAuth2TokenRequest(hash<auto> login) {
+        ran = gettid();
+        return RestClientIo::doOAuth2TokenRequest(login);
+    }
+}
+our int ran;
+hash<auto> sub request(hash<auto> opts, bool async, string code) {
+    switch (code) {
+        case 'update_options':
+            opts.update_options = sub (hash<auto> new_opts) { ran = gettid(); };
+            break;
+        case 'oauth2_client_assertion_provider':
+            opts.oauth2_client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
+            opts.oauth2_client_assertion_provider = string sub () { ran = gettid(); return 'assertion'; };
+            break;
+    }
+    ran = 0;
+    RestClientIo client = code == 'class' ? new OwnClient(opts) : new RestClientIo(opts);
+    string rc = 'ok';
+    try {
+        if (async) {
+            client.restGetAsync('/api').get(30s);
+        } else {
+            client.restGet('/api');
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        rc = ex.err;
+    }
+    return {'rc': rc, 'ran': ran ? (ran == gettid() ? 'here' : 'elsewhere') : 'no'};
+}", "restricted");
+                    server.reset();
+                    hash<auto> opts = {
+                        "url": url,
+                        "data": "json",
+                        "oauth2_client_id": "client",
+                        "oauth2_client_secret": "secret",
+                        "oauth2_token_url": "/oauth/token",
+                        "oauth2_grant_type": "authorization_code",
+                        "token": "given",
+                        "oauth2_refresh_token": "refresh-0",
+                        "oauth2_auth_url": url + "/oauth/auth",
+                        "oauth2_redirect_url": url + "/redirect",
+                        "skip_login": True,
+                    };
+                    hash<auto> result = p.callFunction("request", opts, async, code);
+                    string info = sprintf("%s, async: %y", rights, async);
+                    if (async && rights == "both") {
+                        # the caller gets the refused response
+                        assertEq({"rc": "REST-RESPONSE-ERROR", "ran": "no"}, result, info);
+                        assertEq(0, server.getTokenRequests().size(), info);
+                    } else {
+                        assertEq({"rc": "ok", "ran": async ? "elsewhere" : "here"}, result, info);
+                        assertEq(1, server.getTokenRequests().size(), info);
+                    }
                 }
             }
         });
