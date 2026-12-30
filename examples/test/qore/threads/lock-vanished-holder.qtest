@@ -229,7 +229,7 @@ class LockVanishedHolderTest inherits QUnit::Test {
             })) {
                 return err;
             }
-            # taken again, as the code of the parent releases it at the end of the test
+            # a reader of the child can still share the lock
             l.readLock();
         }));
     }
@@ -345,11 +345,13 @@ class LockVanishedHolderTest inherits QUnit::Test {
                 result.push(rv);
             }();
             ready.get(LongTimeout);
-            # the thread that waits last gets the error and releases its lock, so that the other one goes on
+            # the thread that waits last gets the error and releases its lock, so that the other one goes on; if both
+            # begin to wait at the same time, each sees the other one waiting, and both get the error
             string mine = runCode(sub () { b.lock(); b.unlock(); });
             a.unlock();
             list<string> all = (mine, result.get(LongTimeout));
-            if ((select all, $1 == "ok").size() != 1 || (select all, $1 =~ /^THREAD-DEADLOCK/).size() != 1) {
+            int errors = (select all, $1 =~ /^THREAD-DEADLOCK/).size();
+            if (!errors || errors + (select all, $1 == "ok").size() != 2) {
                 return sprintf("%y", all);
             }
             return checkRefused("beside them", {"lock": sub () { vanished.lock(); }});
