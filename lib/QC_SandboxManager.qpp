@@ -5961,6 +5961,11 @@ static nothing SandboxManager::transferObjectToProgram(object obj, Program[QoreP
     unless it is library module code, which is the same code on any thread, as when restricted code calls it
     synchronously (so that a handover between library code works on such a thread as in a call).
 
+    A module that is not library code, such as one loaded by its path, is governed by the sandbox of the code that
+    loads it first in the process: if sandboxed code loads it, or if it is loaded into a sandboxed %Program, its code
+    is restricted as an immediate caller, also in a method of an object of one of its classes that trusted code calls.
+    If the host loaded it before, without a sandbox, its code is the host's and is not restricted.
+
     The frames are the calls between the code of different %Programs, which every execution mode records, also for
     the code of AOT-compiled modules; calls within a %Program are not frames, so the method costs the calls nothing.
     The immediate caller is unknown, and the method returns @ref nothing, where the walk reaches the start of the
