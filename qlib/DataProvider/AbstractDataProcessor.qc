@@ -72,6 +72,63 @@ public enum DataProviderShape {
     DataFrameBlock = 4
 }
 
+#! Decides if a pipeline processor may keep another value until its next flush
+/** A processor that keeps data of the records that it gets until it is flushed asks an object of this class before it
+    keeps a value, and tells it when it no longer keeps values.  With it, the code that runs a pipeline can count what
+    all the processors of the pipeline keep, and refuse more; see
+    @ref AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()".
+
+    One object can serve several processors, also in different threads.
+
+    The limit covers what the processors that ask it keep.  It is no bound for a processor class of sandboxed code,
+    which can keep data in members of its own: that is what the memory limit of the sandbox is for.
+
+    @note
+    - the methods must not call the processor or its pipeline (whose lock can be held then), and the object must not
+      hold a reference to them
+    - the methods run with the restrictions of the code that submits the record or that flushes the processor; they
+      should be short and should not use files or the network
+
+    @since %DataProvider 3.73
+*/
+public class AbstractDataKeepLimit {
+    #! Called before a processor keeps a value
+    /** @param what the kind of the processor: \c "group-by" or \c "reranker"
+        @param value the value to be kept; it must not be changed or stored
+
+        @return the size of the value in units of the object's choice, at least 0; the size is given back with
+        release()
+
+        @throw any an exception refuses the value: it is not kept, and the caller of the processor gets the exception
+    */
+    abstract int keep(string what, auto value);
+
+    #! Called in place of keep() for data of which only the size is known, before they are read
+    /** The data count as one value.
+
+        @param what the kind of the object that asks, as for keep()
+        @param bytes the size of the data as they are stored, such as the size of a file; the parsed data can need
+        more memory
+
+        @return the size of the value, as for keep()
+
+        @throw any an exception refuses the data: they are not read
+    */
+    abstract int keepSize(string what, int bytes);
+
+    #! Called after a processor stopped keeping values: they were passed on, replaced or dropped
+    /** @param what the kind of the processor, as for keep()
+        @param count the number of values
+        @param size the sum of the sizes that keep() and keepSize() returned for these values
+
+        The method must not raise an exception, and must not wait for anything but a short lock.  It runs with the
+        cancellation of the thread deferred, so that it can take a lock also in a thread that is cancelled; a time
+        limit of a sandbox therefore takes effect only after its end.  An exception is ignored.  It can be called by
+        the destructor of the processor.
+    */
+    abstract release(string what, int count, int size);
+}
+
 #! Defines an abstract class for accepting data and outputting optionally transformed or filtered data
 public class AbstractDataProcessor inherits Qore::Serializable {
     private {
@@ -83,6 +140,230 @@ public class AbstractDataProcessor inherits Qore::Serializable {
 
         #! Recursion guard for bidirectional default dispatch between flushImpl and flushRecordsImpl
         transient bool in_flush_dispatch = False;
+    }
+
+    private:internal {
+        # the limit for what the processor keeps
+        transient *AbstractDataKeepLimit keep_limit;
+
+        # True if a limit is set, also if its object was deleted: then every value is refused
+        transient bool limited = False;
+
+        # the kind of the processor given to the limit
+        transient string keep_what = "";
+
+        # the number and the size of the values that the limit has accepted and that are kept
+        transient int kept_count = 0;
+        transient int kept_size = 0;
+
+        # as above for the record in work, whose values are given back if the record is refused
+        transient int record_count = 0;
+        transient int record_size = 0;
+
+        # the values that the record in work replaces; they are given back once the record is accepted
+        transient int replaced_count = 0;
+        transient int replaced_size = 0;
+    }
+
+    #! Copies the processor; the copy has no limit for what it keeps
+    /** @throw PROCESSOR-ERROR the processor has a limit (see setKeepLimit()) and keeps values that it counts: the copy
+        would keep the same values without being counted
+    */
+    copy(AbstractDataProcessor old) {
+        # first of all: the destructor also runs for a copy that is refused, and must not give back what the original
+        # keeps
+        limited = False;
+        remove keep_limit;
+        old.checkNothingCounted("copied");
+    }
+
+    #! Gives the values that the processor still keeps back to its limit
+    destructor() {
+        releaseAllKept();
+    }
+
+    #! Sets or removes the limit for what the processor keeps until it is flushed
+    /** Only processors that keep values without another bound ask the limit:
+        - @ref QoreGroupByProcessor (\c "group-by") asks once for each new group, with the hash of the group's values,
+          and once for each value that a \c first or \c last aggregate keeps; \c sum, \c avg, \c min, \c max and
+          \c count keep only numbers and are not asked for.  For a new \c last value it asks before it gives the
+          replaced one back.  A DataFrame block that is kept as it is counts as one value, and is asked for with the
+          DataFrame object; if its groups have to be formed later, it stays counted until all of them are accepted
+        - @ref DataProviderML::QoreRerankerProcessor "QoreRerankerProcessor" (\c "reranker") asks once for each record
+          that it keeps; a block that it can rank at once is not kept
+
+        If the limit refuses a value, the record counts as not submitted, and the values asked for with it are given
+        back; earlier records, also those of the same block, stay kept.  A block that is aggregated as a whole is
+        accepted or refused group by group.  If a flush needs more values and the limit refuses them, the flush raises
+        the exception, and the processor keeps what it had: only discardPending() or the end of the processor gives it
+        back.  Otherwise a flush gives everything back before it passes the first result on.
+
+        The limit and the counts are not serialized, and a copy of the processor has no limit; while a processor with
+        a limit keeps values, it cannot be copied or serialized.
+
+        If the limit's object is deleted, every further value is refused.
+
+        @param limit the limit; no value removes it.  Values that the processor keeps already are not counted
+
+        @throw PERMISSION-DENIED the caller is restricted code, or cannot be determined; only trusted code can set,
+        replace or remove a limit
+        @throw PROCESSOR-ERROR the processor keeps values that its present limit counts
+
+        @note Set the limit before the first record; the method must not be called while a record is processed
+
+        @since %DataProvider 3.73
+    */
+    final setKeepLimit(*AbstractDataKeepLimit limit) {
+        if (!calledByTrustedCode()) {
+            throw "PERMISSION-DENIED", "only trusted code can set the limit for what a processor keeps";
+        }
+        if (kept_count || record_count) {
+            throw "PROCESSOR-ERROR", sprintf("the limit of %s cannot be changed while it keeps %d counted value%s; "
+                "flush it or discard what it keeps first", self.className(), kept_count,
+                kept_count == 1 ? "" : "s");
+        }
+        keep_limit = limit;
+        limited = exists limit;
+    }
+
+    #! Returns @ref True if the processor has a limit for what it keeps
+    /** @since %DataProvider 3.73
+    */
+    private final bool hasKeepLimit() {
+        return limited;
+    }
+
+    #! Asks the limit for a value of the record in work; call this before the value is kept
+    /** Finish the record with acceptKeptRecord(), or with cancelKeptRecord() after an error.
+
+        @param what the kind of the processor
+        @param value the value
+
+        @return the size of the value for replaceKept(); 0 without a limit
+
+        @since %DataProvider 3.73
+    */
+    private final int keepValue(string what, auto value) {
+        if (!limited) {
+            return 0;
+        }
+        if (!keep_limit) {
+            throw "PROCESSOR-ERROR", sprintf("the object that limits what %s keeps was deleted", self.className());
+        }
+        int size = keep_limit.keep(what, value);
+        if (size < 0) {
+            throw "PROCESSOR-ERROR", sprintf("%s::keep() returned the invalid size %d for a value of %s; expecting at "
+                "least 0", keep_limit.className(), size, self.className());
+        }
+        keep_what = what;
+        ++record_count;
+        record_size += size;
+        return size;
+    }
+
+    #! Notes that the record in work replaces a kept value, which is given back once the record is accepted
+    /** @param size the size that keepValue() returned for the replaced value
+
+        @since %DataProvider 3.73
+    */
+    private final replaceKept(int size) {
+        # never more than what is counted
+        if (limited && replaced_count < kept_count + record_count) {
+            ++replaced_count;
+            replaced_size = min(replaced_size + max(size, 0), kept_size + record_size);
+        }
+    }
+
+    #! Accepts the values asked for since the last call, and gives the replaced ones back
+    /** @since %DataProvider 3.73
+    */
+    private final acceptKeptRecord() {
+        int count = replaced_count;
+        int size = replaced_size;
+        kept_count += record_count - count;
+        kept_size += record_size - size;
+        if (!kept_count) {
+            # nothing is kept: a wrong size given to replaceKept() must not stay counted
+            size += kept_size;
+            kept_size = 0;
+        }
+        record_count = record_size = replaced_count = replaced_size = 0;
+        callRelease(count, size);
+    }
+
+    #! Gives back the values asked for since the last call of acceptKeptRecord()
+    /** @since %DataProvider 3.73
+    */
+    private final cancelKeptRecord() {
+        int count = record_count;
+        int size = record_size;
+        record_count = record_size = replaced_count = replaced_size = 0;
+        callRelease(count, size);
+    }
+
+    #! Gives back all the values, except the given ones; call this after the values were dropped
+    /** @param count the number of the values that stay kept
+        @param size their size
+
+        @since %DataProvider 3.73
+    */
+    private final releaseAllKept(int count = 0, int size = 0) {
+        int all_count = kept_count + record_count;
+        int all_size = kept_size + record_size;
+        kept_count = max(0, min(count, all_count));
+        kept_size = kept_count ? max(0, min(size, all_size)) : 0;
+        record_count = record_size = replaced_count = replaced_size = 0;
+        callRelease(all_count - kept_count, all_size - kept_size);
+    }
+
+    # an exception of the limit is ignored; the counts are updated before the call
+    private:internal callRelease(int count, int size) {
+        if (!limited || !count) {
+            return;
+        }
+        try {
+            defer_thread_cancel(sub () {
+                keep_limit.release(keep_what, count, size);
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # the values are no longer kept, whatever the limit does
+        }
+    }
+
+    private:internal checkNothingCounted(string what) {
+        if (limited && (kept_count || record_count)) {
+            throw "PROCESSOR-ERROR", sprintf("%s cannot be %s while its limit counts %d kept value%s",
+                self.className(), what, kept_count, kept_count == 1 ? "" : "s");
+        }
+    }
+
+    # a processor with a limit is not serialized while it keeps values
+    private:internal *hash<auto> serializeMembers(*hash<auto> members) {
+        checkNothingCounted("serialized");
+        return members;
+    }
+
+    # True if trusted code called the public method in work, directly or through library modules; a caller that is not
+    # known is not trusted
+    private:internal static bool calledByTrustedCode() {
+        list<string> modules = ();
+        while (True) {
+            *hash<ImmediateCallerInfo> caller = modules
+                ? SandboxManager::getImmediateCallerPast(modules)
+                : SandboxManager::getImmediateCaller();
+            # a trusted module that was loaded before the sandbox was set is not restricted itself, but can be called by
+            # sandboxed code
+            if (!caller || caller.restricted || SandboxManager::isCallingCodeSandboxed()) {
+                return False;
+            }
+            if (!caller.library) {
+                return True;
+            }
+            if (!exists caller."module" || inlist(caller."module", modules)) {
+                return False;
+            }
+            modules += caller."module";
+        }
     }
 
     #! Sets thread-local data to set before running the processor
