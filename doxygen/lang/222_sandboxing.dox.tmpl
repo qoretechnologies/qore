@@ -5007,7 +5007,8 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
       objects (of builtin classes or inherited from them), keep their text.  Text that module code copies from an
       exception into a value of its own is not an exception and keeps its paths.  In the \c arg
       of an exception of trusted code, a weak reference to a list or hash has no value for such code, and a list or
-      hash that a weak reference designates is given as a copy, or without a value if it cannot be read at that time.
+      hash that a weak reference designates, or did, is given as a copy, or without a value if it cannot be read at
+      that time.
       If a limit of the sandbox or an interrupt is due while a long value is checked for paths, the code receives the
       error of the limit in place of the exception; of chained exceptions, it receives those before that one, and none
       after it (not in a callback or an event that it registered for before, where its limits are not looked at)

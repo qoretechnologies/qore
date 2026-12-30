@@ -460,6 +460,7 @@ sub escape(string path) {
         addTestCase("a limit of the receiver ends a long scrub", \limitTest());
         addTestCase("weak references to lists and hashes", \weakReferenceTest());
         addTestCase("lists and hashes that weak references designate", \designatedTest());
+        addTestCase("lists and hashes that weak references designated before", \designatedBeforeTest());
         addTestCase("an object that the host replaces meanwhile", \replacedTest());
         addTestCase("a limit of the receiver and a chain of errors", \chainLimitTest());
         addTestCase("a memory limit of the receiver ends a long scrub", \memoryLimitTest());
@@ -1300,6 +1301,40 @@ sub catch_chain(string path, auto arg, auto next_arg) {
                 assertEq(host_file, arg.l[0].later, l);
                 assertEq(5, arg.typed.later, l);
             }
+        }
+    }
+
+    #! returns the value: a weak assignment from a call has the value of an expression as its source
+    private static auto same(auto v) {
+        return v;
+    }
+
+    #! INVARIANT: a list or hash that a weak reference designated before is given as a copy, too
+    /** A weak assignment from an expression can designate it again, for which it is not copied
+    */
+    designatedBeforeTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            hash<auto!> h = {"n": 1};
+            list<auto!> l = (1, 2);
+            hash<auto!> arg = {"h": h, "l": l};
+            {
+                hash<auto!> weak = {};
+                weak.h := arg.h;
+                weak.l := arg.l;
+            }
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", arg);
+            hash<auto!> expected = {"h": {"n": 1}, "l": (1, 2)};
+            assertEq(expected, ex.arg, m.key);
+            hash<auto!> weak = {};
+            weak.h := ExceptionHostPathScrubTest::same(arg.h);
+            weak.l := ExceptionHostPathScrubTest::same(arg.l);
+            weak.h.later = host_file;
+            push weak.l, host_file;
+            # the premise: these are the hash and the list that were given
+            assertEq(host_file, arg.h.later, m.key);
+            assertEq(host_file, arg.l[2], m.key);
+            assertEq(expected, ex.arg, m.key);
         }
     }
 

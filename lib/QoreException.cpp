@@ -33,6 +33,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreThreadList.h"
+#include "qore/intern/QoreWeakContainer.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreNeverDestroyed.h"
@@ -1075,9 +1076,10 @@ static void qore_dbg_host_path_scrub_hold_point() {
     kept by addresses, so each value with a result is referenced as long as this object.
 
     A list or hash that a weak reference designates is changed in place for all its holders, also while it is read
-    here: a copy of it is scrubbed, and the receiving code gets a copy in any case, or no value if the copy cannot be
-    made, so that no later change through those references reaches it.  A weak reference to a list or hash itself gives
-    no value: it can lead back to a value that it is in.
+    here, and one that a weak reference designated before can be designated again: a copy of it is scrubbed, and the
+    receiving code gets a copy in any case, or no value if the copy cannot be made, so that no later change through a
+    weak reference reaches it.  A weak reference to a list or hash itself gives no value: it can lead back to a value
+    that it is in.
 
     The code of a sandbox receives the exception before it can be stopped, so a long scrub looks at the limits of its
     call and at the interrupt of its Program itself (qore_check_element_limits()) and ends if one is due.  The receiving
@@ -1206,8 +1208,12 @@ private:
             work = 0;
             ExceptionSink xs;
             if (qore_check_element_limits(&xs, "exception argument")) {
+                assert(xs);
+                if (!xs) {
+                    // the scrub must end with an error, or values that were not checked would be given
+                    xs.raiseException("PROGRAM-INTERRUPTED", "a limit ended the check of an exception argument");
+                }
                 limit_error = qore_exception_sink_ops(xs).catchException();
-                assert(limit_error);
             }
         }
         return limit_error;
@@ -1251,7 +1257,9 @@ private:
     //! the results of the values that are referenced more than once, by their nodes and depths
     std::map<std::pair<const AbstractQoreNode*, unsigned>, SharedResult> shared;
 
-    //! returns a scrubbed copy of a list or hash that a weak reference designates; \a changed is always set
+    //! returns a scrubbed copy of a list or hash that a weak reference designates or designated before
+    /** \a changed is always set
+    */
     DLLLOCAL QoreValue scrubDesignated(const AbstractQoreNode* n, unsigned depth, bool& changed) {
         changed = true;
         ExceptionSink xs;
@@ -1274,9 +1282,11 @@ private:
     DLLLOCAL QoreValue scrubValueIntern(const QoreValue v, unsigned depth, bool& changed) {
         const qore_type_t t = v.getType();
         if (t == NT_LIST || t == NT_HASH) {
-            const AbstractQoreNode* n = t == NT_LIST
-                ? static_cast<const AbstractQoreNode*>(v.get<const QoreListNode>()) : v.get<const QoreHashNode>();
-            if (qore_weak_designated_container(n)) {
+            // also one that is not designated now, but was before: another thread can designate it again while it is
+            // read here
+            if (qore_stable_view_needs_copy(v)) {
+                const AbstractQoreNode* n = t == NT_LIST
+                    ? static_cast<const AbstractQoreNode*>(v.get<const QoreListNode>()) : v.get<const QoreHashNode>();
                 return scrubDesignated(n, depth, changed);
             }
         }
