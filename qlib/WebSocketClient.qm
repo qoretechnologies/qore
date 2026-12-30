@@ -5002,6 +5002,17 @@ ws.connect();
         releaseAndNotifyClosed(taken);
     }
 
+    #! Returns @ref True if the given code created the client; @ref False if the code is not known
+    /** @param code_id the identity of the code
+
+        @since WebSocketClient 2.27
+    */
+    bool isCreatedBy(HttpClientIo::HttpClientOwnerIdentity code_id) {
+        *int id = code_id.getProgramId();
+        return exists id && id != HttpClientIo::HttpClientOwnerIdentity::TrustedOwnerId
+            && creator_id.isSameCode(code_id);
+    }
+
     #! Returns @ref True if the calling code may disconnect the client (qore#10065)
     /** That is trusted code and the code that created the client, also if a connection object of other code made it
         for this code, or if sandboxed code called the code that created it, as for the connection manager of the
@@ -11242,7 +11253,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         #! Disconnects the client; not set if the code that created this object does not own the client
         *code<nothing()> stop_call;
 
-        #! The identity of the code that created this object
+        #! The identity of the code that created this object, or that made it as a copy
         HttpClientIo::HttpClientOwnerIdentity creator_id();
     }
 
@@ -11264,6 +11275,16 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             }
         }
         takeStopCall();
+    }
+
+    #! Creates a copy of the object, which uses the client of the original
+    /** The copy belongs to the code that makes it: if @ref updateConnectionObjects() gives the copy a client of its
+        own, the end of the copy disconnects this client only if that code owns it
+
+        @since WebSocketClient 2.27
+    */
+    copy() {
+        creator_id = new HttpClientIo::HttpClientOwnerIdentity();
     }
 
     #! Deletes the object
@@ -11298,11 +11319,14 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
     #! Takes the call that disconnects the client, if the code that created this object owns the client
     /** Trusted code that gives an object of sandboxed code one of its clients owns the client, but this object does not
-        get the call then: the client stays connected for the trusted code when the sandboxed code drops the object
+        get the call then: the client stays connected for the trusted code when the sandboxed code drops the object.
+        This is so also for a copy that sandboxed code made of an object of trusted code, whose methods run as those of
+        the original
     */
     private:internal takeStopCall() {
         remove stop_call;
-        if (!SandboxManager::isObjectOwnedByCaller(client)) {
+        if (!client.isCreatedBy(creator_id)
+            && (SandboxManager::isGovernedObject(self) || !SandboxManager::isObjectOwnedByCaller(client))) {
             HttpClientIo::HttpClientOwnerIdentity caller();
             if (!caller.isSameCode(creator_id)) {
                 return;
