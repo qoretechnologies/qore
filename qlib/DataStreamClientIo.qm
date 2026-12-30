@@ -30,7 +30,7 @@
 %requires HttpUtil >= 1.7
 %requires RestClientIo >= 1.41
 %requires HttpClientIo >= 1.22
-%requires RestClient >= 2.55
+%requires RestClient >= 2.56
 %requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
@@ -164,6 +164,9 @@ ds.recvDataStream(
     @subsection datastreamclientiov1_22 DataStreamClientIo v1.22
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
       the caller (see @ref restclient_caller_authentication)
+    - the error of a write that the server answered, with a redirect or before it was sent again with another login,
+      says so in its argument (\c request_sent or \c redirects), as with @ref RestClientIo::RestClientIo "RestClientIo"
+      (qore#10441)
 
     @subsection datastreamclientio_v1_21 DataStreamClientIo v1.21
     - an error that the server reports with a text that has not the form of an error code raises
@@ -590,6 +593,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr,
             prepared.serialized_body, req_to, True, req_opts);
 
+        # the server got the request: a later error, such as that of a repetition with another login, says so
+        on_error {
+            rethrow $1.err, $1.desc, RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+        }
+
         # Handle DS v1 responses: map DataStream-Content-Type to content-type for deserialization
         if (raw.headers) {
             *string dsct = raw.headers{DataStreamContentType.lwr()};
@@ -696,6 +704,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 "request_headers": RestClient::RestDiagnostics::headers(hdr, getRequestHeaderSet()),
                 "request_body": prepared.serialized_body,
                 "protocol": raw.protocol,
+                "redirects": RestClient::RestDiagnostics::redact(raw.redirects, hdr, sens, val_hdrs),
             };
             string desc = sprintf("HTTP status code %d received: message: %y", raw.status_code, status_message);
             if (body.typeCode() == NT_HASH && body.err) {
@@ -766,6 +775,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } catch (hash<ExceptionInfo> ex) {
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 if (shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
                 }
@@ -859,6 +873,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } catch (hash<ExceptionInfo> ex) {
             if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # a request that cannot be made again is refused in the same way the next time
                 if (source_used || shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
@@ -961,6 +980,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } catch (hash<ExceptionInfo> ex) {
             if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # a request that cannot be made again is refused in the same way the next time
                 if (source_used || shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);

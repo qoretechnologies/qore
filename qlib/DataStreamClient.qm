@@ -27,7 +27,7 @@
 
 %requires Util >= 3.0
 %requires(reexport) DataStreamUtil >= 1.14
-%requires RestClient >= 2.51
+%requires RestClient >= 2.56
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil >= 1.7
@@ -213,6 +213,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
 
     @subsection datastreamclient_v1_24 DataStreamClient v1.24
     - the error of a stream keeps its own code when its argument cannot be masked, which is then not given
+    - fixed the response of a request that was redirected: the status, the headers and the data are those of the target
+      of the redirect, not of the redirect itself
+    - the error of a write that a redirect answered says so in its argument (\c request_sent), as with
+      @ref RestClient::RestClient "RestClient" (qore#10441)
 
     @subsection datastreamclient_v1_23 DataStreamClient v1.23
     - the constructor keeps the default headers that
@@ -596,6 +600,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                     method, http_mask_url(path), protocol_mode);
             }
         }
+        clearResponseInfo(\info);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -639,7 +644,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
 
         # prepare path
@@ -649,16 +654,14 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
         # tracks the observed response status, Connect protocol flag, and whether a caller callback ran
         hash<auto> answer();
         code recv_cb = use_connect
-            ? connect_get_recv(nothing sub (auto data) {
+            ? getStreamReceiver(True, nothing sub (auto data) {
                 answer.given = True;
                 recv_callback(data);
             }, nothing sub (*string err) {
                 answer.given = True;
                 eod_callback(err);
-            }, NOTHING, NOTHING,
-                m_max_message_size, getMaxDecodedSize(), 0, True, \RestDiagnostics::noteRemoteError())
-            : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
-                \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+            })
+            : getStreamReceiver(False, recv_callback, eod_callback);
 
         try {
             sendWithRecvCallback(use_connect ? getConnectObserver(recv_cb, \answer) : recv_cb, body, method,
@@ -672,7 +675,12 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 }
             }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejection(ex, answer)) {
+                    && !exists info.redirects && isConnectRejection(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -683,12 +691,11 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 path = save_path;
                 prepareMsg(method, path, \body, \hdr);
                 preparePath(\path);
-                recv_cb = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
-                    \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+                recv_cb = getStreamReceiver(False, recv_callback, eod_callback);
                 sendWithRecvCallback(recv_cb, body, method, path, hdr, timeout_ms, False, \info);
                 return;
             }
-            checkConnectStatus(\answer, ex);
+            checkConnectStatus(\answer, ex, exists info.redirects);
             rethrow;
         }
 
@@ -799,6 +806,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 # the reference does not take a hash
             }
         }
+        clearResponseInfo(\info);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -855,25 +863,18 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
             send_error = err;
         };
         # get receive callback with appropriate framing
-        code dsrecv_callback = use_connect
-            ? connect_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
-                m_max_message_size, getMaxDecodedSize(), 0, True, \RestDiagnostics::noteRemoteError())
-            : ds_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
-                \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+        code dsrecv_callback = getStreamReceiver(use_connect, recv_data_callback, eod_callback);
         # save response header
         hash<auto> rhdr;
         # send aborted flag
         bool send_aborted;
         # our top-level receive callback to save the header and set the chunked flag
         code recv_callback = sub (hash<auto> h) {
-            if (h.hdr && !rhdr) {
+            if (isResponseHeader(h, rhdr)) {
                 rhdr = h.hdr;
                 # a chunked response, or one that the server marks as a list (issue #7913), is a list
-                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr)) {
-                    chunked = True;
-                } else if (h.send_aborted) {
-                    send_aborted = True;
-                }
+                chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr);
+                send_aborted = !chunked && h.send_aborted;
             }
             dsrecv_callback(h);
         };
@@ -889,7 +890,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
 
         # tracks observed response status, Connect protocol flag, and source usage
@@ -916,7 +917,12 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 }
             }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejection(ex, answer)) {
+                    && !exists info.redirects && isConnectRejection(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -935,24 +941,20 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 rhdr = {};
                 send_aborted = False;
                 send_error = NOTHING;
-                dsrecv_callback = ds_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
-                    \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+                dsrecv_callback = getStreamReceiver(False, recv_data_callback, eod_callback);
                 recv_callback = sub (hash<auto> h) {
-                    if (h.hdr && !rhdr) {
+                    if (isResponseHeader(h, rhdr)) {
                         rhdr = h.hdr;
-                        if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
-                                || ds_is_list_response(h.hdr)) {
-                            chunked = True;
-                        } else if (h.send_aborted) {
-                            send_aborted = True;
-                        }
+                        chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
+                            || ds_is_list_response(h.hdr);
+                        send_aborted = !chunked && h.send_aborted;
                     }
                     dsrecv_callback(h);
                 };
                 send_cb = ds_get_send(scb, seh.func);
                 sendWithCallbacks(send_cb, recv_callback, method, path, hdr, timeout_ms, False, \info);
             } else {
-                checkConnectStatus(\answer, ex);
+                checkConnectStatus(\answer, ex, exists info.redirects);
                 rethrow;
             }
         }
@@ -1113,6 +1115,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 # the reference does not take a hash
             }
         }
+        clearResponseInfo(\info);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -1133,7 +1136,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
 
         # prepare path
@@ -1146,16 +1149,14 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
         # tracks observed response status, Connect protocol flag, callback/source usage
         hash<auto> answer();
         code recv_cb = use_connect
-            ? connect_get_recv(nothing sub (auto data) {
+            ? getStreamReceiver(True, nothing sub (auto data) {
                 answer.given = True;
                 recv_callback(data);
             }, nothing sub (*string err) {
                 answer.given = True;
                 eod_callback(err);
-            }, NOTHING, NOTHING,
-                m_max_message_size, getMaxDecodedSize(), 0, True, \RestDiagnostics::noteRemoteError())
-            : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
-                \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+            })
+            : getStreamReceiver(False, recv_callback, eod_callback);
 
         # the data that the source has given cannot be sent again
         bool source_used;
@@ -1179,7 +1180,12 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 }
             }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejection(ex, answer)) {
+                    && !exists info.redirects && isConnectRejection(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -1193,12 +1199,11 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 ds_set_chunked_headers(\hdr, seh.ce, True);
                 preparePath(\path);
                 send_cb = ds_get_send(scb, seh.func);
-                recv_cb = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
-                    \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+                recv_cb = getStreamReceiver(False, recv_callback, eod_callback);
                 sendWithCallbacks(send_cb, recv_cb, method, path, hdr, timeout_ms, False, \info);
                 return;
             }
-            checkConnectStatus(\answer, ex);
+            checkConnectStatus(\answer, ex, exists info.redirects);
             rethrow;
         }
 
@@ -1283,6 +1288,7 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Accept header would throw
         *hash<auto!> req_hdr = hdr;
+        clearResponseInfo(\info);
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
         on_error {
@@ -1303,7 +1309,7 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? req_hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
         if (!(select keys req_hdr, $1.lwr() == "accept")) {
             req_hdr.Accept = DataStreamMimeTypeYaml;
@@ -1357,6 +1363,7 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Content-Type header would throw
         *hash<auto!> req_hdr = hdr;
+        clearResponseInfo(\info);
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
         on_error {
@@ -1377,12 +1384,13 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? req_hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
         hash<auto> rvhdr;
         code mrecv_callback = sub (hash<auto> h) {
-            if (h.hdr && !rvhdr)
+            if (isResponseHeader(h, rvhdr)) {
                 rvhdr = h.hdr;
+            }
             recv_callback(h);
         };
         if (exists body) {
@@ -1460,7 +1468,14 @@ rest.setContentEncoding("gzip");
     }
 
     #! Even a short or unreadable error body must not hide an HTTP refusal
-    private:internal checkConnectStatus(reference<hash<auto>> answer, *hash<ExceptionInfo> ex) {
+    /** @param answer the observed response state
+        @param ex the error of the request, if any
+        @param redirected if a redirect was followed; its status does not hide the error of the request for its target
+    */
+    private:internal checkConnectStatus(reference<hash<auto>> answer, *hash<ExceptionInfo> ex, *bool redirected) {
+        if (ex && redirected && answer.status_code >= 300 && answer.status_code < 400) {
+            return;
+        }
         if (exists answer.error_body && ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
             binary body = remove answer.error_body;
             connect_raise_http_error(answer.status_code, body, \RestDiagnostics::noteRemoteError(), !ex,
@@ -1470,16 +1485,19 @@ rest.setContentEncoding("gzip");
 
     #! Returns a receive callback that notes if the response is in the Connect protocol and calls the given one
     /** @param recv_cb the receive callback to call
-        @param connect_response set to @ref True if the server answers in the Connect protocol, and otherwise to
-        @ref False
+        @param answer the observed response state: \c status_code, \c connect (if the server answers in the Connect
+        protocol), and \c error_body and \c error_encoding for a response with another status than 200
     */
     private:internal code getConnectObserver(code recv_cb, reference<hash<auto>> answer) {
         int limit = m_max_message_size > 0 ? m_max_message_size : CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
-        bool first_hdr_seen = False;
+        *hash<auto> rhdr;
         bool missing_content_type = False;
         return sub (hash<auto> h) {
-            if (h.hasKey("hdr") && !first_hdr_seen) {
-                first_hdr_seen = True;
+            if (isResponseHeader(h, rhdr)) {
+                rhdr = h.hdr;
+                # nothing of a redirect that was followed is kept
+                answer -= ("connect", "error_body", "error_encoding");
+                missing_content_type = False;
                 hash<auto> fields = h.hdr.headers ?? h.hdr;
                 int resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
                 *string ct = fields."content-type";
@@ -1641,6 +1659,71 @@ rest.setContentEncoding("gzip");
         return limit < 0x4000000000000000 ? limit + (limit >> 6) + FrameAllowance : limit;
     }
 
+    #! Returns @ref True if the data given to a receive callback have the header of a response
+    /** The response of the target of a redirect follows the redirect; trailers have no status code
+
+        @param h the argument of the receive callback
+        @param rhdr the header of the response before it, if any
+    */
+    private:internal static bool isResponseHeader(hash<auto> h, *hash<auto> rhdr) {
+        return h.hdr && (!rhdr || h.hdr.status_code.typeCode() == NT_INT);
+    }
+
+    #! Removes the response of an earlier request from the request information
+    private:internal static clearResponseInfo(*reference<hash<auto>> info) {
+        if (info) {
+            info -= RestClient::RedirectedRequest::ResponseInfoKeys;
+        }
+    }
+
+    #! Returns the argument of an error of a request, which says that the request was sent if the server answered it
+    /** The server got the request if it answered it with a redirect or with an authentication challenge that HTTPClient
+        answers; a proxy that refused it did not send it on
+    */
+    private:internal static auto getAnsweredErrorArg(string method, string err, auto arg, *hash<auto> info) {
+        *int code = info."response-code" ?? info."response-headers".status_code;
+        if (exists info.redirects || (code && code != 407)) {
+            return RestClient::RedirectedRequest::getSentErrorArg(method, err, arg, exists info.redirects);
+        }
+        return arg;
+    }
+
+    #! Returns a receive callback that reads each response with a callback of its own
+    /** HTTPClient gives the header of a redirect that it follows, and then the response of its target
+
+        @param get_recv returns a new callback
+    */
+    private:internal static code getResponseReceiver(code get_recv) {
+        code recv_cb = get_recv();
+        *hash<auto> rhdr;
+        return sub (hash<auto> h) {
+            if (isResponseHeader(h, rhdr)) {
+                if (rhdr) {
+                    recv_cb = get_recv();
+                }
+                rhdr = h.hdr;
+            }
+            recv_cb(h);
+        };
+    }
+
+    #! Returns the receive callback of a stream in the given protocol
+    /** @param use_connect if the stream is in the Connect protocol
+        @param recv_callback called with each message
+        @param eod_callback called at the end of the data
+    */
+    private:internal code getStreamReceiver(bool use_connect, code recv_callback, code eod_callback) {
+        int max_message_size = m_max_message_size;
+        int max_decoded_size = getMaxDecodedSize();
+        return getResponseReceiver(code sub () {
+            return use_connect
+                ? connect_get_recv(recv_callback, eod_callback, NOTHING, NOTHING, max_message_size,
+                    max_decoded_size, 0, True, \RestDiagnostics::noteRemoteError())
+                : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING, \RestDiagnostics::noteRemoteError(),
+                    max_decoded_size);
+        });
+    }
+
     #! Returns @ref True if the header of a response gives a body that is larger than the given size
     /** The size of a body with a content encoding is that of the encoded data: it is too large if it exceeds the limit
         by more than an encoding adds to it.  The size of a stream of messages says nothing, as each message has a
@@ -1683,7 +1766,9 @@ rest.setContentEncoding("gzip");
             } catch () {
                 # the reference does not take a hash
             }
+            rethrow $1.err, $1.desc, getAnsweredErrorArg(m, $1.err, $1.arg, info);
         }
+        clearResponseInfo(\info);
         /* we cannot just receive standard HTTP chunked data here since any Content-Encoding will not be
             respected, and any DataStream content encoding can only be applied to each chunk separately.  Therefore
             we have to intercept the chunked messages here to build the respose data and also capture the headers
@@ -1747,12 +1832,14 @@ rest.setContentEncoding("gzip");
         # This is needed because the server auto-upgrades to Connect on HTTP/2 (DataStream v1's
         # chunked-transfer trailers are not supported in HTTP/2 binary framing), so even when
         # the client sends DataStream v1 headers, the server may return Connect-framed responses.
-        code ds_callback = ds_get_recv(recv_data_callback, eod_callback, body_callback, True,
-            noteRemote, max_decoded_size, limit ?? 0);
-        code connect_callback = connect_get_recv(recv_data_callback, eod_callback, body_callback,
-            True, max_message_size, max_decoded_size, limit ?? 0, True, noteRemote);
-        # flag to track whether protocol has been selected from response headers
-        bool protocol_selected = False;
+        code ds_callback = getResponseReceiver(code sub () {
+            return ds_get_recv(recv_data_callback, eod_callback, body_callback, True, noteRemote, max_decoded_size,
+                limit ?? 0);
+        });
+        code connect_callback = getResponseReceiver(code sub () {
+            return connect_get_recv(recv_data_callback, eod_callback, body_callback, True, max_message_size,
+                max_decoded_size, limit ?? 0, True, noteRemote);
+        });
         # flag to track whether to use Connect for response parsing
         bool use_connect_recv = False;
         # save response header
@@ -1761,22 +1848,14 @@ rest.setContentEncoding("gzip");
         bool send_aborted;
         # our top-level receive callback to save the header and set the chunked flag
         code recv_callback = sub (hash<auto> h) {
-            if (h.hdr && !rhdr) {
+            if (isResponseHeader(h, rhdr)) {
                 rhdr = h.hdr;
                 # a chunked response, or one that the server marks as a list (issue #7913), is a list
-                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr)) {
-                    chunked = True;
-                } else if (h.send_aborted) {
-                    send_aborted = True;
-                }
-                # Detect Connect protocol from response Content-Type on first header callback
-                if (!protocol_selected) {
-                    protocol_selected = True;
-                    *string ct = (h.hdr.headers ?? h.hdr)."content-type";
-                    if (ct && ct =~ /^application\/connect\+/) {
-                        use_connect_recv = True;
-                    }
-                }
+                chunked = (h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr);
+                send_aborted = !chunked && h.send_aborted;
+                # detect the Connect protocol from the Content-Type of the response
+                *string ct = (h.hdr.headers ?? h.hdr)."content-type";
+                use_connect_recv = ct && ct =~ /^application\/connect\+/;
                 # a body whose size is given is not used if it is too large
                 if (exists limit && isBodyLargerThan(h.hdr, m, limit)) {
                     throwResponseLimitError(limit);
