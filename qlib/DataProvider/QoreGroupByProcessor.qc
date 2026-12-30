@@ -157,6 +157,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         # the size of that block for the limit of the processor
         transient int pending_native_size = 0;
 
+        # False if no limit was asked for that block: it was kept before the limit was set
+        transient bool pending_native_counted = False;
+
         # counts what a limit has accepted: records, and groups of blocks that are aggregated as a whole
         transient int accepted_records = 0;
 
@@ -520,6 +523,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         if (hasKeepLimit()) {
             pending_native_size = keepValue("group-by", df);
             acceptKeptRecord();
+            pending_native_counted = True;
+        } else {
+            pending_native_counted = False;
         }
         pending_dataframe_native_input = df;
     }
@@ -535,23 +541,25 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             accumulateDataFrameBlock(input);
             return;
         }
-        # the block stays kept and counted until all its groups are accepted
+        # the block stays kept, and counted if it was, until all its groups are accepted
         bool old_decimal_state = decimal_state;
         int old_accepted = accepted_records;
+        # the block was accepted before
+        on_exit accepted_records = old_accepted;
         {
             on_error {
                 remove groups;
                 decimal_state = old_decimal_state;
-                releaseAllKept(1, pending_native_size);
+                releaseAllKept(pending_native_counted ? 1 : 0, pending_native_size);
             }
             accumulateDataFrameBlock(input);
         }
         remove pending_dataframe_native_input;
-        replaceKept(pending_native_size);
-        pending_native_size = 0;
+        if (pending_native_counted) {
+            replaceKept(pending_native_size);
+            pending_native_size = 0;
+        }
         acceptKeptRecord();
-        # the block was accepted before
-        accepted_records = old_accepted;
     }
 
     #! Builds a native DataFrame aggregate result from deferred single-block input
@@ -641,6 +649,11 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Processes records in hash-of-lists form by accumulating each logical row
     private *hash<auto> processRecordsBulkImpl(hash<auto> records) {
+        if (hasKeepLimit()) {
+            # with the same effect on the output if a record is refused
+            processRecordsShapeImpl(records, DataProviderShape::HashOfLists);
+            return;
+        }
         updatePendingOutputShape(DataProviderShape::HashOfLists);
         materializePendingNativeInput();
         accumulateHashOfLists(records);

@@ -469,7 +469,6 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
 
     #! Processes records in bulk hash-of-lists format without row materialization when possible
     private *hash<auto> processRecordsBulkImpl(hash<auto> records) {
-        updatePendingOutputShape(DataProvider::DataProviderShape::HashOfLists);
         *auto result = processRecordsShapeImpl(records, DataProvider::DataProviderShape::HashOfLists);
         return exists result ? cast<hash>(result) : NOTHING;
     }

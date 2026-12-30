@@ -204,6 +204,14 @@ public class RerankerKeepLimitTest inherits QUnit::Test {
         assertEq(DataProviderShape::HashOfLists, AbstractDataProcessor::detectShape(data[0]));
         assertEq(Empty, limit.state());
 
+        # the same for bulk records
+        proc.processRecordsShape(new DataFrame(recs[0..1]), DataProviderShape::DataFrameBlock);
+        assertThrows("TEST-LIMIT", \proc.processRecordsBulk(), (AbstractDataProcessor::recordsToHashList(recs),));
+        data = proc.flushAndCollect();
+        assertEq(1, data.lsize());
+        assertEq(DataProviderShape::DataFrameBlock, AbstractDataProcessor::detectShape(data[0]));
+        assertEq(Empty, limit.state());
+
         # a block that is accepted in part gives the output its form
         assertThrows("TEST-LIMIT", \submitAs(), (proc, "frame", recs));
         assertEq(2, limit.count);

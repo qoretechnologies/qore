@@ -84,7 +84,8 @@ public enum DataProviderShape {
     which can keep data in members of its own: that is what the memory limit of the sandbox is for.
 
     @note
-    - the methods must not call the processor, and the object must not hold a reference to it
+    - the methods must not call the processor or its pipeline (whose lock can be held then), and the object must not
+      hold a reference to them
     - the methods run with the restrictions of the code that submits the record or that flushes the processor; they
       should be short and should not use files or the network
 
@@ -350,6 +351,8 @@ public class AbstractDataProcessor inherits Qore::Serializable {
             *hash<ImmediateCallerInfo> caller = modules
                 ? SandboxManager::getImmediateCallerPast(modules)
                 : SandboxManager::getImmediateCaller();
+            # a trusted module that was loaded before the sandbox was set is not restricted itself, but can be called by
+            # sandboxed code
             if (!caller || caller.restricted || SandboxManager::isCallingCodeSandboxed()) {
                 return False;
             }
