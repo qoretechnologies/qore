@@ -251,8 +251,8 @@ public namespace GroqDataProvider {
 public const AppName = "Groq";
 }
 
-#! App logo loaded from file
 namespace Priv {
+#! App logo loaded from file
 const GroqLogo = File::readTextFile(get_script_dir() + "/groq-logo.svg");
 }
 #! Exported logo retained for compatibility
