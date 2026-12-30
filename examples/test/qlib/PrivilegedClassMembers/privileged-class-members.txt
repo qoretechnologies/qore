@@ -227,6 +227,7 @@ RestClient::RestClient method prepareResolvedMsg(string method, string path, ref
 RestClient::RestClient method processFinalNegotiateResponse(hash<auto> response_headers, auto gss_context)
 RestClient::RestClient method refreshTokenIntern(*reference<hash<auto>> info)
 RestClient::RestClient method removeAuthorizationHeader(reference<hash<auto>> hdr)
+RestClient::RestClient method removeLentUpdateOptions()
 RestClient::RestClient method resolveHeaderKey(hash<auto> hdr, string name)
 RestClient::RestClient method runTokenRequest(bool single_use, code<hash<auto>()> request, *bool refresh)
 RestClient::RestClient method runWithSerialization(string serialization, code<hash<auto>()> c)

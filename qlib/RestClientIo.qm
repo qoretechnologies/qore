@@ -280,8 +280,12 @@ resp = rc.restGet("/api/data");
     - requests of sandboxed code with a token server of another origin than that of the client: as with redirects of
       asynchronous requests, no other thread sends a request to another origin for such code
     - requests of a client whose renewal would run code of a sandboxed %Program that may not control threads
-      (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"): the class of the client, or its \c update_options,
-      \c oauth2_client_assertion_provider or \c alt_token_signer option; such code runs only in its own thread
+      (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"): the class of the client, its \c update_options or
+      \c oauth2_client_assertion_provider option, or its token signer (see
+      @ref RestClient::RestClient::setAltTokenSigner() "setAltTokenSigner()"); such code runs only in its own thread
+
+    @note The renewal logs its messages in the thread that makes it, so the logger of the client is called there too, as
+    it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
 
@@ -744,6 +748,10 @@ thread_local *hash<string, list<int>> rest_io_renewals;
 # What takes the decoded answer to a token request that a client makes in the thread; see
 # RestClientIo::runTokenRequest()
 thread_local *hash<string, code> rest_io_answer_receivers;
+
+#! For the clients whose token request the current thread makes: object hash -> the place where the token requests went
+#! when it started, and whether this one goes to another one of code that the client was lent to (see runTokenRequest())
+thread_local *hash<string, hash<auto>> rest_io_token_places;
 
 #! The answers of token servers that the current thread processes: client -> the options that the login has changed so
 #! far (opts), the number of tokens given to the client when it started (given), and the kept answer (kept), if it is
@@ -1748,6 +1756,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! How often the callback was removed because other code gave the client a login
             transient int callback_drops = 0;
+
+            #! The options for the place of the token requests that were set by code that the client was lent to
+            /** See getTokenPlaceIntern()
+            */
+            transient hash<string, bool> lent_token_places();
             #! The threads that added options to \c login_report: only these report them
             transient *hash<string, bool> login_report_tids;
             #! The number of tokens given to the client by other code than the processing of an answer
@@ -5589,17 +5602,18 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
         #! Returns False if a renewal would run code of a sandboxed Program that may not control threads
         /** Such code does not run in another thread than its own: the class of the client, and the code that makes up,
-            signs or reports the token request
+            signs or reports the token request.  The renewal of a shared login is reported to the callback of its owner.
         */
         private:internal bool canRenewInPool() {
             *code provider;
-            *code callback;
+            *code callback = getReportCallback();
+            bool has_alt_token_url;
             {
                 AutoReadLock al(config_lock);
                 provider = oauth2_client_assertion_provider;
-                callback = update_options;
+                has_alt_token_url = oauth2_alt_token_url.val();
             }
-            *code signer = oauth2_alt_token_url ? getTokenSigner().alt_token_signer : NOTHING;
+            *code signer = has_alt_token_url ? getTokenSigner().alt_token_signer : NOTHING;
             try {
                 if (SandboxManager::isFromRestrictedProgram(self)) {
                     check_thread_callable(self, "RestClientIo");
@@ -5780,11 +5794,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     # a request that the renewal itself makes with this client
                     return why == "new" ? getNewTokenIntern() : NOTHING;
                 }
+                # read first, as it takes the lock of the settings
+                int timeout_ms = getTimeout();
                 AutoLock al(oauth2_mutex);
                 *list<int> started = rest_io_renewals{get_object_unique_hash(self)};
                 renewals = started ? started.last() : login_renewals;
                 waited = oauth2_refreshing;
-                int timeout_ms = getTimeout();
                 int end = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0;
                 while (oauth2_refreshing) {
                     if (!end) {
@@ -5902,6 +5917,20 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 AutoReadLock al(config_lock);
                 old_refresh_token = refresh_token;
             }
+            string id = get_object_unique_hash(self);
+            *hash<auto> outer_place = rest_io_token_places{id};
+            on_exit {
+                if (outer_place) {
+                    rest_io_token_places{id} = outer_place;
+                } else {
+                    remove rest_io_token_places{id};
+                }
+            }
+            # before the callback is read, which such code removes before it changes the place
+            {
+                AutoReadLock al(config_lock);
+                rest_io_token_places{id} = getTokenPlaceIntern() + {"lent": False};
+            }
             *code callback = getOwnLoginCallback(update_options);
             # a shared login makes its reports itself
             bool published = False;
@@ -5912,7 +5941,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_exit if (started) {
                 endLoginAnswer();
             }
-            on_exit if (answer && !published) {
+            # the answer to a request with a token URL of other code is not a login of the owner
+            on_exit if (answer && !published && !rest_io_token_places{id}.lent) {
                 defer_thread_cancel(sub () {
                     reportToOwner(callback, drops, given, given_refresh, answer, renewed, old_refresh_token);
                 });
@@ -5928,7 +5958,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }, $1.err);
             # the code of this class that makes the request gives the answer here as soon as it has it
-            string id = get_object_unique_hash(self);
             *code outer_receiver = rest_io_answer_receivers{id};
             on_exit {
                 if (outer_receiver) {
@@ -9744,12 +9773,18 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             bool grant_usable = checkOAuth2Options(new_opts);
             leaveLogin();
-            dropLentUpdateOptions(SandboxManager::getImmediateCaller());
-            if (exists new_opts.oauth2_sealed_credentials) {
-                setSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
-            }
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            # also if such code has removed the callback before
+            bool lent = !caller.library
+                && !isUpdateOptionsOwner(update_options ?? dropped_callback.callback, owner_pgm_id);
+            dropLentUpdateOptions(caller);
             {
                 AutoWriteLock al(config_lock);
+                if (exists new_opts.oauth2_sealed_credentials) {
+                    checkSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
+                    noteTokenPlaceOptionIntern("oauth2_sealed_credentials", sealed_creds ? True : NOTHING, True, lent);
+                    sealed_creds = new_opts.oauth2_sealed_credentials;
+                }
                 if (!grant_usable) {
                     # the token is used; the grant cannot be used to acquire a new one
                     oauth2_grant_type = NOTHING;
@@ -9772,9 +9807,12 @@ rest.addSensitiveHeaders("Qorus-Token");
                     oauth2_client_assertion_provider = new_opts.oauth2_client_assertion_provider;
                 }
                 if (new_opts.oauth2_token_url) {
+                    noteTokenPlaceOptionIntern("oauth2_token_url", oauth2_token_url, new_opts.oauth2_token_url, lent);
                     oauth2_token_url = new_opts.oauth2_token_url;
                 }
                 if (new_opts.oauth2_alt_token_url) {
+                    noteTokenPlaceOptionIntern("oauth2_alt_token_url", oauth2_alt_token_url,
+                        new_opts.oauth2_alt_token_url, lent);
                     oauth2_alt_token_url = new_opts.oauth2_alt_token_url;
                 }
                 if (new_opts.oauth2_scopes) {
@@ -10167,6 +10205,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                 has_custom_token = custom_token_auth.val();
             }
             *object access = getLoginAccess();
+            if (access && !isProcessingLogin()) {
+                reportWaitingLogin(access);
+            }
             # a login that this client shares can have been renewed by another one (qore#9811)
             if ((access && isSharedLoginNewer(access) && !isProcessingLogin()) || (kept_login && !isProcessingLogin())
                     || (!has_token && ((grant_type && grant_type != "none") || has_custom_token))) {
@@ -10389,6 +10430,52 @@ rest.addSensitiveHeaders("Qorus-Token");
             return answer;
         }
 
+        #! Returns where the token requests go; called with \c config_lock held
+        /** @return \c target: the sealed credentials, which have the token URL, or the URL; \c lent: @ref True if code
+            that the client was lent to has set it
+        */
+        private:internal hash<auto> getTokenPlaceIntern() {
+            if (sealed_creds) {
+                return {} + {
+                    "target": get_object_unique_hash(sealed_creds),
+                    "lent": lent_token_places.oauth2_sealed_credentials ?? False,
+                };
+            }
+            string option = oauth2_alt_token_url.val() ? "oauth2_alt_token_url" : "oauth2_token_url";
+            *string target = oauth2_alt_token_url.val() ? oauth2_alt_token_url : oauth2_token_url;
+            if (target.val()) {
+                try {
+                    target = RestClient::RestClient::getTokenRequestUrl(url, target);
+                } catch () {
+                    # compared as it is; the request raises the error
+                }
+            }
+            return {} + {"target": target, "lent": lent_token_places{option} ?? False};
+        }
+
+        #! Notes who has set an option for the place of the token requests; called with \c config_lock held for writing
+        private:internal noteTokenPlaceOptionIntern(string option, auto old_value, auto new_value, bool lent) {
+            if (!lent) {
+                remove lent_token_places{option};
+            } else if (old_value !== new_value) {
+                lent_token_places{option} = True;
+            }
+        }
+
+        #! Notes if the token request goes to a place that code has set meanwhile that the client was lent to
+        /** Called with \c config_lock held when the place is read; see runTokenRequest()
+        */
+        private:internal noteTokenPlaceIntern() {
+            string id = get_object_unique_hash(self);
+            if (!rest_io_token_places || !rest_io_token_places{id}) {
+                return;
+            }
+            hash<auto> place = getTokenPlaceIntern();
+            if (place.lent && rest_io_token_places{id}.target !== place.target) {
+                rest_io_token_places{id}.lent = True;
+            }
+        }
+
         #! Makes the request of doOAuth2TokenRequest()
         /** @param login the login parameters
             @param shared_request set to the request if its answer is for all clients that share the login
@@ -10396,7 +10483,14 @@ rest.addSensitiveHeaders("Qorus-Token");
         private:internal hash<auto> doOAuth2TokenRequestIntern(hash<auto> login, reference<*object> shared_request) {
             # a request with sealed credentials is made by them, with a client of their own
             # (qoretechnologies/qore#7248)
-            if (*RestClient::SealedOAuth2Credentials creds = sealed_creds) {
+            *RestClient::SealedOAuth2Credentials creds;
+            {
+                AutoReadLock al(config_lock);
+                if (creds = sealed_creds) {
+                    noteTokenPlaceIntern();
+                }
+            }
+            if (creds) {
                 shared_request = confirmLoginRequest({} + {"oauth2_sealed_credentials": creds}, login);
                 return creds.requestToken(login, saved_opts.proxy);
             }
@@ -10407,6 +10501,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             bool has_alt_token_url;
             {
                 AutoReadLock al(config_lock);
+                noteTokenPlaceIntern();
                 checkOwnTokenRequest(login);
                 # Use alt token URL if set (routes through a proxy that holds the real client secret)
                 token_url = oauth2_alt_token_url ?? oauth2_token_url;

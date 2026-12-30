@@ -76,6 +76,34 @@ class OneTimeServer inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client that another thread asks for a new token when a borrower's change is about to remove the callback
+class WindowClient inherits RestClient::RestClient {
+    public {
+        #! the result of the other thread
+        *string result;
+    }
+
+    constructor(hash<auto> opts, bool do_not_connect) : RestClient(opts, do_not_connect) {
+    }
+
+    private removeLentUpdateOptions() {
+        int timeout_ms = getTimeout();
+        setTimeout(100);
+        Queue q();
+        background sub () {
+            try {
+                getNewToken();
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        result = q.get(30s);
+        setTimeout(timeout_ms);
+        RestClient::removeLentUpdateOptions();
+    }
+}
+
 #! A token server that closes the connection of the first request without an answer when it is told to
 class ClosingServer {
     public {
@@ -339,6 +367,9 @@ auto sub act(object client, string action, string url) {
                 \borrowerRequestTest(), io);
             addTestCase(name + "a login that restricted code gives a client that shares none",
                 \borrowerUnsharedTest(), io);
+        }
+        foreach string action in (("setURL", "setUserPassword")) {
+            addTestCase("no login between the two steps of a borrower's " + action, \borrowerWindowTest(), action);
         }
         foreach bool io in (False, True) {
             string name = "borrowed " + (io ? "RestClientIo: " : "RestClient: ");
@@ -1000,6 +1031,58 @@ sub renew(object client) {
         }
     }
 
+    #! No login is requested between the change that a borrower makes and the removal of the owner's callback
+    borrowerWindowTest(string action) {
+        start();
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        string url2 = "http://borrower:own@127.0.0.1:"
+            + srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        WindowClient client(getOptions() - "oauth2_refresh_token"
+            + {"oauth2_grant_type": "password", "username": "owner", "password": "p"}, True);
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClient
+sub act(object client, string action, string url) {
+    if (action == 'setURL') {
+        client.setURL(url);
+    } else {
+        client.setUserPassword('borrower', 'own');
+    }
+}
+sub renew(object client) {
+    client.getNewToken();
+}");
+        p.callFunction("act", client, action, url2);
+        # the token request of the other thread has to wait until the callback is gone
+        assertEq("REST-LOGIN-TIMEOUT", client.result);
+        assertEq(0, h.tokens.size() + h2.tokens.size());
+        p.callFunction("renew", client);
+        assertEq(1, (action == "setURL" ? h2 : h).tokens.size());
+        assertEq((), reports);
+        # while the token request of another thread runs, the borrower does not change the client
+        WindowClient busy(getOptions() - "oauth2_refresh_token"
+            + {"oauth2_grant_type": "password", "username": "owner", "password": "p"}, True);
+        busy.setTimeout(100ms);
+        Queue changed();
+        h.on_token = sub (int n) {
+            try {
+                p.callFunction("act", busy, action, url2);
+                changed.push("changed");
+            } catch (hash<ExceptionInfo> ex) {
+                changed.push(ex.err);
+            }
+        };
+        try {
+            renew(busy);
+        } catch () {
+            # the server answers after the time limit of the client
+        }
+        assertEq("REST-LOGIN-TIMEOUT", changed.get(30s));
+        assertFalse(busy.getURL() =~ /borrower/);
+    }
+
     #! The clients of the owner keep their login whatever a borrower does with its client
     borrowerTest(bool io, string action) {
         start();
@@ -1413,12 +1496,11 @@ object sub derive(object lent) {
         f.open2(dir.path + "/ca.pem", O_CREAT | O_WRONLY | O_TRUNC, 0600);
         f.write(TestCertificates::CertPem);
         f.close();
-        # the connection reads only paths with an environment variable for the borrower
-        string tmp = ENV.TMPDIR ?? "";
-        if (!tmp || !dir.path.startsWith(tmp)) {
-            testSkip("the directory for temporary files is not in $TMPDIR");
-        }
-        string ca_file = "$TMPDIR" + dir.path.substr(tmp.size()) + "/ca.pem";
+        # the connection reads only paths with an environment variable for the borrower: from the directory in one that
+        # each environment of a test has, up to the root directory, and down again
+        *string var = (select ("TMPDIR", "HOME", "PWD"), (ENV{$1} ?? "").startsWith("/") && is_dir(ENV{$1}))[0];
+        assertTrue(var.val(), "$TMPDIR, $HOME or $PWD is a directory");
+        string ca_file = "$" + var + strmul("/..", 64) + dir.path + "/ca.pem";
         foreach bool host_first in (True, False) {
             start();
             RestConnection conn = getConnection({"ssl_ca_file": ca_file});

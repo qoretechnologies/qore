@@ -371,7 +371,15 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     shared login, no request is made for the others with the changed settings: the client renews its own login, if it
     still needs and has one that can be renewed, or gets the error \c REST-LOGIN-ERROR.  If the settings that decide
     where the client sends its requests change while the token request is running, the answer is a login of this client
-    only, without the refresh token, and the others keep the login that they have.
+    only, without the refresh token, and the others keep the login that they have.  If the request had the shared
+    refresh token, only \c Host of the header fields of the client is compared for this: the server has already
+    replaced the refresh token of the others, so the answer is theirs also if another header field that decides who
+    serves a request, such as \c X-Tenant, was changed meanwhile.
+
+    A client without a time limit waits without one, also in @ref RestClient::RestClient::setURL() "setURL()" and
+    @ref RestClient::RestClient::setUserPassword() "setUserPassword()".  If a thread of the asynchronous I/O controller
+    may not call the callback, a login that a poll operation has renewed is reported when the next request of a client
+    that shares the login is started; it is lost if no client makes another one.
 
     If the token server refuses the renewal, the clients that waited for it get the error \c REST-LOGIN-ERROR with the
     HTTP status and the OAuth2 error code (a request of @ref restclientiointro "RestClientIo" ends with the refused
@@ -5477,6 +5485,9 @@ class OAuth2SharedLogin {
         #! @ref True while a thread calls the callback
         bool reporting = False;
 
+        #! @ref True if the options wait as the thread that had them could not call the callback
+        bool report_waits = False;
+
         #! The poll operations that wait for the renewal that is running
         list<EventNotifier> waiting = ();
 
@@ -5705,8 +5716,10 @@ class OAuth2SharedLogin {
     /** One thread calls it at a time, which also reports what others add meanwhile
 
         @param call the code that calls the callback
+        @param permitted asked before each call; if it returns @ref False, the options wait for another thread: see
+        hasWaitingReport()
     */
-    callReports(code<nothing (hash<auto>)> call) {
+    callReports(code<nothing (hash<auto>)> call, *code<bool ()> permitted) {
         {
             AutoLock al(m);
             if (!report || reporting) {
@@ -5715,6 +5728,10 @@ class OAuth2SharedLogin {
             reporting = True;
         }
         while (True) {
+            on_error {
+                AutoLock al(m);
+                reporting = False;
+            }
             hash<auto> next_opts;
             {
                 AutoLock al(m);
@@ -5722,14 +5739,21 @@ class OAuth2SharedLogin {
                     reporting = False;
                     return;
                 }
+                if (permitted && !permitted()) {
+                    reporting = False;
+                    report_waits = True;
+                    return;
+                }
+                report_waits = False;
                 next_opts = remove report;
-            }
-            on_error {
-                AutoLock al(m);
-                reporting = False;
             }
             call(next_opts);
         }
+    }
+
+    #! Returns @ref True if options wait that the thread that had them could not give to the callback
+    bool hasWaitingReport() {
+        return report_waits;
     }
 
     private:internal endIntern() {
@@ -6703,14 +6727,43 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         if (!rest_shared_login_reports) {
             remove rest_shared_login_reports;
         }
-        if (!shared) {
-            return;
+        if (shared) {
+            callReports(access, shared);
         }
+    }
+
+    #! Reports a renewal of the shared login that a thread of the asynchronous I/O controller could not report
+    /** Called in the thread that starts a request, before the client is locked; it can be one of the controller, too:
+        see callReports()
+    */
+    final private reportWaitingLogin(object access) {
+        SharedLoginAccess::check(access);
+        *OAuth2SharedLogin shared = shared_login;
+        if (shared && shared.hasWaitingReport()) {
+            callReports(access, shared);
+        }
+    }
+
+    private:internal callReports(object access, OAuth2SharedLogin shared) {
         # a refresh token is lost if it is not reported
         defer_thread_cancel(sub () {
-            shared.callReports(nothing sub (hash<auto> opts) {
-                callSharedLoginCallback(access, shared.update_options, opts);
-            });
+            AbstractRestClient::callReportsFor(access, self, shared, AsyncIoController::onIoExecutionPath());
+        });
+    }
+
+    #! Reports the renewals of the shared login that wait to the callback of its owner
+    /** @param in_pool @ref True in a thread of the asynchronous I/O controller: if it may not call the callback, the
+        report waits for the next request of a client that shares the login; see reportWaitingLogin()
+    */
+    private:internal static callReportsFor(object access, AbstractRestClient client, OAuth2SharedLogin shared,
+            bool in_pool) {
+        # the callback that was checked is called
+        *code callback;
+        shared.callReports(nothing sub (hash<auto> opts) {
+            client.callSharedLoginCallback(access, callback, opts);
+        }, bool sub () {
+            callback = shared.update_options;
+            return !in_pool || AbstractRestClient::isCallableInPool(callback);
         });
     }
 
@@ -6823,6 +6876,8 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Starts a renewal of the shared login that does not wait
     /** @return the operation, or @ref nothing if the client shares no login
 
+        @throw PERMISSION-DENIED the \c update_options callback of the shared login is code of a sandboxed %Program that
+        may not control threads: it is not called in a thread of the asynchronous I/O controller
         @throw REST-LOGIN-ERROR the token server refused the renewal that the operation waited for
     */
     final private *AbstractPollOperation startSharedLoginPoll(object access) {
@@ -6888,6 +6943,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             int ticket, SharedLoginResult result) {
         # the other clients do not wait for a request that was not sent
         on_error defer_thread_cancel(sub () { shared.end(ticket); });
+        AbstractRestClient::checkCallbackInPool(shared.update_options);
         # an answer without a usable login can have replaced the refresh token
         client.takeNewSharedLogin(access);
         # the refresh token of the shared login, as another thread of the client can be about to give it to the client
@@ -6914,6 +6970,46 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             "to": req.timeout > 0 ? milliseconds(req.timeout) : -1,
             "owner": "shared-login:" + get_object_unique_hash(shared),
         });
+    }
+
+    #! Raises an exception if a thread of the asynchronous I/O controller may not call the callback
+    private:internal static checkCallbackInPool(*code callback) {
+        if (callback && SandboxManager::isCodeFromRestrictedProgram(callback)) {
+            check_thread_callable(callback, "the renewal of a shared login with a poll operation");
+        }
+    }
+
+    #! Returns @ref True if a thread of the asynchronous I/O controller may call the callback
+    private:internal static bool isCallableInPool(*code callback) {
+        try {
+            AbstractRestClient::checkCallbackInPool(callback);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+            return False;
+        }
+    }
+
+    #! Returns @ref True if a poll operation can renew the login: if it is shared, a thread of the controller reports it
+    /** @param access the object of the module that permits the call (see SharedLoginAccess)
+    */
+    final bool canRenewWithPoll(object access) {
+        SharedLoginAccess::check(access);
+        # a client that got other settings renews its own login
+        *OAuth2SharedLogin shared = checkSharedLogin(access);
+        return !shared || AbstractRestClient::isCallableInPool(shared.update_options);
+    }
+
+    #! Reports a renewal that the asynchronous I/O controller made to the callback of the login's owner
+    /** The callback can have been set after the request was sent: if a thread of the controller may not call it, the
+        report waits for the next request of a client that shares the login; see reportWaitingLogin()
+    */
+    private:internal static reportSharedRenewal(object access, AbstractRestClient client, OAuth2SharedLogin shared,
+            int n, hash<auto> opts) {
+        shared.addReport(n, opts, RestClient::LoginTokenOptions + RestClient::LoginRefreshTokenOptions);
+        AbstractRestClient::callReportsFor(access, client, shared, True);
     }
 
     #! Stores the result of a renewal that the asynchronous I/O controller made, and reports it to the owner's callback
@@ -6967,12 +7063,8 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
                     {"content-type": MimeTypeJson});
                 if (*string refresh_token = getRefreshTokenOfAnswer(answer)) {
                     if (int n = shared.setRefreshToken(ticket, refresh_token)) {
-                        shared.reportOptions(n,
-                            AbstractRestClient::getReportedLogin(shared, NOTHING, refresh_token, ""),
-                            RestClient::LoginTokenOptions + RestClient::LoginRefreshTokenOptions,
-                            nothing sub (hash<auto> next_opts) {
-                                client.callSharedLoginCallback(access, shared.update_options, next_opts);
-                            });
+                        AbstractRestClient::reportSharedRenewal(access, client, shared, n,
+                            AbstractRestClient::getReportedLogin(shared, NOTHING, refresh_token, ""));
                     }
                 }
                 return;
@@ -6982,12 +7074,8 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             answer = answer.OAuth.typeCode() == NT_HASH ? answer.OAuth : answer;
             output = getSharedLoginOutput(answer - "refresh_token", output.info);
             if (n) {
-                shared.reportOptions(n,
-                    AbstractRestClient::getReportedLogin(shared, login, login.refresh_token, old_type),
-                    RestClient::LoginTokenOptions + RestClient::LoginRefreshTokenOptions,
-                    nothing sub (hash<auto> next_opts) {
-                        client.callSharedLoginCallback(access, shared.update_options, next_opts);
-                    });
+                AbstractRestClient::reportSharedRenewal(access, client, shared, n,
+                    AbstractRestClient::getReportedLogin(shared, login, login.refresh_token, old_type));
             }
         } catch (hash<ExceptionInfo> ex0) {
             ex = ex0;
@@ -8926,7 +9014,8 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             "getSharedLoginState", "getToken", "getTokenSignerCreationOptions", "getTokenSignerFiles",
             "getTokenSignerTransport", "getTokenType", "getUpdateOptionsAfterLogin", "gotOAuth2LoginInfo",
             "hasCustomTokenAuth", "isCompletingLogin", "loginIntern", "needsLogin", "oauth2Auth",
-            "oauth2AuthIntern", "refreshTokenIntern", "requiresRefresh", "runTokenRequest", "setAltTokenSigner",
+            "oauth2AuthIntern", "refreshTokenIntern", "removeLentUpdateOptions", "requiresRefresh",
+            "runTokenRequest", "setAltTokenSigner",
             "setAltTokenSignerIntern", "setOAuth2LoginInfo", "setOAuth2Options", "setToken", "setupCustomGetToken",
             "startOAuth2AuthPoll", "startOAuth2PollRefreshToken", "startOAuth2PollSendRecv",
             "startPollCustomGetToken", "startSharedLoginRequest", "takeNewSharedLogin", "takeSharedLogin",
@@ -10939,6 +11028,8 @@ hash<auto> ans = rest.del("/orders/1");
 
         @param url the new URL
 
+        @throw REST-LOGIN-TIMEOUT sandboxed code that was lent the client changes the server that the client logs in to,
+        and the token request of another thread did not end within the time limit of the client; the URL is not changed
         @throw REST-ORIGIN-TLS-ERROR the URL is on an origin that a server gave the client and the client has a client
         certificate
 
@@ -10947,14 +11038,28 @@ hash<auto> ans = rest.del("/orders/1");
     */
     nothing setURL(string url) {
         *string old_url = HTTPClient::getURL();
-        setURLIntern(url);
         # another server gives the client another login; a URL that a server gave belongs to the login that the client
         # has
-        if (update_options && !isServerGivenOrigin(url)
-                && (!(old_url.val() && HttpRedirectFollower::isSameOrigin(old_url, url))
-                    || (isUserLogin() && parse_url(url).username.val()))) {
-            dropLentUpdateOptions(SandboxManager::getImmediateCaller());
+        bool other_login = update_options && !isServerGivenOrigin(url)
+            && (!(old_url.val() && HttpRedirectFollower::isSameOrigin(old_url, url))
+                || (isUserLogin() && parse_url(url).username.val()))
+            && isLoginLentTo(SandboxManager::getImmediateCaller());
+        # no login is requested between the two steps: it would be reported to the owner, but not be the owner's
+        if (other_login) {
+            enterTokenRequestGate();
         }
+        on_exit if (other_login) {
+            exitTokenRequestGate();
+        }
+        if (!other_login) {
+            setURLIntern(url);
+            return;
+        }
+        # both or none, also if the thread is stopped
+        defer_thread_cancel(sub () {
+            setURLIntern(url);
+            removeLentUpdateOptions();
+        });
     }
 
     #! Sets the username and password for the connection
@@ -10966,13 +11071,28 @@ hash<auto> ans = rest.del("/orders/1");
         @param username the username to use for authentication in the next HTTP connection
         @param password the password to use for authentication in the next HTTP connection
 
+        @throw REST-LOGIN-TIMEOUT sandboxed code that was lent the client changes the user that the client logs in as,
+        and the token request of another thread did not end within the time limit of the client; nothing is changed
+
         @since %RestClient 2.54 this class reimplements the method
     */
     nothing setUserPassword(string username, string password) {
-        HTTPClient::setUserPassword(username, password);
-        if (update_options && isUserLogin()) {
-            dropLentUpdateOptions(SandboxManager::getImmediateCaller());
+        bool other_login = update_options && isUserLogin() && isLoginLentTo(SandboxManager::getImmediateCaller());
+        # as in setURL()
+        if (other_login) {
+            enterTokenRequestGate();
         }
+        on_exit if (other_login) {
+            exitTokenRequestGate();
+        }
+        if (!other_login) {
+            HTTPClient::setUserPassword(username, password);
+            return;
+        }
+        defer_thread_cancel(sub () {
+            HTTPClient::setUserPassword(username, password);
+            removeLentUpdateOptions();
+        });
     }
 
     #! Clears the username and password for the connection
@@ -13062,11 +13182,28 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.54
     */
     private dropLentUpdateOptions(*hash<ImmediateCallerInfo> caller) {
-        if (!update_options || caller.library || isProcessingLogin() || token_gate_tid == gettid()
-                || (rest_client_login_infos && rest_client_login_infos{get_object_unique_hash(self)})
-                || isUpdateOptionsOwner(update_options, owner_pgm_id)) {
-            return;
+        if (isLoginLentTo(caller)) {
+            removeLentUpdateOptions();
         }
+    }
+
+    #! Returns @ref True if a login that the calling code gives the client is not one of the owner of the callback
+    /** See dropLentUpdateOptions()
+
+        @param caller the code that called the public method
+
+        @since %RestClient 2.55
+    */
+    private:internal bool isLoginLentTo(*hash<ImmediateCallerInfo> caller) {
+        return update_options && !caller.library && !isProcessingLogin() && token_gate_tid != gettid()
+            && !(rest_client_login_infos && rest_client_login_infos{get_object_unique_hash(self)})
+            && !isUpdateOptionsOwner(update_options, owner_pgm_id);
+    }
+
+    #! Removes the \c update_options callback; see dropLentUpdateOptions()
+    /** @since %RestClient 2.55
+    */
+    private removeLentUpdateOptions() {
         AutoLock al(login_report_lock);
         *code callback = remove update_options;
         # a login that is requested now is still one of the owner
@@ -15909,7 +16046,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         code<nothing (hash<auto>)> receiver = sub (hash<auto> resp) {
             *hash<auto> answer = RestClient::decodeTokenAnswer(resp);
             if (!answer) {
-                # as below
+                return;
+            }
+            # an answer without a token, such as one that a subclass takes apart in sendAndDecodeResponse(), is
+            # processed as that method returns it
+            hash<auto> tokens = answer.OAuth.typeCode() == NT_HASH ? answer.OAuth : answer;
+            if (!exists tokens.access_token && !exists tokens.refresh_token) {
                 return;
             }
             if (exists signature) {
@@ -15929,11 +16071,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             } else {
                 body = doOwnTokenRequest(real_url ?? url, login, \info, hdr, receiver);
             }
-            if (body.typeCode() == NT_HASH && !noted) {
+            if (body.typeCode() == NT_HASH && !exists noted) {
                 return noteTokenAnswer(shared_request, body);
             }
-            # a client that does not share the login any more gets the answer without the refresh token
-            return shared_request ? noted : body;
+            # a client that does not share the login any more gets the answer without the refresh token; the answer to
+            # a request of its own is returned as sendAndDecodeResponse() returned it, where a subclass can adapt it
+            return shared_request ? (noted ?? body) : body;
         } catch (hash<ExceptionInfo> ex) {
             if (!as || ex.err != "DESERIALIZATION-ERROR") {
                 rethrow;
@@ -16331,8 +16474,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private checkLogin(*reference<hash<auto>> info) {
         # a login that this client shares can have been renewed by another one, but not while this thread renews it
-        bool newer = isSharedLoginNewer(SharedLoginAccess::get()) && !isProcessingLogin()
-            && !(rest_client_token_requests && rest_client_token_requests{get_object_unique_hash(self)});
+        bool processing = isProcessingLogin()
+            || (rest_client_token_requests && rest_client_token_requests{get_object_unique_hash(self)});
+        if (!processing) {
+            reportWaitingLogin(SharedLoginAccess::get());
+        }
+        bool newer = !processing && isSharedLoginNewer(SharedLoginAccess::get());
         if (newer || hasKeptLogin() || needsLogin()) {
             int renewals = rest_client_logins{get_object_unique_hash(self)}.renewals ?? login_result.count;
             enterTokenRequestGate();
@@ -20808,7 +20955,9 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 if (!auth_refreshed && (!refused || refused.same_origin) && rc.usingOAuth2() && rc.getToken()
                         && (rc.getOAuth2Options().oauth2_auto_refresh ?? True)
                         && rc.isAuthTokenError(resp."code", resp.info."response-headers", False,
-                            resp.info."body-content-type", rbody)) {
+                            resp.info."body-content-type", rbody)
+                        # otherwise the caller gets the refused response
+                        && rc.canRenewWithPoll(SharedLoginAccess::get())) {
                     rc.detail("RestRequestPollOperation: auth error in response; refreshing token");
                     startRefusedAuthRefresh(resp);
                     continue;
@@ -20883,7 +21032,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 if ((refresh || answered) && rc.needsRestBodyAuthErrorCheck()
                         && rc.isAuthTokenError(resp."code", resp.info."response-headers", True,
                             resp.info."body-content-type", output.body)) {
-                    if (refresh) {
+                    if (refresh && rc.canRenewWithPoll(SharedLoginAccess::get())) {
                         rc.detail("RestRequestPollOperation: auth error in response body; refreshing token");
                         startRefusedAuthRefresh(resp);
                         continue;

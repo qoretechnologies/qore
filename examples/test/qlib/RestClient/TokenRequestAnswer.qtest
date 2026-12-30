@@ -27,6 +27,8 @@ class OneTimeServer inherits AbstractHttpRequestHandler {
         bool refuse = False;
         #! the content type and the body of the answer to every token request
         *softlist<string> broken;
+        #! the form of the answer to the next token request: "OAuth" or "refresh_token"; the usual form if not set
+        *string form;
         #! the answer to a request without a login
         hash<auto> open = {"open": True};
     }
@@ -67,8 +69,17 @@ class OneTimeServer inherits AbstractHttpRequestHandler {
             }
             valid = "token-" + tokens;
             refresh = "refresh-" + tokens;
-            return makeResponse(200, make_json({"access_token": valid, "token_type": "bearer",
-                "refresh_token": refresh, "expires_in": 3600}), json);
+            hash<auto> answer = {"access_token": valid, "token_type": "bearer", "refresh_token": refresh,
+                "expires_in": 3600};
+            switch (remove form) {
+                case "OAuth":
+                    answer = {"OAuth": answer};
+                    break;
+                case "refresh_token":
+                    answer -= ("access_token", "token_type");
+                    break;
+            }
+            return makeResponse(200, make_json(answer), json);
         }
         if (on_api) {
             on_api(cx.url.path);
@@ -244,6 +255,10 @@ class TokenRequestAnswerTest inherits QUnit::Test {
             addTestCase(name + "a token request of a subclass during a renewal is not the login of the others",
                 \ownRequestTest(), io);
             addTestCase(name + "a logger raises an exception when the answer is there", \loggerTest(), (io, False));
+            foreach string form in ("OAuth", "refresh_token") {
+                addTestCase(name + "a logger raises an exception when an answer of the form " + form + " is there",
+                    \formTest(), (io, form));
+            }
             addTestCase(name + "a logger raises an exception when the answer of a shared login is there",
                 \loggerTest(), (io, True));
             addTestCase(name + "a subclass raises an exception when the answer is there", \overrideTest(), io);
@@ -405,6 +420,33 @@ class TokenRequestAnswerTest inherits QUnit::Test {
             assertEq(0, h.getState().refused);
             assertEq(getLogin(a).oauth2_refresh_token, reports.last().oauth2_refresh_token);
         }
+    }
+
+    #! The refresh token is kept also if the login is in another place of the answer, or if there is no login
+    formTest(bool io, string form) {
+        start();
+        h.form = form;
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = a.copyWithUrl(getUrl());
+        int raised = 0;
+        int tid = gettid();
+        appender.on_message = sub (string msg) {
+            if (gettid() == tid && h.isAnswered()) {
+                ++raised;
+                throw "TEST-LOGGER-ERROR", "raised";
+            }
+        };
+        tryRequest(a);
+        remove appender.on_message;
+        if (!io || form == "OAuth") {
+            assertGt(0, raised);
+        }
+        # else the client refuses the answer without a token before it logs anything in this thread
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+        # the server does not accept the first refresh token again
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        assertEq({"tokens": form == "OAuth" ? 1 : 2, "refused": 0}, h.getState());
     }
 
     overrideTest(bool io) {

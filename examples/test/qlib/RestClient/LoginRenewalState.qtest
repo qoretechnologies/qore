@@ -34,6 +34,8 @@ class RecordingServer inherits AbstractHttpRequestHandler {
         list<hash<auto>> tokens = ();
         #! The status and headers of an error answer to a token request
         hash<auto> token_error = {"status": 400, "headers": {}};
+        #! Puts the token answer in a hash of its own, as some vendors do
+        bool wrapped = False;
         int token_requests = 0;
     }
 
@@ -60,8 +62,9 @@ class RecordingServer inherits AbstractHttpRequestHandler {
             if (path =~ /signin$/) {
                 return makeResponse(200, make_json({"credentials": {"token": valid, "site": {"id": "site"}}}), json);
             }
-            return makeResponse(200, make_json({"access_token": valid, "token": valid, "token_type": "bearer",
-                "refresh_token": "refresh-" + n, "expires_in": 3600}), json);
+            hash<auto> answer = {"access_token": valid, "token": valid, "token_type": "bearer",
+                "refresh_token": "refresh-" + n, "expires_in": 3600};
+            return makeResponse(200, make_json(wrapped ? {"data": answer} : answer), json);
         }
         *string auth = hdr."x-tableau-auth" ?? (hdr.authorization ? hdr.authorization.substr(7) : NOTHING);
         {
@@ -127,6 +130,25 @@ class PingingClientIo inherits RestClientIo::RestClientIo {
         auto gss_context;
         hash<RestClient::RestRequestContext> ctx = resolveRequestTarget(<RestRequestTarget>{"path": path}, "GET");
         submitPingRequestWithNotifier("GET", \path, NOTHING, \hdr, notifier, \gss_context, ctx).future.get(30s);
+    }
+}
+
+#! Takes the token answer of a vendor out of its hash
+class WrappedAnswerClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, bool do_not_connect = False) : RestClient(opts, do_not_connect) {
+    }
+
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry) {
+        hash<auto> rv = RestClient::sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors,
+            assume_content_type, shdr, signer, no_auth_retry);
+        if (rv.body.typeCode() == NT_HASH && rv.body.data) {
+            rv.body = rv.body.data;
+        } else if (rv.body.typeCode() == NT_HASH && rv.body.access_token) {
+            rv.body.access_token = "adapted-" + rv.body.access_token;
+        }
+        return rv;
     }
 }
 
@@ -267,6 +289,7 @@ class LoginRenewalStateTest inherits QUnit::Test {
             addTestCase(cls + ": a header of the caller is not replaced", \callerHeaderTest(), cls);
             addTestCase(cls + ": an error after the answer of the token server is not shared", \hookErrorTest(), cls);
         }
+        addTestCase("a subclass that adapts the answer of the token server", \wrappedAnswerTest());
         addTestCase("a request that needs a token while it is prepared", \nestedTest());
         addTestCase("Tableau: a refused request and a new one", \tableauTest());
         addTestCase("Tableau: a subclass with a session method of its own", \tableauSubclassTest());
@@ -712,6 +735,36 @@ class LoginRenewalStateTest inherits QUnit::Test {
             assertEq(1, (select l, $1.err.val()).size());
         });
         assertEq(2, server.token_requests);
+    }
+
+    #! The client gets the login that the subclass returns, also when it shares it with a copy
+    wrappedAnswerTest() {
+        RecordingServer server();
+        server.wrapped = True;
+        run(server, sub (string url) {
+            WrappedAnswerClient client(getOptions(url), True);
+            assertEq({"ok": True}, client.get("api").body);
+            assertEq("token-1", client.getToken());
+            assertEq(1, server.token_requests);
+
+            AbstractRestClient copy = client.copyWithUrl(url);
+            assertEq("WrappedAnswerClient", get_class_name(copy));
+            server.valid = "another";
+            assertEq({"ok": True}, copy.get("api").body);
+            assertEq({"ok": True}, client.get("api").body);
+            assertEq("token-2", client.getToken());
+            assertEq(2, server.token_requests, "the client has the login that its copy renewed");
+            # the second renewal had the refresh token of the first answer
+            assertRegex("refresh_token=refresh-1(&|$)", server.tokens.last().body);
+        });
+
+        # a token that the server gave and the subclass changes
+        RecordingServer plain();
+        run(plain, sub (string url) {
+            WrappedAnswerClient client(getOptions(url), True);
+            client.getNewToken();
+            assertEq("adapted-token-1", client.getToken());
+        });
     }
 
     #! Two threads that prepare requests need new tokens: neither waits for the request of the other
