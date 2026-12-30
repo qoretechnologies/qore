@@ -17,7 +17,21 @@
 %requires HttpClientIo
 %requires RestClientIo
 
+# library code of this test, which has no caller in an I/O thread
+%append-module-path "${SCRIPT_DIR}/own-rest-clients"
+%requires OwnedManagerLibrary
+
 %exec-class AsyncRequestOriginDecisionTest
+
+#! Gives an origin also in a limited step, where the manager of the module gives none
+class GivingManager inherits HttpClientConnectionManager {
+    constructor() : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{}) {
+    }
+
+    *string getUnboundOrigin(string url) {
+        return url;
+    }
+}
 
 #! Records the requests, sets a cookie, and redirects the paths that are set
 class DecisionHandler inherits AbstractHttpRequestHandler {
@@ -142,6 +156,17 @@ string sub store(HttpClientConnectionManager m, string url) {
         return ex.err;
     }
 }
+code sub store_with(HttpClientConnectionManager m) {
+    return string sub (string url) { return store(m, url); };
+}
+HttpClientOwnerIdentity sub decide(HttpClientConnectionManager m, string url) {
+    HttpClientOwnerIdentity id = HttpClientOwnerIdentity::getStarter((), ());
+    id.decideOrigin(m, url);
+    return id;
+}
+sub go(code c) {
+    c();
+}
 ";
 
         #! the code of a Program that only a parse option restricts: an operation class that names another origin
@@ -188,6 +213,7 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
             addTestCase("code that the manager is lent to, " + mode, \borrowerTest(), mode);
         }
         addTestCase("the decision", \decisionTest());
+        addTestCase("the decision in an I/O thread", \ioThreadTest());
         set_return_value(main());
     }
 
@@ -351,9 +377,63 @@ string sub changed(HttpClientConnectionManager m, string url, string origin) {
             assertFalse(id.isDecidedOrigin(m, key), "the decision ended with another origin: " + other);
         }
         assertFalse(get("ftp://127.0.0.1").isDecidedOrigin(m, key), "a URL that is refused");
+        # a request in which restricted code had a part has no Program that could decide, although this code is not
+        # bound itself; in the limited step of such a request, no other starter decides either
+        HttpClientOwnerIdentity part = getPart(getProgram("ir"));
+        part.decideOrigin(m, urls.other);
+        assertFalse(part.isDecidedOrigin(m, key), "a request in which restricted code had a part");
+        HttpClientOwnerIdentity limited();
+        HttpClientOwnerIdentity::callLimited(part, sub () { limited.decideOrigin(m, urls.other); });
+        assertFalse(limited.isDecidedOrigin(m, key), "a limited step");
+        limited.decideOrigin(m, urls.other);
+        assertTrue(limited.isDecidedOrigin(m, key), "after the limited step");
+        # not only as the manager gives no origin in a limited step
+        GivingManager giving();
+        on_exit giving.closeAll();
+        HttpClientOwnerIdentity::callLimited(part, sub () { limited.decideOrigin(giving, urls.other); });
+        assertFalse(limited.isDecidedOrigin(giving, urls.other), "a limited step, with an origin");
+        limited.decideOrigin(giving, urls.other);
+        assertTrue(limited.isDecidedOrigin(giving, urls.other), "after the limited step, with an origin");
         # a manager without a proof binds nobody
         HttpClientConnectionManager m3(<HttpClientConnectionManagerOptions>{});
         on_exit m3.closeAll();
         assertNothing(m3.getUnboundOrigin(urls.other));
+    }
+
+    #! Returns the identity of a request in which code of the given Program had a part
+    private HttpClientOwnerIdentity getPart(Program p) {
+        HttpClientConnectionManager m = p.callFunction("create", urls.own);
+        on_exit m.closeAll();
+        *HttpClientOwnerIdentity part = HttpClientOwnerIdentity::getStarter(p.callFunction("decide", m, urls.own), ());
+        assertTrue(part && part.isRestricted(), "premise: a limited request");
+        return part;
+    }
+
+    #! The decision counts in the scope of its starter only, and neither in a limited step nor for other code
+    private ioThreadTest() {
+        Program p = getProgram("ir");
+        HttpClientConnectionManager m = getOwnManager(p);
+        on_exit m.closeAll();
+        HttpClientConnectionManager own(<HttpClientConnectionManagerOptions>{}, HttpClientCreatorProof::get(urls.own));
+        on_exit own.closeAll();
+        # the closure does not keep its Program, which must exist until the results are there
+        Program borrower = getProgram("ir");
+        OwnedManagerLibrary::DecisionProbe op(m, p.callFunction("decide", m, urls.other), urls.other, own,
+            new HttpClientOwnerIdentity(), getPart(p), borrower.callFunction("store_with", m));
+        # the sandbox of the owner governs what the I/O thread does
+        p.callFunction("go", sub () { op.submit(); });
+        hash<auto> results = op.results.get(30s);
+        assertEq({
+            "without a scope": "PERMISSION-DENIED",
+            "the starter": "stored",
+            "without a starter": "PERMISSION-DENIED",
+            "after the inner scope": "stored",
+            "a limited step": "PERMISSION-DENIED",
+            "code that has a caller": "PERMISSION-DENIED",
+            "after both": "stored",
+            "after the scope": "PERMISSION-DENIED",
+            "the manager gives the origin": True,
+            "decided without a caller": False,
+        }, results);
     }
 }

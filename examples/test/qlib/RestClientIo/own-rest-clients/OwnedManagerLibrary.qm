@@ -288,6 +288,103 @@ public class ScopeProbe inherits Qore::AbstractPollOperation {
     auto getOutput() {}
 }
 
+#! Stores a cookie in an I/O thread for requests whose starter decided their origin
+public class DecisionProbe inherits Qore::AbstractPollOperation {
+    public {
+        #! one hash with the result of each call
+        Queue results();
+    }
+
+    private {
+        #! the manager that the decision is for, and the starter that made it, for whom no thread acts
+        HttpClientIo::HttpClientConnectionManager mgr;
+        HttpClientIo::HttpClientOwnerIdentity id;
+        string url;
+        #! a manager of trusted code, with a proof, and this code, for which a thread acts
+        HttpClientIo::HttpClientConnectionManager own;
+        HttpClientIo::HttpClientOwnerIdentity own_id;
+        #! the identity of a request in which restricted code had a part
+        HttpClientIo::HttpClientOwnerIdentity part;
+        #! code of a sandbox that stores a cookie with the manager, which it does not own
+        code borrower;
+    }
+
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientOwnerIdentity id, string url,
+            HttpClientIo::HttpClientConnectionManager own, HttpClientIo::HttpClientOwnerIdentity own_id,
+            HttpClientIo::HttpClientOwnerIdentity part, code borrower) {
+        self.mgr = mgr;
+        self.id = id;
+        self.url = url;
+        self.own = own;
+        self.own_id = own_id;
+        self.part = part;
+        self.borrower = borrower;
+    }
+
+    submit() {
+        EventNotifier start();
+        start.notify();
+        own.submitPollOperation(<SocketPollOperationInfo>{"sock": start, "spop": self, "to": 30s,
+            "owner": "AsyncRequestOriginDecision"});
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        hash<auto> rv = {};
+        try {
+            rv."without a scope" = store();
+            {
+                HttpClientIo::HttpClientRequestScope scope(mgr, id);
+                rv."the starter" = store();
+                {
+                    HttpClientIo::HttpClientRequestScope nobody(mgr);
+                    rv."without a starter" = store();
+                }
+                rv."after the inner scope" = store();
+                rv."a limited step" = HttpClientIo::HttpClientOwnerIdentity::callLimited(part, string sub () {
+                    return store();
+                });
+                try {
+                    rv."code that has a caller" = borrower(url);
+                } catch (hash<ExceptionInfo> ex) {
+                    rv."code that has a caller" = ex.err + ": " + ex.desc;
+                }
+                rv."after both" = store();
+            }
+            rv."after the scope" = store();
+            {
+                # the manager binds nobody here, and still a thread without a caller decides nothing
+                HttpClientIo::HttpClientRequestScope scope(own, own_id);
+                hash<UrlInfo> info = parse_url(url);
+                string key = HttpClientIo::HttpClientCreatorProof::getOriginKey(False, info.host, info.port);
+                rv."the manager gives the origin" = own.getUnboundOrigin(url) === key;
+                own_id.decideOrigin(own, url);
+                rv."decided without a caller" = own_id.isDecidedOrigin(own, key);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv.error = ex.err + ": " + ex.desc;
+        }
+        results.push(rv);
+    }
+
+    #! Stores a cookie in a jar that no request uses: only the origin is checked
+    private string store() {
+        try {
+            mgr.storeResponseCookies(url, "/", {"set-cookie": "s=1; Path=/"}, new HttpClientIo::CookieJar());
+            return "stored";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    string getGoal() { return "store"; }
+
+    string getState() { return "storing"; }
+
+    bool goalReached() { return results.size() > 0; }
+
+    auto getOutput() {}
+}
+
 #! Calls the method that follows a redirect twice
 public class TwiceClient inherits RestClientIo::RestClientIo {
     public {
