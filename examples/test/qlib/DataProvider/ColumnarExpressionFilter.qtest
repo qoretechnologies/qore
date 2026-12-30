@@ -44,9 +44,6 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                 "supports int/float buffers with int/float operands",
             "RUNTIME-OVERLOAD-ERROR: no variant matching 'abs(list<int>)' can be found; the following "
                 "variants were tested:",
-            "BUFFER-OPERATION-ERROR: cannot apply '<' to buffer<int64> and buffer<string>; buffer "
-                "comparisons support numeric buffers with int/float operands, bool buffers with bool "
-                "operands, or string buffers with string operands",
             "BUFFER-OPERATION-ERROR: cannot apply '<' to buffer<int64> and buffer<bool>; buffer "
                 "comparisons support numeric buffers with int/float operands, bool buffers with bool "
                 "operands, or string buffers with string operands",
@@ -73,7 +70,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "calculation": {"n": (1, 4), "x": (3, 4), "s": KindErrors[1], "b": KindErrors[2], "d": (1, 2, 3, 4),
                 "l": ()},
             "function": {"n": (1, 4), "x": (3, 4), "s": (3,), "b": (), "d": (1, 2, 3, 4), "l": KindErrors[3]},
-            "two columns": {"n": (), "x": (3,), "s": KindErrors[4], "b": KindErrors[5], "d": (1, 2, 3, 4),
+            "two columns": {"n": (), "x": (3,), "s": (3,), "b": KindErrors[4], "d": (1, 2, 3, 4),
                 "l": ()},
             "isNotNull": {"n": (1, 2, 3, 4), "x": (1, 2, 3, 4), "s": (1, 2, 3, 4), "b": (1, 2, 3, 4),
                 "d": (1, 2, 3, 4), "l": (1, 2, 3, 4)},
@@ -118,6 +115,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("one condition in two threads", \threadFilters());
         addTestCase("comparisons with constants of each type", \constantTypeFilters());
         addTestCase("conditions of each kind on columns of each type", \kindFilters());
+        addTestCase("text compared with numbers", \textNumberFilters());
         addTestCase("an error in one part of a condition", \errorOrderFilters());
         addTestCase("an unknown part below \"not\"", \unknownBelowNotFilters());
         addTestCase("a cancelled thread", \cancelledFilters());
@@ -991,7 +989,8 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
 
     #! Each kind of condition finds what it found before the kinds were told apart by their operator
     /** Where no value is missing, neither the records found nor the errors may change: the values were taken from the
-        filter before that change, also where the evaluation of a single record gives another result
+        filter before that change, also where the evaluation of a single record gives another result.  The exception is
+        a column of numbers compared with one of text, which gives what a single record gives, no longer an error.
     */
     kindFilters() {
         hash<auto> columns = getTypeColumns();
@@ -1050,6 +1049,99 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                 assertEq(i.value[1], found.value, i.key + ": " + found.key);
             }
         }
+    }
+
+    #! A block compares text with a number as a single record does, whichever of them is the column
+    textNumberFilters() {
+        hash<auto> columns = {
+            "id": new buffer<int64>((1, 2, 3, 4, 5)),
+            "x": new buffer<float64>((0.5, 0.1 + 0.2, 5.0, 123456789.12, 300.0)),
+            "y": new buffer<*float64>((0.5, 0.1 + 0.2, NOTHING, 5.0, 300.0)),
+            "n": new buffer<int64>((5, 0, 12, 300, -1)),
+            "m": new buffer<*int64>((5, NOTHING, 12, 300, 0)),
+            "s": ("5", "0.5", "abc", "0.30000000000000000", "3e2"),
+            "t": ("5", "0.5", NOTHING, "0.30000000000000000", "3e2"),
+        };
+        # by hand: what a record gives
+        hash<string, list<auto>> known = {
+            "longer text is a number": (e("==", (f("x"), "0.30000000000000000")), (2,)),
+            "text with an exponent is a number": (e("==", (f("n"), "3e2")), (4,)),
+            "the order of a float and text": (e(">", (f("x"), "5")), (4, 5)),
+            "an integer and text": (e("==", (f("n"), "5")), (1,)),
+            "an integer and text, missing value": (e("!=", (f("m"), "5")), (3, 4, 5)),
+            "in, integers": (e("in", (f("n"), ("5", "12"))), (1, 3)),
+            "not in, missing value": (e(DP_OP_NOT_IN, (f("m"), ("5", "12"))), (4, 5)),
+            "between": (e("between", (f("n"), "0", "12")), (1, 2, 3)),
+            "inRange": (e(DP_OP_RANGE, (f("n"), "0", "12")), (1, 2)),
+            "a calculation": (e("==", (e("+", (f("n"), 1)), "6")), (1,)),
+            "a text column and an integer": (e("==", (f("s"), 5)), (1,)),
+            "a text column with an exponent": (e("==", (f("s"), 300)), (5,)),
+            "a text column with longer text": (e("==", (f("s"), 0.3)), (4,)),
+            "a column of numbers and one of text": (e("==", (f("n"), f("s"))), (1,)),
+        };
+        foreach hash<auto> i in (known.pairIterator()) {
+            assertEq(i.value[1], recordIds(columns, i.value[0]), i.key + ": record");
+            foreach hash<auto> found in (filterBoth(columns, i.value[0]).pairIterator()) {
+                assertEq(i.value[1], found.value, i.key + ": " + found.key);
+            }
+        }
+
+        # the integers of a column of dates are not compared with text
+        hash<auto> dated = columns + {"d": (map 2026-01-01Z + days($1), columns.id.toList())};
+        foreach hash<DataProviderExpression> expr in (e("==", (f("d"), "5")), e("in", (f("d"), ("5", "12"))),
+            e("<", (f("d"), f("s"))), e("==", (e("+", (f("d"), 1)), "5")), e("!=", (e("+", (f("d"), 1)), "5")),
+            e("!=", (f("s"), e("+", (f("d"), 1))))) {
+            auto result = filterBoth(dated, expr).ColumnarResult;
+            assertEq(NT_STRING, result.typeCode(), sprintf("date column, %s: %y", expr.exp, result));
+        }
+
+        list<auto> texts = ("5", "5.0", "0.5", "0.3", "0.30000000000000000", "3e2", "1e400", "abc", "");
+        list<auto> numbers = (0, 5, 300, 0.3, 0.5, 5.0, 0.3n, 5n);
+        # the number of conditions that found some records but not all
+        int found = 0;
+        foreach string c in (("x", "y", "n", "m", "s", "t")) {
+            bool text = c == "s" || c == "t";
+            foreach auto v in (text ? numbers : texts) {
+                hash<string, hash<DataProviderExpression>> conditions = {
+                    "in": e("in", (f(c), (v, text ? 12 : "12"))),
+                    "not in": e(DP_OP_NOT_IN, (f(c), (v, text ? 12 : "12"))),
+                    "between": e("between", (f(c), v, text ? 400 : "400")),
+                    "inRange": e(DP_OP_RANGE, (f(c), v, text ? 400 : "400")),
+                    "or": e("||", (e("==", (f(c), v)), e("==", (f("id"), 2)))),
+                    "and": e("&&", (e("!=", (f(c), v)), e(">", (f("id"), 1)))),
+                };
+                foreach string op in (("==", "!=", "<", "<=", ">", ">=")) {
+                    conditions{op} = e(op, (f(c), v));
+                    conditions{"value " + op} = e(op, (v, f(c)));
+                    conditions{"not " + op} = e("!", (e(op, (f(c), v)),));
+                    if (!text) {
+                        conditions{"calculation " + op} = e(op, (e("+", (f(c), 0)), v));
+                    }
+                }
+                found += checkRecordResults(columns, conditions, sprintf("%s, %s %y", c, v.type(), v));
+            }
+            foreach string other in (text ? ("x", "y", "n", "m") : ("s", "t")) {
+                found += checkRecordResults(columns, (map {$1: e($1, (f(c), f(other)))},
+                    ("==", "!=", "<", "<=", ">", ">=")), sprintf("%s, column %s", c, other));
+            }
+        }
+        assertGt(0, found, "some conditions found some of the records");
+    }
+
+    #! Checks that both blocks find what single records give; returns how many conditions found some records only
+    private int checkRecordResults(hash<auto> columns, hash<auto> conditions, string label) {
+        int some = 0;
+        foreach hash<auto> i in (conditions.pairIterator()) {
+            auto expected = recordIds(columns, i.value);
+            assertEq(NT_LIST, expected.typeCode(), sprintf("%s, %s: no error for a record", label, i.key));
+            if (expected && expected.size() < columns.id.size()) {
+                ++some;
+            }
+            foreach hash<auto> found in (filterBoth(columns, i.value).pairIterator()) {
+                assertEq(expected, found.value, sprintf("%s, %s: %s", label, i.key, found.key));
+            }
+        }
+        return some;
     }
 
     #! In a block with a missing value, the parts of a condition are evaluated for each record from left to right

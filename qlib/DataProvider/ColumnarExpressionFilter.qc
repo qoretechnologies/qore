@@ -713,9 +713,27 @@ public class ColumnarExpressionFilter {
                 if (value.typeCode() == NT_NUMBER) {
                     return;
                 }
+                if (isComparedByValue(df, field, value)) {
+                    return makeDataFrameRowMaskFromMask(compareVectorToMask(df.getColumn(field), op, value, True));
+                }
                 return df.column(field).compare(op, value);
         }
         return;
+    }
+
+    #! Returns @ref True if a DataFrame would compare a column with a value differently from a single record
+    /** A DataFrame compares text with a number as the operators of the language do.  A single record takes longer text
+        and text with an exponent as a number; such text can be the value, or be in the column.
+    */
+    private static bool isComparedByValue(auto df, string field, auto value) {
+        bool text = value.typeCode() == NT_STRING;
+        if (text ? dp_cmp_text(value, 0).typeCode() == NT_STRING
+            : (value.typeCode() != NT_INT && value.typeCode() != NT_FLOAT)) {
+            return False;
+        }
+        list<string> types = df.dtypes();
+        *string type = (map {$1: types[$#]}, df.columnNames()){field};
+        return text ? inlist(type, ("float64", "int64", "auto")) : type == "string";
     }
 
     #! Builds a DataFrame row mask for one between expression, if supported
@@ -1124,10 +1142,11 @@ public class ColumnarExpressionFilter {
             return;
         }
         value = normalizeColumnarComparisonValue(records, field, value);
+        bool by_value = isTextWithNumber(records, <DataProviderFieldReference>{"field": field}, column, value);
         if (value.typeCode() == NT_NUMBER || (value.typeCode() == NT_FLOAT && isDecimalOperand(column))
-                || column.fullType() == "buffer<*decimal128>") {
-            # a float element is compared with a number as DPQL compares them, element by element
-            return compareVectorToMask(column, op, value);
+                || column.fullType() == "buffer<*decimal128>" || by_value) {
+            # a float element is compared with a number as DPQL compares them, element by element; so is text
+            return compareVectorToMask(column, op, value, by_value);
         }
 
         switch (op) {
@@ -1144,7 +1163,7 @@ public class ColumnarExpressionFilter {
             case DP_SEARCH_OP_LE:
                 return column <= value;
         }
-        return compareVectorToMask(column, op, value);
+        return compareVectorToMask(column, op, value, False);
     }
 
     #! Builds a boolean buffer mask for one dense between expression
@@ -1253,7 +1272,7 @@ public class ColumnarExpressionFilter {
         if (field) {
             value = normalizeColumnarComparisonValue(records, field, value);
         }
-        return compareVectorToMask(vector.value, op, value);
+        return compareVectorToMask(vector.value, op, value, isTextWithNumber(records, value_expr, vector.value, value));
     }
 
     #! Builds a boolean buffer mask for one expression-to-expression comparison
@@ -1263,7 +1282,8 @@ public class ColumnarExpressionFilter {
         if (!lhs || !rhs || !lhs.vector || !rhs.vector) {
             return;
         }
-        return compareVectorsToMask(lhs.value, op, rhs.value);
+        return compareVectorsToMask(lhs.value, op, rhs.value, isTextWithNumber(records, lhs_expr, lhs.value, rhs.value,
+            rhs_expr));
     }
 
     #! Evaluates a supported expression against a ColumnarResult, preserving dense buffers when possible
@@ -1327,6 +1347,46 @@ public class ColumnarExpressionFilter {
     private static bool isDecimalOperand(auto value) {
         return value.typeCode() == NT_NUMBER || (value.typeCode() == NT_BUFFER
             && inlist(value.fullType(), ("buffer<decimal128>", "buffer<*decimal128>")));
+    }
+
+    #! Returns @ref True if one side of a comparison is text and the other one a number
+    /** The operators of a buffer refuse such a pair; each value is compared as in a single record.  The integers of a
+        column of dates or durations are no numbers of the record, so the pair is still refused for them, also in a
+        calculation.
+    */
+    private static bool isTextWithNumber(auto records, auto lhs_expr, auto lhs, auto rhs, auto rhs_expr = NOTHING) {
+        *bool lhs_text = isText(lhs);
+        *bool rhs_text = isText(rhs);
+        if (!exists lhs_text || !exists rhs_text || lhs_text == rhs_text) {
+            return False;
+        }
+        return !AbstractDataProcessor::isColumnarResult(records)
+            || (!hasTemporalColumn(records, lhs_expr) && !hasTemporalColumn(records, rhs_expr));
+    }
+
+    #! Returns @ref True if a column of the expression has dates or durations as integers
+    private static bool hasTemporalColumn(auto records, auto expr) {
+        if (isTopLevelFieldReference(expr)) {
+            return isDenseTemporalSchema(getColumnarResultFieldSchema(records, expr.field));
+        }
+        return expr instanceof hash<DataProviderExpression> && (any hasTemporalColumn(records, $1), expr.args);
+    }
+
+    #! Returns @ref True for text, @ref False for a number, and @ref nothing for another value; a buffer by its type
+    private static *bool isText(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return True;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                return False;
+            case NT_BUFFER: {
+                string type = value.fullType();
+                return type.find("string") >= 0 ? True : (type.find("bool") >= 0 ? NOTHING : False);
+            }
+        }
+        return;
     }
 
     private static bool isFloatBuffer(auto value) {
@@ -1595,13 +1655,14 @@ public class ColumnarExpressionFilter {
     }
 
     #! Compares a vector against a scalar and returns a dense boolean mask
-    private static *auto compareVectorToMask(auto vector, string op, auto value) {
+    private static *auto compareVectorToMask(auto vector, string op, auto value, bool by_value) {
         # A missing decimal or float has DPQL null semantics even for !=. A native comparison would leave
         # a missing bit in the result and could not supply a boolean DataFrame row mask.
         if (vector.typeCode() == NT_BUFFER && isNativeBufferComparisonOperator(op)
                 && exists value && value.typeCode() != NT_NULL && value.typeCode() != NT_NUMBER
                 && !inlist(vector.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
-                && !(value.typeCode() == NT_FLOAT && isDecimalOperand(vector))) {
+                && !(value.typeCode() == NT_FLOAT && isDecimalOperand(vector))
+                && !by_value) {
             switch (op) {
                 case DP_SEARCH_OP_EQ:
                     return vector == value;
@@ -1629,13 +1690,14 @@ public class ColumnarExpressionFilter {
     }
 
     #! Compares two vectors and returns a dense boolean mask
-    private static *auto compareVectorsToMask(auto lhs, string op, auto rhs) {
+    private static *auto compareVectorsToMask(auto lhs, string op, auto rhs, bool by_value) {
         if (lhs.typeCode() == NT_BUFFER && rhs.typeCode() == NT_BUFFER
                 && isNativeBufferComparisonOperator(op)
                 && !inlist(lhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
                 && !inlist(rhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
                 && !(isDecimalOperand(lhs) && isFloatBuffer(rhs))
-                && !(isDecimalOperand(rhs) && isFloatBuffer(lhs))) {
+                && !(isDecimalOperand(rhs) && isFloatBuffer(lhs))
+                && !by_value) {
             switch (op) {
                 case DP_SEARCH_OP_EQ:
                     return lhs == rhs;
