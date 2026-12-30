@@ -30,6 +30,8 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
         bool live = False;
         #! called once by connect(), before the client is connected
         *code connecting;
+        #! called once by connect(), after the client is connected
+        *code connected;
         #! called once by disconnect(), after the client is disconnected
         *code disconnected;
     }
@@ -44,6 +46,9 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
         }
         if (live) {
             open = True;
+        }
+        if (*code call = remove connected) {
+            call();
         }
         return {};
     }
@@ -121,6 +126,10 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         addTestCase("the old client is started during a change", \startedAgainTest());
         addTestCase("the client is changed during its start", \changedInStartTest());
         addTestCase("the provider is deleted during the start of its client", \deletedInStartTest());
+        addTestCase("the provider gets the client back during its start", \givenBackTest());
+        addTestCase("another provider gets the client during its start", \passedOnTest());
+        addTestCase("a copy starts the client", \copiedStartTest());
+        addTestCase("the thread that starts a replaced client is cancelled", \cancelledStartTest());
         set_return_value(main());
     }
 
@@ -253,6 +262,108 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         assertTrue(provider.current() === second);
         assertEq((False, True), (first.open, second.open));
         assertEq(1, second.connects);
+    }
+
+    #! The start does not disconnect a client that the provider uses again
+    givenBackTest() {
+        OfflineClient first = getLiveClient();
+        OfflineClient second = getLiveClient();
+        TestDelayedProvider provider(first);
+        first.connecting = sub () {
+            provider.updateConnectionObjects(second, second);
+            provider.updateConnectionObjects(first, first);
+        };
+        provider.observersReady();
+        assertTrue(provider.current() === first);
+        assertEq((True, False), (first.open, second.open));
+        # the end of the provider disconnects it
+        first.connecting = sub () {
+            provider.updateConnectionObjects(second, second);
+            provider.updateConnectionObjects(first, first);
+            delete provider;
+        };
+        provider.observersReady();
+        assertEq((False, False), (first.open, second.open));
+    }
+
+    #! A client whose events another provider needs stays connected
+    passedOnTest() {
+        OfflineClient first = getLiveClient();
+        OfflineClient second = getLiveClient();
+        OfflineClient unused = getLiveClient();
+        TestDelayedProvider provider(first);
+        TestDelayedProvider other(unused);
+        RecordingObserver observer();
+        other.registerObserver(observer);
+        other.observersReady();
+        first.connecting = sub () {
+            provider.updateConnectionObjects(second, second);
+            other.updateConnectionObjects(first, first);
+        };
+        provider.observersReady();
+        assertTrue(other.current() === first);
+        assertEq((True, True, False), (first.open, second.open, unused.open));
+        assertEq(1, first.getObserverCount());
+    }
+
+    #! The client of the original is not disconnected when a copy that starts it gets another client or is deleted
+    copiedStartTest() {
+        foreach string how in (("changed", "deleted")) {
+            OfflineClient first = getLiveClient();
+            OfflineClient second = getLiveClient();
+            TestDelayedProvider provider(first);
+            provider.observersReady();
+            TestDelayedProvider copied = provider.copy();
+            first.connecting = sub () {
+                if (how == "changed") {
+                    copied.updateConnectionObjects(second, second);
+                } else {
+                    delete copied;
+                }
+            };
+            copied.observersReady();
+            assertEq((True, 0), (first.open, first.disconnects), how);
+            assertTrue(provider.current() === first, how);
+            # the changes of the original and of the copy are independent
+            OfflineClient third = getLiveClient();
+            provider.updateConnectionObjects(third, third);
+            assertEq((False, True), (first.open, third.open), how);
+            if (how == "changed") {
+                assertTrue(second.open, how);
+                delete copied;
+                assertEq((False, True), (second.open, third.open), how);
+            }
+        }
+    }
+
+    #! A cancelled thread disconnects the client as well
+    cancelledStartTest() {
+        OfflineClient first = getLiveClient();
+        OfflineClient second = getLiveClient();
+        TestDelayedProvider provider(first);
+        Queue ended();
+        first.connecting = sub () { provider.updateConnectionObjects(second, second); };
+        first.connected = sub () {
+            int tid = gettid();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid, "test");
+            }();
+            defer_thread_cancel(sub () { done.waitForZero(HangGuard); });
+        };
+        background sub () {
+            try {
+                provider.observersReady();
+            } catch () {
+                # the cancellation may be raised after the start
+            }
+            clear_thread_cancel();
+            ended.push(True);
+        }();
+        ended.get(HangGuard);
+        assertEq((False, True), (first.open, second.open));
+        assertTrue(provider.current() === second);
     }
 
     deletedInStartTest() {

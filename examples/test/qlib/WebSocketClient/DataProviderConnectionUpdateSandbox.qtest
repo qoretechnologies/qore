@@ -75,6 +75,23 @@ class CountingClient inherits WebSocketClient::WebSocketClientWithSerialization 
     }
 }
 
+#! Makes a call before it connects
+class StartedClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    public {
+        *code connecting;
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
+        if (*code call = remove connecting) {
+            call();
+        }
+        return WebSocketClientWithSerialization::connect(opts, \info);
+    }
+}
+
 #! Records the messages that it gets
 class RecordingObserver inherits DataProvider::Observer {
     public {
@@ -127,6 +144,10 @@ object sub make_client(string url) {
 
 object sub make_provider(object client) {
     return new WebSocketClient::WebSocketClientDelayedDataProvider({"wsclient": client});
+}
+
+nothing sub start_provider(object provider) {
+    provider.observersReady();
 }
 
 object sub make_subclass(object client) {
@@ -220,6 +241,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("DataProviderConnectionUpdateSandbox", "1.0", \ARGV) {
         addTestCase("a provider that sandboxed code created", \sandboxProviderTest());
+        addTestCase("trusted code changes the client while sandboxed code starts it", \changedInStartTest());
         addTestCase("a provider and clients that were created for sandboxed code", \containerTest());
         addTestCase("the client of the sandbox gives way to a client of trusted code", \mixedTest());
         addTestCase("the logger of the provider", \loggerTest());
@@ -322,15 +344,19 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
     }
 
     #! The provider uses the new client, the old one has ended, and the events arrive
+    /** @param new_path the path of the new connection, if it was not checked before
+    */
     private checkChanged(object provider, object old_client, object new_client, RecordingObserver observer,
-            string old_path, string new_path) {
+            string old_path, *string new_path) {
         waitClosed(old_path);
         assertFalse(old_client.isOpen());
         assertEq(0, old_client.getObserverCount());
         assertTrue(new_client.isOpen());
         assertTrue(provider.isConnected());
         assertEq(1, new_client.getObserverCount());
-        checkMessage(observer, new_path);
+        if (new_path) {
+            checkMessage(observer, new_path);
+        }
         assertEq(0, observer.messages.size());
     }
 
@@ -365,6 +391,24 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         provider.updateConnectionObjects(third, third);
         checkChanged(provider, second, third, observer, "two", "three");
         stop(third, "three");
+    }
+
+    #! The client of trusted code is disconnected for the change of trusted code, not for the start of sandboxed code
+    changedInStartTest() {
+        Program p = program();
+        StartedClient first({"url": url("one"), "timeout": 20s, "connect_timeout": 20s});
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer();
+        provider.registerObserver(observer);
+        WebSocketClientWithSerialization second = client("two");
+        first.connecting = sub () {
+            provider.updateConnectionObjects(second, second);
+            checkMessage(observer, "two");
+        };
+        p.callFunction("start_provider", provider);
+        assertEq("one", handler.opened.get(20s).path);
+        checkChanged(provider, first, second, observer, "one", NOTHING);
+        stop(second, "two");
     }
 
     containerTest() {
