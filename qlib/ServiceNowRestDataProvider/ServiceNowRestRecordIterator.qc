@@ -24,7 +24,14 @@
 
 #! contains all public definitions in the ServiceNowRestDataProvider module
 public namespace ServiceNowRestDataProvider {
-#! Defines the record iterator class for Table-based iterators
+#! Reads ServiceNow Table API records one page at a time
+/** The Table API does not provide a snapshot. The iterator uses the requested order with
+    \c sys_id as a tie breaker and follows offsets. Concurrent inserts, deletes or changes
+    to sort fields can move records between pages. A changed total alone is allowed.
+
+    @throw SEARCH-ERROR the server returns an invalid page, repeats a record within a page
+    or across consecutive pages, or ends the results before the reported total
+*/
 public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIterator<hash<auto>> {
     public {
         #! The operators of encoded queries
@@ -57,7 +64,16 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
         hash<ServiceNowRestRecordInfo> record_info;
 
         #! record iterator
-        Qore::ListHashIterator i;
+        Qore::ListHashIterator i(());
+        string query;
+        int offset;
+        *int total;
+        bool more;
+        *list<auto> previous_rows;
+        bool repeated_single;
+        hash<string, bool> previous_ids = {};
+        bool hide_id;
+        const PageSize = 1000;
     }
 
     #! creates the iterator
@@ -69,24 +85,101 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
     */
     constructor(ServiceNowRestClient::ServiceNowRestClientIo rest, string name,
             hash<ServiceNowRestRecordInfo> record_info, *hash<auto> where_cond, *hash<auto> search_options)
-            : AbstractDataProviderRecordIterator(search_options.requires_result, search_options.max_records) {
+            : AbstractDataProviderRecordIterator(search_options.requires_result, search_options.max_records,
+                search_options.limit) {
         self.rest = rest;
         self.name = ServiceNowTableDataProvider::checkTableName(name);
         self.record_info = record_info;
 
-        # make query
-        *string query = makeQuery(cast<*hash<DataProviderExpression>>(where_cond), search_options);
-        try {
-            string uri = "table/" + encode_url(self.name, True);
-            if (query) {
-                uri += sprintf("?%s", query);
-            }
+        query = makeQuery(cast<*hash<DataProviderExpression>>(where_cond), search_options);
+        offset = search_options.offset ?? 0;
+        if (offset < 0 || (exists search_options.limit && search_options.limit < 0)) {
+            throw "SEARCH-OPTION-ERROR", "limit and offset must be nonnegative";
+        }
+        if (!exists search_options.limit || search_options.limit) {
+            fetchPage();
+        }
+    }
 
-            i = new ListHashIterator(rest.restGet(uri).body.response.result);
+    private fetchPage() {
+        more = False;
+        int size = PageSize;
+        if (getLimit() && getLimit() - getRecordCount() < size) {
+            size = getLimit() - getRecordCount();
+        }
+        string uri = sprintf("table/%s?%s&sysparm_limit=%d&sysparm_offset=%d",
+            encode_url(name, True), query, size, offset);
+        try {
+            auto resp = rest.restGet(uri);
+            auto rows = resp.body.response.result ?? resp.body.result;
+            # In XML a single result is a hash and an empty response has no result element.
+            if (resp.headers."content-type" =~ /xml/i) {
+                if (rows.typeCode() == NT_HASH) {
+                    rows = (rows,);
+                } else if (!exists rows) {
+                    rows = ();
+                }
+            }
+            if (rows.typeCode() != NT_LIST || rows.size() > size) {
+                throw "SEARCH-ERROR", "invalid ServiceNow result page";
+            }
+            *string count_text = resp.headers."x-total-count";
+            if (exists count_text) {
+                if (count_text !~ /^[0-9]+$/) {
+                    throw "SEARCH-ERROR", "invalid ServiceNow result count";
+                }
+                total = count_text.toInt();
+            }
+            # Bound memory to one page of IDs, even on an unlimited search.
+            hash<string, bool> ids = {};
+            foreach hash<auto> row in (rows) {
+                if (row.sys_id) {
+                    if (ids{row.sys_id} || previous_ids{row.sys_id}) {
+                        throw "SEARCH-ERROR", "repeated record in ServiceNow search";
+                    }
+                    ids{row.sys_id} = True;
+                }
+            }
+            previous_ids = ids;
+            int next_offset = offset + rows.size();
+            *list<auto> anonymous_rows;
+            *string link = resp.headers.link;
+            if (link && link =~ /rel\s*=\s*"?next\b/i) {
+                # Use only the offset, never send credentials to a URL supplied in a header.
+                *string off = (link =~ x/<[^>]*[?&]sysparm_offset=([0-9]+)(?:&[^>]*)?>\s*;\s*rel\s*=\s*"?next\b/i)[0];
+                if (!off || off.toInt() <= offset || off.toInt() < next_offset || off.toInt() > offset + size) {
+                    throw "SEARCH-ERROR", "invalid ServiceNow next page offset";
+                }
+                next_offset = off.toInt();
+                more = True;
+            } else if (exists total) {
+                more = next_offset < total;
+                if ((!rows && more) || (rows && next_offset > total)) {
+                    throw "SEARCH-ERROR", "incomplete ServiceNow result";
+                }
+            } else {
+                # With no page metadata even a short page can reflect a server-side cap.
+                # Without IDs or pagination metadata, compare whole raw pages. Two
+                # singleton pages can legitimately project the same value.
+                if (rows && !getLimit() && !ids) {
+                    bool repeated = rows == previous_rows;
+                    if (repeated && (rows.size() > 1 || repeated_single)) {
+                        throw "SEARCH-ERROR", "repeated ServiceNow page without sys_id or pagination metadata";
+                    }
+                    repeated_single = repeated;
+                    anonymous_rows = rows;
+                }
+                more = rows.size() > 0;
+            }
+            previous_rows = anonymous_rows;
+            if (!previous_rows) {
+                repeated_single = False;
+            }
+            offset = next_offset;
+            i = new ListHashIterator(rows);
         } catch (hash<ExceptionInfo> ex) {
-            # the query is added to the exception argument, which includes the response of an error response
-            hash<auto> ex_arg = ex.arg.typeCode() == NT_HASH ? ex.arg : {};
-            throw ex.err, ex.desc, ex_arg + {"query": query};
+            hash<auto> arg = ex.arg.typeCode() == NT_HASH ? get_exception_arg_hash(ex.arg) : {};
+            rethrow ex.err, ex.desc, arg + {"query": query};
         }
     }
 
@@ -107,6 +200,9 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
         hash<auto!> rv = {};
         if (*hash<auto> raw = i.getValue()) {
             rv += raw;
+            if (hide_id) {
+                remove rv.sys_id;
+            }
         }
         # convert JSON strings to native Qore date/time values: glide_date_time is in UTC (fixed offset 0),
         # while glide_date keeps its own calendar day
@@ -154,66 +250,28 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
 
     #! Returns the filter for a request
     *string makeQuery(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
-        string filter = "sysparm_exclude_reference_link=true&sysparm_suppress_pagination_header=true";
+        string filter = "sysparm_exclude_reference_link=true";
         if (search_options.columns) {
             filter += "&sysparm_fields=" + getColumnNames(search_options.columns);
-        }
-        if (where_cond) {
-            if (filter) {
-                filter += "&";
+            if (!inlist("sys_id", search_options.columns)) {
+                filter += ",sys_id";
+                hide_id = True;
             }
-            filter += "sysparm_query=" + doWhereExpression(where_cond, search_options);
+        }
+        list<string> terms = ();
+        if (where_cond) {
+            terms += doWhereExpression(where_cond, search_options);
         }
         if (search_options.orderby) {
-            if (filter) {
-                if (where_cond) {
-                    filter += "^";
-                } else {
-                    filter += "&sysparm_query=";
-                }
-            } else {
-                filter += "sysparm_query=";
-            }
-            filter += "ORDERBY" + getOrderBy(search_options.orderby);
+            terms += getOrderBy(search_options.orderby, "ORDERBY");
         }
         if (search_options.orderbydesc) {
-            if (filter) {
-                if (where_cond || search_options.orderby) {
-                    filter += "^";
-                } else {
-                    filter += "&sysparm_query=";
-                }
-            } else {
-                filter += "sysparm_query=";
-            }
-            filter += "ORDERBYDESC" + getOrderBy(search_options.orderbydesc);
+            terms += getOrderBy(search_options.orderbydesc, "ORDERBYDESC");
         }
-        if (search_options.groupby) {
-            if (filter) {
-                if (where_cond || search_options.orderby || search_options.orderbydesc) {
-                    filter += "^";
-                } else {
-                    filter += "&sysparm_query=";
-                }
-            } else {
-                filter += "sysparm_query=";
-            }
-            filter += "GROUPBY" + getColumnNames(search_options.groupby);
+        if (!inlist("ORDERBYsys_id", terms) && !inlist("ORDERBYDESCsys_id", terms)) {
+            terms += "ORDERBYsys_id";
         }
-        if (search_options.limit) {
-            if (filter) {
-                filter += "&";
-            }
-            filter += sprintf("sysparm_limit=%d", search_options.limit);
-        }
-        if (search_options.offset) {
-            if (filter) {
-                filter += "&";
-            }
-            filter += sprintf("sysparm_offset=%d", search_options.offset);
-        }
-
-        return filter;
+        return filter + "&sysparm_query=" + terms.join("^");
     }
 
     #! Returns the record description, if available
@@ -223,8 +281,8 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
         return record_info.record_type;
     }
 
-    private string getOrderBy(softlist<string> coll) {
-        return foldl $1 + "," + $2, (map $1, coll, checkColumnName($1));
+    private list<string> getOrderBy(softlist<string> coll, string op) {
+        return map op + $1, coll, checkColumnName($1);
     }
 
     private bool checkColumnName(string col) {
@@ -565,7 +623,17 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
         docs for more information
     */
     private bool nextImpl() {
-        return i.next();
+        while (!i.next()) {
+            if (!more) {
+                return False;
+            }
+            fetchPage();
+        }
+        return True;
+    }
+
+    private lastRecordImpl() {
+        more = False;
     }
 }
 }
