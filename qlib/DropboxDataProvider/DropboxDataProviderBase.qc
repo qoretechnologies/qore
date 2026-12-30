@@ -203,10 +203,12 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
                         && RestClientIo::RestClientIo::canRepeatRequest("POST", ex, inlist(path, (
-                            "/2/files/get_metadata", "/2/files/list_folder", "/2/files/list_folder/continue",
+                            "/2/files/get_metadata", "/2/files/get_temporary_link",
+                            "/2/files/list_folder", "/2/files/list_folder/continue",
                             "/2/files/list_revisions", "/2/files/search/continue_v2", "/2/files/search_v2",
                             "/2/sharing/list_file_members", "/2/sharing/list_shared_links",
-                            "/2/users/get_current_account", "/2/users/get_space_usage")))
+                            "/2/users/get_current_account", "/2/users/get_space_usage"))
+                            || inlist(path, AsyncJobStatusPaths.values()))
                         && retries < MaxIoRetries) {
                     ++retries;
                     debug("Dropbox I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,

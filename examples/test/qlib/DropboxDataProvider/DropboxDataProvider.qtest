@@ -835,6 +835,8 @@ public class DropboxDataProviderTest inherits QUnit::Test {
             {"action":"create-folder", "input":{"path":"reports/2026", "autorename":True}, "write":True},
             {"action":"upload-file", "input":{"file":{"name":"x.txt", "content":make_base64_string(binary("x")),
                 "mime_type":"text/plain"}}, "write":True},
+            {"action":"get-file-link", "input":{"path":"/x.txt"}, "write":False},
+            {"action":"check-job-status", "input":{"job_type":"delete_batch", "async_job_id":"j"}, "write":False},
             {"action":"get-metadata", "input":{"path":"/x.txt"}, "write":False},
             {"action":"download-file", "input":{"path":"/x.txt"}, "write":False},
         )) {
