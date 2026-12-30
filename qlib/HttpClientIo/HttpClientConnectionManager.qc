@@ -2299,7 +2299,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     removeConnectionFromPool(key, conn);
                 }
                 try {
-                    close_entry = recordClose(conn, "the leased connection was discarded", False);
+                    close_entry = recordClose(conn, "the leased connection was discarded");
                 } catch (hash<ExceptionInfo> ex) {
                 }
                 try {
@@ -4882,6 +4882,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
     #! Closes all connections; the manager closes its own, whoever's code runs (see closeAll())
     private:internal closeAllIntern() {
+        # the messages are passed on at the end, so that no error of the logger ends the teardown early
+        HttpClientDeferredLog::enter();
+        on_exit HttpClientDeferredLog::leave();
+
         {
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -5050,17 +5054,11 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                 remove pool;
             }
         }
+        list<HttpClientConnection> to_close = ();
         foreach string key in (keys pool_copy) {
-            foreach HttpClientConnection conn in (pool_copy{key}) {
-                recordClose(conn, "the connections of the manager were closed");
-                try {
-                    conn.close();
-                } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::DEBUG, "closeAll: close error for %s: %s",
-                        http_client_msg_key(key), log_get_masked_exception_summary(ex));
-                }
-            }
+            to_close += pool_copy{key};
         }
+        closeRecorded(to_close, "the connections of the manager were closed");
 
         # Final callback barrier: conn.close() above synchronously cancels
         # the in-flight poll ops, which queue terminal onComplete callbacks
@@ -5646,6 +5644,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         int idle_limit_us = opts.idle_timeout * 1000;
 
         list<HttpClientConnection> to_close = ();
+        # what was taken out of the pool belongs to nobody: it is closed however the block below is left
+        on_exit closeRecorded(to_close, all
+            ? "the idle connections of the manager were closed"
+            : "it was idle for longer than the idle timeout");
         {
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -5663,9 +5665,6 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                     if (!conn.isLeased() && conn.getOutstandingStreamCount() == 0
                             && (all || (now_mono_us - conn.getLastActivityMonotonicUs()) > idle_limit_us)) {
                         log(LoggerLevel::DEBUG, "closing idle connection to %s", http_client_msg_key(key));
-                        recordClose(conn, all
-                            ? "the idle connections of the manager were closed"
-                            : "it was idle for longer than the idle timeout");
                         push to_close, conn;
                         continue;
                     }
@@ -5677,12 +5676,6 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                 } else {
                     remove pool{key};
                 }
-            }
-        }
-        foreach HttpClientConnection conn in (to_close) {
-            try {
-                conn.close();
-            } catch () {
             }
         }
     }
@@ -6567,8 +6560,7 @@ printf("%d connection(s) migrated\n", migrated);
         RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
         on_exit HttpClientDeferredLog::writeUnlock(al);
         if (shutdown) {
-            recordClose(conn, "the manager is shutting down");
-            try { conn.close(); } catch () {}
+            closeRecorded((conn,), "the manager is shutting down");
             throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
         }
 
@@ -6927,12 +6919,13 @@ printf("%d connection(s) migrated\n", migrated);
                 # request raises the connection's own error (the server's), as with a connection that was closed
                 # before its reservation (#6193), and not the error of a submit on an ended session; the pool drops
                 # the closed connection at its next checkout
-                # logged before recordClose(), which reads the connection's active streams under the lock that the
-                # I/O thread holds while it records the session's error
-                log(LoggerLevel::DEBUG, "the QUIC session of %s connection %d ended before its first stream was "
-                    "reserved; closing it", conn.getProtocol(), conn.getConnectionId());
-                recordClose(conn, "its QUIC session ended before its first stream was reserved");
-                try { conn.close(); } catch () {}
+                {
+                    on_exit closeRecorded((conn,), "its QUIC session ended before its first stream was reserved");
+                    # logged before the close, which reads the connection's active streams under the lock that the
+                    # I/O thread holds while it records the session's error
+                    log(LoggerLevel::DEBUG, "the QUIC session of %s connection %d ended before its first stream was "
+                        "reserved; closing it", conn.getProtocol(), conn.getConnectionId());
+                }
                 @assert(conn.isClosed());
                 return conn;
             }
@@ -7227,6 +7220,9 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private heCommitWinner(HttpClientConnection winner, Http3ClientConnection h3conn,
             *Http2ClientConnection h2conn, *Http1ClientConnection h1conn, string key) {
+        # the messages are passed on at the end, so that no error of the logger leaves a loser open or loses the winner
+        HttpClientDeferredLog::enter();
+        on_exit HttpClientDeferredLog::leave();
         string proto = winner.getProtocol();
         if (proto == "h1") {
             log(LoggerLevel::DEBUG, "happy eyeballs: h1 won for %s after HTTP/2 was refused via ALPN (HTTP/3 %s)",
@@ -7247,12 +7243,13 @@ printf("%d connection(s) migrated\n", migrated);
         }
         # Close the losers before the winner is pool-inserted.  H3 is the only
         # candidate during the stagger phase, so there is no loser to close then.
+        list<HttpClientConnection> losers = ();
         foreach *HttpClientConnection conn in ((h3conn, h2conn, h1conn)) {
             if (conn && conn !== winner) {
-                recordClose(conn, "it lost the protocol race (happy eyeballs)");
-                try { conn.close(); } catch () {}
+                push losers, conn;
             }
         }
+        closeRecorded(losers, "it lost the protocol race (happy eyeballs)");
         {
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -7467,9 +7464,8 @@ printf("%d connection(s) migrated\n", migrated);
             h1conn.setManagerContext(self, key);
             submitConnectionToController(key, h1conn);
         } catch (hash<ExceptionInfo> ex) {
-            recordClose(h1conn, sprintf("it could not be submitted to the I/O controller: %s",
+            closeRecorded((h1conn,), sprintf("it could not be submitted to the I/O controller: %s",
                 log_get_masked_exception_summary(ex)));
-            try { h1conn.close(); } catch () {}
             rethrow;
         }
         return h1conn;
@@ -7691,10 +7687,10 @@ printf("%d connection(s) migrated\n", migrated);
             h3conn.setManagerContext(self, key);
             submitConnectionToController(key, h3conn);
         } catch (hash<ExceptionInfo> ex) {
+            # a connection that was created but could not be submitted is not left open, also if the logger throws
+            heCloseLegs(h3conn);
             log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation for %s failed (%s), using H2",
                 http_client_msg_key(key), log_get_masked_exception_summary(ex));
-            # a connection that was created but could not be submitted is not left open
-            heCloseLegs(h3conn);
             # H3 not available — just return H2
             {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
@@ -9209,8 +9205,7 @@ printf("%d connection(s) migrated\n", migrated);
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
             if (shutdown) {
-                recordClose(new_conn, "the manager is shutting down");
-                try { new_conn.close(); } catch () {}
+                closeRecorded((new_conn,), "the manager is shutting down");
                 throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
             }
             # the lock of the pool was not held while the connection was created: another request, or the winner of a
@@ -9372,11 +9367,11 @@ printf("%d connection(s) migrated\n", migrated);
             h3conn.setManagerContext(self, key);
             submitConnectionToController(key, h3conn);
         } catch (hash<ExceptionInfo> ex) {
+            # a connection that was created but could not be submitted is not left open, also if the logger throws
+            heCloseLegs(h3conn);
             log(LoggerLevel::DEBUG,
                 "happy eyeballs (async): H3 creation for %s failed (%s), using H2",
                 http_client_msg_key(key), log_get_masked_exception_summary(ex));
-            # a connection that was created but could not be submitted is not left open
-            heCloseLegs(h3conn);
             {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -10214,16 +10209,42 @@ printf("%d connection(s) migrated\n", migrated);
         @param log_dead @ref True to log each one as a dead connection that is evicted
     */
     private closeEvictedConnections(list<HttpClientConnection> conns, string reason, bool log_dead = False) {
+        closeRecorded(conns, reason, log_dead);
+    }
+
+    #! Internal: records and closes connections, every one of them, and logs it after that
+    /** The one way to close connections with a reason: @ref recordClose() itself does not log, so that no message, and
+        so no error of the logger, comes between the record and the close.  Everything is recorded and closed with the
+        cancellation of the thread deferred (a loop statement is a cancellation point of its own, so a cancellation
+        deferred only in each iteration would end the loop before the next one).  Then each close is logged: an error
+        of the logger, also an interrupt or a sandbox limit, ends the logging and is raised as it is, with every
+        connection closed and recorded.  Under a lock of the manager, or in another section of
+        @ref HttpClientDeferredLog, the messages are passed on when the section ends.
+
+        @param conns the connections
+        @param reason why they are closed (see @ref recordClose())
+        @param log_dead @ref True to log each one as a dead connection that is evicted
+    */
+    private closeRecorded(list<HttpClientConnection> conns, string reason, bool log_dead = False) {
         list<hash<auto>> entries = ();
         defer_thread_cancel(sub () {
             foreach HttpClientConnection conn in (conns) {
                 # an unexpected error of the record leaves no connection open: the connection is closed, without the
                 # log of its close
+                *hash<auto> entry;
                 try {
-                    push entries, recordClose(conn, reason, False);
+                    entry = recordClose(conn, reason);
                 } catch (hash<ExceptionInfo> ex) {
                 }
-                try { conn.close(); } catch () {}
+                *string error;
+                try {
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    error = log_get_masked_exception_summary(ex);
+                }
+                if (entry) {
+                    push entries, entry + {"close_error": error};
+                }
             }
         });
         foreach hash<auto> entry in (entries) {
@@ -10246,17 +10267,7 @@ printf("%d connection(s) migrated\n", migrated);
         @note Called without pool_lock.
     */
     private closeOutsidePool(HttpClientConnection conn, string reason) {
-        *hash<auto> entry;
-        defer_thread_cancel(sub () {
-            try {
-                entry = recordClose(conn, reason, False);
-            } catch (hash<ExceptionInfo> ex) {
-            }
-            try { conn.close(); } catch () {}
-        });
-        if (entry) {
-            logRecordedClose(entry);
-        }
+        closeRecorded((conn,), reason);
     }
 
     #! Internal: returns @ref True if the pool of a key holds \c max_connections_per_host open connections
@@ -10634,7 +10645,7 @@ printf("%d connection(s) migrated\n", migrated);
             # everything that later requests need is remembered before the first message is logged: an error of the
             # logger must not make the next request repeat the attempt that failed
             hash<auto> close_entry = recordClose(conn, sprintf("its I/O operation failed: %s",
-                log_get_masked_exception_summary(result.ex)), False);
+                log_get_masked_exception_summary(result.ex)));
             bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
@@ -10673,7 +10684,7 @@ printf("%d connection(s) migrated\n", migrated);
             # remembered before the first message is logged, as above
             hash<auto> close_entry = recordClose(conn, op_err
                 ? sprintf("its I/O operation closed: %s", log_get_masked_exception_summary(op_err))
-                : "its I/O operation closed", False);
+                : "its I/O operation closed");
             bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err);
             if (h1_fallback) {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
@@ -10694,11 +10705,8 @@ printf("%d connection(s) migrated\n", migrated);
         if (conn.isDraining()) {
             outstanding_streams = conn.getOutstandingStreamCount();
             if (!outstanding_streams) {
-                on_exit {
-                    try { conn.close(); } catch () {}
-                    removeConnectionFromPool(key, conn);
-                }
-                recordClose(conn, "the server sent GOAWAY, and its streams completed");
+                on_exit removeConnectionFromPool(key, conn);
+                closeRecorded((conn,), "the server sent GOAWAY, and its streams completed");
                 log(LoggerLevel::DEBUG,
                     "connection %d drained after GOAWAY; removing from pool",
                     conn.getConnectionId());
@@ -10710,11 +10718,8 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             op.continueReading();
         } catch (hash<ExceptionInfo> ex) {
-            on_exit {
-                try { conn.close(); } catch () {}
-                removeConnectionFromPool(key, conn);
-            }
-            recordClose(conn, sprintf("its I/O operation could not go on reading: %s",
+            on_exit removeConnectionFromPool(key, conn);
+            closeRecorded((conn,), sprintf("its I/O operation could not go on reading: %s",
                 log_get_masked_exception_summary(ex)));
             log(LoggerLevel::ERROR, "connection %d continueReading error: %s",
                 conn.getConnectionId(), log_get_masked_exception_summary(ex));
@@ -10725,12 +10730,9 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             submitConnectionToController(key, conn, False);
         } catch (hash<ExceptionInfo> ex) {
-            on_exit {
-                try { conn.close(); } catch () {}
-                removeConnectionFromPool(key, conn);
-            }
+            on_exit removeConnectionFromPool(key, conn);
             # the reason is logged and given by getStats(): its description is masked as in the log message
-            recordClose(conn, sprintf("its I/O operation could not be submitted again: %s",
+            closeRecorded((conn,), sprintf("its I/O operation could not be submitted again: %s",
                 log_get_masked_exception_summary(ex)));
             log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s", conn.getConnectionId(),
                 log_get_masked_exception_summary(ex));
@@ -11517,14 +11519,15 @@ printf("%d connection(s) migrated\n", migrated);
         the connections closed most recently, with their reasons and the streams that were active on them, for
         @ref getStats(), as a closed connection leaves the pool.  Only called where a connection is closed.
 
+        The close is not logged here, as the logger can raise an error: the caller closes the connection first and logs
+        the entry returned then (see @ref closeRecorded(), which does it all, and @ref logRecordedClose(); qore#9128)
+
         @param conn the connection that is closed
         @param reason why it is closed
-        @param log_it @ref False not to log the close here; the caller logs the entry returned (see
-        @ref logRecordedClose(); qore#9128)
 
         @return the entry of the close
     */
-    private hash<auto> recordClose(HttpClientConnection conn, string reason, bool log_it = True) {
+    private hash<auto> recordClose(HttpClientConnection conn, string reason) {
         conn.setCloseReason(reason);
         hash<auto> entry = {
             "connection_id": conn.getConnectionId(),
@@ -11553,9 +11556,6 @@ printf("%d connection(s) migrated\n", migrated);
                 }
             }
         }
-        if (log_it) {
-            logRecordedClose(entry);
-        }
         return entry;
     }
 
@@ -11563,10 +11563,14 @@ printf("%d connection(s) migrated\n", migrated);
     private logRecordedClose(hash<auto> entry) {
         log(LoggerLevel::DEBUG, "closing %s connection %d with %d active stream(s): %s", entry.protocol,
             entry.connection_id, entry.active_streams, entry.reason);
+        if (entry.close_error) {
+            log(LoggerLevel::DEBUG, "error closing %s connection %d: %s", entry.protocol, entry.connection_id,
+                entry.close_error);
+        }
     }
 
-    #! Records why a connection is closed for the code of this module, which closes it (qore#9137)
-    /** Reserved for the code of this module (see HttpClientIoSocketAccess::recordClose()); see @ref recordClose()
+    #! Records why a connection is closed and closes it, for the code of this module (qore#9137)
+    /** Reserved for the code of this module (see HttpClientIoSocketAccess::closeRecorded()); see @ref closeRecorded()
 
         @param access the token of the module
         @param conn the connection that is closed
@@ -11576,9 +11580,9 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since HttpClientIo 1.0
     */
-    final recordCloseFor(object access, HttpClientConnection conn, string reason) {
+    final closeRecordedFor(object access, HttpClientConnection conn, string reason) {
         HttpClientIoSocketAccess::check(access);
-        recordClose(conn, reason);
+        closeRecorded((conn,), reason);
     }
 
     #! Internal: closes the stale connection of a request that timed out on it, before the request is sent again
@@ -11591,13 +11595,7 @@ printf("%d connection(s) migrated\n", migrated);
         if (conn.isDraining() && conn.getProtocol() == "h2") {
             return;
         }
-        # closed before the message, as the logger can raise an error
-        hash<auto> entry = recordClose(conn, "a request timed out on the reused connection", False);
-        try {
-            conn.close();
-        } catch () {
-        }
-        logRecordedClose(entry);
+        closeRecorded((conn,), "a request timed out on the reused connection");
     }
 
     #! Internal: checks if a connection can be evicted synchronously at checkout

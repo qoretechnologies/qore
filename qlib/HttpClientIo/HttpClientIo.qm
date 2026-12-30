@@ -344,6 +344,9 @@ if (state == HttpClientConnectionState::Draining) {
       when a logger throws at the message about the failure
     - before a request is sent again, the connection that failed is closed also when a logger throws at the message
       about it
+    - all other connections are closed before the message about it as well: when the manager or its idle connections are
+      closed, when a connection loses a race of protocols, and when it cannot be started; a cancellation that arrives
+      in the logger no longer leaves idle connections open that were taken out of the pool
 
     @subsection httpclientio_v1_46 Version 1.46
     - after an idle close of an HTTP/3 connection, only idempotent requests are repeated on another one
