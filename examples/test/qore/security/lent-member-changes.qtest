@@ -1997,7 +1997,8 @@ int sub change(int n) {
             }
         }
         # a value that is stored there is not copied: it stays the hash that the weak reference of its owner designates,
-        # whoever stores it
+        # whoever stores it; the object that holds it brings it there, as builtin code such as callFunction() is given a
+        # copy of a hash that a weak reference designates (qore#9670)
         foreach string op in (("o.o.a = v", "o += {'o': o.o}; o.o += {'a': v}", "o.a = v")) {
             foreach bool borrower in ((False, True)) {
                 if (borrower && op =~ /o \+= /) {
@@ -2009,7 +2010,9 @@ int sub change(int n) {
                 box.r := h.s;
                 Lent lent();
                 lent.o = new Plain();
-                string src = "\nsub t(object o, hash<auto> v) { " + op + "; }";
+                Plain source();
+                source.a = h;
+                string src = "\nsub t(object o, object source) { hash<auto> v = source.a; " + op + "; }";
                 Program pgm;
                 if (borrower) {
                     pgm = tenant(src, mode);
@@ -2018,7 +2021,7 @@ int sub change(int n) {
                     pgm.setExecMode(Modes{mode});
                     pgm.parse("%modern" + src, "host");
                 }
-                pgm.callFunction("t", lent, h);
+                pgm.callFunction("t", lent, source);
                 box.r.n = 2;
                 assertEq(op == "o.a = v" ? 1 : 2, op == "o.a = v" ? lent.a.s.n : lent.o.a.s.n,
                     sprintf("%s, borrower %y", op, borrower));

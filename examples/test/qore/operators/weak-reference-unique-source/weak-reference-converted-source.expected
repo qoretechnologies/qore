@@ -1,0 +1,13 @@
+hash assignment: {a: 1, b: 2} hash<string, int>
+list assignment: [1, 2, 3] list<int>
+new hash: {a: 12, b: 2} hash<string, softint>
+new hash without a target type: {a: 1} hash<string, softint> {a: 1} hash<string, softint>
+cast list: [] list<auto>
+cast: {} hash<string, int>
+inner hash: {} {in: {a: 1, c: 3}, l: {b: 2}}
+parameter: {}
+list parameter: []
+refused: RUNTIME-TYPE-ERROR {a: 1, b: "text"} {a: 1, b: "text"}
+shared: {a: 1} {a: 1} {a: 1, b: 2}
+soft: {a: 5}
+registered: {in: {a: 1}} {a: 1}

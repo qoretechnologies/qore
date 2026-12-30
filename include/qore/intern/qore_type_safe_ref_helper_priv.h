@@ -123,7 +123,10 @@ struct qore_type_safe_ref_helper_priv_t {
         }
         lvalue.disableRemovalScanSkip();
         // the lvalue of a reference whose type can bind a reference element is assigned out of line (qore#7391)
-        if (bind_base != BindBase::None && QoreTypeInfo::mayBindReference(lvalue.getTypeInfo())) [[unlikely]] {
+        // and so is one whose value is converted with code while the lock of the changes through weak references is
+        // held (qore#9670)
+        if (bind_base != BindBase::None && (QoreTypeInfo::mayBindReference(lvalue.getTypeInfo())
+                || lvalue.assignmentMayRunCode())) [[unlikely]] {
             return assignWithBindRetry(val);
         }
         return lvalue.assignNative(val, "<reference>");

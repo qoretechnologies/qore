@@ -1,0 +1,3 @@
+store of the child: {k: [{a: 1, n: 1}, {a: 2, n: 2}]} ["parent: read 9", "parent: read 9"]
+store of the parent: {k: [{a: 1, n: 1}, {a: 2, n: 2}]} ["child: read 9", "child: read 9"]
+after the end of the child: PROGRAM-ERROR

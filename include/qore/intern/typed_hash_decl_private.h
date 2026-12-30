@@ -1675,6 +1675,12 @@ protected:
     DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, Init init) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
+    //! implements initMembersInPlace()
+    /** \a InStore: a store of the thread holds the lock of the changes through weak references or has a probe for the
+        conversion of its value, which matters for the initializers that are code (qore#9670)
+    */
+    template <bool InStore>
+    DLLLOCAL int initMembersInPlaceIntern(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
     //! initializes the hashdecl's own members (not those of its parents)
     template <bool Lexical>
     DLLLOCAL int initMembersImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,

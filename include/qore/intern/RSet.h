@@ -1812,7 +1812,10 @@ private:
     //! Releases the rsection that the scan took for an object, in the mode it took it in
     DLLLOCAL void unlockNode(const ScanNode& n);
 
-    //! Releases the temporary references held for the edges of private data containers
+    class WeakContainerEdges;
+
+    //! Releases the temporary references held for the edges of private data containers and of lists and hashes that
+    //! weak references designate
     DLLLOCAL void releaseHeld();
 
     DLLLOCAL RSetHelper(const RSetHelper&) = delete;

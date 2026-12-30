@@ -119,6 +119,65 @@ class Target {
     }
 }
 
+#! members whose types have an alternative that keeps an iterator, or a list with one
+class Keeper {
+    public {
+        *union<It, list<int>> u;
+        *union<list<It>, list<list<int>>> ul;
+    }
+}
+
+#! a value with an object and a list
+hashdecl PeerInfo {
+    *object peer;
+    *list<int> l;
+}
+
+#! an iterator that can be in a cycle with another one
+class Peer inherits It {
+    public {
+        *object peer;
+        *list<int> l;
+        list<hash<PeerInfo>> infos = ();
+        hash<string, hash<PeerInfo>> hinfos = {};
+        *union<Peer, list<int>> u;
+        *union<list<Peer>, list<list<int>>> ul;
+        list<list<int>> ll = ();
+        hash<string, list<int>> h = {};
+    }
+}
+
+#! makes a store into the first object of the list with an iterator, the second one, that is in a cycle with it, and
+#! returns the number of locks that the store took with the lock of the target held
+#! (always 0 in a build without debugging)
+int sub nested_locks(code store) {
+    # only the list holds the objects, as the release of an object needs its lock only if the object is known to be in a
+    # cycle, and an object that a local variable holds is not looked at
+    list<Peer> l = (new Peer(), new Peer());
+    l[0].peer = l[1];
+    l[1].peer = l[0];
+    on_exit {
+        # ends the cycle, also if the store has made another one
+        remove l[0].peer;
+        remove l[1].peer;
+    }
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        store(l);
+        return 0;
+    }
+    # debug-builtin-guard: returned above without Option::HAVE_LIBRARY_DEBUGGING
+    hash<auto> scan = call_function("dbg_rset_scan", l, 0, True);
+    if (scan.deferred || scan.failed || scan.skipped) {
+        # the cycle is not known: the store would take no lock in any case
+        return -1;
+    }
+    # debug-builtin-guard: returned above without Option::HAVE_LIBRARY_DEBUGGING
+    call_function("dbg_lvalue_nested_locks");
+    store(l);
+    # debug-builtin-guard: returned above without Option::HAVE_LIBRARY_DEBUGGING
+    return call_function("dbg_lvalue_nested_locks");
+}
+
 #! an object with an iterator in a list, and one in a member of any type, for += of an object
 class NestedSource {
     public {
@@ -156,6 +215,34 @@ class MixedSource inherits Source {
         auto r;
     }
     constructor(auto l) : Source(l) {
+    }
+}
+
+#! an iterator with one member: += adds the member to a hash, and what the iterator gives to a list of lists
+class MemberIterator inherits AbstractIterator {
+    public {
+        auto l;
+        # not members of the object, which += would add as well
+        static int i = 0;
+        static int calls = 0;
+        static *code on_next;
+    }
+    constructor(auto l) {
+        self.l = l;
+        i = calls = 0;
+    }
+    bool next() {
+        ++calls;
+        if (on_next) {
+            on_next();
+        }
+        return ++i <= 3;
+    }
+    auto getValue() {
+        return i * 10;
+    }
+    bool valid() {
+        return i > 0 && i <= 3;
     }
 }
 
@@ -533,6 +620,40 @@ string sub description(code c) {
     return "no exception";
 }
 
+#! returns the value without its type at parse time
+auto sub to_auto(auto v) {
+    return v;
+}
+
+# += with values of which some are refused, into local variables, which no closure captures: no lock is held
+hash<auto> sub refused_hash_plus(auto v) {
+    hash<string, list<int>> h = {};
+    try {
+        h += v;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"desc": ex.desc, "value": h};
+    }
+    return {"value": h};
+}
+hash<auto> sub refused_decl_plus(auto v) {
+    hash<Decl> h();
+    try {
+        h += v;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"desc": ex.desc, "value": h.l};
+    }
+    return {"value": h.l};
+}
+hash<auto> sub refused_list_plus(auto v) {
+    list<list<int>> l = ();
+    try {
+        l += v;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"desc": ex.desc, "value": l};
+    }
+    return {"value": l};
+}
+
 # stores of a wrong value into local variables, which no closure captures: no lock is held
 sub bad_list() { list<int> l = (); l = new Bad(); }
 sub bad_push() { list<list<int>> l = (); push l, new Bad(); }
@@ -765,6 +886,21 @@ sub locks() {
         check("an object, += object", "ok", call(sub (Target t, It i) { t.a += source; }, t, i));
         check("an object, += object: value", L, other.l);
         check("an object, += object: read once", 4, i.calls);
+        # the members were converted for the hash, and the object is for the list: each iterator is read once
+        t.a = ints;
+        i = new It(sub () { t.a = new list<list<int>>(); });
+        MemberIterator mi(i);
+        check("a list of lists, += iterator", "ok", call(sub (Target t, It i) { t.a += mi; }, t, i));
+        check("a list of lists, += iterator: value", ((10, 20, 30),), t.a);
+        check("a list of lists, += iterator: the member is read once", 4, i.calls);
+        check("a list of lists, += iterator: the iterator is read once", 4, MemberIterator::calls);
+        # the other way round: the iterator was read for the list, and the members are for the hash
+        t.a = new list<list<int>>();
+        mi = new MemberIterator((4, 5));
+        MemberIterator::on_next = sub () { t.a = ints; };
+        check("a hash, += iterator", "ok", call(sub (Target t, It i) { t.a += mi; }, t, i));
+        check("a hash, += iterator: value", {"l": (4, 5)}, t.a);
+        remove MemberIterator::on_next;
     }
 
     # iterators that each change the type of the target to one that reads another of them: the store ends
@@ -864,6 +1000,87 @@ sub locks() {
         check("weak assignment of a hash: nothing is stored", {}, t.h);
         check("weak assignment of a list", True, description(sub () { t.ll := l; }) =~ /weak assignment operator/);
         check("weak assignment of a list: nothing is stored", (), t.ll);
+    }
+
+    # a type with an alternative that keeps the value converts nothing, so the weak assignment is made
+    {
+        Keeper k();
+        It i();
+        check("weak assignment of an iterator that the type keeps", "no exception",
+            description(sub () { k.u := i; }));
+        check("weak assignment of an iterator that the type keeps: the value", True, k.u instanceof It);
+        list<It> li = (i,);
+        check("weak assignment of a list that the type keeps", "no exception", description(sub () { k.ul := li; }));
+        check("weak assignment of a list that the type keeps: the value", True, k.ul[0] instanceof It);
+        check("opaque assignment of an iterator that the type keeps", "no exception",
+            description(sub () { k.u @= i; }));
+        check("opaque assignment of an iterator that the type keeps: the value", True, k.u instanceof It);
+        check("weak and opaque assignments: the iterator is not read", 0, i.calls);
+    }
+
+    # the reference that the store holds to its operand is released after its locks: the release of an object in a cycle
+    # takes the lock of the object, for which another thread can wait that holds it and waits for this one
+    {
+        hash<string, code> stores = {
+            "an iterator": nothing sub (list<Peer> l) { l[0].l = l[1]; },
+            "an iterator in a list": nothing sub (list<Peer> l) { l[0].ll = ((1,), l[1]); },
+            "an iterator that the type keeps": nothing sub (list<Peer> l) { l[0].u = l[1]; },
+            "a list with an iterator that the type keeps": nothing sub (list<Peer> l) {
+                list<Peer> items = (l[1],);
+                l[0].ul = items;
+            },
+            "weak assignment": nothing sub (list<Peer> l) { l[0].u := l[1]; },
+            "+= of a list": nothing sub (list<Peer> l) { l[0].ll += ((1,), l[1]); },
+            "+= of a hash": nothing sub (list<Peer> l) { l[0].h += {"a": l[1]}; },
+            "push": nothing sub (list<Peer> l) { push l[0].ll, l[1]; },
+            # the check of the store makes the first hash, and releases it when it gets to the iterator
+            "a hash with an object before an iterator": nothing sub (list<Peer> l) {
+                l[0].infos = ({"peer": l[1]}, {"l": l[1]});
+            },
+            "a hash of hashes with an object before an iterator": nothing sub (list<Peer> l) {
+                l[0].hinfos = {"a": {"peer": l[1]}, "b": {"l": l[1]}};
+            },
+        };
+        foreach hash<auto> i in (stores.pairIterator()) {
+            check("locks taken by a store, " + i.key, 0, nested_locks(i.value));
+        }
+    }
+
+    # += with values that are refused, beside an iterator: the same is stored, and the same error raised, as with a
+    # local variable, for which no lock is held
+    {
+        It i;
+        hash<string, code<auto()>> values = {
+            "a refused value, then an iterator": auto sub () { return {"a": "x", "b": i}; },
+            "an iterator, then a refused value": auto sub () { return {"b": i, "a": "x"}; },
+            "an iterator between refused values": auto sub () { return {"a": "x", "b": i, "c": "y"}; },
+        };
+        foreach hash<auto> v in (values.pairIterator()) {
+            code<auto()> get = v.value;
+            Target t();
+            i = new It();
+            hash<auto> local = refused_hash_plus(get());
+            i = new It();
+            string desc = description(sub () { t.h += get(); });
+            check("hash +=, " + v.key + ": error", local.desc, desc);
+            check("hash +=, " + v.key + ": local value", {"b": (1, 2, 3)}, local.value);
+            check("hash +=, " + v.key + ": value", {"b": (1, 2, 3)}, t.h);
+            check("hash +=, " + v.key + ": the iterator is read once", 4, i.calls);
+        }
+        Target t();
+        hash<auto> local = refused_decl_plus({"l": new It(), "none": 1});
+        check("hashdecl +=, unknown key: error", local.desc,
+            description(sub () { t.d += to_auto({"l": new It(), "none": 1}); }));
+        check("hashdecl +=, unknown key: value", (1, 2, 3), t.d.l);
+        check("hashdecl +=, unknown key: local value", (1, 2, 3), local.value);
+        # the elements before the refused one are stored
+        i = new It();
+        local = refused_list_plus(((4,), "x", i));
+        check("list +=, a refused value, then an iterator: error", local.desc,
+            description(sub () { t.ll += to_auto(((4,), "x", i)); }));
+        check("list +=, a refused value, then an iterator: value", ((4,),), t.ll);
+        check("list +=, a refused value, then an iterator: local value", ((4,),), local.value);
+        check("list +=, a refused value, then an iterator: the iterator is not read", 0, i.calls);
     }
 
     captured();

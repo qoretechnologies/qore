@@ -37,6 +37,7 @@
 
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreHashKeyHelper.h"
 
 namespace {
@@ -278,7 +279,8 @@ QoreValue QoreHashMapOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
             }
         }
     } else { // List of values
-        ConstListIterator li(arg_lst->get<const QoreListNode>());
+        QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(arg_lst->get<const QoreListNode>(), xsink);
+        ConstListIterator li(*snapshot);
         QoreElementCancelCheck cancel;
         while (true) {
             if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
