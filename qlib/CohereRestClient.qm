@@ -448,8 +448,23 @@ public class CohereRestConnection inherits RestClient::RestConnection {
 
     @note Streaming is not implemented in v1.  Use the synchronous
     @ref chat() method.
+
+    Cohere can require a tool but cannot name one. A named choice restricts the tools to that function.
+    With \c none and structured output, the provider omits tools because Cohere does not accept them
+    together with a response format.
 */
 public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpClientIo::AbstractOwnedObjects {
+    #! Converts an OpenAI tool choice for this provider
+    applyOpenAiToolChoice(reference<hash<auto!>> body_options, auto choice) {
+        if (choice.function.name.val()) {
+            body_options.tool_choice = choice;
+        } else if (choice == "required") {
+            body_options.tool_choice = "REQUIRED";
+        } else if (choice == "none") {
+            body_options.tool_choice = "NONE";
+        }
+    }
+
     private {
         *CohereRestClient::CohereRestClientIo rest_client;
         Mutex rest_mutex();
@@ -540,6 +555,20 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         }
         if (opts.body_options) {
             body += opts.body_options;
+            if (body.tool_choice == "NONE" && body.response_format) {
+                remove body.tools;
+                remove body.tool_choice;
+                if (body.response_format.type == "json_schema") {
+                    body.response_format = {"type": "json_object", "schema": body.response_format.json_schema.schema};
+                }
+            } else if (body.tool_choice.function.name.val()) {
+                string name = body.tool_choice.function.name;
+                body.tools = select body.tools, $1.function.name == name;
+                if (!body.tools) {
+                    throw "LLM-REQUEST-ERROR", "Cohere tool choice does not match an offered function";
+                }
+                body.tool_choice = "REQUIRED";
+            }
         }
 
         hash<auto> resp;

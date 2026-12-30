@@ -860,7 +860,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         @since %DataProvider 3.3
     */
     static list<auto> hashListToRecords(hash<auto> hash_of_lists) {
-        list<auto> result;
+        list<auto> result = ();
         HashListIterator it(hash_of_lists);
         while (it.next()) {
             push result, it.getValue();

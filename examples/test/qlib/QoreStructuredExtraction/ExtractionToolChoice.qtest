@@ -1,0 +1,235 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP clients and loopback listener sockets
+# Copyright 2026 Qore Technologies, s.r.o. MIT License
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires HttpServer
+%requires json
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires QoreStructuredExtraction
+%requires VertexAiRestClient
+
+%exec-class ExtractionToolChoiceTest
+
+#! Use the Vertex transport without consulting application default credentials.
+class LocalVertexProvider inherits VertexAiRestClient::VertexAiLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : VertexAiLlmProvider(config) {
+    }
+
+    *hash<auto> getRequestHeaders(*hash<LlmRequestOptions> opts) {
+        return NOTHING;
+    }
+}
+
+class LocalVertexFactory inherits VertexAiRestClient::VertexAiLlmProviderFactory {
+    string getMode() {
+        return "local-vertex";
+    }
+
+    AbstractLlmProvider create(hash<LlmBackendConfig> config) {
+        return new LocalVertexProvider(config);
+    }
+}
+
+class ChoiceRecorder inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests.push(parse_json(body.typeCode() == NT_BINARY ? body.toString() : body));
+        # The request is the subject of this test. End the call before response parsing.
+        return makeResponse({"Content-Type": "application/json"}, 400, "{}");
+    }
+}
+
+class ExtractionToolChoiceTest inherits QUnit::Test {
+    constructor() : Test("Extraction tool choice", "1.0", \ARGV) {
+        LlmProviderRegistry::registerFactory(new LocalVertexFactory());
+        on_exit LlmProviderRegistry::deregisterFactory("local-vertex");
+        foreach string mode in (("http", "azure-openai", "grok", "groq", "deepseek", "mistral",
+                "perplexity", "together", "fireworks", "sglang", "ollama", "anthropic", "gemini", "vertex-ai",
+                "bedrock", "cohere")) {
+            addTestCase(mode, \checkChoice(), (mode,));
+        }
+        addTestCase("automatic Anthropic", \checkChoice(), ("anthropic", "claude-opus-5-5"));
+        addTestCase("automatic Bedrock", \checkChoice(), ("bedrock", "us.anthropic.claude-opus-5-5"));
+        addTestCase("disabled", \checkChoice(), ("http", "unknown", False));
+        foreach string mode in (("ollama", "bedrock", "cohere")) {
+            addTestCase(mode + " facade", \checkChoice(), (mode, "unknown", True, True));
+        }
+        foreach string mode in (("bedrock", "anthropic", "cohere")) {
+            foreach string scenario in (("history", "schema")) {
+                addTestCase(mode + " " + scenario, \checkChoice(), (mode, "unknown", True, True, scenario));
+            }
+        }
+        foreach string choice in (("required", "named", "history-schema", "history-stream", "history-async",
+                "history-stream-async", "history-default")) {
+            addTestCase("bedrock " + choice, \checkChoice(), ("bedrock", "unknown", True, True, choice));
+        }
+        set_return_value(main());
+    }
+
+    checkChoice(string mode, string model = "unknown", bool force = True, bool facade = False,
+            string scenario = "plain") {
+        ChoiceRecorder handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("model", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": mode == "vertex-ai" ? "local-vertex" : mode, "url": sprintf("http://127.0.0.1:%d", port),
+            "model": model, "max_retries": 0, "timeout_ms": 3000,
+            "api_key": sprintf("fixture-%d", port),
+            "provider_options": {"gcp_project_id": "p", "azure_deployment": "d", "aws_region": "eu-west-1",
+                "aws_keyid": sprintf("id-%d", port), "aws_secret": sprintf("fixture-%d", port)},
+        });
+        if (facade) {
+            hash<auto!> request = {
+                "messages": ({"role": "user", "content": "Alice"},),
+                "tools": (
+                    {"type": "function", "function": {"name": "first", "parameters": {"type": "object"}}},
+                    {"type": "function", "function": {"name": "second", "parameters": {"type": "object"}}},
+                ),
+                "tool_choice": "none",
+            };
+            bool history = scenario =~ /^history/;
+            bool schema = history ? scenario == "history-schema" : scenario != "plain";
+            if (history) {
+                request.messages = (
+                    {"role": "user", "content": "Alice"},
+                    {"role": "assistant", "tool_calls": ({"id": "call1", "type": "function",
+                        "function": {"name": "first", "arguments": "{}"}},)},
+                    {"role": "tool", "tool_call_id": "call1", "content": "done"},
+                );
+            }
+            if (schema) {
+                request.response_format = {"type": "json_schema", "json_schema": {"name": "answer",
+                    "schema": {"type": "object", "properties": {"answer": {"type": "string"}},
+                        "required": ("answer",), "additionalProperties": False}}};
+            }
+            if (scenario == "required") {
+                request.tool_choice = "required";
+            } else if (scenario == "named" || (mode == "cohere" && scenario == "plain")) {
+                request.tool_choice = {"type": "function", "function": {"name": "second"}};
+            }
+            if (scenario == "history-default") {
+                remove request.tool_choice;
+            } else if (mode == "bedrock" && history) {
+                LlmThreadPoolExecutor executor(2);
+                on_exit executor.shutdown();
+                hash<LlmAsyncCallOptions> async = <LlmAsyncCallOptions>{"executor": executor};
+                code<nothing(hash<auto>)> ignore = sub (hash<auto> chunk) {};
+                assertThrows("LLM-REQUEST-ERROR", sub () {
+                    switch (scenario) {
+                        case "history-stream":
+                            backend.chatCompletionsStream(request, ignore);
+                            break;
+                        case "history-async":
+                            backend.chatCompletionsAsync(request, async).get(10s);
+                            break;
+                        case "history-stream-async":
+                            backend.chatCompletionsStreamAsync(request, ignore, async).get(10s);
+                            break;
+                        default:
+                            backend.chatCompletions(request);
+                    }
+                });
+                assertTrue(handler.requests.empty());
+                return;
+            }
+            try {
+                backend.chatCompletions(request);
+            } catch (hash<ExceptionInfo> ex) {
+                if (handler.requests.empty()) {
+                    rethrow;
+                }
+            }
+            hash<auto> sent = handler.requests.get(1000);
+            if (mode == "bedrock" && scenario != "plain") {
+                if (history) {
+                    assertEq("first", sent.messages[1].content[0].toolUse.name);
+                    assertEq("call1", sent.messages[2].content[0].toolResult.toolUseId);
+                }
+                assertTrue(exists sent.toolConfig.tools);
+                list<auto> names = map $1.toolSpec.name, sent.toolConfig.tools;
+                if (scenario == "schema") {
+                    assertEq(("structured_output",), names);
+                } else if (schema) {
+                    assertEq(("first", "second", "structured_output"), names);
+                } else {
+                    assertEq(("first", "second"), names);
+                }
+                if (scenario == "named") {
+                    assertEq({"tool": {"name": "second"}}, sent.toolConfig.toolChoice);
+                } else if (scenario == "required") {
+                    assertEq({"any": {}}, sent.toolConfig.toolChoice);
+                } else if (!history) {
+                    assertEq({"auto": {}}, sent.toolConfig.toolChoice);
+                }
+                assertFalse(sent.hasKey("tool_choice"));
+            } else if (mode == "anthropic") {
+                assertEq({"type": "none"}, sent.tool_choice);
+                if (schema) {
+                    assertTrue(exists sent.output_config.format);
+                } else {
+                    assertEq("tool_result", sent.messages[2].content[0].type);
+                }
+            } else if (mode == "cohere" && history) {
+                assertEq("NONE", sent.tool_choice);
+                assertEq("call1", sent.messages[2].tool_call_id);
+            } else if (mode == "cohere" && schema) {
+                assertFalse(sent.hasKey("tools"));
+                assertFalse(sent.hasKey("tool_choice"));
+                assertEq("json_object", sent.response_format.type);
+                assertEq("string", sent.response_format.schema.properties.answer.type);
+            } else if (mode == "cohere") {
+                assertEq("REQUIRED", sent.tool_choice);
+                assertEq(1, sent.tools.size());
+                assertEq("second", sent.tools[0].function.name);
+            } else {
+                assertFalse(sent.hasKey("tools"));
+                assertFalse(sent.hasKey("toolConfig"));
+                assertFalse(sent.hasKey("tool_choice"));
+            }
+            return;
+        }
+        ExtractionPipeline pipeline(backend, ExtractionSchema::NerSchema,
+            <ExtractionPipelineOptions>{"max_retries": 0, "force_tool_choice": force});
+        try {
+            pipeline.extractData("Alice");
+        } catch (hash<ExceptionInfo> ex) {
+            if (handler.requests.empty()) {
+                rethrow;
+            }
+        }
+        hash<auto> body = handler.requests.get(1000);
+        string name = "extract_entities";
+        if (mode == "bedrock") {
+            assertEq(name, body.toolConfig.tools[0].toolSpec.name);
+            assertEq(model == "unknown" ? {"tool": {"name": name}} : {"auto": {}}, body.toolConfig.toolChoice);
+            assertFalse(body.hasKey("tool_choice"));
+        } else if (mode == "gemini" || mode == "vertex-ai") {
+            assertEq("ANY", body.toolConfig.functionCallingConfig.mode);
+            assertEq((name,), body.toolConfig.functionCallingConfig.allowedFunctionNames);
+            assertFalse(body.hasKey("tool_choice"));
+        } else if (mode == "anthropic") {
+            assertEq(model == "unknown" ? {"type": "tool", "name": name} : {"type": "auto"}, body.tool_choice);
+        } else if (mode == "cohere") {
+            assertEq("REQUIRED", body.tool_choice);
+        } else if (!force || mode == "ollama") {
+            assertEq(name, body.tools[0].function.name);
+            assertFalse(body.hasKey("tool_choice"));
+        } else {
+            assertEq({"type": "function", "function": {"name": name}}, body.tool_choice);
+        }
+    }
+}
