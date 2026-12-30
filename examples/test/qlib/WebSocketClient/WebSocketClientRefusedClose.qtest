@@ -100,6 +100,85 @@ class ReconnectingClient inherits TestClient {
     }
 }
 
+#! its reconnects can be stopped at named steps, each once
+class SteppedClient inherits TestClient {
+    public {
+        #! the steps at which the next thread that gets there waits
+        hash<string, bool> steps;
+        #! gets each step where a thread waits
+        Queue at();
+        hash<string, Queue> go = map {$1: new Queue()}, ("preamble-1", "preamble-2", "attempt", "superseded", "failed");
+        #! gets the number of each reconnect whose thread has nothing left to do
+        Queue finished();
+        #! gets the number of each reconnect that made a connection
+        Queue reconnected();
+        bool fail_preamble = False;
+    }
+
+    private {
+        int preambles = 0;
+        hash<string, int> numbers;
+    }
+
+    constructor(string url, bool automatic = False) : TestClient(url, new Queue(), NOTHING, {"reconnect": automatic}) {
+    }
+
+    private step(string name) {
+        if (remove steps{name}) {
+            at.push(name);
+            go{name}.get(HangGuard);
+        }
+    }
+
+    int getNumConnects() {
+        return num_connects;
+    }
+
+    int getPreambles() {
+        return preambles;
+    }
+
+    private doReconnect(int token) {
+        TestClient::doReconnect(token);
+        finished.push(numbers{gettid().toString()});
+    }
+
+    private reconnectPreamble() {
+        int n = ++preambles;
+        numbers{gettid().toString()} = n;
+        step("preamble-" + n);
+        if (fail_preamble) {
+            fail_preamble = False;
+            throw "TEST-PREAMBLE", "the preamble failed";
+        }
+        TestClient::reconnectPreamble();
+    }
+
+    private reestablishConnection(reference<hash<auto>> info) {
+        step("attempt");
+        TestClient::reestablishConnection(\info);
+    }
+
+    private reconnectPostamble() {
+        TestClient::reconnectPostamble();
+        reconnected.push(numbers{gettid().toString()});
+    }
+
+    private logInfo(string fmt, ...) {
+        if (fmt =~ /no further attempt is made/) {
+            step("superseded");
+        }
+        logArgs(LoggerLevel::INFO, fmt, argv);
+    }
+
+    private logError(string fmt, ...) {
+        if (fmt =~ /Failed to reconnect/) {
+            step("failed");
+        }
+        logArgs(LoggerLevel::ERROR, fmt, argv);
+    }
+}
+
 #! keeps the warnings and errors that the client logs
 class ErrorAppender inherits LoggerAppenderWithLayout {
     private {
@@ -148,6 +227,10 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         addTestCase("a data provider of sandboxed code does not disconnect a client of trusted code", \updateTest());
         addTestCase("a reconnect made by a borrower does not enable automatic reconnects", \borrowerReconnectTest());
         addTestCase("a reconnect while a stopped one is ending", \endingReconnectTest());
+        addTestCase("a reconnect while one is ending after its attempt was stopped", \refusedAttemptTest());
+        addTestCase("a reconnect while one that failed is ending", \failedPreambleTest());
+        addTestCase("the end of an older reconnect does not end the newer one", \olderReconnectTest());
+        addTestCase("a reconnect takes the place of an automatic one", \automaticReconnectTest());
         addTestCase("a disconnect ends a reconnect for good", \stoppedReconnectTest());
         addTestCase("no new connection manager can be made", \noManagerTest());
         addTestCase("the owner closes the client and uses it again", \ownerTest());
@@ -469,6 +552,109 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         checkEcho(ws, "connected by the second reconnect");
         ws.disconnect();
         assertFalse(ws.isReconnecting());
+    }
+
+    #! waits for the thread of a reconnect to get to the given step
+    private checkAt(SteppedClient ws, string step) {
+        assertEq(step, ws.at.get(HangGuard));
+    }
+
+    #! ends the case: the client is connected, no reconnect runs, and the next one works
+    private checkReconnected(SteppedClient ws, string text) {
+        checkEcho(ws, text);
+        assertFalse(ws.isReconnecting(), text);
+        ws.disconnect();
+        assertTrue(ws.reconnect(), text);
+        ws.reconnected.get(HangGuard);
+        checkEcho(ws, text + ": again");
+        ws.disconnect();
+    }
+
+    refusedAttemptTest() {
+        SteppedClient ws(url);
+        ws.connect();
+        ws.steps = {"attempt": True, "superseded": True};
+        assertTrue(ws.reconnect());
+        checkAt(ws, "attempt");
+        ws.disconnect();
+        ws.go.attempt.push(True);
+        checkAt(ws, "superseded");
+        assertTrue(ws.reconnect());
+        # made while the thread of the first one still runs
+        assertEq(2, ws.reconnected.get(HangGuard));
+        ws.go.superseded.push(True);
+        assertEq(2, ws.finished.get(HangGuard));
+        assertEq(1, ws.finished.get(HangGuard));
+        checkReconnected(ws, "after a refused attempt");
+    }
+
+    failedPreambleTest() {
+        SteppedClient ws(url);
+        ws.connect();
+        ws.fail_preamble = True;
+        ws.steps = {"failed": True};
+        assertTrue(ws.reconnect());
+        checkAt(ws, "failed");
+        assertTrue(ws.reconnect());
+        assertEq(2, ws.reconnected.get(HangGuard));
+        ws.go.failed.push(True);
+        checkReconnected(ws, "after a failed preamble");
+        # a call before the failure relies on the reconnect, which begins again
+        SteppedClient ws1(url);
+        ws1.connect();
+        ws1.fail_preamble = True;
+        ws1.steps."preamble-1" = True;
+        assertTrue(ws1.reconnect());
+        checkAt(ws1, "preamble-1");
+        assertTrue(ws1.reconnect());
+        ws1.go."preamble-1".push(True);
+        assertEq(2, ws1.reconnected.get(HangGuard));
+        assertEq(2, ws1.finished.get(HangGuard), "one thread");
+        checkReconnected(ws1, "after a call during a preamble that failed");
+    }
+
+    olderReconnectTest() {
+        SteppedClient ws(url);
+        ws.connect();
+        ws.steps = {"preamble-1": True, "preamble-2": True};
+        assertTrue(ws.reconnect());
+        checkAt(ws, "preamble-1");
+        # a newer connection, then a reconnect for it
+        ws.connect();
+        assertTrue(ws.reconnect());
+        checkAt(ws, "preamble-2");
+        ws.go."preamble-1".push(True);
+        assertEq(1, ws.finished.get(HangGuard));
+        assertTrue(ws.isReconnecting(), "the newer one");
+        # it serves another call, which starts no thread
+        assertTrue(ws.reconnect());
+        ws.go."preamble-2".push(True);
+        assertEq(2, ws.reconnected.get(HangGuard));
+        assertEq(2, ws.finished.get(HangGuard));
+        assertEq(2, ws.getPreambles());
+        checkReconnected(ws, "by the newer one");
+    }
+
+    automaticReconnectTest() {
+        SteppedClient ws(url, True);
+        ws.connect();
+        ws.steps."preamble-1" = True;
+        # the server closes the connection
+        ws.send("end");
+        checkAt(ws, "preamble-1");
+        int count = ws.getNumConnects();
+        ws.steps."preamble-2" = True;
+        assertTrue(ws.reconnect());
+        checkAt(ws, "preamble-2");
+        ws.go."preamble-1".push(True);
+        assertEq(1, ws.finished.get(HangGuard));
+        assertEq(count, ws.getNumConnects(), "the automatic one makes no connection");
+        assertEq(0, ws.reconnected.size());
+        ws.go."preamble-2".push(True);
+        assertEq(2, ws.reconnected.get(HangGuard));
+        assertEq(2, ws.finished.get(HangGuard));
+        assertEq(count + 1, ws.getNumConnects());
+        checkReconnected(ws, "in place of the automatic one");
     }
 
     #! The owner's disconnect ends a reconnect that waits for its next attempt, also if a later connect() fails
