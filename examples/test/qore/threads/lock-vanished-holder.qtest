@@ -1,0 +1,612 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while other threads hold locks or wait for them, and the condition variables of locks
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A child process made with fork() has only the thread that called it.  A lock that another thread held is never
+# released there: a thread of the child that takes it gets an exception at once instead of waiting for ever, and the
+# threads of the parent that waited for a lock take no wake-up from a thread of the child (qore#9941)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LockVanishedHolderTest
+
+class LvhSync {
+    synchronized nothing hold(Queue ready, Counter release) {
+        ready.push(True);
+        release.waitForZero();
+    }
+
+    synchronized int get() {
+        return 1;
+    }
+}
+
+class LockVanishedHolderTest inherits QUnit::Test {
+    public {
+        #! the time limit for what a child reports; a child that waits for ever is killed
+        const Timeout = 30s;
+
+        #! a timeout that must not be waited for
+        const LongTimeout = 20s;
+
+        #! less than that: a call that takes longer has waited for its timeout
+        const HalfTimeout = 10s;
+    }
+
+    constructor() : QUnit::Test("LockVanishedHolderTest", "1.0", \ARGV) {
+        addTestCase("Mutex", \mutexTest());
+        addTestCase("RWLock held for writing", \writeLockTest());
+        addTestCase("RWLock held for reading", \readLockTest());
+        addTestCase("RWLock held for reading by the forking thread, too", \secondReaderTest());
+        addTestCase("Gate", \gateTest());
+        addTestCase("synchronized method", \synchronizedTest());
+        addTestCase("locks of the forking thread", \ownLocksTest());
+        addTestCase("a deadlock of threads of the child", \deadlockTest());
+        addTestCase("a child of the child", \grandchildTest());
+        addTestCase("waiting threads of the parent take no wake-up", \waitersTest());
+        addTestCase("Condition: waiting threads of the parent take no wake-up", \conditionTest());
+        addTestCase("Queue: waiting threads of the parent take no wake-up", \queueTest());
+        addTestCase("the signal thread", \signalThreadTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+    }
+
+    #! Creates a child with fork() that runs the code given and returns what it reported
+    private string forkChild(code child_work) {
+        hash<PipeInfo> p = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            on_exit Qore::exit(0);
+            p.read.close();
+            p.write.write(runCode(child_work) + "\n");
+            p.write.close();
+            return "";
+        }
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            return sprintf("the child did not end: %s; reported: %y", ex.err, report);
+        }
+        return trim(report);
+    }
+
+    private static string runCode(code c) {
+        try {
+            return call_function(c) ?? "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! Runs \a child_work in a child made while another thread is in \a hold, between taking a lock and releasing it
+    /** \a hold is called with a queue to push to when the lock is held and a counter to wait for before the release */
+    private string forkWhileHeld(code hold, code child_work) {
+        Queue ready();
+        Counter release(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            hold(ready, release);
+        }();
+        ready.get(Timeout);
+        on_exit {
+            release.dec();
+            done.waitForZero();
+        }
+        return forkChild(child_work);
+    }
+
+    #! Returns what is wrong if one of the calls does not raise the error of a holder that does not exist, at once
+    private static *string checkRefused(string name, hash<string, code> calls) {
+        foreach hash<auto> i in (calls.pairIterator()) {
+            date start = now_us();
+            string rv = runCode(i.value);
+            if (rv !~ /^LOCK-ERROR: TID [0-9]+ cannot acquire the /) {
+                return sprintf("%s: %s: %y", name, i.key, rv);
+            }
+            if (now_us() - start > HalfTimeout) {
+                return sprintf("%s: %s waited for its timeout", name, i.key);
+            }
+        }
+    }
+
+    mutexTest() {
+        Mutex m();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            m.lock();
+            on_exit m.unlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            if (*string err = checkRefused("Mutex", {
+                "lock": sub () { m.lock(); },
+                "lock with a timeout": sub () { m.lock(LongTimeout); },
+                "AutoLock": sub () { AutoLock al(m); },
+            })) {
+                return err;
+            }
+            if (m.trylock() == 0) {
+                return "trylock() took the lock";
+            }
+            string rv = runCode(sub () { m.unlock(); });
+            if (rv !~ /^LOCK-ERROR/) {
+                return "unlock: " + rv;
+            }
+            # not an error: nothing can use the lock any more
+            delete m;
+        }));
+        # the parent's lock is not changed
+        assertEq(0, m.trylock());
+        m.unlock();
+    }
+
+    writeLockTest() {
+        RWLock l();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            l.writeLock();
+            on_exit l.writeUnlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            if (*string err = checkRefused("RWLock", {
+                "readLock": sub () { l.readLock(); },
+                "readLock with a timeout": sub () { l.readLock(LongTimeout); },
+                "writeLock": sub () { l.writeLock(); },
+                "writeLock with a timeout": sub () { l.writeLock(LongTimeout); },
+            })) {
+                return err;
+            }
+            if (l.tryReadLock() == 0 || l.tryWriteLock() == 0) {
+                return "a try method took the lock";
+            }
+            delete l;
+        }));
+    }
+
+    readLockTest() {
+        RWLock l();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            l.readLock();
+            on_exit l.readUnlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            # readers can still share the lock with the one that does not exist
+            l.readLock();
+            l.readUnlock();
+            if (l.tryReadLock()) {
+                return "tryReadLock() failed";
+            }
+            l.readUnlock();
+            if (*string err = checkRefused("RWLock read", {
+                "writeLock": sub () { l.writeLock(); },
+                "writeLock with a timeout": sub () { l.writeLock(LongTimeout); },
+            })) {
+                return err;
+            }
+            if (l.tryWriteLock() == 0) {
+                return "tryWriteLock() took the lock";
+            }
+            delete l;
+        }));
+    }
+
+    #! the read lock of the forking thread goes on in the child, beside the one of a thread that does not exist there
+    secondReaderTest() {
+        RWLock l();
+        l.readLock();
+        on_exit l.readUnlock();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            l.readLock();
+            on_exit l.readUnlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            l.readUnlock();
+            string rv = runCode(sub () { l.readUnlock(); });
+            if (rv !~ /^LOCK-ERROR/) {
+                return "released twice: " + rv;
+            }
+            if (*string err = checkRefused("RWLock read", {
+                "writeLock": sub () { l.writeLock(); },
+                "writeLock with a timeout": sub () { l.writeLock(LongTimeout); },
+            })) {
+                return err;
+            }
+            # a reader of the child can still share the lock
+            l.readLock();
+        }));
+    }
+
+    gateTest() {
+        Gate g();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            g.enter();
+            on_exit g.exit();
+            g.enter();
+            on_exit g.exit();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            if (*string err = checkRefused("Gate", {
+                "enter": sub () { g.enter(); },
+                "enter with a timeout": sub () { g.enter(LongTimeout); },
+                "AutoGate": sub () { AutoGate ag(g); },
+            })) {
+                return err;
+            }
+            if (g.tryEnter() == 0) {
+                return "tryEnter() took the lock";
+            }
+            delete g;
+        }));
+    }
+
+    synchronizedTest() {
+        LvhSync s();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            s.hold(ready, release);
+        }, *string sub () {
+            return checkRefused("synchronized", {"call": sub () { s.get(); }});
+        }));
+        assertEq(1, s.get());
+    }
+
+    #! the thread that calls fork() holds its locks in the child, too, and can release them and take them again
+    ownLocksTest() {
+        Mutex m();
+        RWLock w();
+        RWLock r();
+        Gate g();
+        m.lock();
+        on_exit m.unlock();
+        w.writeLock();
+        on_exit w.writeUnlock();
+        r.readLock();
+        on_exit r.readUnlock();
+        g.enter();
+        on_exit g.exit();
+        g.enter();
+        on_exit g.exit();
+        code check = *string sub () {
+            string twice = runCode(sub () { m.lock(); });
+            if (twice !~ /twice without an intervening/) {
+                return "lock() twice: " + twice;
+            }
+            # another thread of the child waits for each lock until this thread releases it
+            Queue q();
+            background sub () {
+                q.push(runCode(sub () {
+                    m.lock();
+                    m.unlock();
+                    w.readLock();
+                    w.readUnlock();
+                    r.writeLock();
+                    r.writeUnlock();
+                    g.enter();
+                    g.exit();
+                }));
+            }();
+            m.unlock();
+            w.writeUnlock();
+            r.readUnlock();
+            g.exit();
+            g.exit();
+            string rv = q.get(LongTimeout);
+            if (rv != "ok") {
+                return "the other thread: " + rv;
+            }
+            # taken again, as the code of the parent releases them at the end of the test
+            m.lock();
+            w.writeLock();
+            r.readLock();
+            g.enter();
+            g.enter();
+        };
+        assertEq("ok", forkChild(check));
+        assertEq("ok", forkChild(string sub () { return forkChild(check); }));
+    }
+
+    #! two threads of the child that wait for each other are still found, also beside a lock whose holder does not exist
+    deadlockTest() {
+        Mutex vanished();
+        Mutex a();
+        Mutex b();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            vanished.lock();
+            on_exit vanished.unlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            Queue ready();
+            Queue result();
+            a.lock();
+            background sub () {
+                b.lock();
+                ready.push(True);
+                string rv = runCode(sub () { a.lock(); a.unlock(); });
+                b.unlock();
+                result.push(rv);
+            }();
+            ready.get(LongTimeout);
+            # the thread that waits last gets the error and releases its lock, so that the other one goes on; if both
+            # begin to wait at the same time, each sees the other one waiting, and both get the error
+            string mine = runCode(sub () { b.lock(); b.unlock(); });
+            a.unlock();
+            list<string> all = (mine, result.get(LongTimeout));
+            int errors = (select all, $1 =~ /^THREAD-DEADLOCK/).size();
+            if (!errors || errors + (select all, $1 == "ok").size() != 2) {
+                return sprintf("%y", all);
+            }
+            return checkRefused("beside them", {"lock": sub () { vanished.lock(); }});
+        }));
+    }
+
+    grandchildTest() {
+        Mutex m();
+        Mutex n();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            m.lock();
+            on_exit m.unlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            # a thread of the child holds a lock of its own, which works as usual in the child only
+            return forkWhileHeld(sub (Queue ready, Counter release) {
+                n.lock();
+                on_exit n.unlock();
+                ready.push(True);
+                release.waitForZero();
+            }, *string sub () {
+                return checkRefused("grandchild", {
+                    "a thread of the parent": sub () { m.lock(); },
+                    "a thread of the child": sub () { n.lock(); },
+                });
+            });
+        }));
+    }
+
+    #! waits until \a get returns \a count
+    private static waitForWaiting(code get, int count) {
+        date end = now_us() + Timeout;
+        while (get() != count) {
+            if (now_us() > end) {
+                throw "WAITING-ERROR", sprintf("%d threads are waiting instead of %d", get(), count);
+            }
+            thread_yield();
+        }
+    }
+
+    waitersTest() {
+        Gate g();
+        RWLock l();
+        Counter done(6);
+        g.enter();
+        l.writeLock();
+        # two threads of the parent wait for the gate, two for the write lock and two for the read lock
+        for (int i = 0; i < 2; ++i) {
+            background sub () { on_exit done.dec(); g.enter(); g.exit(); }();
+            background sub () { on_exit done.dec(); l.writeLock(); l.writeUnlock(); }();
+            background sub () { on_exit done.dec(); l.readLock(); l.readUnlock(); }();
+        }
+        on_exit {
+            g.exit();
+            l.writeUnlock();
+            done.waitForZero();
+        }
+        waitForWaiting(int sub () { return g.numWaiting(); }, 2);
+        waitForWaiting(int sub () { return l.getWriteWaiting(); }, 2);
+        waitForWaiting(int sub () { return l.getReadWaiting(); }, 2);
+        assertEq("ok", forkChild(*string sub () {
+            list<int> counts = (g.numWaiting(), l.getWriteWaiting(), l.getReadWaiting());
+            if (counts != (0, 0, 0)) {
+                return sprintf("threads of the parent are counted: %y", counts);
+            }
+            # several rounds: a wake-up that goes to a thread of the parent is lost in one of them
+            for (int i = 0; i < 4; ++i) {
+                Queue q();
+                background sub () {
+                    q.push(runCode(sub () { g.enter(); g.exit(); }));
+                    q.push(runCode(sub () { l.writeLock(); l.writeUnlock(); }));
+                    q.push(runCode(sub () { l.readLock(); l.readUnlock(); }));
+                }();
+                waitForWaiting(int sub () { return g.numWaiting(); }, 1);
+                g.exit();
+                waitForWaiting(int sub () { return l.getWriteWaiting(); }, 1);
+                l.writeUnlock();
+                foreach string what in ("Gate", "RWLock writer", "RWLock reader") {
+                    string rv;
+                    try {
+                        rv = q.get(HalfTimeout);
+                    } catch (hash<ExceptionInfo> ex) {
+                        return sprintf("round %d: %s: the wake-up was lost: %s", i, what, ex.err);
+                    }
+                    if (rv != "ok") {
+                        return sprintf("round %d: %s: %s", i, what, rv);
+                    }
+                }
+                g.enter();
+                l.writeLock();
+                    }
+        }));
+    }
+
+    conditionTest() {
+        Mutex m();
+        Condition c();
+        bool go = False;
+        Counter done(2);
+        for (int i = 0; i < 2; ++i) {
+            background sub () {
+                on_exit done.dec();
+                m.lock();
+                on_exit m.unlock();
+                while (!go) {
+                    c.wait(m);
+                }
+            }();
+        }
+        on_exit {
+            {
+                AutoLock al(m);
+                go = True;
+                c.broadcast();
+            }
+            done.waitForZero();
+        }
+        waitForWaiting(int sub () { return c.wait_count(m); }, 2);
+        assertEq("ok", forkChild(*string sub () {
+            if (int n = c.wait_count(m)) {
+                return sprintf("%d threads of the parent are counted", n);
+            }
+            for (int i = 0; i < 4; ++i) {
+                bool wake = False;
+                Queue q();
+                # the thread has given the lock back when it ends, not when it answers
+                Counter ended(1);
+                background sub () {
+                    on_exit ended.dec();
+                    m.lock();
+                    on_exit m.unlock();
+                    while (!wake) {
+                        if (c.wait(m, HalfTimeout)) {
+                            q.push("timeout");
+                            return;
+                        }
+                    }
+                    q.push("ok");
+                }();
+                waitForWaiting(int sub () { return c.wait_count(m); }, 1);
+                {
+                    AutoLock al(m);
+                    wake = True;
+                    c.signal();
+                }
+                string rv = q.get(LongTimeout);
+                ended.waitForZero();
+                if (rv != "ok") {
+                    return sprintf("round %d: the wake-up was lost", i);
+                }
+            }
+            # no thread of this process waits with the lock: deleting it is not an error
+            delete m;
+        }));
+    }
+
+    queueTest() {
+        Queue input();
+        Queue full(1);
+        full.push(0);
+        Counter done(4);
+        for (int i = 0; i < 2; ++i) {
+            background sub () { on_exit done.dec(); input.get(); }();
+            background sub () { on_exit done.dec(); full.push(1); }();
+        }
+        on_exit {
+            input.push(1);
+            input.push(2);
+            full.get();
+            full.get();
+            done.waitForZero();
+        }
+        waitForWaiting(int sub () { return input.getReadWaiting(); }, 2);
+        waitForWaiting(int sub () { return full.getWriteWaiting(); }, 2);
+        assertEq("ok", forkChild(*string sub () {
+            if (int n = input.getReadWaiting() + full.getWriteWaiting()) {
+                return sprintf("%d threads of the parent are counted", n);
+            }
+            for (int i = 0; i < 4; ++i) {
+                Counter ended(2);
+                background sub () { on_exit ended.dec(); input.get(); }();
+                background sub () { on_exit ended.dec(); full.push(1); }();
+                waitForWaiting(int sub () { return input.getReadWaiting(); }, 1);
+                waitForWaiting(int sub () { return full.getWriteWaiting(); }, 1);
+                input.push(i);
+                full.get();
+                if (ended.waitForZero(HalfTimeout)) {
+                    return sprintf("round %d: a wake-up was lost; still waiting: %d for reading, %d for writing", i,
+                        input.getReadWaiting(), full.getWriteWaiting());
+                }
+            }
+            # no thread of this process waits for the queues: deleting them is not an error
+            delete input;
+            delete full;
+        }));
+    }
+
+    #! the signal thread has TID 0 in each process: the one of the child is not the one that holds the locks
+    signalThreadTest() {
+        if (!Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("signal handling is disabled");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("fork() of native code is called by a hook of debug builds");
+        }
+        Mutex m();
+        RWLock l();
+        Gate g();
+        Queue ready();
+        Counter release(1);
+        Counter done(1);
+        set_signal_handler(SIGUSR2, sub (int sig) {
+            on_exit done.dec();
+            m.lock();
+            on_exit m.unlock();
+            l.readLock();
+            on_exit l.readUnlock();
+            g.enter();
+            on_exit g.exit();
+            ready.push(True);
+            release.waitForZero();
+        });
+        on_exit remove_signal_handler(SIGUSR2);
+        kill(getpid(), SIGUSR2);
+        ready.get(Timeout);
+        on_exit {
+            release.dec();
+            done.waitForZero();
+        }
+        # Qore's fork() stops the signal thread before; fork() of native code does not
+        hash<auto> r = call_function("dbg_fork_while_handler_held", "retryable_once", int sub () {
+            hash<string, code> calls = {
+                "Mutex": sub () { m.lock(); },
+                "RWLock": sub () { l.writeLock(); },
+                "Gate": sub () { g.enter(); },
+            };
+            if (checkRefused("this thread", calls)) {
+                return 1;
+            }
+            Queue q();
+            set_signal_handler(SIGUSR2, sub (int sig) {
+                q.push(checkRefused("signal thread", calls + {"read lock": sub () { l.readLock(); }}) ?? "ok");
+                q.push(m.trylock() || l.tryReadLock() || g.tryEnter() ? "ok" : "taken");
+                q.push(runCode(sub () { l.readUnlock(); }));
+            });
+            kill(getpid(), SIGUSR2);
+            if (q.get(LongTimeout) != "ok") {
+                return 2;
+            }
+            if (q.get(LongTimeout) != "ok") {
+                return 3;
+            }
+            return q.get(LongTimeout) =~ /^LOCK-ERROR/ ? 0 : 4;
+        });
+        assertEq(0, r.status);
+    }
+}

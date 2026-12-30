@@ -37,6 +37,7 @@
 #include <qore/QoreCondition.h>
 #include <qore/AbstractSmartLock.h>
 #include <qore/SmartMutex.h>
+#include "qore/intern/VLock.h"
 
 DLLEXPORT extern qore_classid_t CID_CONDITION;
 DLLEXPORT extern QoreClass* QC_CONDITION;
@@ -58,7 +59,7 @@ public:
         return cond.broadcast();
     }
     DLLLOCAL int wait_count(AbstractSmartLock *m) {
-        return m->cond_count(&cond);
+        return qore_smart_lock_ops(m).getConditionWaiting(&cond);
     }
 
 protected:

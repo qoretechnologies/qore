@@ -605,12 +605,14 @@ struct QoreAOTContext {
     std::unordered_map<QoreAOTHashDeclPathCacheKey, const TypedHashDecl*, QoreAOTHashDeclPathCacheKeyHash>
         hashdecl_path_cache;
     //! The keys of hashdecl_path_cache in the order they were added, evicted first in first out once it is full
-    //! (they point into the map's nodes, which do not move); guarded by the lock of qore_cache_stripe_lock() for the context
+    //! (they point into the map's nodes, which do not move); guarded by the lock of qore_cache_stripe_lock() for the
+    //! context
     QoreAOTPathCacheOrder hashdecl_path_cache_order;
 
     //! Allocated only for concrete hashdecl construction. Entries need neither TLS nor receiver epoch checks:
     //! this context owns the cache and its Program owns the declarations. No-Program contexts do not use it.
-    //! Publication is guarded by the lock of qore_cache_stripe_lock() for the context; readers acquire the immutable cache/entry pointers.
+    //! Publication is guarded by the lock of qore_cache_stripe_lock() for the context; readers acquire the immutable
+    //! cache/entry pointers.
     std::atomic<QoreAOTConcreteHashDeclCache*> concrete_hashdecl_cache{nullptr};
 
     //! Lazily resolved full type paths used by source-stripped AOT typed-container helpers.

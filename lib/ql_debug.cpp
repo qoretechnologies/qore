@@ -42621,6 +42621,12 @@ void qore_dbg_prepare_point(const char* point) {
     prepare_hold.cv.notify_all();
 }
 
+//! Debug-only: returns the number of times that this process made the names resolved for the contexts of an AOT module
+//! new, as a thread that does not exist in it was changing them at a fork() (qore#9941)
+static QoreValue f_dbg_aot_resolutions_renewed(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_resolutions_renewed.load());
+}
+
 //! Debug-only: the next thread that reaches the point given is held there until dbg_fork_while_prepare_held() forks
 /** The points are places where a thread is making a result that is made once: \c "ir_analysis": the analysis of an IR
     function for the interpreter, \c "ir_published": the IR of a function is stored, its flags and its tier are not,
@@ -71058,6 +71064,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "which", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_aot_resolutions_renewed", f_dbg_aot_resolutions_renewed, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_prepare_hold", f_dbg_prepare_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         stringTypeInfo, QORE_PARAM_NO_ARG, "point");
     qns.addBuiltinVariant("dbg_fork_while_prepare_held", f_dbg_fork_while_prepare_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

@@ -96,7 +96,11 @@ hash<auto> r = fork_while_preparing("aot_context", int sub () { return first(1);
         });
         return !cr.status && cr.result == 3 ? 0 : 2;
     }
-    return second(2) == 4 && first(2) == 3 ? 0 : 1;
+    if (second(2) != 4 || first(2) != 3) {
+        return 1;
+    }
+    # the names that the thread of the parent was resolving can be half changed: the child made new ones
+    return call_function("dbg_aot_resolutions_renewed") == 1 ? 0 : 4;
 });
 printf("status %d waited %y result %d second %d\n", r.status, r.waited, r.result, second(4));
 ';

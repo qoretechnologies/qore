@@ -46,6 +46,8 @@ DLLLOCAL unsigned qore_fork_get_generation();
 //! called by a thread that makes a result once, at the point named; a test can hold the thread there while it forks
 /** See dbg_prepare_hold() in ql_debug.cpp */
 DLLLOCAL void qore_dbg_prepare_point(const char* point);
+//! Debug-only: the number of times that a child made the names resolved for the contexts of an AOT module new
+DLLLOCAL extern std::atomic<int> qore_dbg_resolutions_renewed;
 #endif
 
 //! the lock and the condition of the calls of QoreRetryableOnce that wait for another thread's action
