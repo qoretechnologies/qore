@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# The response of a request is the last one: not the redirect that came before it
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires Mime
+%requires yaml
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires QUnit
+
+%exec-class DataStreamClientFollowedResponseTest
+
+#! Tries the Connect protocol first, as with an HTTP/2 connection
+class ConnectFirstClient inherits DataStreamClient {
+    constructor(int port) : DataStreamClient({
+        "url": sprintf("http://127.0.0.1:%d", port),
+        "data": "yaml",
+        "timeout": 10000,
+        "protocol": "auto",
+    }, True) {
+    }
+
+    private DataStreamProtocol getEffectiveProtocol() {
+        return DataStreamProtocol::Connect;
+    }
+}
+
+class DataStreamClientFollowedResponseTest inherits QUnit::Test {
+    #! The ways to send a request, each with its protocol
+    const Ways = (
+        ("request", "datastream"),
+        ("send", "datastream"),
+        ("send", "connect"),
+        ("recv", "datastream"),
+        ("recv", "connect"),
+        ("sendrecv", "datastream"),
+        ("sendrecv", "connect"),
+    );
+
+    constructor() : Test("DataStreamClientFollowedResponse", "1.0", \ARGV) {
+        foreach list<string> way in (Ways) {
+            addTestCase(sprintf("%s, %s: a list in chunks after a redirect", way[0], way[1]), \redirectTest(),
+                (way[0], way[1], "200 OK", True));
+        }
+        addTestCase("request: one value after a redirect", \redirectTest(),
+            ("request", "datastream", "200 OK", False));
+        foreach string way in (("request", "send")) {
+            addTestCase(way + ": an error after a redirect", \redirectTest(),
+                (way, "datastream", "429 Too Many Requests", False));
+        }
+        foreach string way in (("raw-send", "raw-recv")) {
+            addTestCase(way + ": the header after a redirect", \rawTest(), (way,));
+        }
+        foreach string way in (("send", "recv", "sendrecv")) {
+            addTestCase(way + ", auto: the target of the redirect refuses the protocol", \refusedTest(), (way,));
+            addTestCase(way + ", connect: an error after a redirect", \connectErrorTest(), (way,));
+        }
+        set_return_value(main());
+    }
+
+    #! Redirects the request and then gives the response; the client must return the latter
+    redirectTest(string way, string protocol, string status, bool list_response) {
+        Queue seen();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        DataStreamClient client = getClient(startServer(seen, done, protocol, status, list_response), way, protocol);
+        hash<auto> response;
+        *hash<ExceptionInfo> error;
+        try {
+            response = DataStreamClientFollowedResponseTest::send(client, way);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq(("POST /create", "GET /result"), (seen.get(10s), seen.get(10s)), error.desc);
+        # a stream gives an error response to its caller if the body does not have an exception
+        if (status =~ /^200/ || way == "send") {
+            assertNothing(error, error.err + ": " + error.desc);
+            assertEq(status.toInt(), response.status_code);
+            assertEq(list_response ? ({"n": 1}, {"n": 2}) : {"a": 1}, response.body);
+        } else {
+            assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", error.err, error.desc);
+            assertEq(status.toInt(), error.arg.status_code);
+            assertRegex("429", error.desc);
+        }
+    }
+
+    #! The error is that of the target of the redirect
+    connectErrorTest(string way) {
+        Queue seen();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        DataStreamClient client = getClient(startServer(seen, done, "connect", "429 Too Many Requests", False), way,
+            "connect");
+        *hash<ExceptionInfo> error;
+        try {
+            DataStreamClientFollowedResponseTest::send(client, way);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq(("POST /create", "GET /result"), (seen.get(10s), seen.get(10s)), error.desc);
+        assertRegex("429", error.desc, error.err);
+        assertFalse(error.desc =~ /303/, error.desc);
+    }
+
+    #! The header returned is that of the target of the redirect
+    rawTest(string way) {
+        Queue seen();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        DataStreamClient client = getClient(startServer(seen, done, "datastream", "200 OK", False), way, "datastream");
+        hash<auto> response = DataStreamClientFollowedResponseTest::send(client, way);
+        assertEq(("POST /create", "GET /result"), (seen.get(10s), seen.get(10s)));
+        assertEq(200, response.status_code);
+        assertEq(MimeTypeJson, (response.headers ?? response)."content-type");
+    }
+
+    #! The write is not sent again in the other protocol if a redirect answered it
+    refusedTest(string way) {
+        Queue seen();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        ConnectFirstClient client(startServer(seen, done, "connect", "415 Unsupported Media Type", False));
+        *hash<ExceptionInfo> error;
+        try {
+            DataStreamClientFollowedResponseTest::send(client, way);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq(("POST /create", "GET /result"), (seen.get(10s), seen.get(10s)), error.desc);
+        # the listener is closed, so that another attempt fails to connect
+        assertRegex("415", error.desc ?? "no error", error.err);
+    }
+
+    #! Starts a server that redirects a request and then answers the second one; returns its port
+    private int startServer(Queue seen, Counter done, string protocol, string status, bool list_response) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        background sub () {
+            on_exit done.dec();
+            on_error seen.push($1.err);
+            for (int i = 0; i < 2; ++i) {
+                Socket peer = listener.accept(10s);
+                on_exit peer.close();
+                seen.push(DataStreamClientFollowedResponseTest::readRequest(peer));
+                if (!i) {
+                    peer.sendHTTPResponse(303, "See Other", "1.1",
+                        {"Location": "/result", "Connection": "close"});
+                } else if (list_response) {
+                    bool connect = protocol == "connect";
+                    peer.send(binary(sprintf("HTTP/1.1 %s\r\nContent-Type: %s\r\n%s"
+                        "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n", status,
+                        connect ? "application/connect+yaml" : MimeTypeYaml,
+                        connect ? "" : sprintf("%s: %s\r\n", DataStreamContentType, MimeTypeYaml))));
+                    list<binary> parts = map binary(make_yaml({"n": $1})), (1, 2);
+                    if (connect) {
+                        parts = map connect_frame_message($1), parts;
+                        push parts, connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+                    }
+                    foreach binary part in (parts) {
+                        peer.send(binary(sprintf("%x\r\n", part.size())) + part + binary("\r\n"));
+                    }
+                    peer.send(binary("0\r\n\r\n"));
+                } else {
+                    peer.sendHTTPResponse(status.toInt(), status.substr(4), "1.1",
+                        {"Content-Type": MimeTypeJson, "Connection": "close"}, make_json({"a": 1}));
+                }
+            }
+        }();
+        return listener.getSocketInfo().port;
+    }
+
+    #! Reads a request with its body; returns the method and the path
+    static string readRequest(Socket peer) {
+        hash<auto> hdr = peer.readHTTPHeader(10s);
+        if (hdr."transfer-encoding" == "chunked") {
+            peer.readHTTPChunkedBodyBinary(10s);
+        } else if (int size = (hdr."content-length" ?? 0).toInt()) {
+            peer.recvBinary(size, 10s);
+        }
+        return hdr.method + " " + hdr.path;
+    }
+
+    private static DataStreamClient getClient(int port, string way, string protocol) {
+        return new DataStreamClient({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "data": way == "request" ? "json" : "yaml",
+            "timeout": 10000,
+            "protocol": protocol,
+        }, True);
+    }
+
+    #! Sends a write in the given way; a stream that is received gives its messages as the body
+    static hash<auto> send(DataStreamClient client, string way, *reference<hash<auto>> info, string method = "POST") {
+        list<auto> items = ({"id": 1},);
+        code get_item = auto sub () {
+            return items ? shift items : NOTHING;
+        };
+        list<auto> body = ();
+        code add_item = sub (auto item) {
+            if (exists item) {
+                push body, item;
+            }
+        };
+        code end = sub (*string err) {
+            if (err) {
+                throw "STREAM-ERROR", err;
+            }
+        };
+        switch (way) {
+            case "request":
+                return client.doRequest(method, "create", {"id": 1}, \info);
+            case "send":
+                return client.sendDataStream(get_item, method, "create", 0, \info);
+            case "raw-send": {
+                list<string> docs = ("id: 1\n",);
+                return client.sendRawStream(auto sub () {
+                    return docs ? shift docs : NOTHING;
+                }, method, "create", 0, \info);
+            }
+            case "raw-recv":
+                return client.getRawStream(sub (hash<auto> h) {}, method, "create", {"id": 1}, 0, \info);
+            case "recv":
+                client.recvDataStream(add_item, end, method, "create", {"id": 1}, 0, \info);
+                break;
+            case "sendrecv":
+                client.sendRecvDataStream(get_item, add_item, end, method, "create", 0, \info);
+                break;
+        }
+        return {"status_code": info."response-headers".status_code, "body": body};
+    }
+}
