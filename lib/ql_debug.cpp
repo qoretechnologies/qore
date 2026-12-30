@@ -37560,8 +37560,6 @@ static QoreValue f_dbg_http_client_idle_timeout(const QoreListNode* params, Runt
     return QoreValue();
 }
 
-DLLLOCAL int64 qore_http_client_debug_stale_conn_mgr_count(QoreObject* obj, ExceptionSink* xsink);
-
 //! Debug-only: returns the number of stale_conn_mgrs currently kept by an HTTPClient (qore#9674)
 static QoreValue f_dbg_http_client_stale_conn_mgr_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {

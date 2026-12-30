@@ -17385,7 +17385,7 @@ static thread_local int64 aot_native_method_continuation_count = 0;
 
 //! returns the number of calls of AOT code that dispatches a method by name that took the native entry of the method's
 //! body in this thread (dbg_get_aot_native_method_continuation_count()); for the tests that check that they took it
-int64 qore_rt_dbg_aot_native_method_continuation_count() {
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_continuation_count() {
     return aot_native_method_continuation_count;
 }
 
@@ -17396,7 +17396,7 @@ static std::atomic<int64> aot_native_method_admissions_cleared{0};
 //! returns the number of admissions to the native unary continuation that calls cleared in all threads
 //! (dbg_get_aot_native_method_admissions_cleared()); for the tests that check that a call site that cannot take the
 //! continuation stops looking for it
-int64 qore_rt_dbg_aot_native_method_admissions_cleared() {
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_admissions_cleared() {
     return aot_native_method_admissions_cleared.load(std::memory_order_relaxed);
 }
 #endif
