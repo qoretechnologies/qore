@@ -1103,8 +1103,10 @@ static void qore_dbg_host_path_scrub_hold_point() {
     call and at the interrupt of its Program itself (qore_check_element_limits()) and ends if one is due.  The receiving
     code then gets the error of the limit in place of the exception (see finish()): a memory limit that only the
     copies made here exceed is not due any more when they are released, so no later check would raise it.  In a chain,
-    the exceptions before the one whose scrub ended are given, and none after it.  The limits
-    are those of the code running on the thread, so they are not looked at for a receiver that registered (\a rv)
+    the exceptions before the one whose scrub ended are given, and none after it.  A time or CPU limit found here
+    counts as reported, as at any other check: destructors that are skipped later in the same call raise no second error
+    for it.  The limits are those of the code running on the thread, so they are not looked at for a receiver that
+    registered (\a rv), nor with a bound for the bytes, which limits the work itself
 */
 class QoreHostPathScrub {
 public:
@@ -1754,8 +1756,13 @@ static bool qore_origin_read(const T& c, QoreOriginBudget& budget, QoreOriginHel
     if (stable) {
         return true;
     }
-    // the memory first, so that each reference taken has its place
-    held.values.reserve(held.values.size() + c.size());
+    // the memory first, so that each reference taken has its place; at least twice as much when more is needed, so that
+    // the references held are not moved again for each of many small lists and hashes
+    const size_t needed = held.values.size() + c.size();
+    if (needed > held.values.capacity()) {
+        const size_t twice = held.values.capacity() * 2;
+        held.values.reserve(needed > twice ? needed : twice);
+    }
     if constexpr (std::is_same_v<T, QoreHashNode>) {
         if (!budget.takeKeys(c)) {
             return false;

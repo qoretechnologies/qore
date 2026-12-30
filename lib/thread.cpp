@@ -30551,7 +30551,8 @@ const QoreProgram* QoreFrameOwnerWalk::get(const QoreStackLocation* w) {
     if (reached && w != owner_frame) {
         const QoreInternalStackLocation* isl = dynamic_cast<const QoreInternalStackLocation*>(w);
         owner_frame = isl ? isl->getCodeOwnerFrame() : w;
-        owner = qore_stack_loc_code_program(owner_frame);
+        // nearly every frame names its own owner: its type is not looked up a second time
+        owner = owner_frame != w ? qore_stack_loc_code_program(owner_frame) : isl ? isl->getCodeProgram() : nullptr;
     }
     reached = w == owner_frame;
     return owner;
