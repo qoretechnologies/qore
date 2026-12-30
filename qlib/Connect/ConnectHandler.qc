@@ -53,7 +53,14 @@ public hashdecl ConnectServerMethodInfo {
     to registered handler closures.
 
     Supports multiple codecs simultaneously via a codec registry keyed by name.
-    Content-Type header determines which codec is used for each request.
+    The \c Content-Type header determines which codec is used for each request;
+    requests with a missing or unsupported \c Content-Type (including
+    \c application/grpc* and \c application/grpc-web*) are answered with HTTP 415.
+
+    To serve gRPC or gRPC-Web clients alongside Connect clients on the same
+    endpoint, override @ref handleRequest() in a subclass to detect gRPC /
+    gRPC-Web requests with @ref GrpcDetection and dispatch them to
+    @ref GrpcProtocolAdapter::handleGrpcRequest() (see @ref connect_grpc_interop).
 
     @par Example:
     @code{.py}
@@ -653,27 +660,29 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Parse Content-Type to determine codec and streaming mode
         string content_type = http_get_field(hdr, "content-type") ?? "";
         *hash<auto> ct_info = ConnectHelper::parseContentType(content_type);
+        if (!ct_info) {
+            return <HttpResponseInfo>{
+                "code": 415,
+                "body": content_type.val()
+                    ? sprintf("unsupported content type: %y", content_type)
+                    : "missing Content-Type header",
+                "hdr": {"Content-Type": "text/plain"},
+            };
+        }
 
         # Resolve codec
-        AbstractConnectCodec codec;
-        if (ct_info) {
-            *AbstractConnectCodec found = m_codecs{ct_info.codec_name};
-            if (!found) {
-                return <HttpResponseInfo>{
-                    "code": 415,
-                    "body": sprintf("unsupported codec: %y", ct_info.codec_name),
-                    "hdr": {"Content-Type": "text/plain"},
-                };
-            }
-            codec = found;
-        } else {
-            # No recognized content type — use default codec
-            codec = m_default_codec;
+        *AbstractConnectCodec codec = m_codecs{ct_info.codec_name};
+        if (!codec) {
+            return <HttpResponseInfo>{
+                "code": 415,
+                "body": sprintf("unsupported codec: %y", ct_info.codec_name),
+                "hdr": {"Content-Type": "text/plain"},
+            };
         }
 
         # Determine if request is streaming or datagram based on content type
-        bool streaming = ct_info ? ct_info.streaming : False;
-        bool datagram = ct_info ? (ct_info.datagram ?? False) : False;
+        bool streaming = ct_info.streaming;
+        bool datagram = ct_info.datagram ?? False;
 
         bool restricted = ConnectHandler::methodIsRestricted(method_info);
         # the socket of the request of a method of restricted code starts or sends no response while the server has a

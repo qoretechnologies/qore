@@ -573,24 +573,36 @@ class ConnectTest inherits QUnit::Test {
     }
 
     testWrongContentType() {
-        # Request with unsupported content type
+        # Request with unsupported codec, gRPC/gRPC-Web, non-Connect, or missing Content-Type must return 415
+        # (qore#9893)
         HTTPClient client({"url": "http://localhost:" + port});
-        hash<auto> hdr = {
-            "Content-Type": "application/unsupported-codec",
-            "Connect-Protocol-Version": "1",
-        };
-        int status_code = 0;
-        try {
-            hash<auto> resp = client.send(binary("data"), "POST", "/TestService/Echo",
-                hdr, False);
-            status_code = resp.status_code;
-        } catch (hash<ExceptionInfo> ex) {
-            # Extract status code from exception
-            if (ex.arg.typeCode() == NT_HASH) {
-                status_code = ex.arg.status_code ?? 0;
+        list<hash<auto>> cases = (
+            {"label": "unsupported codec", "ct": "application/unsupported-codec", "body": binary("data")},
+            {"label": "gRPC+proto framed", "ct": "application/grpc+proto", "body": <00000000020801>},
+            {"label": "gRPC bare", "ct": "application/grpc", "body": <0000000000>},
+            {"label": "gRPC-Web+proto", "ct": "application/grpc-web+proto", "body": <00000000020801>},
+            {"label": "application/octet-stream", "ct": "application/octet-stream", "body": <000102>},
+            {"label": "text/plain", "ct": "text/plain", "body": binary("hello")},
+            {"label": "missing Content-Type", "ct": NOTHING, "body": binary("hello")},
+        );
+        foreach hash<auto> c in (cases) {
+            hash<auto> hdr = {
+                "Connect-Protocol-Version": "1",
+            };
+            if (exists c.ct) {
+                hdr."Content-Type" = c.ct;
             }
+            int status_code = 0;
+            try {
+                hash<auto> resp = client.send(c.body, "POST", "/TestService/Echo", hdr, False);
+                status_code = resp.status_code;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.arg.typeCode() == NT_HASH) {
+                    status_code = ex.arg.status_code ?? 0;
+                }
+            }
+            assertEq(415, status_code, sprintf("%s should return 415", c.label));
         }
-        assertEq(415, status_code, "unsupported codec should return 415");
     }
 
     # ---- gRPC wire compatibility tests ----
