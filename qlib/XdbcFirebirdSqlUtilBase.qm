@@ -1934,6 +1934,7 @@ string sql = db.getSqlIdentifier("Order Date");
                         int arg_start = info.args.size();
                         string exp = info.table.getExpressionArg(\info, role, args[0],
                             AbstractDataProviderTypeMap."any");
+                        int exp_kind = info.last_expr_kind;
                         *list<auto> exp_args = info.args.size() > arg_start ? info.args[arg_start..] : NOTHING;
                         string arg = args[1];
                         info.pseudo_column_map{arg} = exp;
@@ -1941,6 +1942,11 @@ string sql = db.getSqlIdentifier("Order Date");
                             info.pseudo_column_args{arg} = exp_args;
                         } else {
                             remove info.pseudo_column_args{arg};
+                        }
+                        if (exp_kind != SQL_EXPR_SIMPLE) {
+                            info.pseudo_column_kind{arg} = exp_kind;
+                        } else {
+                            remove info.pseudo_column_kind{arg};
                         }
                         # an alias given as a delimited identifier (issue #2163) is also known by the name it gives,
                         # which is the key of the result
@@ -1952,7 +1958,13 @@ string sql = db.getSqlIdentifier("Order Date");
                             } else {
                                 remove info.pseudo_column_args{name};
                             }
+                            if (exp_kind != SQL_EXPR_SIMPLE) {
+                                info.pseudo_column_kind{name} = exp_kind;
+                            } else {
+                                remove info.pseudo_column_kind{name};
+                            }
                         }
+                        info.last_expr_kind = exp_kind;
                         # an alias is always given in double quotes, so the result key has its case, and is escaped,
                         # so it cannot change the SQL
                         return sprintf("%s as %s", exp, info.table.getAliasSqlName(arg));
@@ -2578,12 +2590,14 @@ string sql = db.getSqlIdentifier("Order Date");
             }
             if (arg instanceof hash<FirebirdInferredValue>) {
                 push info.args, arg.value;
+                info.last_expr_kind = SQL_EXPR_SIMPLE;
                 return "%v";
             }
             if (firebird_is_bound_value(arg)) {
                 *string type = getBindType(arg);
                 if (type) {
                     push info.args, arg;
+                    info.last_expr_kind = SQL_EXPR_SIMPLE;
                     return sprintf("cast(%%v as %s)", type);
                 }
             }

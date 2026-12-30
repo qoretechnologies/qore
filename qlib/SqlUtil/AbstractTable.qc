@@ -8750,6 +8750,7 @@ string sql = table.getSelectSql(sh, \args);
                 "column_prefix": an,
                 "pseudo_column_map": info.pseudo_column_map,
                 "pseudo_column_args": info.pseudo_column_args,
+                "pseudo_column_kind": info.pseudo_column_kind,
                 # include reference data
                 "expression_map": info.expression_map,
 
@@ -10147,15 +10148,27 @@ string sql = table.getSelectSql(sh, \args);
             if (!exists exp.code) {
                 AbstractTable::throwNotPushdownable(arg.exp);
             }
+            string exp_name = info.expression_map{arg.exp} ? arg.exp : OperatorAliasMap{arg.exp};
+            string res;
             if (map True, arg.args, $1 instanceof list<auto>) {
-                return getListExpressionIntern(exp.code, \info, role, getBindExpressionImpl(info, arg));
+                res = getListExpressionIntern(exp.code, \info, role, getBindExpressionImpl(info, arg));
+            } else {
+                res = renderSqlExpression(exp.code, \info, role, getBindExpressionImpl(info, arg));
             }
-            return renderSqlExpression(exp.code, \info, role, getBindExpressionImpl(info, arg));
+            if (UnwrappedArithmeticExps{exp_name}) {
+                info.last_expr_kind = SQL_EXPR_ARITH;
+            } else if (ConcatCops{exp_name}) {
+                info.last_expr_kind = SQL_EXPR_CONCAT;
+            } else if (exp_name != COP_DISTINCT && exp_name != COP_AS) {
+                info.last_expr_kind = SQL_EXPR_SIMPLE;
+            }
+            return res;
         }
 
         push info.args, arg instanceof list<auto>
             ? sqlutil_list_argument(info, NOTHING, arg, role == ER_Search ? "WHERE-ERROR" : "EXPRESSION-ERROR")
             : arg;
+        info.last_expr_kind = SQL_EXPR_SIMPLE;
         return "%v";
     }
 
@@ -10387,17 +10400,26 @@ string sql = table.getSelectSql(sh, \args);
         }
     }
 
-    #! Records bound arguments for any alias added to info.pseudo_column_map by a column operator (e.g. cop_as())
-    #! (qore#9798)
+    #! Records bound arguments and expression kind for any alias added to info.pseudo_column_map by a
+    #! column operator (e.g. cop_as()) (qore#9798)
     private:internal static recordPseudoColumnArgsIntern(reference<hash<QueryInfo>> info, int arg_start,
-            *hash<auto> prev_pcm) {
-        if (info.args.size() <= arg_start || info.pseudo_column_map == prev_pcm) {
+            *hash<auto> prev_pcm, int col_kind) {
+        if (info.pseudo_column_map == prev_pcm) {
             return;
         }
-        list<auto> alias_args = info.args[arg_start..];
+        *list<auto> alias_args = info.args.size() > arg_start ? info.args[arg_start..] : NOTHING;
         foreach string k in (keys info.pseudo_column_map) {
             if (!prev_pcm.hasKey(k) || prev_pcm{k} != info.pseudo_column_map{k}) {
-                info.pseudo_column_args{k} = alias_args;
+                if (alias_args) {
+                    info.pseudo_column_args{k} = alias_args;
+                } else {
+                    remove info.pseudo_column_args{k};
+                }
+                if (col_kind != SQL_EXPR_SIMPLE) {
+                    info.pseudo_column_kind{k} = col_kind;
+                } else {
+                    remove info.pseudo_column_kind{k};
+                }
             }
         }
     }
@@ -10405,11 +10427,13 @@ string sql = table.getSelectSql(sh, \args);
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc) {
         int cve_arg_start = info.args.size();
         *hash<auto> prev_pcm = info.pseudo_column_map;
+        info.last_expr_kind = SQL_EXPR_SIMPLE;
         *string cve = cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING;
+        int cve_kind = info.last_expr_kind;
         *list<auto> cve_args = info.args.size() > cve_arg_start ? info.args[cve_arg_start..] : NOTHING;
         string sql = doColumnOperatorIntern(\info, cvc.cop, cvc.arg, cve, cvc.column);
         replayColumnOperatorArgsIntern(\info, cvc.cop, cvc.arg, cve_args);
-        recordPseudoColumnArgsIntern(\info, cve_arg_start, prev_pcm);
+        recordPseudoColumnArgsIntern(\info, cve_arg_start, prev_pcm, cve_kind);
         return sql;
     }
 
@@ -10426,11 +10450,13 @@ string sql = table.getSelectSql(sh, \args);
             reference<string> expr) {
         int cve_arg_start = info.args.size();
         *hash<auto> prev_pcm = info.pseudo_column_map;
+        info.last_expr_kind = SQL_EXPR_SIMPLE;
         *string cve = cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING;
+        int cve_kind = info.last_expr_kind;
         *list<auto> cve_args = info.args.size() > cve_arg_start ? info.args[cve_arg_start..] : NOTHING;
         string sql = doColumnOperatorIntern(\info, cvc.cop, cvc.arg, cve, cvc.column, \expr);
         replayColumnOperatorArgsIntern(\info, cvc.cop, cvc.arg, cve_args);
-        recordPseudoColumnArgsIntern(\info, cve_arg_start, prev_pcm);
+        recordPseudoColumnArgsIntern(\info, cve_arg_start, prev_pcm, cve_kind);
         return sql;
     }
 
@@ -10486,6 +10512,7 @@ string sql = table.getSelectSql(sh, \args);
             }
         }
 
+        int cve_kind = info.last_expr_kind;
         if (cmd.sqlvalue) {
             arg = getSqlValue(arg);
         } else if (cmd.argcolumn) {
@@ -10503,6 +10530,9 @@ string sql = table.getSelectSql(sh, \args);
                             DataProvider::AbstractDataProvider::getErrorValue(arg));
                     }
                     arg = getColumnNameIntern(\info, arg);
+                    if (ArithmeticCops{cop} && info.last_expr_kind != SQL_EXPR_SIMPLE) {
+                        arg = sprintf("(%s)", arg);
+                    }
                 }
             }
         } else if (cmd.columnargs) {
@@ -10530,6 +10560,11 @@ string sql = table.getSelectSql(sh, \args);
                 "provided", getDesc(), cop);
         }
 
+        if (exists cve && ((ArithmeticCops{cop} && cve_kind != SQL_EXPR_SIMPLE)
+                || (ConcatCops{cop} && cve_kind == SQL_EXPR_ARITH))) {
+            cve = sprintf("(%s)", cve);
+        }
+
         if (cmd.withalias) {
             # an alias is quoted when required, in the case given, as it names the key of the result
             switch (arg.typeCode()) {
@@ -10554,6 +10589,7 @@ string sql = table.getSelectSql(sh, \args);
             } else {
                 expr = sql;
             }
+            info.last_expr_kind = (cop == COP_AS) ? cve_kind : SQL_EXPR_SIMPLE;
             return sql;
         }
         string sql;
@@ -10562,6 +10598,15 @@ string sql = table.getSelectSql(sh, \args);
             sql = cmd.code(cve, arg, info, column);
         } else {
             sql = cmd.code(cve, arg);
+        }
+        if (ArithmeticCops{cop}) {
+            info.last_expr_kind = SQL_EXPR_ARITH;
+        } else if (ConcatCops{cop}) {
+            info.last_expr_kind = SQL_EXPR_CONCAT;
+        } else if (cop == COP_DISTINCT) {
+            info.last_expr_kind = cve_kind;
+        } else {
+            info.last_expr_kind = SQL_EXPR_SIMPLE;
         }
         expr = sql;
         return sql;
@@ -10574,6 +10619,7 @@ string sql = table.getSelectSql(sh, \args);
         of the query names the column, as in SQL; used for where clauses (issue #1747)
     */
     private string getColumnNameIntern(reference<hash<QueryInfo>> info, string column_name, bool prefer_column = False) {
+        info.last_expr_kind = SQL_EXPR_SIMPLE;
         # remove any disposable unique prefix
         column_name =~ s/^[0-9]+://;
 
@@ -10611,6 +10657,7 @@ string sql = table.getSelectSql(sh, \args);
         } else if (info.pseudo_column_map{column_name} && !(prefer_column && has_own_column)) {
             if (info.pseudo_column_map{column_name}.typeCode() == NT_STRING) {
                 # substitute aliases with their actual definition, re-binding any expression arguments (qore#9798)
+                info.last_expr_kind = info.pseudo_column_kind{column_name} ?? SQL_EXPR_SIMPLE;
                 bool has_expr_args = exists info.pseudo_column_args{column_name};
                 if (has_expr_args) {
                     info.args += info.pseudo_column_args{column_name};
@@ -12261,6 +12308,10 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         }
 
         string arg = (uh.nest ? getUpdateExpression(col, cast<hash<UpdateOperatorInfo>>(uh.nest)) : col);
+        if (uh.nest && ((ArithmeticCops{uh.uop} && (ArithmeticCops{uh.nest.uop} || ConcatCops{uh.nest.uop}))
+                || (ConcatCops{uh.uop} && ArithmeticCops{uh.nest.uop}))) {
+            arg = sprintf("(%s)", arg);
+        }
 
         return cmd.code(arg, uh.arg);
     }
