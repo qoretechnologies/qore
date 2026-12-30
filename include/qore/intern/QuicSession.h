@@ -1942,6 +1942,11 @@ public:
     */
     DLLLOCAL X509* getPeerCertificate() const;
 
+    //! Returns the OpenSSL result of the verification of the peer's certificate (qore#9702)
+    /** @return the result, or -1 if the peer presented no certificate
+    */
+    DLLLOCAL long verifyPeerCertificate() const;
+
     //! Get the negotiated TLS cipher name for this QUIC session
     /** @return the OpenSSL cipher name, or an empty string if no TLS cipher is available */
     DLLLOCAL std::string getCipherName() const;

@@ -116,6 +116,13 @@ Http2ClientConnection::~Http2ClientConnection() {
     xsink.clear();
 }
 
+QoreSocketObject* Http2ClientConnection::getReferencedSocket() const {
+    if (sock_priv) {
+        sock_priv->ref();
+    }
+    return sock_priv;
+}
+
 int Http2ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     QoreProgram* pgm = getProgram();
 

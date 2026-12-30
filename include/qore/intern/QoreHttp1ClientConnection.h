@@ -405,6 +405,18 @@ public:
     //! Returns true while the response header has arrived and the connection is waiting for EOF on a close-delimited body
     DLLLOCAL bool isWaitingCloseDelimitedBody();
 
+    //! Returns the socket of the connection with a new reference, or nullptr if there is none (qore#9702)
+    /** Only for a connection that a client is bound to, to which the caller holds a reference: its socket does not
+        change before it is destroyed.  Another connection can give its socket away: takeSocket() for an upgrade, and
+        takeSocketForAlpnEscalation() while its protocol is still negotiated, when no client is bound to it.
+    */
+    DLLLOCAL QoreSocketObject* getReferencedSocket() const;
+
+    //! Returns true if the socket of the connection uses TLS, to the server or to an HTTPS proxy (qore#9702)
+    DLLLOCAL bool usesTls() const {
+        return isSslRequired() || (!proxy_host.empty() && proxy_ssl);
+    }
+
 protected:
     DLLLOCAL QoreHashNode* getReferencedErrorInfo() override;
 

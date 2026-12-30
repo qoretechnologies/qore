@@ -2823,6 +2823,10 @@
     - the C++ API's \c QoreProgramContextHelper switches the thread-local data of the Program with the current
       Program; it never creates the data or runs the Program's thread initialization code
       (<a href="https://github.com/qoretechnologies/qore/issues/6537">issue 6537</a>)
+    - @ref Qore::Socket::verifyPeerCertificate() "Socket::verifyPeerCertificate()" and the method of
+      @ref Qore::FtpClient "FtpClient" return a code for every failed verification; some, such as a weak key, gave no
+      value, as if the connection did not use TLS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9702">issue 9702</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
