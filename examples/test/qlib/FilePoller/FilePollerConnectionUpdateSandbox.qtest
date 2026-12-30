@@ -1,0 +1,213 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# trusted code changes the directory of file poller providers that were created for sandboxed code
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires FsUtil
+%requires DataProvider
+%requires FilePoller
+
+%exec-class FilePollerConnectionUpdateSandboxTest
+
+nothing sub change_provider(object o, object n) {
+    o.updateConnectionObjects(n, n);
+}
+
+class FilePollerConnectionUpdateSandboxTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+        string one = tmp.path + "/one";
+        string two = tmp.path + "/two";
+
+        const PathModuleCode = "%modern
+module FileUpdatePathModule {
+    version = '1.0';
+    desc = 'test module';
+    author = 'test';
+    url = 'http://qore.org';
+    license = 'MIT';
+}
+public nothing sub path_change(object p, object d) { p.updateConnectionObjects(d, d); }
+public nothing sub path_change_through(code f, object p, object d) { f(p, d); }
+";
+        const Source = "
+%requires DataProvider
+%requires FilePoller
+class OwnProvider inherits FilePoller::FileDelayedPollerDataProvider {
+    constructor(hash<auto> opts) : FileDelayedPollerDataProvider(opts) {}
+    string getName() { updateConnectionObjects(dir, dir); return 'own'; }
+    public { *object dir; }
+    setDir(object d) { dir = d; }
+}
+object sub create(string path) {
+    return new FilePoller::FileDelayedPollerDataProvider({'path': path});
+}
+object sub create_own(string path) { return new OwnProvider({'path': path}); }
+auto sub run(code f) { return f(); }
+nothing sub change(object p, object d) { p.updateConnectionObjects(d, d); }
+code sub get_ref(object p) { return \\p.updateConnectionObjects(); }
+code sub get_closure(object p, object d) { return sub () { p.updateConnectionObjects(d, d); }; }
+nothing sub change_through(code f, object p, object d) { f(p, d); }
+nothing sub change_through_module(code f, object p, object d) { path_change_through(f, p, d); }
+";
+    }
+
+    constructor() : Test("FilePollerConnectionUpdateSandbox", "1.0", \ARGV) {
+        addTestCase("a provider that sandboxed code created", \createdTest());
+        addTestCase("a provider that trusted code created for a sandbox", \containerTest());
+        addTestCase("sandboxed code is refused", \refusedTest());
+        addTestCase("trusted code that sandboxed code calls", \calledTest());
+        addTestCase("a provider with more access than the sandbox", \accessTest());
+        addTestCase("a provider class of sandboxed code is refused", \subclassTest());
+        mkdir(one);
+        mkdir(two);
+        set_return_value(main());
+    }
+
+    private Program program() {
+        string module_path = tmp.path + "/FileUpdatePathModule.qm";
+        if (!is_file(module_path)) {
+            File f();
+            f.open2(module_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(PathModuleCode);
+        }
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.loadModule(module_path);
+        p.parse(Source, "sandbox");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private Dir dir(string path) {
+        Dir d();
+        d.chdir(path);
+        return d;
+    }
+
+    #! the directory that the provider polls
+    private string path(object provider) {
+        object poller = cast<Reflection::NormalMember>(
+            Reflection::Class::forName("FilePoller::FilePollerDataProviderBase").getMember("poller"))
+            .getValue(provider);
+        return cast<Reflection::NormalMember>(
+            Reflection::Class::forName("FilePoller::FilePoller").getMember("path")).getValue(poller);
+    }
+
+    createdTest() {
+        Program p = program();
+        object provider = p.callFunction("create", one);
+        assertEq(one, path(provider));
+        provider.updateConnectionObjects(dir(two), dir(two));
+        assertEq(two, path(provider));
+        assertThrows("UPDATE-CONNECTION-ERROR", \provider.updateConnectionObjects(), (provider, provider));
+        assertEq(two, path(provider));
+    }
+
+    containerTest() {
+        Program p = program();
+        object provider = p.callFunction("run", object sub () {
+            return new FilePoller::FileDelayedPollerDataProvider({"path": one});
+        });
+        provider.updateConnectionObjects(dir(two), dir(two));
+        assertEq(two, path(provider));
+    }
+
+    refusedTest() {
+        Program p = program();
+        Dir d = dir(two);
+        FilePoller::FileDelayedPollerDataProvider host({"path": one});
+        code trusted = nothing sub (object o, object n) { o.updateConnectionObjects(n, n); };
+        Program other = program();
+        # its own provider, one of the host and one of another sandbox
+        hash<string, object> providers = {
+            "own": p.callFunction("create", one),
+            "host": host,
+            "other": other.callFunction("create", one),
+        };
+        foreach hash<auto> i in (providers.pairIterator()) {
+            object o = i.value;
+            assertThrows("PERMISSION-DENIED", sub () { p.callFunction("change", o, d); }, NOTHING, i.key);
+            code r = p.callFunction("get_ref", o);
+            assertThrows("PERMISSION-DENIED", sub () { r(d, d); }, NOTHING, i.key + " by reference");
+            code c = p.callFunction("get_closure", o, d);
+            assertThrows("PERMISSION-DENIED", sub () { c(); }, NOTHING, i.key + " by closure");
+            assertThrows("PERMISSION-DENIED", sub () { p.callFunction("path_change", o, d); }, NOTHING,
+                i.key + " by module");
+            assertEq(one, path(o), i.key);
+        }
+        # the handlers of a provider of trusted code have more access than the sandbox
+        assertThrows("PERMISSION-DENIED", sub () { p.callFunction("change_through", trusted, host, d); });
+        assertEq(one, path(host));
+    }
+
+    #! Trusted code changes a provider only for the code of the sandbox that it was created in
+    calledTest() {
+        Program p = program();
+        Program other = program();
+        Dir d = dir(two);
+        code trusted = nothing sub (object o, object n) { o.updateConnectionObjects(n, n); };
+        hash<string, code> calls = {
+            "closure": trusted,
+            "function": \change_provider(),
+            "capability": SandboxManager::createSystemPolicyCall(trusted),
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            foreach string func in (("change_through", "change_through_module")) {
+                string info = i.key + ", " + func;
+                object o = p.callFunction("create", one);
+                code f = i.value;
+                assertThrows("PERMISSION-DENIED", sub () { other.callFunction(func, f, o, d); }, NOTHING, info);
+                assertEq(one, path(o), info);
+                # the code of the sandbox itself: the handlers get no more access than it has
+                p.callFunction(func, f, o, d);
+                assertEq(two, path(o), info);
+            }
+        }
+    }
+
+    #! The handlers of a provider that a capability created act with the access of the system
+    accessTest() {
+        Program p = program();
+        Program other = program();
+        Dir d = dir(two);
+        code trusted = nothing sub (object o, object n) { o.updateConnectionObjects(n, n); };
+        code make = object sub () { return new FilePoller::FileDelayedPollerDataProvider({"path": one}); };
+        hash<string, code> capabilities = {
+            "system policy": SandboxManager::createSystemPolicyCall(make),
+            "system policy with domains": SandboxManager::createSystemPolicyCall(make, DOM_NETWORK),
+        };
+        foreach hash<auto> i in (capabilities.pairIterator()) {
+            object o = p.callFunction("run", i.value);
+            assertTrue(SandboxManager::isGovernedObject(o), i.key);
+            foreach Program caller in ((p, other)) {
+                foreach string func in (("change_through", "change_through_module")) {
+                    assertThrows("PERMISSION-DENIED", sub () { caller.callFunction(func, trusted, o, d); }, NOTHING,
+                        i.key + ", " + func);
+                }
+            }
+            # called here, and not by QUnit
+            assertThrows("PERMISSION-DENIED", sub () { o.updateConnectionObjects(d, d); }, NOTHING, i.key + ", host");
+            assertEq(one, path(o), i.key);
+        }
+    }
+
+    subclassTest() {
+        Program p = program();
+        object o = p.callFunction("create_own", one);
+        o.setDir(dir(two));
+        assertThrows("PERMISSION-DENIED", \o.getName());
+        assertEq(one, path(o));
+        Dir d = dir(two);
+        assertThrows("PERMISSION-DENIED", sub () { o.updateConnectionObjects(d, d); });
+        assertEq(one, path(o));
+    }
+}
