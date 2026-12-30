@@ -171,8 +171,9 @@ class DeserializedTypedElementsTest inherits QUnit::Test {
         lists.q = shared;
         hash<auto> v = {"lists": lists, "direct": shared, "n": 1};
         hash<SerializationInfo> info = Serializable::serializeToData(v);
-        hash<auto> reverse_index = map {$1: info._index{$1}}, reverse(keys info._index);
-        foreach hash<SerializationInfo> data in ((info, info + {"_index": reverse_index})) {
+        hash<SerializationInfo> reversed = info;
+        reversed._index = map {$1: info._index{$1}}, reverse(keys info._index);
+        foreach hash<SerializationInfo> data in ((info, reversed)) {
             auto copy = Serializable::deserialize(data);
             assertEq(v, copy);
             # each list is written once, so the same references show that it is still one list
