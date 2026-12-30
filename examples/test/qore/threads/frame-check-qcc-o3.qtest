@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-platform: macos - the stack guard and the frames of AOT code optimized by LLVM
 # test-exec-mode: children - its checks run in a qcc executable and in child processes that set their own mode
+# test-parallel: serial - qcc built with ThreadSanitizer needs up to 3.7 GB: two such tests never run beside each other
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
