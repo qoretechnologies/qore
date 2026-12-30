@@ -45,6 +45,11 @@ class ChartTest inherits QUnit::Test {
         addTestCase("special values", \special());
         addTestCase("running byte bound", \byteBound());
         addTestCase("reservoir slots", \reservoir());
+        addTestCase("plain text precision", \textPrecision());
+        addTestCase("plain text cells", \textCells());
+        addTestCase("zero subtitle", \zeroNote());
+        addTestCase("explicit gaps", \explicitGap());
+        addTestCase("UTC year bounds", \utcYears());
         set_return_value(main());
     }
 
@@ -62,6 +67,56 @@ class ChartTest inherits QUnit::Test {
         if (getenv("CHART_SCHEMA_OUTPUT")) {
             printf("CHART %s\n", make_json(r.spec));
         }
+    }
+
+    textPrecision() {
+        hash<ChartResult> r = make_chart(spec(ChartKind::Line), ({"a.b": 1.2345678901234, "v": 2.3456789012345},));
+        verify(r);
+        assertEq("x", r.spec.encoding.tooltip[0].field);
+        assertEq("</script><img onerror=abc>\ndatum.x + 1\tAmount\n1.2345678901234\t2.3456789012345",
+            make_chart_text(r));
+    }
+
+    textCells() {
+        hash<ChartSpec> s = spec(ChartKind::Bar);
+        s.title = "ä\nReport";
+        s.note = "by\rregion";
+        s.x.title = "First\tname";
+        s.y.title = parse_json('"Total\u2028kg"');
+        s.series = <ChartField>{"field": "g", "title": "Team\nid", "type": ChartFieldType::Category};
+        string label = "row1\t999\nrow2";
+        hash<ChartResult> r = make_chart(s, ({"a.b": label, "v": 2, "g": "<b>" + chr(27) + "A"},));
+        verify(r);
+        assertEq("ä Report\nby region\nFirst name\tTotal kg\tTeam id\nrow1 999 row2\t2\t<b> A", make_chart_text(r));
+        assertEq(label, r.spec.datasets.points[0].x);
+        assertEq(s.title, r.spec.title.text);
+    }
+
+    zeroNote() {
+        hash<ChartSpec> s = spec(ChartKind::Line);
+        s.note = "0";
+        hash<ChartResult> r = make_chart(s, new ChartRows(1));
+        verify(r);
+        assertEq("0", r.spec.title.subtitle[0]);
+    }
+
+    explicitGap() {
+        hash<ChartResult> r = make_chart(spec(ChartKind::Line), ({"a.b": 1, "v": NOTHING}, {"a.b": 2, "v": NOTHING}));
+        verify(r);
+        assertEq(2, r.info.missing_y);
+        assertEq((NULL, NULL), (map $1.y, r.spec.datasets.points));
+    }
+
+    utcYears() {
+        hash<ChartSpec> s = spec(ChartKind::Line, True);
+        TimeZone utc(0);
+        hash<ChartResult> r = make_chart(s, ({"a.b": utc.date(253402300799), "v": 1},
+            {"a.b": utc.date(-62167219200), "v": 2}));
+        verify(r);
+        assertEq(("0000-01-01T00:00:00.000000Z", "9999-12-31T23:59:59.000000Z"),
+            (map $1.x, r.spec.datasets.points));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": utc.date(253402300800), "v": 1},)));
+        assertThrows("CHART-DATA-ERROR", \make_chart(), (s, ({"a.b": utc.date(-62167219201), "v": 1},)));
     }
 
     bars() {

@@ -11,6 +11,9 @@ Averaging a sample or stacking city averages would change the meaning of the rep
 of hashes, and optional `ChartOptions`. Both overloads use the same builder.
 The result holds the Vega-Lite document in `spec` and counts in `info`.
 `make_chart_text(result)` reads the retained points once more for a plain text table.
+The table uses round-trip float precision. It replaces each control character and Unicode
+line or paragraph separator in labels, titles and notes with a space so that each point
+occupies one line and each value one cell. The original strings remain in the specification.
 The iterator is never rewound. Its exceptions propagate.
 
 |!Kind|!x|!y|!Rows with the same x and series
@@ -24,14 +27,14 @@ order of the legend intact. A hash tracks the pair of x and series for bars and
 lines. It compares times at millisecond resolution and numbers at double precision,
 so two distinct keys that coincide in the viewer give `CHART-DUPLICATE-KEY` too.
 
-A missing, null or nonfinite y becomes JSON null. This breaks a line or omits a mark.
+A missing, NOTHING, null or nonfinite y becomes JSON null. This breaks a line or omits a mark.
 Supply a row with a null y to show a gap for a day with no records.
 The output counts missing y values among the retained points. Empty input gets a
 "No data" subtitle. Nonempty input with no y key anywhere, missing x or requested series,
 numeric strings, relative dates and incompatible fields give `CHART-DATA-ERROR`.
 Errors identify the field and row without quoting its value.
 
-Time values use UTC with a Z suffix and a UTC scale. Time tooltips show microseconds.
+Only UTC years 0000 through 9999 are accepted. Time values use UTC with a Z suffix and a UTC scale. Time tooltips show microseconds.
 A viewer can round numeric values. When a retained number has more than 15 digits,
 the builder adds text for that axis to all retained rows and uses it in the tooltip.
 This also covers rows seen before the first high precision value.

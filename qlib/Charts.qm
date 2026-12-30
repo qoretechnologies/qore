@@ -56,8 +56,10 @@ module Charts {
     Serialize the spec member as JSON and load it separately from HTML. Treat all labels and output as
     text and protect the data like the original report. Strings are limited to 4096 characters.
     A nonempty input must include the y key in at least one row. Missing, null and nonfinite y values
-    produce gaps. Supply an explicit row for each gap. Lines are sorted by x. Bars and lines reject
-    repeated x within a series, including times in the same UTC millisecond and numeric values that
+    produce gaps. An explicit @c NOTHING counts as a present key with a missing value.
+    Supply an explicit row for each gap. UTC years must be in the range 0000 through 9999.
+    Lines are sorted by x. Bars and lines reject repeated x within a series, including times
+    in the same UTC millisecond and numeric values that
     round to the same double. Tooltips preserve UTC microseconds and high precision numeric text.
 
     @section chartsrelnotes Release Notes
@@ -163,27 +165,40 @@ public namespace Charts {
     }
 
     #! Returns a plain text table from the retained data, including any sample notice
+    /** The table preserves round-trip float precision. In text cells, titles and notes each control
+        character or Unicode line or paragraph separator becomes a space. The specification stays unchanged.
+    */
     public string sub make_chart_text(hash<ChartResult> result) {
         hash<auto> spec = result.spec;
-        string text = spec.title.text + "\n";
+        string text = cell(spec.title.text) + "\n";
         foreach string note in (spec.title.subtitle) {
-            text += note + "\n";
+            text += cell(note) + "\n";
         }
         foreach hash<auto> field in (spec.encoding.tooltip) {
-            text += (field.field == spec.encoding.tooltip[0].field ? "" : "\t") + field.title;
+            text += (field.field == spec.encoding.tooltip[0].field ? "" : "\t") + cell(field.title);
         }
         foreach hash<auto> point in (spec.datasets.points) {
             text += "\n";
             foreach hash<auto> field in (spec.encoding.tooltip) {
                 auto v = point{field.field};
                 text += (field.field == spec.encoding.tooltip[0].field ? "" : "\t")
-                    + (v === NULL ? "—" : v.toString());
+                    + (v === NULL ? "—" : cell(digits(v)));
             }
         }
         return text;
     }
 
     #! @cond nodoc
+    # Float toString() uses display precision. Use the same round-trip digits as the dataset.
+    string sub digits(auto v) {
+        return v.typeCode() == NT_FLOAT ? make_json(v) : v.toString();
+    }
+
+    string sub cell(string text) {
+        text =~ s/[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]/ /g;
+        return text;
+    }
+
     class ChartBuilder {
         private {
             hash<ChartSpec> spec;
@@ -273,7 +288,11 @@ public namespace Charts {
                         invalid(f.field);
                     }
                     TimeZone utc(0);
-                    return utc.date(v).format("YYYY-MM-DDTHH:mm:SS") + sprintf(".%06dZ", v.microseconds());
+                    date instant = utc.date(v);
+                    if (instant.years() < 0 || instant.years() > 9999) {
+                        invalid(f.field);
+                    }
+                    return instant.format("YYYY-MM-DDTHH:mm:SS") + sprintf(".%06dZ", v.microseconds());
             }
         }
 
@@ -295,11 +314,6 @@ public namespace Charts {
 
         private limit(string name) {
             throw "CHART-LIMIT-EXCEEDED", sprintf("row %d exceeds %s, use fewer or coarser groups", count, name);
-        }
-
-        # Float toString() uses display precision. Use the same round-trip digits as the dataset.
-        private static string digits(auto v) {
-            return v.typeCode() == NT_FLOAT ? make_json(v) : v.toString();
         }
 
         private static bool precise(auto v) {
@@ -330,7 +344,7 @@ public namespace Charts {
             if (row.typeCode() != NT_HASH) {
                 invalid("record");
             }
-            found_y = found_y || exists row{spec.y.field};
+            found_y = found_y || row.hasKey(spec.y.field);
             hash<auto!> p = {"x": value(spec.x, row{spec.x.field}, False),
                 "y": value(spec.y, row{spec.y.field}, True)};
             if (spec.series) {
@@ -462,7 +476,7 @@ public namespace Charts {
             }
             enc.tooltip = tips;
             list<string> notes = ();
-            if (spec.note) {
+            if (spec.note !== NOTHING && spec.note.size()) {
                 notes += spec.note;
             }
             if (!count) {
