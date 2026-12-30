@@ -6761,6 +6761,10 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is the client's logger
         transient *MaskingLoggerWrapper log_masker;
+        #! A masking logger without a logger, made with the URL path mask: it replaces log_masker when the logger is
+        #! removed (see dropLoggerForDelegation()), so that nothing has to be made then
+        transient *MaskingLoggerWrapper empty_masker;
+
         #! @c True if the validator was set by code that may not receive the logger of the client itself
         transient bool validator_logger_restricted = False;
 
@@ -7507,14 +7511,19 @@ RestClient rest({"url": "http://localhost:8001/rest"});
     private dropLoggerForDelegation() {
         # what the client held is released when this method returns, after the lock and the deferral
         hash<auto> old;
+        *LoggerInterface old_logger;
+        *MaskingLoggerWrapper old_masker;
         try {
             # the cancellation of the thread is deferred, so that a thread that is being cancelled takes the lock too,
             # and no writer can rebuild the masking logger with the removed logger; no code that a sandbox supplies
             # runs with the lock
             old = defer_thread_cancel(\dropLoggerIntern());
         } catch (hash<ExceptionInfo> ex) {
-            # removed also if the lock cannot be acquired, as the client must not keep the logger
-            old = removeLoggerIntern();
+            # removed also if that fails, such as when the lock cannot be acquired, as the client must not keep the
+            # logger; no object is made here, so that this does not fail for want of memory
+            old_logger = remove logger;
+            old_masker = log_masker;
+            log_masker = empty_masker;
         }
     }
 
@@ -7522,15 +7531,10 @@ RestClient rest({"url": "http://localhost:8001/rest"});
     private:internal hash<auto> dropLoggerIntern() {
         log_mask_lock.lock();
         on_exit log_mask_lock.unlock();
-        return removeLoggerIntern();
-    }
-
-    #! Removes the logger of the client and of its masking logger, if any; returns what the client held
-    private:internal hash<auto> removeLoggerIntern() {
-        # made before anything is removed, so that an error releases nothing here
-        *MaskingLoggerWrapper masker = makeLogMasker();
-        hash<auto> old = {"logger": remove logger, "log_masker": log_masker};
-        log_masker = masker;
+        # made before anything is removed, so that an error leaves the client as it was
+        hash<auto> old = {"logger": logger, "log_masker": log_masker};
+        remove logger;
+        log_masker = empty_masker;
         return old;
     }
 
@@ -7970,13 +7974,17 @@ rest.addSensitiveHeaders("Qorus-Token");
     #! Stores the mask and the masking logger with \c log_mask_lock held; returns what the client held
     private:internal hash<auto> storeUrlPathMaskIntern(*code<string(string)> mask) {
         AutoLock al(log_mask_lock);
-        hash<auto> old = {"mask": url_path_mask, "log_masker": log_masker};
+        hash<auto> old = {"mask": url_path_mask, "log_masker": log_masker, "empty_masker": empty_masker};
         # made before anything is assigned, so that an error leaves the client as it was
         *MaskingLoggerWrapper masker = mask
             ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
             : NOTHING;
+        *MaskingLoggerWrapper empty = mask
+            ? new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(mask),))
+            : NOTHING;
         url_path_mask = mask;
         log_masker = masker;
+        empty_masker = empty;
         return old;
     }
 

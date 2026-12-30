@@ -128,6 +128,7 @@ public class RestClientIoLoggerChangeCancelTest inherits QUnit::Test {
             addTestCase("dropLoggerForDelegation() of " + what + " whose lock cannot be acquired",
                 \failedLockDropTest(), (mask,));
         }
+        addTestCase("dropLoggerForDelegation() of a client that cannot make a masking logger", \failedMaskerDropTest());
         addTestCase("a cancellation before the change changes nothing", \cancelBeforeTest());
         addTestCase("an error of the manager's setLogger() leaves the client's logger", \managerErrorTest());
         foreach bool mask in ((False, True)) {
@@ -280,6 +281,25 @@ public class RestClientIoLoggerChangeCancelTest inherits QUnit::Test {
         checkClient("after the removal", c, NOTHING, mask);
         c.setLogger(second);
         checkClient("after the next change", c, second, mask);
+    }
+
+    #! the client does not keep the logger if an object that the removal could need cannot be made
+    /** A client whose mask is gone while it still has its masking logger cannot make another one: the error stands for
+        that of a client without memory
+    */
+    failedMaskerDropTest() {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, True);
+        Reflection::NormalMember member = cast<Reflection::NormalMember>(
+            Reflection::Class::forName("RestClientIo::RestClientIo").getMember("url_path_mask"));
+        code<string(string)> mask = member.getValue(c);
+        member.setValue(c, NOTHING);
+        c.drop();
+        member.setValue(c, mask);
+        checkClient("after the removal", c, NOTHING, True);
+        c.setLogger(second);
+        checkClient("after the next change", c, second, True);
     }
 
     #! gives the client a lock that the test observes

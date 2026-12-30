@@ -102,6 +102,7 @@ public class RestClientLoggerLockTest inherits QUnit::Test {
             addTestCase("setLogger() of " + what + " releases the old logger without the lock", \releaseLoggerTest(),
                 (mask,));
         }
+        addTestCase("dropLoggerForDelegation() of a client that cannot make a masking logger", \failedMaskerDropTest());
         addTestCase("setLogger() that cannot make a masking logger leaves the client as it was",
             \failedMaskerSetTest());
         addTestCase("setLogger() that is cancelled with the lock held leaves the client as it was",
@@ -223,6 +224,24 @@ public class RestClientLoggerLockTest inherits QUnit::Test {
         checkClient("after the removal", c, NOTHING, mask);
         c.setLogger(log);
         checkClient("after the next change", c, log, mask);
+    }
+
+    #! the client does not keep the logger if an object that the removal could need cannot be made
+    /** A client whose mask is gone while it still has its masking logger cannot make another one: the error stands for
+        that of a client without memory
+    */
+    failedMaskerDropTest() {
+        DroppingClient c = client(True).c;
+        Logger log("log");
+        c.setLogger(log);
+        Reflection::NormalMember mask_member = member("RestClient::RestClient", "url_path_mask");
+        code<string(string)> mask = mask_member.getValue(c);
+        mask_member.setValue(c, NOTHING);
+        c.drop();
+        mask_member.setValue(c, mask);
+        checkClient("after the removal", c, NOTHING, True);
+        c.setLogger(log);
+        checkClient("after the next change", c, log, True);
     }
 
     #! the client keeps its logger and its masking logger if the masking logger for the new logger cannot be made
