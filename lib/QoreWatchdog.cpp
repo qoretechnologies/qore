@@ -34,6 +34,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreWatchdog.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/qore_thread_intern.h"
 
 #include <algorithm>
@@ -116,7 +117,7 @@ void QoreWatchdog::stop() {
     }
     int rc = pthread_join(native_id, nullptr);
     if (rc) {
-        fprintf(stderr, "qore: cannot join the watchdog thread: %s\n", strerror(rc));
+        qore_stderr_printf("qore: cannot join the watchdog thread: %s\n", strerror(rc));
         abort();
     }
     AutoLocker al(lck);
@@ -142,7 +143,7 @@ void QoreWatchdog::afterFork() {
         if (!events.empty() && ensureStartedLocked()) {
             // the events of the forking thread do not come; the next timed event fails closed if the thread still
             // cannot be started
-            fprintf(stderr, "qore: cannot start the watchdog thread in the child process: %s\n", strerror(errno));
+            qore_stderr_printf("qore: cannot start the watchdog thread in the child process: %s\n", strerror(errno));
         }
     }
     for (QoreTimedEvent* event : left) {

@@ -113,6 +113,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
 | 1620 | the table of the sites of the smart locks held exclusively, of debug builds (`dbg_smart_lock_sites`, qore#8166): taken at each exclusive grab and release of a smart lock (`Mutex`, an `RWLock`'s write lock, the gates of synchronized code), which the error of a lock deleted while another thread holds it names; it is taken with the smart lock's own lock held, so a prepare handler that waited for it would leave that lock held in the child: the child tries it, keeps the table if it is free (no thread was changing it at the fork), and otherwise creates it again and abandons the table, which stays reachable | RESET | allocation tracking |
 | 1900 | debug output (`printd()`) | ACQUIRE | allocation tracking |
+| 1925 | the locks of `stdout` and `stderr` (`std_streams`, `QoreStdStreamLocker`), which belong to the C library, and the locks that take their place in a child that lost a stream; see "The standard streams" | none before `fork()`; a handler of its own in the child | a holder can wait for room in a pipe, and then checks for cancellation (thread list, condition waker): `fork()` never waits for it |
 | 1950 | allocation tracking (only with `ENABLE_ALLOC_TRACKING`) | ACQUIRE | — |
 
 The environment lock ranks near the top: its holders only copy variables and change the environment, so it is a
@@ -325,9 +326,9 @@ is left without effect for the modules that make it.
   first in the child handler of the registry) is not 0, so in every child and in the children of a child. It takes no
   lock and allocates nothing. `exec()` replaces the process memory, so the program that it starts is no child.
 - **The streams:** `qore_flush_streams_at_exit()` writes the buffers. glibc initializes the lock of every stream again
-  in the child, so `fflush(nullptr)` cannot wait there. musl (1.2.5) and macOS do not: only `stdout` and `stderr` are
-  written, each after `ftrylockfile()`, and one that a lost thread was using is left out. Streams that a library opened
-  itself are not written there.
+  in the child, so `fflush(nullptr)` cannot wait there. musl and macOS do not: only `stdout` and `stderr` are
+  written, each after `ftrylockfile()`, and one that is lost (see "The standard streams") is left out. Streams that a
+  library opened itself are not written there.
 - **The exits:** `qore_fork_child_quick_exit(rc)` flushes the standard I/O streams and calls `_exit(rc)` in a child
   (or if the library cannot be destroyed safely, see its documentation), and returns otherwise.
   - `qore_main_intern()` calls it after `qore_cleanup()`, so programs, threads and module delete functions are torn
@@ -360,6 +361,47 @@ code writes a marker to a pipe before it blocks or aborts, so the scenario sees 
 time: it must not run in a child, whether or not the module calls `qore_fork_child_exit_quickly()`, and must run in the
 parent. The scenario also runs compiled with `qcc` as an AOT executable, and `ForkExitEntryLib.qr` and
 `ForkExitEntry.qr` are linked into one executable from script objects, whose children end their main program.
+
+## The standard streams
+
+`stdout` and `stderr` of the C library have a lock each. The library takes it with `QoreStdStreamLocker`
+(`lib/QoreForkHandlers.cpp`) for all output that is not named under "What is not covered": the print functions and the
+reports of exceptions (`qore_stdio_write()`), warnings, error messages and diagnostic lines, among them the traces of
+native compilation (`qore_stderr_write()`, `qore_stderr_vprintf()`), and the flushes of `flush()` and
+`File::redirect()` (`qore_stdio_flush()`). A thread can hold such a lock for any time, as it waits for the reader of a
+full pipe with it held.
+
+**Nothing happens before `fork()`.** The locks are not taken: `fork()` would wait for the reader of the pipe. They are
+not tried and kept either: `fflush(nullptr)` holds the C library's lock of the list of its streams while it waits for the
+lock of a stream, and the `fork()` of glibc and of musl takes the lock of the list after the prepare handlers, so the two
+threads would wait for each other. A lock that is tried and released at once says nothing about the moment of the copy.
+
+**The child handler** (rank 1925, `std_streams`) runs while the child has one thread, before the handlers of all locks
+whose holders print, so that these can print:
+
+| C library | The lock in the child | How the child sees that a thread was using the stream | What it does |
+|---|---|---|---|
+| musl | inherited; the owner is a thread ID | `ftrylockfile()` fails | the stream is *lost* |
+| macOS | inherited | `ftrylockfile()` fails | the stream is *lost* |
+| glibc | created again by `fork()` before the child handlers run | the count of `QoreStdStreamLocker` is not 0 | `__fpurge()` empties the buffer; the stream is used as before |
+
+- **glibc:** a free lock proves nothing, as it is always free. The holder can be in `fflush()` with text of the buffer
+  that it has not written completely; the buffer of the child has the same text, and the child would write it a second
+  time. The library therefore counts, with the lock held, how often `QoreStdStreamLocker` holds it; the count is stored
+  before the stream is changed, so a copy of the process that has the change has the count too.
+- **A lost stream** is not used any more: each call for it, `fileno()` as well in musl and macOS, waits for the lock.
+  The text is written directly to the descriptor (1 or 2, which `File::redirect()` keeps, as it uses `dup2()`), with a
+  recursive lock of the library held in place of the stream's, so that the texts of the threads of the child stay whole.
+  `flush()` has nothing to write then. The text in the buffer is the parent's, and is never written by the child. The
+  stream stays lost for the life of the process and in the processes that it creates with `fork()`, whose child handler
+  creates the library's lock again; a program that is started with `exec()` has new streams.
+- **`fork()` must not be called with a `QoreStdStreamLocker`** (debug builds assert it). No code of the library does:
+  the text is made before the lock is taken, and no Qore code runs with it held.
+- **Text in the buffer of a stream that no thread uses** is copied, and both processes write it, as after any `fork()`.
+  The library leaves no text in the buffers; only other code that uses stdio does.
+
+Tests: `examples/test/module-cpp-api/fork-exit/fork-streams.qtest`. The behavior on macOS follows from the
+documentation of its functions and has not been observed there.
 
 ## One-time initialization
 
@@ -708,6 +750,11 @@ Besides the locks:
   diagnostics.
 - The lock of the C library's `atexit()` handlers, when the child itself registers one (`__cxa_atexit()`: the first use
   of a function-local static object with a destructor, or loading a library); the end of a child does not take it.
+- The standard streams, when code uses them without `QoreStdStreamLocker`: modules, and the diagnostics of the library
+  that are still written with `fprintf()`: those that an environment variable or a debug build enables, the messages
+  about invalid settings at startup, and those of the AOT compiler and of the loading of AOT modules. In a child on
+  musl and macOS such a call waits forever for a lost stream. On glibc it never waits, but if it was such code that
+  used the stream in the parent, the child can write the text in its buffer again.
 - Locks of third-party libraries (OpenSSL, LLVM, PCRE2, c-ares) and of the C++ runtime (the guard of a function-local
   static that another thread was initializing, for the statics that do not read the environment).
 - Process-wide locks of modules that do not register fork handlers (the in-tree modules do; see "Module locks").

@@ -44,6 +44,7 @@
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <cerrno>
 #include <csignal>
@@ -882,7 +883,7 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
 
         // exec pgm like system(): sh -c "command"
         execl("/bin/sh", "sh", "-c", command->c_str(), NULL);
-        fprintf(stderr, "execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
+        qore_stderr_printf("execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
             strerror(errno));
         _Exit(-1);
         //qore_exit_process(-1);
@@ -1273,6 +1274,8 @@ if (pid = fork()) {
     - on some platforms, after a fork(), the only safe call is @ref exec(), many system calls are not async-signal
       safe, including pthread_create() which is used to start new threads; on these platforms, the %Qore process will
       crash if unsafe operations are called after a fork()
+    - the child can write to the standard output and error also when another thread was writing to them when the process
+      was copied; what that thread was writing is written by the parent alone
     - a child process ends without running the exit-time code of native libraries (\c atexit() handlers and static
       destructors), which is not safe there; the exit status, the end of %Qore's own programs and modules and the
       output to the standard output and error are not changed by this

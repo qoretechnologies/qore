@@ -13643,7 +13643,6 @@ static void qore_trace_ast_tier(const char* name) {
     static constinit QoreEnvFlag trace_ast_tier("QORE_IR_TRACE_AST_TIER");
     if (trace_ast_tier.get()) {
         qore_stderr_printf("[ir-ast-tier] %s\n", name ? name : "<unknown>");
-        fflush(stderr);
     }
 }
 
@@ -13683,7 +13682,6 @@ public:
         std::unique_lock<std::mutex> lck(m);
         if (!cond.wait_for(lck, std::chrono::seconds(60), [this]() { return entered >= 2; })) {
             qore_stderr_printf("[ir-lazy-lower-pair] %s: timed out waiting for the second call\n", name.c_str());
-            fflush(stderr);
         }
     }
 
@@ -13711,7 +13709,6 @@ static void qore_trace_lazy_lowering(const char* name, bool lowered, bool done) 
     if (trace_lazy_lowering.get()) {
         qore_stderr_printf("[ir-lazy-lower] %s %s\n", name ? name : "<unknown>",
             lowered ? "lowered" : (done ? "failed" : "stopped"));
-        fflush(stderr);
     }
 }
 
@@ -13970,7 +13967,6 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                             if (debug_deopt) {
                                 qore_stderr_printf("[DEOPT-JIT->AST] Function '%s' deopting from JIT to AST\n",
                                         name ? name : "<unknown>");
-                                fflush(stderr);
                             }
                             if (pgm) {
                                 pgm->recordIRFallback("JIT guard failure");

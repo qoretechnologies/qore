@@ -25205,7 +25205,6 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
             qore_stderr_printf("LLVM-BLOCK-CREATE: %s (IR=%p LLVM=%p)\n",
                     block->name.c_str(), (void*)block.get(), (void*)block_map[block.get()]);
-            fflush(stderr);
         }
     }
 
@@ -27618,7 +27617,6 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
             qore_stderr_printf("LLVM-BLOCK-PROCESS: %s (IR=%p LLVM=%p) instructions=%zu\n",
                     block->name.c_str(), (void*)block.get(), (void*)llvm_block, block->instructions.size());
-            fflush(stderr);
         }
         builder->SetInsertPoint(llvm_block);
         // a block is entered from predecessors in any location, so its first location is always stored
@@ -27774,7 +27772,6 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
                     qore_stderr_printf("LLVM-SKIP: block %s already has terminator\n",
                             builder->GetInsertBlock()->getName().str().c_str());
-                    fflush(stderr);
                 }
                 break;
             }
@@ -27792,7 +27789,6 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
                 qore_stderr_printf("LLVM-INST: opcode=%d in block=%s\n",
                         static_cast<int>(inst->opcode), builder->GetInsertBlock()->getName().str().c_str());
-                fflush(stderr);
             }
             // a helper that bound a parameter of the fast entry raised an exception (MEMORY-ALLOCATION-ERROR): the value
             // of that parameter is the argument as given, held in its alloca like the others, so the exit of an
@@ -28056,7 +28052,6 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
                     qore_stderr_printf("LLVM-NO-TERM: block %s and insert block %s both have no terminator\n",
                             block->name.c_str(), builder->GetInsertBlock()->getName().str().c_str());
-                    fflush(stderr);
                 }
                 error = "missing terminator in lowered block '" + block->name + "'";
                 return false;
@@ -28225,7 +28220,6 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                             ? final_block_map[inc.block]->getName().str().c_str() : "NULL",
                         bb->getName().str().c_str(),
                         qoreGetTerminator(bb) ? qoreGetTerminator(bb)->getOpcodeName() : "NO_TERM");
-                fflush(stderr);
             }
             if (qoreGetTerminator(bb)) {
                 builder->SetInsertPoint(qoreGetTerminator(bb));

@@ -88,6 +88,7 @@
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QorePendingClassIntern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -5755,7 +5756,7 @@ bool qore_program_private_base::isOpaqueTarget(const AbstractQoreNode* n) {
 void qore_debug_check_freed_node_not_opaque_target(const AbstractQoreNode* n) {
     // the registry is never destroyed (qore#8458), so the check also runs at exit
     if (qore_program_private_base::isOpaqueTarget(n)) {
-        fprintf(stderr, "OPAQUE TARGET FREED WHILE REGISTERED: node %p (type %d): an opaque value's reference was "
+        qore_stderr_printf("OPAQUE TARGET FREED WHILE REGISTERED: node %p (type %d): an opaque value's reference was "
             "released without its registration\n", n, n->getType());
         assert(false);
     }
@@ -10079,7 +10080,7 @@ QoreListNode* QoreDebugProgram::getDataBreakpoints(QoreProgram* pgm, ExceptionSi
 void QoreDebugProgram::onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
         ExceptionSink* xsink) {
     // the warning as the runtime wrote it before qore#7789
-    fprintf(stderr, "warning: %s\n", desc);
+    qore_stderr_printf("warning: %s\n", desc);
 }
 
 void QoreDebugProgram::addProgram(QoreProgram *pgm, ExceptionSink* xsink) {

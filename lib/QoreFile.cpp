@@ -273,28 +273,6 @@ int qore_fd_write_all(int fd, const void* data, size_t len, ExceptionSink* xsink
     return 0;
 }
 
-#ifndef _Q_WINDOWS
-namespace {
-//! holds the lock of a C stdio stream, so that the text written is not mixed with other output to the stream
-class QoreStdioStreamLocker {
-public:
-    QoreStdioStreamLocker(FILE* fp) : fp(fp) {
-        flockfile(fp);
-    }
-
-    ~QoreStdioStreamLocker() {
-        funlockfile(fp);
-    }
-
-    QoreStdioStreamLocker(const QoreStdioStreamLocker&) = delete;
-    QoreStdioStreamLocker& operator=(const QoreStdioStreamLocker&) = delete;
-
-private:
-    FILE* fp;
-};
-}
-#endif
-
 int qore_stdio_write(FILE* fp, const char* data, size_t len, ExceptionSink* xsink, const char* operation) {
 #ifdef _Q_WINDOWS
     // descriptors are not nonblocking on Windows; the text is written with the stream
@@ -306,7 +284,11 @@ int qore_stdio_write(FILE* fp, const char* data, size_t len, ExceptionSink* xsin
     }
     return rc;
 #else
-    QoreStdioStreamLocker locker(fp);
+    QoreStdStreamLocker locker(fp);
+    if (locker.isLost()) {
+        // a thread of the parent process was using the stream when this process was created with fork()
+        return qore_fd_write_all(locker.getDescriptor(), data, len, xsink, operation);
+    }
     int fd = fileno(fp);
     // text that other code has left in the stream's buffer is written first, so that the output stays in order; a
     // flush that finds a nonblocking descriptor full is made again once there is room: a C library that keeps the

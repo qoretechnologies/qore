@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -44,6 +45,9 @@
 #include <vector>
 #include <pthread.h>
 #include <unistd.h>
+#ifdef __GLIBC__
+#include <stdio_ext.h>
+#endif
 
 DLLLOCAL const pthread_mutexattr_t* qore_recursive_mutex_attr();
 
@@ -223,6 +227,179 @@ bool qore_fork_child_exits_quickly() {
     return qore_fork_get_generation();
 }
 
+//! the state of the lock of stdout or stderr; see QoreStdStreamLocker
+struct QoreStdStreamState {
+    DLLLOCAL explicit QoreStdStreamState(int fd) : fd(fd) {
+    }
+
+    DLLLOCAL FILE* getStream() const {
+        return fd == STDOUT_FILENO ? stdout : stderr;
+    }
+
+#ifdef DEBUG
+    //! returns how often the calling thread holds the lock through QoreStdStreamLocker
+    DLLLOCAL unsigned& ownDepth() const {
+        static thread_local unsigned own_depth[2] = {0, 0};
+        return own_depth[fd == STDOUT_FILENO ? 0 : 1];
+    }
+#endif
+
+    //! the descriptor of the stream
+    const int fd;
+    //! how often the thread that holds the lock of the stream has taken it through QoreStdStreamLocker; written with the
+    //! lock held.  It is read in a child process, to see if a thread of the parent was using the stream
+    std::atomic<unsigned> depth{0};
+    //! true in a child process that got the lock held by a thread of its parent, and in the children of such a process;
+    //! only the child handler sets it, while the process has one thread
+    std::atomic<bool> lost{false};
+    //! taken in place of the lock of the stream once it is lost
+    std::recursive_mutex lost_lock;
+};
+
+namespace {
+// never destroyed: text can be written while static objects are destroyed
+QoreNeverDestroyed<QoreStdStreamState> stdout_state(STDOUT_FILENO);
+QoreNeverDestroyed<QoreStdStreamState> stderr_state(STDERR_FILENO);
+
+QoreStdStreamState* qore_std_stream_state(FILE* fp) {
+    return fp == stdout ? &stdout_state.value : (fp == stderr ? &stderr_state.value : nullptr);
+}
+
+inline void qore_lock_stream(FILE* fp) noexcept {
+#ifdef _Q_WINDOWS
+    _lock_file(fp);
+#else
+    flockfile(fp);
+#endif
+}
+
+inline void qore_unlock_stream(FILE* fp) noexcept {
+#ifdef _Q_WINDOWS
+    _unlock_file(fp);
+#else
+    funlockfile(fp);
+#endif
+}
+
+//! the fork handler of the locks of stdout and stderr; see QoreStdStreamLocker
+class StdStreamsForkHandler : public QoreForkHandler {
+public:
+    StdStreamsForkHandler() : QoreForkHandler(QFLR_STD_STREAMS, "std_streams") {
+    }
+
+    void prepare() noexcept override {
+        // the locks are not acquired: a thread can hold one while it waits for the reader of a pipe, and one that
+        // flushes all streams holds the C library's lock of the list of streams, which fork() takes after this
+        // handler, while it waits for the lock of a stream
+    }
+
+    void parent() noexcept override {
+    }
+
+    void child() noexcept override {
+#ifndef _Q_WINDOWS
+        for (QoreStdStreamState* s : {&stdout_state.value, &stderr_state.value}) {
+            // fork() must not be called with a QoreStdStreamLocker: no code of the library does, so that a count that
+            // is not 0 always belongs to another thread
+#ifdef DEBUG
+            assert(!s->ownDepth());
+#endif
+            if (s->lost.load(std::memory_order_relaxed)) {
+                // the parent is a child that lost the stream: the lock can be held by another thread of it
+                new (&s->lost_lock) std::recursive_mutex();
+                continue;
+            }
+            FILE* fp = s->getStream();
+            // this is the only thread of the process: a lock that is not free belongs to a thread of the parent, or was
+            // taken by other code in this thread before fork(), under the thread ID that it had there
+            if (ftrylockfile(fp)) {
+                s->lost.store(true, std::memory_order_relaxed);
+            } else {
+#ifdef __GLIBC__
+                // the C library has created the lock again, so that it is always free here; the buffer of a stream that
+                // another thread was writing has text that the parent writes: without this, the child wrote it again.
+                // __fpurge() takes no lock; std::cout and std::cerr write through these buffers and have none of their
+                // own.  A stream that no thread was writing through the library keeps its text, which both processes
+                // then write, as after any fork()
+                if (s->depth.load(std::memory_order_relaxed)) {
+                    __fpurge(fp);
+                }
+#endif
+                funlockfile(fp);
+            }
+            s->depth.store(0, std::memory_order_relaxed);
+        }
+#endif
+    }
+};
+
+// never destroyed, like the state that it handles (qore#8458)
+QoreNeverDestroyed<StdStreamsForkHandler> std_streams_fork_handler;
+}
+
+QoreStdStreamLocker::QoreStdStreamLocker(FILE* fp) noexcept : fp(fp), state(qore_std_stream_state(fp)) {
+    if (state && state->lost.load(std::memory_order_relaxed)) {
+        state->lost_lock.lock();
+#ifdef DEBUG
+        ++state->ownDepth();
+#endif
+        lost = true;
+        return;
+    }
+    qore_lock_stream(fp);
+    if (state) {
+#ifdef DEBUG
+        ++state->ownDepth();
+#endif
+        state->depth.store(state->depth.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        // a copy of the process that has a change of the stream made after this has the count as well
+        std::atomic_thread_fence(std::memory_order_release);
+    }
+}
+
+QoreStdStreamLocker::~QoreStdStreamLocker() {
+#ifdef DEBUG
+    if (state) {
+        --state->ownDepth();
+    }
+#endif
+    if (lost) {
+        state->lost_lock.unlock();
+        return;
+    }
+    if (state) {
+        state->depth.store(state->depth.load(std::memory_order_relaxed) - 1, std::memory_order_release);
+    }
+    qore_unlock_stream(fp);
+}
+
+int QoreStdStreamLocker::getDescriptor() const {
+    assert(lost);
+    return state->fd;
+}
+
+void QoreStdStreamLocker::writeLost(const char* buf, size_t len) const noexcept {
+    assert(lost);
+#ifndef _Q_WINDOWS
+    while (len) {
+        ssize_t rc = ::write(state->fd, buf, len);
+        if (rc > 0) {
+            buf += rc;
+            len -= static_cast<size_t>(rc);
+        } else if (!rc || errno != EINTR) {
+            break;
+        }
+    }
+#endif
+}
+
+void qore_stdio_flush(FILE* fp) noexcept {
+    QoreStdStreamLocker lock(fp);
+    if (!lock.isLost()) {
+        fflush(fp);
+    }
+}
+
 void qore_flush_streams_at_exit() {
 #ifdef __GLIBC__
     // the C library initializes the lock of every stream again in a child process
@@ -234,9 +411,11 @@ void qore_flush_streams_at_exit() {
     }
     // musl and macOS do not initialize the locks of streams again in a child process, so fflush(nullptr) would wait
     // forever for a stream that another thread of the parent was using when the process was copied.  Such a stream is
-    // left out: its buffer has the data of the parent, in any state
-    for (FILE* f : {stdout, stderr}) {
-        if (!ftrylockfile(f)) {
+    // left out: its buffer has the data of the parent, in any state.  The lock of a stream that is not lost can be
+    // held by another thread of the child, which this function does not wait for either
+    for (QoreStdStreamState* s : {&stdout_state.value, &stderr_state.value}) {
+        FILE* f = s->getStream();
+        if (!s->lost.load(std::memory_order_relaxed) && !ftrylockfile(f)) {
             fflush(f);
             funlockfile(f);
         }

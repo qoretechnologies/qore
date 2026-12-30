@@ -36,6 +36,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -332,9 +333,9 @@ void QoreSignalManager::wake_signal_thread_unlocked() {
 #endif
     if (rc) {
 #ifdef HAVE_SIGTIMEDWAIT
-        fprintf(stderr, "Qore signal manager: internal wakeup failed: %s; using timed signal wait\n", strerror(rc));
+        qore_stderr_printf("Qore signal manager: internal wakeup failed: %s; using timed signal wait\n", strerror(rc));
 #else
-        fprintf(stderr, "Qore signal manager: internal wakeup failed: %s\n", strerror(rc));
+        qore_stderr_printf("Qore signal manager: internal wakeup failed: %s\n", strerror(rc));
         _Exit(1);
 #endif
     }
@@ -635,7 +636,7 @@ void QoreSignalManager::signal_handler_thread() {
                         ) {
                     continue;
                 }
-                fprintf(stderr, "Qore signal manager: signal wait failed: %s\n", strerror(wait_error));
+                qore_stderr_printf("Qore signal manager: signal wait failed: %s\n", strerror(wait_error));
                 _Exit(1);
             }
 
@@ -686,14 +687,14 @@ void QoreSignalManager::signal_handler_thread() {
                             // Only user-generated signals identify a sending process.
                             if ((info.si_code == SI_USER || info.si_code == SI_QUEUE || info.si_code == SI_TKILL)
                                     && info.si_pid > 0) {
-                                fprintf(stderr, "TEST SIGNAL: terminated by signal (%s): pid %ld received %s "
+                                qore_stderr_printf("TEST SIGNAL: terminated by signal (%s): pid %ld received %s "
                                     "from pid %ld uid %lu; exiting %d\n", info.si_pid == getpid() ? "self" : "external",
                                     (long)getpid(), name, (long)info.si_pid, (unsigned long)info.si_uid, 128 + sig);
                             } else
 #endif
                             {
-                                fprintf(stderr, "TEST SIGNAL: terminated by signal: pid %ld received %s; exiting %d\n",
-                                    (long)getpid(), name, 128 + sig);
+                                qore_stderr_printf("TEST SIGNAL: terminated by signal: pid %ld received %s; "
+                                    "exiting %d\n", (long)getpid(), name, 128 + sig);
                             }
                         }
                         qore_exit_process(128 + sig);

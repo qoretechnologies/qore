@@ -46,6 +46,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -266,6 +267,37 @@ QoreValue f_hold_stream(const QoreListNode* args, RuntimeConfig& rc, ExceptionSi
     return QoreValue();
 }
 
+//! put_text(int size): leaves a text of the size given ("#" characters) in the buffer of the standard output stream
+/** The stream gets a buffer that holds the text, so that nothing is written; a write of the text can be longer than a
+    pipe has room for
+*/
+QoreValue f_put_text(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // the stream uses the buffer until the process ends
+    static char buf[1024 * 1024];
+    int64 size = get_param_value(args, 0).getAsBigInt();
+    if (size < 0 || size >= static_cast<int64>(sizeof(buf) / 2)) {
+        return xsink->raiseException("FORKEXIT-ERROR", "invalid size");
+    }
+    fflush(stdout);
+    if (setvbuf(stdout, buf, _IOFBF, sizeof(buf))) {
+        return xsink->raiseException("FORKEXIT-ERROR", "setvbuf() failed");
+    }
+    std::string text(static_cast<size_t>(size), '#');
+    if (fwrite(text.data(), 1, text.size(), stdout) != text.size()) {
+        return xsink->raiseException("FORKEXIT-ERROR", "fwrite() failed");
+    }
+    return QoreValue();
+}
+
+//! report(string text): reports an unhandled exception with the text on the standard error stream
+QoreValue f_report(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringNodeValueHelper text(get_param_value(args, 0));
+    ExceptionSink report_xsink;
+    report_xsink.raiseException("FORK-STREAMS", "%s", text->c_str());
+    report_xsink.handleExceptions();
+    return QoreValue();
+}
+
 //! end_lock_users(): ends the threads that use_exit_lock() and hold_stream() started
 QoreValue f_end_lock_users(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     lock_users.end();
@@ -288,6 +320,10 @@ static void forkexit_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsin
     module_ns->addBuiltinVariant("use_exit_lock", f_use_exit_lock, QCF_NO_FLAGS, QDOM_PROCESS, boolTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads");
     module_ns->addBuiltinVariant("hold_stream", f_hold_stream, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
+    module_ns->addBuiltinVariant("put_text", f_put_text, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "size");
+    module_ns->addBuiltinVariant("report", f_report, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo, 1, stringTypeInfo,
+        QORE_PARAM_NO_ARG, "text");
     module_ns->addBuiltinVariant("end_lock_users", f_end_lock_users, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
     fork_reg = qore_register_fork_handler(FORKEXIT_RANK, FORKEXIT_NAME, nullptr, nullptr, forkexit_fork_child,
         nullptr);

@@ -34,6 +34,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdio>
 #include <initializer_list>
 #include <mutex>
 #include <shared_mutex>
@@ -233,6 +234,11 @@ enum QoreForkLockRank : int {
     QFLR_SMART_LOCK_SITES = 1620,
     //! the debug output lock (printd())
     QFLR_DEBUG_OUTPUT = 1900,
+    //! the locks of stdout and stderr (see QoreStdStreamLocker), which belong to the C library and are held while text
+    //! is written, which can wait for the reader of a pipe without bound: never acquired before fork().  The child
+    //! handler finds the streams that another thread was using; it runs before those of the locks above, so that they
+    //! can write diagnostics
+    QFLR_STD_STREAMS = 1925,
     //! the allocation tracking locks (only with ENABLE_ALLOC_TRACKING), which malloc() and free() take
     QFLR_ALLOC_TRACKING = 1950,
 };
@@ -329,10 +335,63 @@ DLLLOCAL int qore_fork_get_tid();
 */
 DLLLOCAL unsigned qore_fork_get_generation();
 
+struct QoreStdStreamState;
+
+//! holds the lock of a stream of the C library, so that the text written is not mixed with other output to the stream
+/** The output of programs, the reports of exceptions and the messages of the library go through this class; see "The
+    standard streams" in design/fork-handlers.md for the diagnostics that do not.
+
+    A thread can hold the lock of a stream for any time (it waits for the reader of a pipe), so fork() does not wait for
+    it, and a child process created with fork() can inherit the lock held by a thread that does not exist there.  glibc
+    initializes the locks of streams again in the child; musl and macOS do not.  There, the child handler
+    (QFLR_STD_STREAMS) marks such a stream as lost: it is not used any more in the child nor in the processes that the
+    child creates with fork(), and its text is written directly to the descriptor, with a lock of the library's own held
+    in place of the stream's.  The text that was in the buffer of the stream belongs to the parent, which writes it; a
+    child that finds the stream in use never does.
+
+    The lock can be taken recursively.  A thread must not call fork() while it has an object of this class.
+*/
+class QoreStdStreamLocker {
+public:
+    //! takes the lock of the stream
+    DLLLOCAL explicit QoreStdStreamLocker(FILE* fp) noexcept;
+
+    //! releases the lock
+    DLLLOCAL ~QoreStdStreamLocker();
+
+    QoreStdStreamLocker(const QoreStdStreamLocker&) = delete;
+    QoreStdStreamLocker& operator=(const QoreStdStreamLocker&) = delete;
+
+    //! returns true if no function of the C library may be called for the stream: see getDescriptor()
+    DLLLOCAL bool isLost() const {
+        return lost;
+    }
+
+    //! returns the descriptor of a lost stream
+    /** the number of the standard descriptor, as fileno() takes the lock of the stream in musl and macOS
+    */
+    DLLLOCAL int getDescriptor() const;
+
+    //! writes to the descriptor of a lost stream; like fwrite(), it does not wait for room in a nonblocking descriptor
+    DLLLOCAL void writeLost(const char* buf, size_t len) const noexcept;
+
+private:
+    FILE* fp;
+    //! the state of stdout or stderr, nullptr for any other stream
+    QoreStdStreamState* state;
+    bool lost = false;
+};
+
+//! writes the buffer of the stream given, as fflush() does; does nothing for a stream that is lost in this process
+/** see QoreStdStreamLocker
+*/
+DLLLOCAL void qore_stdio_flush(FILE* fp) noexcept;
+
 //! writes the buffers of the output streams of the C library before a process ends with _exit()
 /** In a child process created with fork(), a thread of the parent can have held the lock of a stream when the process
     was copied.  glibc initializes these locks again in the child; musl and macOS do not, so that only stdout and
-    stderr are written there, each only if its lock is free: the function never waits for such a lock (qore#9941)
+    stderr are written there, each only if it is not lost (see QoreStdStreamLocker) and its lock is free: the function
+    never waits for such a lock (qore#9941)
 */
 DLLLOCAL void qore_flush_streams_at_exit();
 

@@ -1184,6 +1184,8 @@
       @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
       register fork handlers for their own locks with \c qore_register_fork_handler()
+    - a child process of @ref Qore::fork() "fork()" can write to the standard output and error also when another thread
+      was writing to them when the process was copied (see @ref Qore::fork() "fork()")
     - a child process of @ref Qore::fork() "fork()" that deleted a lock which another thread of its parent held at the
       time of the fork got a \c LOCK-ERROR exception, although this thread does not exist in the child
     - a child process of @ref Qore::fork() "fork()" that took a @ref Qore::Thread::Mutex "Mutex",

@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <cerrno>
 #include <sys/stat.h>
@@ -689,7 +690,7 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
             close(pipefd[1]);
 
             execl("/bin/sh", "sh", "-c", cmd, NULL);
-            fprintf(stderr, "execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
+            qore_stderr_printf("execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
                 strerror(errno));
             _Exit(-1);
         }
