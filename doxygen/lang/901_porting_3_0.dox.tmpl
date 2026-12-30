@@ -2561,6 +2561,12 @@
     that created the connection (see @ref sandbox_lent_connections;
     <a href="https://github.com/qoretechnologies/qore/issues/7262">issue 7262</a>).
 
+    @par Database Search Results and File Pollers Cannot Be Copied
+    \c copy() raises \c COPY-ERROR for \c AbstractDbRecordIterator, \c DbSelectRecordIterator,
+    \c DbTableRecordIterator, \c DbSelectBulkRecordInterface, \c DbTableBulkRecordInterface and the data providers of
+    the FilePoller and FtpPoller modules, also for their subclasses; create a second object instead.  Code with sandbox
+    restrictions cannot copy a \c WebSocketClientWaitForMessageDataProvider.
+
     @par Library Code Does Not Use the Terminal for Code That Is Restricted From It
     The builtins that use the terminal refuse a caller restricted with @ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"
     also in library code, and the standard modules (also a host's logger, for the lines that library code writes for

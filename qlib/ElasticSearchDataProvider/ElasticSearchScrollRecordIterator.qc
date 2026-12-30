@@ -70,6 +70,14 @@ public class ElasticSearchScrollRecordIterator inherits DataProvider::AbstractDa
         const MatchOptions = ("operator",);
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the scroll iterator
     /** @param rest the REST client connection
         @param name the name of the index
@@ -85,6 +93,7 @@ public class ElasticSearchScrollRecordIterator inherits DataProvider::AbstractDa
             *hash<auto> search_options, string scroll_timeout = "1m", int batch_size = 1000)
             : AbstractDataProviderRecordIterator(search_options.requires_result ?? True,
                 search_options.max_records ?? -1) {
+        holder_id = get_object_unique_hash(self);
         self.rest = rest;
         self.name = name;
         self.index = index;
@@ -122,8 +131,20 @@ public class ElasticSearchScrollRecordIterator inherits DataProvider::AbstractDa
         }
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the scroll context on the server with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     #! Destructor - cleans up the scroll context
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         clearScroll();
     }
 

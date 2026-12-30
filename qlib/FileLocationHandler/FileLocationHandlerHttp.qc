@@ -1741,6 +1741,14 @@ class HttpIoInputStream inherits Qore::InputStream {
         *object mgr;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object
     /** @param stream the \c HttpClientIo::HttpClientStreamHandle
         @param initial_body data already received
@@ -1749,6 +1757,7 @@ class HttpIoInputStream inherits Qore::InputStream {
         @param mgr a connection manager owned by the stream, closed at the end of the stream
     */
     constructor(object stream, list<binary> initial_body, bool done, int timeout_ms, *object mgr) {
+        holder_id = get_object_unique_hash(self);
         self.stream = stream;
         pending = select initial_body, $1.size();
         self.done = done;
@@ -1759,8 +1768,20 @@ class HttpIoInputStream inherits Qore::InputStream {
         }
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the response with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     #! Cancels the request if the stream was not read to the end
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (!done) {
             try {
                 stream.cancel();

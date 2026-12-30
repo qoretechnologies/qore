@@ -733,6 +733,8 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
       without exporting key material; redirects to origins other than the client's configured origins are refused with
       \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as with @ref Qore::HTTPClient "HTTPClient" itself
       (<a href="https://github.com/qoretechnologies/qore/issues/10361">issue 10361</a>)
+    - the input streams of HTTP and REST locations cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @section filelocationhandler_v3_25 FileLocationHandler v3.25
     - the input streams and stream readers of \c rest:// and \c rests:// locations, and of locations of REST
