@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.29";
+    version = "1.30";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -569,6 +569,9 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_30 RestHandler v1.30
+    - the handling of a request is split into several methods; its behaviour is the same
 
     @section rh_1_29 RestHandler v1.29
     - a class can inherit another HTTP request handler and a @ref RestHandler::RestHandler "RestHandler" in any order:
@@ -3276,33 +3279,15 @@ public namespace RestHandler {
             hash<RestRequestServerInfo> req;
             try {
                 if (body && isLogDebugEnabled()) {
-                    # a body that is not text, or that is encoded, is logged by its size only, as its bytes can hold
-                    # credentials that text masking cannot find (qore#9192)
-                    if (!http_is_loggable_text_body(hdr)) {
-                        logDebug("REST DBG: body: <%d bytes, not text>", body.size());
-                    } else {
-                        string bstr = maskData(body.typeCode() == NT_STRING ? trim(body) : sprintf("%y", body));
-                        logDebug("REST DBG: body: %s", bstr);
-                    }
+                    logDebugRequestBody(hdr, body);
                 }
 
                 req = runInValidatorView(hash<RestRequestServerInfo> sub () {
                     return parseRequestWithValidator(cx, hdr.method, path, body, \hdr);
                 });
             } catch (hash<ExceptionInfo> ex) {
-                if (isLogDebugEnabled()) {
-                    logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
-                }
-                # return a 400 Bad Request response to encoding, serialization, or validation errors
-                if (isRequestBodyError(ex.err))
-                    return AbstractHttpRequestHandler::makeResponse(400, sprintf("%s: %s", ex.err, ex.desc),
-                        errorResponseHeaders(cx) ?? {});
-                if (ex.err == "INVALID-METHOD") {
-                    string ml = (foldl $1 + "," + $2, ex.arg) ?? "";
-                    return AbstractHttpRequestHandler::makeResponse(405, sprintf("HTTP method %y is not supported "
-                        "with URI path %y; supported methods: %s", hdr.method,
-                        RestHandler::pathWithoutQuery(path), ml ?* "<none>"),
-                        errorResponseHeaders(cx) + {"Allow": ml});
+                if (*hash<HttpResponseInfo> err_rv = makeRequestParseErrorResponse(cx, hdr.method, path, ex)) {
+                    return err_rv;
                 }
                 rethrow;
             }
@@ -3352,29 +3337,11 @@ public namespace RestHandler {
 
             # make method name
             string mn;
-            if (action_arg && args.action) {
-                if (args.action.typeCode() != NT_STRING)
-                    return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
-                        "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
-                        args.action.type());
-                mn = args.action;
-                remove args.action;
-                # ensure first letter of the action is in upper case
-                cx.orig_method = mn;
-                splice mn, 0, 1, mn[0].upr();
-                cx.rest_method = mn;
-                mn = Methods.(hdr.method) + mn;
-            } else if (action_arg && body.action) {
-                if (body.action.typeCode() != NT_STRING)
-                    return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
-                        "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
-                        body.action.type());
-                mn = body.action;
-                cx.orig_method = mn;
-                # ensure first letter of the action is in upper case
-                splice mn, 0, 1, mn[0].upr();
-                cx.rest_method = mn;
-                mn = Methods.(hdr.method) + mn;
+            if (action_arg && (args.action || body.action)) {
+                *hash<HttpResponseInfo> err_rv = resolveActionMethod(hdr.method, path, \cx, \args, body, \mn);
+                if (err_rv) {
+                    return err_rv;
+                }
             } else {
                 mn = Methods.(hdr.method);
             }
@@ -3396,18 +3363,7 @@ public namespace RestHandler {
             # make a hash of "accept" values
             hash<auto> aih;
             if (auto accept = http_get_field(hdr, "accept")) {
-                foreach string astr in (accept) {
-                    # a value that is not valid in its encoding (request data) names no media type; it is skipped, as the
-                    # substitution below cannot remove its parameters (qore#6553)
-                    if (!astr.isEncodingValid()) {
-                        continue;
-                    }
-                    do {
-                        astr =~ s/;[^,]*//;
-                    } while (astr.rfind(";") != -1);
-                    astr =~ s/ +//g;
-                    map aih.$1 = True, astr.split(",");
-                }
+                aih = RestHandler::parseAcceptHeader(accept);
             } else {
                 # http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html: If no Accept header field is present, then
                 # it is assumed that the client accepts all media types
@@ -3460,16 +3416,7 @@ public namespace RestHandler {
                 *hash<auto> stream_body_info;
                 if (!exists b && wantsBodyStreaming(raw_cx, hdr) && raw_hi.body_streaming
                         && !(raw_hi.headers_end_stream ?? False) && (raw_hi.http2 || raw_hi.http3)) {
-                    stream_body_info = {
-                        "http2": raw_hi.http2 ?? False,
-                        "http3": raw_hi.http3 ?? False,
-                        "stream_id": raw_hi.stream_id,
-                        "session_id": raw_hi.session_id,
-                        "max_request_body_size": raw_hi.max_request_body_size,
-                        "open_body_queue": raw_hi.open_body_queue,
-                        "register_body_queue": raw_hi.register_body_queue,
-                        "resume_body_streaming": raw_hi.resume_body_streaming,
-                    };
+                    stream_body_info = RestHandler::buildStreamBodyInfo(raw_hi);
                 }
                 push rest_stream_body_info, stream_body_info;
                 on_exit pop rest_stream_body_info;
@@ -3478,51 +3425,61 @@ public namespace RestHandler {
                 }
                 rv = dispatchRequest(listener, s, cl, mn, path, rcx, args);
             } catch (hash<ExceptionInfo> ex) {
-                string desc = !cx.debug
-                    ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
-                    : log_get_masked_exception_string(ex);
-
-                logError("RestHandler: %s", maskData(desc));
-                # a chunked request body read when the method is called that has an unsupported content encoding, is
-                # not valid text in its encoding, or is too large once decompressed is an error of the client,
-                # answered as the server answers it for a body read before dispatching (qore#6604, qore#8745)
-                switch (ex.err) {
-                    case "HTTP-UNSUPPORTED-CONTENT-ENCODING":
-                        rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(415,
-                            sprintf("%s: %s", ex.err, ex.desc), (errorResponseHeaders(cx) ?? {}) + {
-                                "Accept-Encoding": AbstractHttpRequestHandler::SupportedRequestContentEncodings,
-                            }));
-                        break;
-                    case "HTTP-BODY-ENCODING-ERROR":
-                        rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(400,
-                            sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
-                        break;
-                    case "HTTP-BODY-TOO-LARGE":
-                        rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(413,
-                            sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
-                        break;
-                    # the client or the connection ended the body before its end; no error of the client if the server
-                    # stops reading it (qore#9817); without this information, as any other error (a method can raise
-                    # this error itself, with any argument)
-                    case "HTTP-BODY-INCOMPLETE":
-                        *int code;
-                        if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ended_by")
-                                && ex.arg.ended_by.typeCode() == NT_STRING) {
-                            code = {"client": 400, "connection": 400, "server": 503}{ex.arg.ended_by};
-                        }
-                        if (code) {
-                            rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(code,
-                                sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
-                            break;
-                        }
-                    default:
-                        # the location of the exception in the server's code and its call stack are given to the
-                        # client only with debugging enabled (qore#6780)
-                        rv = returnRestException(cx.debug ? ex : http_get_client_exception_info(ex));
-                        break;
-                }
+                rv = makeDispatchExceptionResponse(cx, ex);
             }
 
+            return serializeResponse(cx, hdr, req, aih, remove rv);
+        }
+
+        #! Logs a request body at debug level, logging only size for non-text or encoded bodies
+        private:internal logDebugRequestBody(hash<auto> hdr, auto body) {
+            # a body that is not text, or that is encoded, is logged by its size only, as its bytes can hold
+            # credentials that text masking cannot find (qore#9192)
+            if (!http_is_loggable_text_body(hdr)) {
+                logDebug("REST DBG: body: <%d bytes, not text>", body.size());
+            } else {
+                string bstr = maskData(body.typeCode() == NT_STRING ? trim(body) : sprintf("%y", body));
+                logDebug("REST DBG: body: %s", bstr);
+            }
+        }
+
+        #! Logs a request parsing exception and builds an HTTP 400/405 response if applicable, or NOTHING to rethrow
+        private:internal *hash<HttpResponseInfo> makeRequestParseErrorResponse(hash<auto> cx, auto http_method,
+                string path, hash<ExceptionInfo> ex) {
+            if (isLogDebugEnabled()) {
+                logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
+            }
+            # return a 400 Bad Request response to encoding, serialization, or validation errors
+            if (isRequestBodyError(ex.err)) {
+                return AbstractHttpRequestHandler::makeResponse(400, sprintf("%s: %s", ex.err, ex.desc),
+                    errorResponseHeaders(cx) ?? {});
+            }
+            if (ex.err == "INVALID-METHOD") {
+                string ml = (foldl $1 + "," + $2, ex.arg) ?? "";
+                return AbstractHttpRequestHandler::makeResponse(405, sprintf("HTTP method %y is not supported "
+                    "with URI path %y; supported methods: %s", http_method,
+                    RestHandler::pathWithoutQuery(path), ml ?* "<none>"),
+                    errorResponseHeaders(cx) + {"Allow": ml});
+            }
+        }
+
+        #! Builds the HTTP/2 or HTTP/3 streaming body descriptor hash from raw header-info
+        private:internal static hash<auto> buildStreamBodyInfo(hash<auto> raw_hi) {
+            return {
+                "http2": raw_hi.http2 ?? False,
+                "http3": raw_hi.http3 ?? False,
+                "stream_id": raw_hi.stream_id,
+                "session_id": raw_hi.session_id,
+                "max_request_body_size": raw_hi.max_request_body_size,
+                "open_body_queue": raw_hi.open_body_queue,
+                "register_body_queue": raw_hi.register_body_queue,
+                "resume_body_streaming": raw_hi.resume_body_streaming,
+            };
+        }
+
+        #! Finalizes and serializes a dispatched REST response against the REST schema
+        private:internal hash<HttpResponseInfo> serializeResponse(hash<auto> cx, hash<auto> hdr,
+                hash<RestRequestServerInfo> req, hash<auto> aih, hash<HttpHandlerResponseInfo> rv) {
             if (!rv.reply_sent) {
                 # InputStream bodies (e.g. CallbackInputStream from AbstractStreamRequest),
                 # chunked_body InputStream responses, and send_callback responses are streaming
@@ -3618,6 +3575,98 @@ public namespace RestHandler {
             }
 
             return cast<hash<HttpResponseInfo>>(rv);
+        }
+
+        #! Resolves the REST method name from the "action" argument or body key
+        private:internal *hash<HttpResponseInfo> resolveActionMethod(string http_method, string path,
+                reference<hash<auto>> cx, reference<*hash<auto>> args, auto body, reference<string> mn) {
+            if (args.action) {
+                if (args.action.typeCode() != NT_STRING) {
+                    return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
+                        "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
+                        args.action.type());
+                }
+                mn = args.action;
+                remove args.action;
+                # ensure first letter of the action is in upper case
+                cx.orig_method = mn;
+                splice mn, 0, 1, mn[0].upr();
+                cx.rest_method = mn;
+                mn = Methods.(http_method) + mn;
+            } else if (body.action) {
+                if (body.action.typeCode() != NT_STRING) {
+                    return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
+                        "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
+                        body.action.type());
+                }
+                mn = body.action;
+                cx.orig_method = mn;
+                # ensure first letter of the action is in upper case
+                splice mn, 0, 1, mn[0].upr();
+                cx.rest_method = mn;
+                mn = Methods.(http_method) + mn;
+            }
+        }
+
+        #! Parses the HTTP Accept header value(s) into a lookup hash of media types
+        private:internal static hash<auto> parseAcceptHeader(auto accept) {
+            hash<auto> aih;
+            foreach string astr in (accept) {
+                # a value that is not valid in its encoding (request data) names no media type; it is skipped, as the
+                # substitution below cannot remove its parameters (qore#6553)
+                if (!astr.isEncodingValid()) {
+                    continue;
+                }
+                do {
+                    astr =~ s/;[^,]*//;
+                } while (astr.rfind(";") != -1);
+                astr =~ s/ +//g;
+                map aih.$1 = True, astr.split(",");
+            }
+            return aih;
+        }
+
+        #! Logs an exception thrown while dispatching a REST request and builds the HTTP error response
+        private:internal hash<HttpHandlerResponseInfo> makeDispatchExceptionResponse(hash<auto> cx,
+                hash<ExceptionInfo> ex) {
+            string desc = !cx.debug
+                ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
+                : log_get_masked_exception_string(ex);
+
+            logError("RestHandler: %s", maskData(desc));
+            # a chunked request body read when the method is called that has an unsupported content encoding, is
+            # not valid text in its encoding, or is too large once decompressed is an error of the client,
+            # answered as the server answers it for a body read before dispatching (qore#6604, qore#8745)
+            switch (ex.err) {
+                case "HTTP-UNSUPPORTED-CONTENT-ENCODING":
+                    return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(415,
+                        sprintf("%s: %s", ex.err, ex.desc), (errorResponseHeaders(cx) ?? {}) + {
+                            "Accept-Encoding": AbstractHttpRequestHandler::SupportedRequestContentEncodings,
+                        }));
+                case "HTTP-BODY-ENCODING-ERROR":
+                    return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(400,
+                        sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
+                case "HTTP-BODY-TOO-LARGE":
+                    return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(413,
+                        sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
+                # the client or the connection ended the body before its end; no error of the client if the server
+                # stops reading it (qore#9817); without this information, as any other error (a method can raise
+                # this error itself, with any argument)
+                case "HTTP-BODY-INCOMPLETE":
+                    *int code;
+                    if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ended_by")
+                            && ex.arg.ended_by.typeCode() == NT_STRING) {
+                        code = {"client": 400, "connection": 400, "server": 503}{ex.arg.ended_by};
+                    }
+                    if (code) {
+                        return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(code,
+                            sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
+                    }
+                default:
+                    # the location of the exception in the server's code and its call stack are given to the
+                    # client only with debugging enabled (qore#6780)
+                    return returnRestException(cx.debug ? ex : http_get_client_exception_info(ex));
+            }
         }
 
         #! Retrieves headers for an error response
