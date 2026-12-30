@@ -2612,7 +2612,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - fixed the watch data providers (@ref DataProvider::AbstractWatchDataProviderBase "AbstractWatchDataProviderBase"):
       the polling thread gives up the provider before it reports its end, so that a provider that is released after its
       events have been stopped does not end in that thread; an observer can also stop the events in the polling thread
-      now, which waited for its own end before
+      now, which waited for its own end before; stopping the events also waits for a polling thread that could not start
+      to poll and still logs the error
 
     @section dataprovider_v3_72 DataProvider v3.72
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and

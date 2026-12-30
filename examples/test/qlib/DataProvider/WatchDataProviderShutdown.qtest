@@ -137,6 +137,47 @@ class StoppingWatchDataProvider inherits DataProvider::AbstractWatchDataProvider
     }
 }
 
+#! A watch data provider whose polling thread cannot make its cancellation scope, and is held while it logs the error
+class UnstartedWatchDataProvider inherits DataProvider::AbstractWatchDataProviderBase {
+    public {
+        #! The error that the thread logs
+        *hash<ExceptionInfo> error;
+        #! True if a polling operation was to be cancelled
+        bool cancel_called = False;
+        #! Released when the thread logs the error
+        Counter logging(1);
+        #! Released when the thread may go on
+        Counter go(1);
+    }
+
+    constructor(WaitGroup thread_wg) : AbstractWatchDataProviderBase(1) {
+        wg = thread_wg;
+    }
+
+    private pollThread() {
+        # as many scopes as a thread can have
+        list<CancellationScope> scopes();
+        for (int i = 0; i < 1024; ++i) {
+            scopes += new CancellationScope();
+        }
+        AbstractWatchDataProviderBase::pollThread();
+        delete scopes;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        error = ex;
+        logging.dec();
+        go.waitForZero(30s);
+    }
+
+    private cancelPollOperation() {
+        cancel_called = True;
+    }
+
+    private pollOnce() {
+    }
+}
+
 #! A concrete watch data provider that simulates a long-running poll operation
 class SlowWatchDataProvider inherits DataProvider::AbstractWatchDataProviderBase {
     public {
@@ -493,6 +534,7 @@ class WatchDataProviderShutdownTest inherits QUnit::Test {
         addTestCase("polling thread cancelled on stop", \testPollThreadCancelled());
         addTestCase("the provider ends in the polling thread", \testEndInPollThread());
         addTestCase("the polling thread is cancelled before it takes the provider", \testCancelBeforePoll());
+        addTestCase("the polling thread cannot start to poll", \testStopUnstarted());
         addTestCase("stop another provider in a polling thread", \testStopOtherInPollThread());
         addTestCase("stop in the polling thread", \testStopInPollThread());
         addTestCase("notification not interrupted by cancellation", \testNotificationNotInterrupted());
@@ -773,6 +815,33 @@ class WatchDataProviderShutdownTest inherits QUnit::Test {
                 rethrow;
             }
         }
+    }
+
+    #! The end of a polling thread that could not start to poll is waited for (issue #10454)
+    testStopUnstarted() {
+        TellingWaitGroup wg();
+        UnstartedWatchDataProvider prov(wg);
+        # the thread ends also if an assertion fails
+        on_exit if (prov.go.getCount()) {
+            prov.go.dec();
+        }
+        prov.observersReady();
+        # the thread still has the provider
+        assertEq(0, prov.logging.waitForZero(30s));
+        assertEq("CANCELLATION-SCOPE-ERROR", prov.error.err);
+        assertFalse(prov.isActive());
+        Queue result();
+        background sub () {
+            prov.stopEvents();
+            result.push("stopped");
+        }();
+        assertEq(0, wg.waiting.waitForZero(5s));
+        assertEq(0, result.size());
+        prov.go.dec();
+        assertEq("stopped", result.get(30s));
+        assertEq(0, wg.wait(1ms));
+        # there was no polling operation
+        assertFalse(prov.cancel_called);
     }
 
     #! Events can be stopped in the polling thread, by an observer for example (issue #10454)

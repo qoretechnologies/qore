@@ -409,27 +409,29 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
     #! Stops event generation and waits for the polling thread to exit
     /** A provider whose polling never started is only marked stopped: it has no polling operation to cancel and no
-        thread to wait for (also a copy, which does not share the original's polling, see copy())
+        thread to wait for (also a copy, which does not share the original's polling, see copy()).  A thread that could
+        not start to poll is waited for, as it still holds the provider while it logs the error.
 
         The polling thread itself does not wait: an observer can stop the events in it, and the thread can hold the last
         reference to the provider, whose destructor stops the events in it then; it ends once this has returned.
     */
     private stopEventsIntern() {
+        bool polling;
         {
             AutoLock al(sleep_m);
             stop_flag = True;
             sleep_cond.broadcast();
-            if (!started) {
-                return;
+            polling = started;
+        }
+        if (polling) {
+            # Cancel any in-flight polling operation (e.g., a blocked HTTP request)
+            try {
+                cancelPollOperation();
+            } catch (hash<ExceptionInfo> ex) {
+                # Ignore cancel errors to ensure wg.wait() always runs
             }
+            cancelPollThread();
         }
-        # Cancel any in-flight polling operation (e.g., a blocked HTTP request)
-        try {
-            cancelPollOperation();
-        } catch (hash<ExceptionInfo> ex) {
-            # Ignore cancel errors to ensure wg.wait() always runs
-        }
-        cancelPollThread();
         if (AbstractWatchDataProviderPriv::polling_wg !== wg) {
             wg.wait();
         }
@@ -477,11 +479,12 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         try {
             scope = new CancellationScope(NOTHING, "event polling stopped");
         } catch (hash<ExceptionInfo> ex) {
-            # polling cannot start: the error is reported, and the provider is no longer active
-            {
+            # polling cannot start: the error is reported, and the provider is no longer active (also in a cancelled
+            # thread, which gets no lock)
+            defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 started = False;
-            }
+            });
             logPollError(ex);
             return;
         }
