@@ -78,15 +78,16 @@ setup_postgres_on_host() {
 
     . "${env_file}"
 
-    # create user for test; CREATEROLE lets SqlUtil's PgsqlBoundedTransaction.qtest create (and drop) the role its
-    # row-security case needs; the companion *_notemp role has CONNECT without TEMP for PgsqlPartitionAlignment.qtest
+    # create user for test; CREATEROLE lets SqlUtil's PgsqlBoundedTransaction.qtest and PgsqlAlignCatalog.qtest create
+    # (and drop) the roles their tests need, CREATEDB lets PgsqlAlignCatalog.qtest create (and drop) its LATIN1 test
+    # database, and the companion *_notemp role has CONNECT without TEMP for PgsqlPartitionAlignment.qtest (no superuser)
     cat <<EOF | psql -Upostgres ${PSQL_ARGS}
 create database ${QORE_DB_NAME} encoding = 'utf8';
 \connect ${QORE_DB_NAME};
 create extension if not exists vector;
 create extension if not exists postgres_fdw;
 revoke temp on database ${QORE_DB_NAME} from public;
-create user ${QORE_DB_USER} password 'qore' createrole;
+create user ${QORE_DB_USER} password 'qore' createrole createdb;
 grant usage on foreign data wrapper postgres_fdw to ${QORE_DB_USER};
 grant create, connect, temp on database ${QORE_DB_NAME} to ${QORE_DB_USER};
 grant select on all tables in schema pg_catalog to ${QORE_DB_USER};
