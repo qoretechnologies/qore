@@ -58,9 +58,23 @@ class ReconnectingClient inherits TestClient {
         bool hold = False;
         Queue held();
         Queue go();
+
+        #! If set, a reconnect that was stopped waits for \c end_go before it ends
+        bool hold_end = False;
+        Queue ending();
+        Queue end_go();
     }
 
     constructor(string url) : TestClient(url, new Queue()) {
+    }
+
+    private logInfo(string fmt, ...) {
+        if (hold_end && fmt =~ /interrupted by disconnect request/) {
+            hold_end = False;
+            ending.push(True);
+            end_go.get(HangGuard);
+        }
+        logArgs(LoggerLevel::INFO, fmt, argv);
     }
 
     private waitHeld() {
@@ -133,6 +147,7 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         addTestCase("the release of a data provider with the client of other code never fails", \providerTest());
         addTestCase("a data provider of sandboxed code does not disconnect a client of trusted code", \updateTest());
         addTestCase("a reconnect made by a borrower does not enable automatic reconnects", \borrowerReconnectTest());
+        addTestCase("a reconnect while a stopped one is ending", \endingReconnectTest());
         addTestCase("a disconnect ends a reconnect for good", \stoppedReconnectTest());
         addTestCase("no new connection manager can be made", \noManagerTest());
         addTestCase("the owner closes the client and uses it again", \ownerTest());
@@ -403,8 +418,9 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         ws.send("end");
         assertTrue(ws.closed.get(HangGuard));
         assertFalse(ws.isReconnecting(), "after the loss of the connection");
+        # a reconnect would wait before it begins
+        assertThrows("QUEUE-TIMEOUT", \ws.held.get(), 500ms, "no reconnect began");
         ws.disconnect();
-        assertTrue(ws.held.empty(), "no reconnect began");
         ws.hold = False;
         assertFalse(ws.isReconnecting());
         # the owner's call enables them
@@ -420,6 +436,38 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         checkEcho(ws, "connected again");
         ws.disconnect();
         assertFalse(ws.getReconnect());
+        assertFalse(ws.isReconnecting());
+    }
+
+    #! A reconnect that begins while a stopped one is still ending is made
+    endingReconnectTest() {
+        ReconnectingClient ws(url);
+        ws.connect();
+        ws.hold = True;
+        assertTrue(ws.reconnect());
+        ws.held.get(HangGuard);
+        ws.hold = False;
+        ws.hold_end = True;
+        ws.disconnect();
+        ws.go.push(True);
+        # the reconnect has seen the end, but its thread still runs
+        ws.ending.get(HangGuard);
+        assertFalse(ws.isReconnecting(), "stopped");
+        ws.hold = True;
+        assertTrue(ws.reconnect());
+        ws.held.get(HangGuard);
+        # the end of the first one changes nothing for the second one
+        ws.end_go.push(True);
+        assertThrows("QUEUE-TIMEOUT", \ws.reconnected.get(), 500ms, "the first reconnect made no connection");
+        assertTrue(ws.isReconnecting(), "the second reconnect");
+        # which also serves another call: no third one begins beside it
+        assertTrue(ws.reconnect());
+        assertThrows("QUEUE-TIMEOUT", \ws.held.get(), 500ms, "a third reconnect");
+        ws.hold = False;
+        ws.go.push(True);
+        assertTrue(ws.reconnected.get(HangGuard));
+        checkEcho(ws, "connected by the second reconnect");
+        ws.disconnect();
         assertFalse(ws.isReconnecting());
     }
 
