@@ -103,9 +103,9 @@ public:
             xsink->raiseException("DIGEST-CALCULATION-ERROR", "error calculating digest '%s'", name.c_str());
             return nullptr;
         }
-        BinaryNode* rv = new BinaryNode;
+        SimpleRefHolder<BinaryNode> rv(new BinaryNode);
         rv->append(md_value, md_len);
-        return rv;
+        return rv.release();
     }
 
     // Discards the data added so far
