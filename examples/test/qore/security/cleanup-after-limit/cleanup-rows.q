@@ -999,10 +999,12 @@ foreach string kind in ("wall", "cpu", "interrupt") {
         }, Held);
     }
     add_work(kind, "a destructor that waits for a thread of the host", code sub (Row r) {
-        # the call has the only reference
-        r.getQueue().push(new ThreadOwner(r, 300));
+        # the call has the only reference; if its limit runs out before it takes the object, the object goes with this
+        # queue: in the queue of the row it would never go, as its thread holds the row
+        Queue owner();
+        owner.push(new ThreadOwner(r, 300));
         return sub () {
-            ThreadOwner o = r.getQueue().get();
+            ThreadOwner o = owner.get();
             r.exceed(kind);
         };
     });
