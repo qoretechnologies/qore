@@ -2577,6 +2577,10 @@ AbstractQoreNode* copy_strip_complex_types(const AbstractQoreNode* n) {
     return copy_strip_intern(n, 0, shared);
 }
 
+QoreValue copy_strip_complex_types(const QoreValue& n, QoreSharedCopies& shared) {
+    return copy_strip_intern(n, 0, shared);
+}
+
 DLLLOCAL QoreValue copy_strip_complex_types(const QoreValue& n) {
     if (n.isNothing()) {
         return QoreValue();

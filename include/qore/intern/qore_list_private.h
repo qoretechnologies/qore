@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "qore/intern/QoreSharedCopies.h"
 #include "qore/intern/qore_container_free.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreSandboxMemory.h"
@@ -342,8 +343,10 @@ struct qore_list_private {
         // a typed entry fails after other entries were copied (releaseFailedCopy(); qore#7950, qore#8117)
         try {
             l->priv->reserve(length);
+            // one for all elements: they can share their values
+            QoreSharedCopies shared;
             for (size_t i = 0; i < length; ++i) {
-                l->priv->pushIntern(copy_strip_complex_types(entry[i]));
+                l->priv->pushIntern(copy_strip_complex_types(entry[i], shared));
             }
         } catch (...) {
             releaseFailedCopy(l);
@@ -856,10 +859,12 @@ struct qore_list_private {
         if (list.length) {
             rv->priv->reserve(rv->priv->length + list.length);
         }
+        // one for all elements: they can share their values
+        QoreSharedCopies shared;
         for (size_t i = 0; i < list.length; ++i) {
             QoreValue v = list.entry[i];
             if (!rv->priv->complexTypeInfo) {
-                v = copy_strip_complex_types(v);
+                v = copy_strip_complex_types(v, shared);
             } else {
                 v.refSelf();
             }

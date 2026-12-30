@@ -447,16 +447,16 @@ public:
         uint32_t options = 0;
         //! true if the JIT may run the pattern
         bool can_jit = false;
-        //! the pattern with an offset limit, compiled when it is needed first
-        mutable std::atomic<pcre2_code*> range_code{nullptr};
-        //! the pattern with callouts, compiled when it is needed first
+        //! the pattern with a callout at its start, compiled when it is needed first
+        mutable std::atomic<pcre2_code*> start_code{nullptr};
+        //! the pattern with a callout before each item, compiled when it is needed first
         mutable std::atomic<pcre2_code*> stop_code{nullptr};
 
         DLLLOCAL LimitedCodes() = default;
 
         DLLLOCAL ~LimitedCodes() {
             // each accepts nullptr
-            pcre2_code_free(range_code.load(std::memory_order_relaxed));
+            pcre2_code_free(start_code.load(std::memory_order_relaxed));
             pcre2_code_free(stop_code.load(std::memory_order_relaxed));
         }
 
@@ -629,13 +629,15 @@ public:
         attempt at one can read the rest of the subject many times, so the time is not bounded by the size of the
         subject.  Its match limit counts the steps of one attempt only.
 
-        - The compiled pattern runs on a part of the start offsets at a time (an offset limit), with a lower match
-          limit, and the limits are checked after each part.
+        - A pattern with a callout at its start runs with a lower match limit: the function that it calls before each
+          attempt checks the limits.  PCRE2 still skips the start offsets where no match can start.
         - An attempt that needs more steps runs again with a pattern that calls a function before each of its items
           (@ref PCRE2_AUTO_CALLOUT), where the limits are checked; it is several times slower.  The matches are the
           same.
         - So does a pattern for which a start offset is more than the place where the attempts start (\c \\G, a
           backtracking verb), or that PCRE2's interpreter runs, except on a short subject.
+        - A pattern that is too large for a callout before each item runs with that at its start only, and with a match
+          limit that keeps an attempt short: an attempt that needs more steps ends with the error of that limit.
 
         Both patterns are compiled when they are needed first.
     */
@@ -648,8 +650,10 @@ protected:
         return cached_entry ? cached_entry->limited : limited;
     }
 
-    //! Returns the pattern compiled with more options, or nullptr if it cannot be compiled with them
-    DLLLOCAL const pcre2_code* getLimitedCode(std::atomic<pcre2_code*>& code, uint32_t opts) const;
+    //! Returns the pattern compiled with callouts, or nullptr if it cannot be compiled with them
+    /** @param code the member of LimitedCodes to return: \c start_code or \c stop_code
+    */
+    DLLLOCAL const pcre2_code* getLimitedCode(std::atomic<pcre2_code*>& code) const;
 
     //! Compiles PCRE2 JIT code unconditionally onto @a p; returns true on success
     DLLLOCAL bool compileJitNow();

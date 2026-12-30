@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSharedCopies.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreLibIntern.h"
@@ -1743,10 +1744,12 @@ QoreHashNode* qore_hash_private::copyStripped() const {
     qore_hash_private& hp = *h->priv;
     try {
         bool copy_layout = hp.reserveForCopy(*this);
+        // one for all members: they can share their values
+        QoreSharedCopies shared;
         // copy all members to new object
         for (const HashMember* i : member_list) {
             HashMember* om = hp.createMemberKnownAbsent(*i, copy_layout);
-            hp.setNewMemberValue(om, copy_strip_complex_types(i->val));
+            hp.setNewMemberValue(om, copy_strip_complex_types(i->val, shared));
         }
     } catch (...) {
         releaseFailedCopy(h);

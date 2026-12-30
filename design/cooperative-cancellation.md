@@ -854,31 +854,47 @@ as each one is found from the start of the string (`QoreSquareBracketsOperatorNo
 The check raises what the element limits raise, with two differences:
 
 - **code of the host and of trusted modules stops here too**, after `QORE_WALK_PAST_LIMIT` (100000) parts past the
-  limit.  Up to there, its cleanup can look at its values;
+  limit.  Up to there, its cleanup can look at its values.  The parts are counted only while a limit or an interrupt of
+  a sandbox that governs the thread is pending, and anew when the thread has left its last sandbox call;
 - it is not limited to the operators, so the exception names the operation, or `"nested value"` for `q_check_stack()`.
 
-A deferral of the cancellation suppresses it as well.
+A deferral of the cancellation suppresses it as well, and the destructor of a trusted class completes in spite of an
+interrupt, as with `qore_check_cancel()`.
 
 Conversions that copy a value (`copy_strip_complex_types()`, `auto_cast()` and others) use `QoreSharedCopies`: after
-100000 copied elements, a container that is in the value more than
-once is copied once, and the copy is shared as the source is.
+100000 copied elements, a container that is in the value more than once is copied once, and the copy is shared as the
+source is.  A loop that copies the elements of a container one by one uses one table for all of them.  These copies have
+no exception sink and no check: their time is that of the size of the value.
+
+A match of a value with a type (the choice of a variant for a call, `instanceof` and `cast` with a soft list) has no
+exception sink either, and an answer at the limit would be a wrong answer.  `QoreElementMatches` remembers the result
+for each container and element type after 1000 containers, so a container that is in the value more than once is matched
+once with each type.
+
+A search for a sequence in a text (`qore_string_private::memmem_aligned()`) compares the first 16 places with the first
+byte one by one, as the setup of `memmem(3)` costs more than the pieces of a text that is split, and calls `memmem(3)`
+after them.
 
 **Regular expressions.**  A match in a call that a sandbox governs (`qore_sandbox_governs_call()`) goes through
 `QoreRegexBase::matchLimited()`; any other match is unchanged.  PCRE2 can be stopped only by a callout, and callouts
 before each item make a match several times slower, so there are two steps:
 
-1. the JIT code runs over a range of start offsets at a time, with a lowered match limit; the check is made between the
-   ranges.  The match limit of JIT code counts for each start offset, and a step can read the whole subject, so the
-   limit falls with the size of the subject;
-2. a match that reaches the lowered limit is made again from the same start offset with code compiled with
-   `PCRE2_AUTO_CALLOUT`, whose callout makes the check.
+1. the pattern is compiled with one callout at its start, which PCRE2 calls before each attempt, and the check is made
+   there.  PCRE2 passes over the callout when it looks for the characters with which a match can start, so its search for
+   the next start offset is as fast as before.  The match limit is lowered: that of JIT code counts for each attempt,
+   and a step can read the whole subject, so the limit falls with the size of the subject;
+2. a match that reaches the lowered limit is made again, from the attempt that reached it, with code compiled with
+   `PCRE2_AUTO_CALLOUT`, whose callout before each item makes the check.
 
 The results are those of an unlimited match.  A pattern with `\G` or a backtracking verb goes to the second step
-directly, as its result can depend on where the search starts.  The code of both steps is compiled when it is first
-needed, and kept with the pattern.
+directly, as its result can depend on where the search starts.  A pattern that is too large to be compiled with a callout
+before each item (a list of about 900 words) runs with the code of the first step instead, with a match limit that a list
+of words does not reach: PCRE2's own one, and less for a long subject, but at least 100000 steps.  An attempt that needs
+more ends with `REGEX-ERROR`.  The code of both steps is compiled when it is first needed, and kept with
+the pattern.
 
 **Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
-with a cancellation point between the steps.
+with a cancellation point between the steps, but not before the first one.
 
 `examples/test/qore/security/sandbox-long-operations.qtest` calls every function, pseudo-method and operator that a
 sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes it

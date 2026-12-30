@@ -32904,13 +32904,19 @@ static QORE_INTERN_NOINLINE bool qore_check_walk_limits_pending(ThreadData* td, 
     // the sandbox's own code stops at once, as at the elements of an operator; other code first gets the parts that
     // it can need to end properly
     const QoreProgram* owner = qore_foreign_calling_code_program();
-    if (!qore_program_is_restricted(owner ? owner : td->current_pgm) && td->walk_past_limit < QORE_WALK_PAST_LIMIT) {
-        td->walk_past_limit += std::min<size_t>(parts, QORE_WALK_PAST_LIMIT);
+    const bool grace = !qore_program_is_restricted(owner ? owner : td->current_pgm)
+        && td->walk_past_limit < QORE_WALK_PAST_LIMIT;
+    // the destructor of a trusted class completes in spite of an interrupt, as in qore_check_cancel()
+    ExceptionSink* sink = grace ? nullptr : xsink;
+    if (!((bits & QCR_SANDBOX_LIMIT) && qore_check_sandbox_limits(td, td->tid, sink, operation))
+            && !(!td->dtor_cancel_defer_count && qore_sandbox_interrupt_count.load(std::memory_order_seq_cst)
+                && qore_check_program_interrupt(sink, operation))) {
+        // the bit was stale, or the interrupt is that of another sandbox
+        td->walk_past_limit = 0;
         return false;
     }
-    if (!((bits & QCR_SANDBOX_LIMIT) && qore_check_sandbox_limits(td, td->tid, xsink, operation))
-            && !(qore_sandbox_interrupt_count.load(std::memory_order_seq_cst)
-                && qore_check_program_interrupt(xsink, operation))) {
+    if (grace) {
+        td->walk_past_limit += std::min<size_t>(parts, QORE_WALK_PAST_LIMIT);
         return false;
     }
     td->walk_past_limit = 0;
@@ -32943,6 +32949,12 @@ static bool qore_check_walk_limits_intern(ThreadData* td, ExceptionSink* xsink, 
         return false;
     }
     return qore_check_walk_limits_pending(td, bits, xsink, operation, parts);
+}
+
+void qore_reset_walk_past_limit() {
+    if (ThreadData* td = thread_data.get()) {
+        td->walk_past_limit = 0;
+    }
 }
 
 // documented in qore_thread_intern.h

@@ -5301,6 +5301,8 @@ DLLLOCAL int64 get_ms_zero(const QoreValue& v);
 
 DLLLOCAL AbstractQoreNode* copy_strip_complex_types(const AbstractQoreNode* n);
 DLLLOCAL QoreValue copy_strip_complex_types(const QoreValue& n);
+//! For a loop over the elements of one container: \a shared holds what was copied for the elements before
+DLLLOCAL QoreValue copy_strip_complex_types(const QoreValue& n, class QoreSharedCopies& shared);
 
 //! applies the element type of a list whose element type has no type (untyped or auto) to a pointer value
 /** as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment()): an untyped element (list, softlist,

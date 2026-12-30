@@ -1167,7 +1167,7 @@ public:
         if (align < 2 || !nlen) {
             // the common separator of one byte: without the overhead of a search for a sequence
             return static_cast<const char*>(nlen == 1 ? memchr(haystack, *needle, hlen)
-                : q_memmem(haystack, hlen, needle, nlen));
+                : find_near(haystack, hlen, needle, nlen));
         }
         const char* m = static_cast<const char*>(q_memmem(haystack, hlen, needle, nlen));
         if (!m || !((base + (m - haystack)) % align)) {
@@ -1176,6 +1176,27 @@ public:
         // the match does not start at a character boundary; resume at the next byte
         AlignedMatch ctx{haystack - base, align};
         return qore_find_sequence(m + 1, hlen - (m - haystack) - 1, needle, nlen, false, AlignedMatch::accept, &ctx);
+    }
+
+    //! finds the first occurrence of a needle that is not empty, at any byte
+    /** The pieces of a text that is split are short: the first two places that have the first byte of the needle are
+        compared without the overhead of a search for a sequence, which looks for the needle after them.  Each place can
+        take \a nlen bytes, so there are only two
+    */
+    DLLLOCAL static const char* find_near(const char* haystack, size_t hlen, const char* needle, size_t nlen) {
+        assert(nlen);
+        const char* end = haystack + hlen;
+        for (unsigned tries = 0; static_cast<size_t>(end - haystack) >= nlen; ++tries) {
+            if (tries == 2) {
+                return static_cast<const char*>(q_memmem(haystack, end - haystack, needle, nlen));
+            }
+            const char* p = static_cast<const char*>(memchr(haystack, *needle, end - haystack - nlen + 1));
+            if (!p || !memcmp(p + 1, needle + 1, nlen - 1)) {
+                return p;
+            }
+            haystack = p + 1;
+        }
+        return nullptr;
     }
 
     //! accepts the matches at a multiple of the character width

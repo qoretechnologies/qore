@@ -5075,7 +5075,8 @@ static int qore_rt_apply_list_selector(const QoreValue& result, const QoreValue&
             return -1;
         }
         // the values selected are counted for every type of sequence: a range can go past the end of it
-        if (is_string ? QoreSquareBracketsOperatorNode::checkStringIndexLimits(i, count, xsink)
+        if (is_string ? QoreSquareBracketsOperatorNode::checkStringIndexLimits(i, count,
+                    seq.get<const QoreStringNode>()->size(), xsink)
                 : (count % 1000 == 999 && qore_check_walk_limits(xsink, "range selector", 1000))) {
             return -1;
         }

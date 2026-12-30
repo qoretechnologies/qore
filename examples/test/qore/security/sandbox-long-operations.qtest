@@ -46,6 +46,12 @@ class SandboxLongOperationsTest inherits QUnit::Test {
         #! the nesting of the values that hold the same value twice in each level
         const Levels = 24;
 
+        #! the levels of a type
+        const TypeLevels = 22;
+
+        #! the levels of a type that is only tested
+        const MatchLevels = 24;
+
         #! the size of the long texts and lists
         const Size = 100000;
 
@@ -436,6 +442,10 @@ class C { public { auto a; auto b; } }
         addTestCase("pseudo-methods", \pseudoMethodsTest());
         addTestCase("operators and statements", \operatorsTest());
         addTestCase("an operation with a list of indexes is stopped in the operation itself", \indexListTest());
+        addTestCase("a conversion of a value with many levels stops at the limit", \levelsTest());
+        addTestCase("a value with many levels is matched with a type in a short time", \matchTest());
+        addTestCase("a value that many elements share is copied once", \sharedElementsTest());
+        addTestCase("host code can look at its values after the limit of its sandbox", \hostPartsTest());
         addTestCase("classes", \classesTest());
         addTestCase("JSON and YAML", \dataFormatsTest());
         addTestCase("every class has a row or is named", \classListTest());
@@ -541,6 +551,170 @@ class C { public { auto a; auto b; } }
         }
     }
 
+    #! The type has as many levels as the value, so each path to a container leads to a conversion of its own
+    levelsTest() {
+        string lists = strmul("list<", TypeLevels + 1) + "LEAF" + strmul(">", TypeLevels + 1);
+        string hashes = strmul("hash<string, ", TypeLevels) + "LEAF" + strmul(">", TypeLevels);
+        foreach hash<auto> i in ({
+            "a list with another leaf type": (lists, "softstring", sharedList(TypeLevels)),
+            "a list with a narrower leaf type": (lists, "int", sharedAutoList(TypeLevels)),
+            "a hash with another leaf type": (hashes, "softstring", sharedHash(TypeLevels)),
+            "a hash with a narrower leaf type": (hashes, "int", sharedHash(TypeLevels)),
+        }.pairIterator()) {
+            string type = replace(i.value[0], "LEAF", i.value[1]);
+            foreach string body in (("return cast<TYPE>(a);", "TYPE x = a; return x;", "return f(a);")) {
+                SandboxManager sm();
+                sm.setCPUTimeLimit(100);
+                Program p(SandboxPo);
+                p.setSandboxManager(sm);
+                p.parse(replace("auto sub f(TYPE x) { return x; }\nauto sub run(auto a) { " + body + " }",
+                    "TYPE", type), "levels");
+                int start = get_thread_cpu_time_ns();
+                assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("run", i.value[2]), i.key + ": " + body);
+                assertLt(5000, (get_thread_cpu_time_ns() - start) / 1000000, i.key + ": " + body);
+            }
+        }
+    }
+
+    #! A type that is only tested has no limit, so each container is tested once with each type
+    /** With many levels no variant is called that converts the value, as that takes a time of the size of all paths
+    */
+    matchTest() {
+        string sandbox_code = "
+auto sub f(LISTS<int> x) { return 'list int'; }
+auto sub f(LISTS<string> x) { return 'list string'; }
+auto sub f(HASHES<int> x) { return 'hash int'; }
+auto sub f(HASHES<string> x) { return 'hash string'; }
+auto sub f(auto x) { return 'any'; }
+auto sub types(auto a) {
+    return (a instanceof LISTS<int>, a instanceof LISTS<string>, a instanceof HASHES<int>,
+        a instanceof HASHES<string>, a instanceof softlist<LISTS1<int>>, a instanceof softlist<LISTS1<string>>);
+}
+";
+        # the number of levels does not change the result
+        hash<auto> small_types = {};
+        foreach hash<auto> i in ({"with shared levels": MatchLevels, "small": 5, "at the limit": 9}.pairIterator()) {
+            int levels = i.value;
+            # the last level is that of the type that is named
+            string code_text = sandbox_code;
+            foreach string type in (("int", "string")) {
+                code_text = replace(code_text, "LISTS1<" + type + ">",
+                    strmul("list<", levels) + type + strmul(">", levels));
+                code_text = replace(code_text, "LISTS<" + type + ">",
+                    strmul("list<", levels + 1) + type + strmul(">", levels + 1));
+                code_text = replace(code_text, "HASHES<" + type + ">",
+                    strmul("hash<string, ", levels) + type + strmul(">", levels));
+            }
+            Program p(PO_NEW_STYLE);
+            p.parse(code_text, "match");
+            foreach hash<auto> row in ({
+                "list int": sharedAutoList(levels), "list string": sharedAutoList(levels, "a"),
+                "hash int": sharedHash(levels), "hash string": sharedHash(levels, "a"),
+            }.pairIterator()) {
+                string label = i.key + ": " + row.key;
+                bool is_list = row.key =~ /list/;
+                int start = get_thread_cpu_time_ns();
+                list<auto> types = p.callFunction("types", row.value);
+                assertLt(500, (get_thread_cpu_time_ns() - start) / 1000000, label);
+                # another value in the last of all places: all others are tested before it is found
+                auto near = is_list ? sharedAutoList(levels - 1, 1.5) : sharedHash(levels - 1, 1.5);
+                auto other;
+                if (is_list) {
+                    list<auto!> l = (row.value[0], near);
+                    other = l;
+                } else {
+                    hash<auto!> h = {};
+                    h.a = row.value.a;
+                    h.b = near;
+                    other = h;
+                }
+                start = get_thread_cpu_time_ns();
+                assertEq("any", p.callFunction("f", other), label);
+                assertEq((False, False, False, False, False, False), p.callFunction("types", other), label);
+                assertLt(500, (get_thread_cpu_time_ns() - start) / 1000000, label);
+                # without sharing, for the values that are small enough
+                if (levels < 10) {
+                    auto full = is_list ? sharedAutoList(levels, row.key =~ /int/ ? 1 : "a", False)
+                        : sharedHash(levels, row.key =~ /int/ ? 1 : "a", False);
+                    assertEq(p.callFunction("types", full), types, label);
+                    assertEq(row.key, p.callFunction("f", full), label);
+                    assertEq(row.key, p.callFunction("f", row.value), label);
+                }
+                assertEq(small_types{row.key} ?? types, types, label);
+                small_types{row.key} = types;
+            }
+        }
+    }
+
+    #! A copy without types: it takes no longer than the size of the value allows, and its result is the same
+    sharedElementsTest() {
+        # more elements in all paths than are copied before the copies are remembered
+        auto inner = auto_cast(sharedList(17));
+        auto small = auto_cast(map $1, xrange(0, 1000));
+        foreach hash<auto> i in ({
+            "list": (auto_cast(map inner, xrange(0, 1000)), auto_cast(map small, xrange(0, 300))),
+            "hash": (auto_cast(map {"k" + $1: inner}, xrange(0, 1000)),
+                auto_cast(map {"k" + $1: small}, xrange(0, 300))),
+        }.pairIterator()) {
+            foreach string body in (i.key == "list"
+                ? ("list l = a; push l, 'x'; pop l; return l;", "return cast<list>(a);", "return ('x',) + a;")
+                : ("hash h = a; h.x = 1; remove h.x; return h;", "return cast<hash>(a);", "return {'x': 'x'} + a;")) {
+                Program p(PO_NEW_STYLE);
+                p.parse("auto sub run(auto a) { " + body + " }", "elements");
+                int start = get_thread_cpu_time_ns();
+                auto result = p.callFunction("run", i.value[0]);
+                assertLt(5000, (get_thread_cpu_time_ns() - start) / 1000000, i.key + ": " + body);
+                assertEq(i.value[0].size() + (body =~ /'x'\S* \+/ ? 1 : 0), result.size(), i.key + ": " + body);
+                # the values are the same as before
+                result = p.callFunction("run", i.value[1]);
+                if (body =~ /'x'\S* \+/) {
+                    i.key == "list" ? shift result : remove result.x;
+                }
+                assertTrue(i.value[1] == result, i.key + ": " + body);
+            }
+        }
+    }
+
+    #! The parts that host code has after a limit are counted only then, and anew for each call
+    hostPartsTest() {
+        list<auto> values = map ("a": $1, "b": ($1,)), xrange(0, 1000);
+        list<auto> same = map ("a": $1, "b": ($1,)), xrange(0, 1000);
+        string text = strmul("a", Size);
+        list<bool> done = ();
+        # host code that a sandbox calls: it is stopped, and looks at its values then
+        code<auto()> endless = auto sub () {
+            on_exit {
+                done += values == same;
+                done += text[-1, -2, -3] == "aaa";
+                done += compress(text).size() > 0;
+            }
+            list<auto> shared = sharedList(Levels);
+            return shared == sharedList(Levels);
+        };
+        SandboxManager sm();
+        sm.setCPUTimeLimit(100);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(sm);
+        sandbox.parse("auto sub run(code f) { return f(); }", "host-parts");
+        # the interrupt of another sandbox is no limit of this thread
+        SandboxManager other();
+        other.requestInterrupt();
+        on_exit {
+            other.clearInterrupt();
+        }
+        for (int i = 0; i < 150; ++i) {
+            if (values != same) {
+                fail("the values are the same");
+            }
+        }
+        # more than once: a call leaves nothing for the next one
+        for (int i = 0; i < 3; ++i) {
+            done = ();
+            assertThrows("SANDBOX-TIMEOUT", \sandbox.callFunction(), ("run", endless));
+            assertEq((True, True, True), done, "call " + i);
+        }
+    }
+
     pseudoMethodsTest() {
         called = stopped = 0;
         failures = ();
@@ -608,23 +782,35 @@ class C { public { auto a; auto b; } }
         }
     }
 
-    private static list<auto> sharedList() {
+    private static list<auto> sharedList(int levels = Levels) {
         list<auto> l = (1, 2);
-        for (int i = 0; i < Levels; ++i) {
+        for (int i = 0; i < levels; ++i) {
             l = (l, l);
         }
         return l;
     }
 
-    private static auto sharedHash() {
-        auto h = 1;
-        for (int i = 0; i < Levels; ++i) {
-            hash<auto!> x = {};
-            x.a = h;
-            x.b = h;
-            h = x;
+    #! With \a shared each level has the same value twice, else two values that are equal
+    private static auto sharedHash(int levels = Levels, auto first = 1, bool shared = True) {
+        if (!levels) {
+            return first;
         }
-        return h;
+        hash<auto!> x = {};
+        x.a = sharedHash(levels - 1, first, shared);
+        x.b = shared ? x.a : sharedHash(levels - 1, first, shared);
+        return x;
+    }
+
+    #! Lists without an element type
+    private static list<auto!> sharedAutoList(int levels, auto first = 1, bool shared = True) {
+        list<auto!> l = ();
+        if (!levels) {
+            l = (first, first);
+            return l;
+        }
+        push l, sharedAutoList(levels - 1, first, shared);
+        push l, shared ? l[0] : sharedAutoList(levels - 1, first, shared);
+        return l;
     }
 
     #! Evaluates each expression, or runs each block, with each pair of values

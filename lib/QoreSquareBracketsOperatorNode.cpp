@@ -592,7 +592,7 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
                         }
 
                         QoreValue index_value(j);
-                        if (checkStringIndexLimits(j, cancel_check, xsink)
+                        if (checkStringIndexLimits(j, cancel_check, l.get<const QoreStringNode>()->size(), xsink)
                             || doString(ret, l, index_value, false, string_index_char, negative_offsets, xsink)) {
                             return QoreValue();
                         }
@@ -659,10 +659,11 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
     return QoreValue();
 }
 
-bool QoreSquareBracketsOperatorNode::checkStringIndexLimitsIntern(int64 offset, ExceptionSink* xsink) {
-    // the characters walked over since the last check; no more are counted than end the grace of trusted code
+bool QoreSquareBracketsOperatorNode::checkStringIndexLimitsIntern(int64 offset, size_t size,
+        ExceptionSink* xsink) {
+    // the characters walked over since the last check: no more than there are, and 100 of them take as long as a container
     return qore_check_walk_limits(xsink, "list of string indexes",
-        offset < 0 ? 1000000 : std::max<size_t>(static_cast<size_t>(offset), 1000));
+        1 + (offset < 0 ? size : std::min<size_t>(static_cast<size_t>(offset), size)) / 100);
 }
 
 int QoreSquareBracketsOperatorNode::doString(SimpleRefHolder<QoreStringNode>& ret, const QoreValue l,
@@ -756,7 +757,8 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
             case NT_STRING: {
                 SimpleRefHolder<QoreStringNode> ret(new QoreStringNode);
                 while (it.next()) {
-                    if (checkStringIndexLimits(it.getValue().getAsBigInt(), it.index(), xsink)
+                    if (checkStringIndexLimits(it.getValue().getAsBigInt(), it.index(),
+                            l.get<const QoreStringNode>()->size(), xsink)
                         || doString(ret, l, it.getValue(), false, string_index_char, negative_offsets, xsink)) {
                         return QoreValue();
                     }

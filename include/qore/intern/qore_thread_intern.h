@@ -1025,6 +1025,9 @@ DLLLOCAL bool qore_check_element_limits(ExceptionSink* xsink, const char* operat
 */
 DLLLOCAL bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts);
 
+//! Called when the thread has left its last sandbox call: host code that a later call runs has all its parts again
+DLLLOCAL void qore_reset_walk_past_limit();
+
 //! Counts the work of a loop with many small steps, and makes the check of qore_check_walk_limits() for much of it
 /** A check at each step costs more than a small step, such as the replacement of one character.
 */

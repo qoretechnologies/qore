@@ -77,7 +77,7 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
         #! the optional items of a pattern that is too large for the cache with the code for the checks only
         const LargeItems = (60, 120, 240, 480, 960);
 
-        #! patterns that match at, before and after the borders of the parts, and those that need another way
+        #! patterns that match at, before and after many places of the texts, and those that need another way
         const Patterns = (
             "b", "a", "ab", "(b)", "(a+)b", "a*", "(a*)", "(|a)", "(a*?)", "(a+?)", "$", "^", "^a+", "(a+)$",
             "(?m)^(a)", "\\b(\\w)", "\\B(a)", "(?<=a)b", "(?<=b)a", "(?<!a)b", "(?<!b)(a)", "(?=b)", "a(?=b)",
@@ -106,6 +106,7 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
     constructor() : QUnit::Test("RegexSandboxLimitsTest", "1.0", \ARGV) {
         addTestCase("a sandboxed match gives the same results", \sameTest());
         addTestCase("a match without an end stops at the limit", \stopTest());
+        addTestCase("a match over a large text stops soon after the limit", \largeTextTest());
         addTestCase("a call after a stopped one matches as before", \afterTest());
         addTestCase("a pattern that is too large for the check gives up", \largeTest());
         addTestCase("host code called by a sandbox stops as well", \hostTest());
@@ -192,6 +193,24 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
         }
     }
 
+    #! Each attempt reads the rest of the text in a few steps, so the time between two checks must not grow with it
+    largeTextTest() {
+        Program sandbox = getProgram(ShortMs);
+        string text = strmul("a", 10000000);
+        foreach string pattern in (("a(?=a*c)", "a(?=a*c)|b", "(?=a*c)(?=a*d)(?=a*e)a", "\\w(?=\\w*-)")) {
+            int start = get_thread_cpu_time_ns();
+            assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "match", pattern, text), pattern);
+            assertLt(ShortMs + 5000, (get_thread_cpu_time_ns() - start) / 1000000, pattern);
+        }
+        # a pattern that starts with .* is tried once for each line only; without JIT code it takes a step for each
+        # character, and PCRE2 itself gives up after 10000000 of them
+        sandbox = getProgram(LongMs);
+        text = text.substr(0, 5000000);
+        int start = get_thread_cpu_time_ns();
+        assertFalse(call(sandbox, "match", ".*b", text));
+        assertLt(20000, (get_thread_cpu_time_ns() - start) / 1000000);
+    }
+
     afterTest() {
         SandboxManager sm();
         sm.setCPUTimeLimit(ShortMs);
@@ -219,6 +238,28 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
         # a match that needs few steps has its result
         assertTrue(call(sandbox, "match", pattern, "aab"));
         assertFalse(call(sandbox, "match", pattern, "xxx"));
+        # a list of words has the result that it has without a sandbox, with JIT code and without it (in a pipeline)
+        Program host = getProgram();
+        foreach int count in (500, 900, 1200, 3000) {
+            string words = "\\b(?:" + (map sprintf("%08x", $1 * 7919 + 0x10000000), xrange(0, count)).join("|") + ")\\b";
+            string last = sprintf("%08x", (count - 1) * 7919 + 0x10000000);
+            foreach int size in (100, 1000, 20000, 200000) {
+                string text = strmul("1000000 100000zz ", size / 17 + 1);
+                foreach string end in ("", last, last + "0") {
+                    bool expected = call(host, "match", words, text + end);
+                    assertEq(end == last, expected);
+                    assertEq(expected, call(sandbox, "match", words, text + end), count + " words, " + size);
+                    if (size <= 1000) {
+                        assertEq((expected, expected), call(sandbox, "pipeline", words, text + end),
+                            count + " words, " + size + ", pipeline");
+                    }
+                }
+            }
+        }
+        string words = "\\b(?:" + (map sprintf("word%04d", $1), xrange(0, 1000)).join("|") + ")\\b";
+        # the limit of time stops it as any other
+        assertRegex("^SANDBOX-TIMEOUT: ",
+            call(getProgram(ShortMs), "pipeline", words, strmul("word0 ", 2000000)));
     }
 
     hostTest() {

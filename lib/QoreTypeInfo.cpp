@@ -34,11 +34,13 @@
 #include "qore/intern/QoreArithmeticParseType.h"
 #include <qore/QoreRWLock.h>
 #include <cerrno>
+#include <climits>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <optional>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -11360,11 +11362,119 @@ bool QoreTypeInfo::mayFoldContainerValueTo(const QoreTypeInfo* target_ti, const 
 }
 
 namespace {
+//! The matches of the lists and hashes that are in a value more than once, for one match of a value with a type
+/** A match has no exception sink, so no limit can stop it: a container that is in the value more than once is matched
+    once with each type, so that the match takes a time of the size of the value.
+
+    The outermost match of the elements of a container makes it, and the matches in it use it.  Most values are small, so
+    nothing is remembered for the first containers: there is then only the count.
+*/
+class QoreElementMatches {
+public:
+    //! nothing is remembered before this number of containers was matched
+    static constexpr size_t MinContainers = 1000;
+
+    //! Matches the elements of a container with a type
+    /** @param node the list or hash
+        @param elem_ti the type of the elements
+        @param kind what else decides the result: the function and its policy
+        @param quality it is lowered to the lowest quality of an element
+        @param match <tt>bool (int& quality)</tt>: matches the elements
+
+        @return true if all elements match
+    */
+    template <typename F>
+    static bool match(const AbstractQoreNode* node, const QoreTypeInfo* elem_ti, unsigned kind, int& quality,
+            F match) {
+        QoreElementMatches* m = current;
+        if (!m) {
+            QoreElementMatches first;
+            return match(quality);
+        }
+        // a container with one reference is in the value once
+        if (++m->containers <= MinContainers || node->is_unique()) {
+            return match(quality);
+        }
+        const Key key{node, elem_ti, kind};
+        auto i = m->results.find(key);
+        if (i == m->results.end()) {
+            Result r{true, INT_MAX};
+            r.ok = match(r.quality);
+            i = m->results.emplace(key, r).first;
+            // its address stands for it as long as it is remembered; the list or hash of a weak reference can be freed
+            node->ref();
+        }
+        quality = std::min(quality, i->second.quality);
+        return i->second.ok;
+    }
+
+private:
+    struct Key {
+        const AbstractQoreNode* node;
+        const QoreTypeInfo* elem_ti;
+        unsigned kind;
+
+        bool operator==(const Key& other) const = default;
+    };
+
+    struct KeyHash {
+        size_t operator()(const Key& k) const {
+            return std::hash<const void*>()(k.node) * 31 + std::hash<const void*>()(k.elem_ti) * 7 + k.kind;
+        }
+    };
+
+    struct Result {
+        bool ok;
+        int quality;
+    };
+
+    static thread_local constinit QoreElementMatches* current;
+
+    size_t containers = 0;
+    std::unordered_map<Key, Result, KeyHash> results;
+
+    QoreElementMatches() {
+        current = this;
+    }
+
+    ~QoreElementMatches() {
+        // the destructors that a last reference runs have matches of their own
+        current = nullptr;
+        if (!results.empty()) {
+            release();
+        }
+    }
+
+    QORE_INTERN_NOINLINE void release() {
+        ExceptionSink xsink;
+        for (auto& i : results) {
+            const_cast<AbstractQoreNode*>(i.first.node)->deref(&xsink);
+        }
+    }
+
+    QoreElementMatches(const QoreElementMatches&) = delete;
+    QoreElementMatches& operator=(const QoreElementMatches&) = delete;
+};
+
+thread_local constinit QoreElementMatches* QoreElementMatches::current = nullptr;
+
+//! What decides a match in addition to the value and the type, for QoreElementMatches
+template <typename Policy>
+unsigned qore_match_policy_kind(const Policy& policy) {
+    unsigned rv = Policy::call_argument ? 2 : 0;
+    if constexpr (Policy::may_accept_broken_soft_null) {
+        rv |= policy.policy.brokenSoftTypes() ? 4 : 0;
+    }
+    return rv;
+}
+
 // Default internal entries have canonical semantics, including when entered from a legacy native callback.
 // Explicit lexical entries carry their value through recursive checks without changing a shared type.
 struct DefaultTypeMatchPolicy {
     //! true if SQL NULL can be accepted by a type that does not accept it (see QoreTypeInfo::acceptsBrokenSoftNull())
     static constexpr bool may_accept_broken_soft_null = false;
+    //! true for the match of a call argument
+    static constexpr bool call_argument = false;
 
     qore_type_result_e value(const QoreTypeInfo* ti, const QoreValue& n, bool fold) const {
         return fold ? QoreTypeInfo::runtimeAcceptsValueOrFold(ti, n) : QoreTypeInfo::runtimeAcceptsValue(ti, n);
@@ -11381,6 +11491,7 @@ struct DefaultTypeMatchPolicy {
 
 struct LexicalTypeMatchPolicy {
     static constexpr bool may_accept_broken_soft_null = true;
+    static constexpr bool call_argument = false;
 
     LexicalSemanticPolicy policy;
 
@@ -11465,6 +11576,8 @@ static QORE_INTERN_NOINLINE qore_type_result_e qore_union_kept_value_score(const
 //! a weak reference, is matched as no value, as the argument is accepted (qore#7760)
 template <typename BasePolicy>
 struct CallArgTypeMatchPolicy : BasePolicy {
+    static constexpr bool call_argument = true;
+
     qore_type_result_e value(const QoreTypeInfo* ti, const QoreValue& n, bool fold) const {
         if (!QoreTypeInfo::hasType(ti)) {
             return QTI_WILDCARD;
@@ -11686,14 +11799,15 @@ bool QoreTypeSpec::acceptInputComplexHash(ExceptionSink* xsink, const QoreTypeIn
 
 thread_local constinit bool qore_unchecked_conversion = false;
 
-#ifdef QORE_MANAGE_STACK
-//! Raises STACK-LIMIT-EXCEEDED and returns -1 if the stack is used when a container is converted
-/** not without a sink, in a thread that Qore does not know, or for a caller that drops the error
+//! Checks the stack and the limits of the sandbox when a container is converted; returns -1 if an exception was raised
+/** A container that is in the value more than once can be converted once for each path to it, so the containers are
+    counted as in other walks over a value (see q_check_stack()).
+
+    Not without a sink, in a thread that Qore does not know, or for a caller that drops the error
 */
 static int qore_check_conversion_stack(ExceptionSink* xsink) {
-    return xsink && qore_type_stack_used() && !qore_unchecked_conversion ? check_stack(xsink) : 0;
+    return xsink && !qore_unchecked_conversion && is_valid_qore_thread() ? q_check_stack(xsink) : 0;
 }
-#endif
 
 template <typename FilterPolicy>
 bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTypeInfo& typeInfo, const char* arg_type,
@@ -11718,13 +11832,11 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
         return false;
     }
 
-#ifdef QORE_MANAGE_STACK
     // called for each level of containers in the value that is converted; checked before the value is changed
     if (qore_check_conversion_stack(xsink)) {
         err = true;
         return true;
     }
-#endif
 
     // try to fold values into our type; value types are not identical;
     // we have to get a new hash
@@ -11823,13 +11935,11 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
         return false;
     }
 
-#ifdef QORE_MANAGE_STACK
     // called for each level of containers in the value that is converted; checked before the value is changed
     if (qore_check_conversion_stack(xsink)) {
         err = true;
         return true;
     }
-#endif
 
     // try to fold values into our type; value types are not identical;
     // we have to get a new list
@@ -12913,6 +13023,22 @@ static bool qore_runtime_list_elements_accepted(const QoreTypeInfo* elem_ti, con
 template <typename MatchPolicy>
 static bool qore_runtime_element_accepted(const QoreTypeInfo* elem_ti, const QoreValue& v, MatchPolicy policy);
 
+//! Checks whether every value of a hash is accepted by the element type \a elem_ti
+template <typename MatchPolicy>
+static bool qore_runtime_hash_elements_accepted(const QoreTypeInfo* elem_ti, const QoreHashNode* h,
+        MatchPolicy policy) {
+    int quality = QTI_IDENT;
+    return QoreElementMatches::match(h, elem_ti, qore_match_policy_kind(policy), quality, [&](int&) -> bool {
+        ConstHashIterator hi(h);
+        while (hi.next()) {
+            if (!qore_runtime_element_accepted(elem_ti, hi.get(), policy)) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
+
 //! Checks whether a single non-list value \a v is accepted by a softlist's element type \a inner without
 //! container-element folding (no untyped-hash folding, no plain-hash-to-hashdecl folding, no iterator
 //! materialization), peeling nested softlist layers and inspecting typed complex-hash values recursively.
@@ -12973,15 +13099,7 @@ static bool qore_runtime_softlist_single_value_accepted(const QoreTypeInfo* inne
             if (!QoreTypeInfo::parseAccepts(inner_h, nti) && !qore_container_value_may_convert_to(inner_h, nti)) {
                 continue;
             }
-            bool all_ok = true;
-            ConstHashIterator hi(nh);
-            while (hi.next()) {
-                if (!qore_runtime_element_accepted(inner_h, hi.get(), policy)) {
-                    all_ok = false;
-                    break;
-                }
-            }
-            if (all_ok) {
+            if (qore_runtime_hash_elements_accepted(inner_h, nh, policy)) {
                 return true;
             }
             continue;
@@ -13106,15 +13224,7 @@ static bool qore_runtime_element_accepted(const QoreTypeInfo* elem_ti, const Qor
                     continue;
                 }
             }
-            bool all_ok = true;
-            ConstHashIterator hi(nh);
-            while (hi.next()) {
-                if (!qore_runtime_element_accepted(inner, hi.get(), policy)) {
-                    all_ok = false;
-                    break;
-                }
-            }
-            if (all_ok) {
+            if (qore_runtime_hash_elements_accepted(inner, nh, policy)) {
                 return true;
             }
             continue;
@@ -13176,12 +13286,15 @@ static bool qore_runtime_element_accepted(const QoreTypeInfo* elem_ti, const Qor
 template <typename MatchPolicy>
 static bool qore_runtime_list_elements_accepted(const QoreTypeInfo* elem_ti, const QoreListNode* l,
         MatchPolicy policy) {
-    for (size_t i = 0, e = l->size(); i < e; ++i) {
-        if (!qore_runtime_element_accepted(elem_ti, l->retrieveEntry(i), policy)) {
-            return false;
+    int quality = QTI_IDENT;
+    return QoreElementMatches::match(l, elem_ti, qore_match_policy_kind(policy), quality, [&](int&) -> bool {
+        for (size_t i = 0, e = l->size(); i < e; ++i) {
+            if (!qore_runtime_element_accepted(elem_ti, l->retrieveEntry(i), policy)) {
+                return false;
+            }
         }
-    }
-    return true;
+        return true;
+    });
 }
 
 qore_type_result_e QoreTypeSpec::runtimeAcceptsValue(const QoreValue& n, bool exact, bool fold) const {
@@ -13697,7 +13810,9 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
     bool elem_hashdecl = QoreTypeInfo::getTypedHash(elem_ti);
     // likewise, an object is materialized into a list<T> element type if it is an iterator, which binding finds out
     bool elem_list = QoreTypeInfo::getComplexListValueType(elem_ti);
-    auto check = [elem_ti, elem_hashdecl, elem_list, &quality, &content_dependent, policy] (const QoreValue& v) -> bool {
+    int* quality_ptr;
+    auto check = [elem_ti, elem_hashdecl, elem_list, &quality_ptr, &content_dependent, policy] (const QoreValue& v)
+            -> bool {
         int elem_quality;
         qore_type_result_e elem_rv = QoreTypeInfo::runtimeAcceptsCallArgImpl(elem_ti, v, elem_quality,
             content_dependent, policy);
@@ -13722,27 +13837,31 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
         } else {
             eff_quality = elem_rv;
         }
-        if (eff_quality < quality) {
-            quality = eff_quality;
+        if (eff_quality < *quality_ptr) {
+            *quality_ptr = eff_quality;
         }
         return true;
     };
-    if (l) {
-        for (size_t i = 0, e = l->size(); i < e; ++i) {
-            if (!check(l->retrieveEntry(i))) {
-                return false;
+    assert(l || h);
+    return QoreElementMatches::match(l ? static_cast<const AbstractQoreNode*>(l) : h, elem_ti,
+        qore_match_policy_kind(policy) | 1, quality, [&](int& result) -> bool {
+            quality_ptr = &result;
+            if (l) {
+                for (size_t i = 0, e = l->size(); i < e; ++i) {
+                    if (!check(l->retrieveEntry(i))) {
+                        return false;
+                    }
+                }
+                return true;
             }
-        }
-        return true;
-    }
-    assert(h);
-    // the members are read in place: a hash iterator would allocate its state for each argument checked
-    for (const HashMember* m : qore_hash_private::get(*h)->member_list) {
-        if (!check(m->val)) {
-            return false;
-        }
-    }
-    return true;
+            // the members are read in place: a hash iterator would allocate its state for each argument checked
+            for (const HashMember* m : qore_hash_private::get(*h)->member_list) {
+                if (!check(m->val)) {
+                    return false;
+                }
+            }
+            return true;
+        });
 }
 
 // Adjusts runtime call-argument primary score and tie-break quality for a typed container argument given the exact
@@ -16594,6 +16713,9 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
             // leave v unchanged so the caller's type check rejects or preserves it cleanly without creating a hybrid.
             return true;
         }
+        if (qore_check_conversion_stack(xsink)) {
+            return false;
+        }
         if (!h->is_unique()) {
             QoreHashNode* copy = h->copy();
             v.discard(nullptr);
@@ -16638,6 +16760,9 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
             return true;
         }
         QoreListNode* l = v.get<QoreListNode>();
+        if (qore_check_conversion_stack(xsink)) {
+            return false;
+        }
         if (!l->is_unique()) {
             QoreListNode* copy = l->copy();
             v.discard(nullptr);
