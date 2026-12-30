@@ -1075,11 +1075,24 @@ public class MissingValuesTest inherits QUnit::Test {
             checkAbsent("U", sprintf("\"x\" + @%s != \"x\"", f));
             checkAbsent("U", sprintf("(@five + 1) * @%s < 9", f));
             checkAbsent("T", sprintf("coalesce(@%s + 1, 7) == 7", f));
+            # the remainder with an integer and with a float, of the value and by the value
+            foreach string calc in ("@%s % 2", "@%s % 1.5", "@five % @%s", "7.5 % @%s") {
+                string text = replace(calc, "%s", f);
+                foreach string cmp in ("== 0", "!= 0", "< 9") {
+                    checkAbsent("U", text + " " + cmp);
+                    checkAbsent("U", "!(" + text + " " + cmp + ")");
+                }
+                checkAbsent("T", "(" + text + ") == null");
+            }
             # a guard of a division is unknown, and so is the division
             checkAbsent("U", sprintf("@%s != 0 && @five / @%s > 1", f, f));
             checkAbsent("U", sprintf("@%s == 0 || @five / @%s > 1", f, f));
         }
         checkAbsent("T", "@five + 1 == 6");
+        checkAbsent("T", "@five % 2 == 1");
+        checkAbsent("F", "!(@five % 2 == 1)");
+        checkAbsent("T", "@five % 1.5 == 0.5");
+        checkAbsent("F", "!(@five % 1.5 == 0.5)");
         checkAbsent("T", "@empty + \"x\" == \"x\"");
         # any expression without a value, compared with empty text and with a value
         foreach string e in ("nullif(@empty, \"\")", "@nl", "@none", "nullif(@five, 5)") {
