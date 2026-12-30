@@ -1799,6 +1799,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 return getType(path, typestr, format, arrayItems, required);
             });
         }
+        if (needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return SwaggerSchema::getType(path, typestr, format, arrayItems, required);
+            });
+        }
         if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id)) {
             return rv;
         }
@@ -2107,6 +2112,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # made in a type build, as the types of the document are (see getType())
             return runTypeBuild(AbstractDataProviderType sub () {
                 return getResponseDataType(type);
+            });
+        } else if (!shared && needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return SwaggerSchema::getResponseDataType(type);
             });
         }
         # the response copies are a cache of the document, built from its types, and shared as the document is; in
@@ -5680,6 +5689,13 @@ public class SwaggerHashDataType inherits HashDataType {
     #! Syncs read-only response_fields onto a copy derived while this type was still building (qore#9671)
     private syncBuiltFieldsTo(HashDataType target) {
         HashDataType::syncBuiltFieldsTo(target);
+        syncBuiltDataTo(target);
+    }
+
+    #! Copies the read-only response_fields onto a type that got the fields of this one
+    syncBuiltDataTo(HashDataType target) {
+        # checked as in addResponseField(), before the target is changed
+        target.checkChange("fields");
         if (target instanceof SwaggerHashDataType) {
             SwaggerHashDataType st = cast<SwaggerHashDataType>(target);
             if (response_fields) {
