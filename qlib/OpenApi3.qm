@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.24
+%requires(reexport) RestSchemaValidator >= 2.26
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.23";
+    version = "1.24";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -575,6 +575,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_24 OpenApi3 v1.24
+    - checking a value takes less work if its schema has no \c not
 
     @section openapi3_1_23 OpenApi3 v1.23
     - an empty array before an object in the query leaves no separator without a value (issue #10355)
@@ -10205,29 +10208,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref openapi3_check_limit
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
-        *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
+        *NotSchemaValue not_value = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
+            ? NotSchemaValue::take(self).not_value : NOTHING;
         # the check of a single value has no other checks in it, if there is no composition
         if (!(Priv::check_access ?? Priv::get_check_access()).countCheck(value)
             && (allOf || oneOf || anyOf || notSchema || value.typeCode() == NT_HASH
                 || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, path, method, name, value);
             return;
-        }
-
-        # each schema of a composition can convert the value, and all of them have to accept it before a "not" that is not
-        # decided is reported
-        *NotSchemaValue outermost;
-        if (!not_value && (allOf || oneOf || anyOf || notSchema)
-            && ((usesNot() && !unknown_not_check) || (serialize && usesByte()))) {
-            outermost = new NotSchemaValue(self, serialize, request, value);
-            not_value = outermost;
-        }
-        # nothing that a derived class did not take is left
-        on_exit if (not_value) {
-            NotSchemaValue::give(self);
-        }
-        on_success if (outermost) {
-            outermost.checkDecided(name);
         }
 
         if (has_const && !isConst(serialize, value)) {
@@ -10253,6 +10241,27 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 method.upr(), path, name);
         }
 
+        # most values have only the check of their type
+        if (!not_value && !allOf && !oneOf && !anyOf && !notSchema
+            && (type != "array" || value.typeCode() != NT_LIST || (!prefix_items && additional_items))) {
+            SchemaBase::check(serialize, request, type, format, items, path, method, name, \value);
+            return;
+        }
+        checkParts(serialize, request, path, method, name, not_value, \value);
+    }
+
+    #! Checks a value with the composition, the \c "not" and the positions of the schema, and then its type
+    private:internal checkParts(bool serialize, bool request, string path, string method, string name,
+            *NotSchemaValue not_value, reference<auto> value) {
+        # each schema of a composition can convert the value, and all of them have to accept it before a "not" that is
+        # not decided is reported
+        *NotSchemaValue outermost;
+        if (!not_value && (allOf || oneOf || anyOf || notSchema)
+            && ((usesNot() && !unknown_not_check) || (serialize && usesByte()))) {
+            outermost = new NotSchemaValue(self, serialize, request, value);
+            not_value = outermost;
+        }
+
         # the "not" schema of an object is checked in checkIntern(); an object for an array is an array with one element
         bool is_object = value.typeCode() == NT_HASH && type != "array";
         if (notSchema && !is_object && !unknown_not_check) {
@@ -10263,6 +10272,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
         if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             if (allOf) {
@@ -10342,6 +10355,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             # the check of a position can convert its value, as an integer to a number, but the value type of a list
             # whose values all have one type, as a literal (0, 1), is narrowed to that type
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
             list<auto!> positions = ();
             positions += value;
             value = positions;
@@ -10358,9 +10374,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
             }
             SchemaBase::check(serialize, request, type, wire_format, NOTHING, path, method, name, \value);
-        } else {
-            NotSchemaValue::give(self, is_object || type == "array" ? not_value : NOTHING);
+        } else if (not_value && (is_object || type == "array")) {
+            on_exit NotSchemaValue::give(self);
+            NotSchemaValue::give(self, not_value);
             SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
+        } else {
+            SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
+        }
+        if (outermost) {
+            outermost.checkDecided(name);
         }
     }
 
@@ -10785,7 +10807,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
             string name, hash<auto> v, reference<hash<auto>> value, *bool no_check_others,
             *bool allow_unknown) {
-        hash<auto> given = NotSchemaValue::take(self);
+        *hash<auto> given = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
+            ? NotSchemaValue::take(self) : NOTHING;
         *NotSchemaValue not_value = given.not_value;
         SchemaObject sender = given.sender ?? self;
         if (nullType || (has_const && !SchemaObject::equalJsonValue(value, const_value))) {
@@ -11568,6 +11591,16 @@ namespace Priv {
 
     #! The same object for the checks in this thread, as a global variable is read with a lock
     thread_local *ValueCheckAccess check_access;
+
+    #! The object that holds what is handed over for a "not" in this thread (see NotSchemaValue::getHandOver())
+    thread_local *NotSchemaHandOver not_hand_over;
+
+    #! Returns the object that holds what is handed over for a "not" in this thread
+    NotSchemaHandOver sub get_not_hand_over() {
+        NotSchemaHandOver rv = NotSchemaValue::getHandOver(check_access ?? get_check_access());
+        not_hand_over = rv;
+        return rv;
+    }
 
     #! Returns the access to the count of the checks of a value
     /** It is taken when the module is initialized.  If the DataProvider module could not tell then that this is a

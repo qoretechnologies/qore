@@ -34,7 +34,7 @@
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.22
+%requires(reexport) RestSchemaValidator >= 2.26
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.49
 %requires(reexport) Logger
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.11";
+    version = "1.12";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,9 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_12 AsyncApi v1.12
+    - checking a value takes less work if its schema has no \c not, and so does loading a document
 
     @section asyncapi_1_11 AsyncApi v1.11
     - values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
@@ -1785,21 +1788,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         checks_parts_again = checksPartsAgain();
         uses_not = exists notSchema;
         uses_byte = format == "byte";
+        if (!allOf && !oneOf && !anyOf && !properties && !items && additionalProperties.typeCode() != NT_OBJECT) {
+            return;
+        }
         foreach auto part in ((allOf ?? ()) + (oneOf ?? ()) + (anyOf ?? ()) + (properties ?? {}).values() + (items,
             additionalProperties)) {
             if (part.typeCode() == NT_OBJECT) {
-                uses_not = combineUse(uses_not, part.uses_not);
-                uses_byte = combineUse(uses_byte, part.uses_byte);
+                # not known if the part does not know it, unless the schema or another part uses it
+                *bool part_not = part.uses_not;
+                *bool part_byte = part.uses_byte;
+                uses_not = uses_not || part_not ? True : (exists uses_not && exists part_not ? False : NOTHING);
+                uses_byte = uses_byte || part_byte ? True : (exists uses_byte && exists part_byte ? False : NOTHING);
             }
         }
-    }
-
-    #! Returns if the schema or its part uses something, or no value if that is not known
-    private:internal static *bool combineUse(*bool schema, *bool part) {
-        if (schema || part) {
-            return True;
-        }
-        return exists schema && exists part ? False : NOTHING;
     }
 
     #! Runs check() for a value that is not a part of another value and returns the normalized value
@@ -2005,7 +2006,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref asyncapi_check_limit
     */
     check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
-        *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
+        *NotSchemaValue not_value = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
+            ? NotSchemaValue::take(self).not_value : NOTHING;
         # the check of a single value has no other checks in it, if there is no composition
         if (!(Priv::check_access ?? Priv::get_check_access()).countCheck(value)
             && (allOf || oneOf || anyOf || notSchema || value.typeCode() == NT_HASH
@@ -2024,6 +2026,17 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y", pname, constValue);
         }
 
+        # most values have only the check of their type
+        if (!not_value && !allOf && !oneOf && !anyOf && !notSchema && type != "object" && type != "array") {
+            SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+            return;
+        }
+        checkParts(serialize, request, channel, operation, pname, not_value, \value);
+    }
+
+    #! Checks a value with the composition and the \c "not" of the schema, and then its type
+    private:internal checkParts(bool serialize, bool request, string channel, string operation, string pname,
+            *NotSchemaValue not_value, reference<auto> value) {
         *ValueCheckAccess budget;
         int mode = ValueCheckAccess::NotCounted;
         int start = 0;
@@ -2045,14 +2058,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             outermost = new NotSchemaValue(self, serialize, request, value);
             not_value = outermost;
         }
-        # nothing that a derived class did not take is left
-        on_exit if (not_value) {
-            NotSchemaValue::give(self);
-        }
-        # all schemas have to accept the value before a "not" that is not decided is reported
-        on_success if (outermost) {
-            outermost.checkDecided(pname);
-        }
 
         # Handle not - must NOT match the schema
         if (notSchema && getNotResult(request, not_value ? not_value.getReceived(self)
@@ -2063,6 +2068,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle allOf - must match all schemas
         if (allOf) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
             foreach SchemaObject schema in (allOf) {
                 if (mode == ValueCheckAccess::Counted) {
                     budget.useAlternative(mode, start, value);
@@ -2074,6 +2083,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle oneOf - must match exactly one schema
         if (oneOf) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
             int matches = 0;
             auto accepted;
             NotSchemaAlternatives alternatives(not_value);
@@ -2114,6 +2127,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle anyOf - must match at least one schema
         if (anyOf) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
             bool matched = False;
             NotSchemaAlternatives alternatives(not_value);
             foreach SchemaObject schema in (anyOf) {
@@ -2151,8 +2168,17 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
             delete Priv::wrapping_arrays;
             on_exit Priv::wrapping_arrays = prev_wrap;
-            NotSchemaValue::give(self, not_value);
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
+            if (not_value) {
+                NotSchemaValue::give(self, not_value);
+            }
             checkObjectValue(serialize, request, channel, operation, pname, \value);
+            if (outermost) {
+                outermost.checkDecided(pname);
+            }
             return;
         }
 
@@ -2167,8 +2193,17 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
                 delete Priv::wrapping_arrays;
                 on_exit Priv::wrapping_arrays = prev_wrap;
-                NotSchemaValue::give(self, not_value);
+                # nothing that a derived class did not take is left
+                on_exit if (not_value) {
+                    NotSchemaValue::give(self);
+                }
+                if (not_value) {
+                    NotSchemaValue::give(self, not_value);
+                }
                 SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
+                if (outermost) {
+                    outermost.checkDecided(pname);
+                }
                 return;
             }
             if (exists value) {
@@ -2180,21 +2215,34 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
                 Priv::wrapping_arrays{self_key} = True;
                 on_exit Priv::wrapping_arrays = prev_wrap;
-                NotSchemaValue::give(self, not_value);
+                # nothing that a derived class did not take is left
+                on_exit if (not_value) {
+                    NotSchemaValue::give(self);
+                }
+                if (not_value) {
+                    NotSchemaValue::give(self, not_value);
+                }
                 SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
+                if (outermost) {
+                    outermost.checkDecided(pname);
+                }
                 return;
             }
         }
 
         # Delegate to base class for type checking
-        NotSchemaValue::give(self);
         SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
+        # all schemas have to accept the value before a "not" that is not decided is reported
+        if (outermost) {
+            outermost.checkDecided(pname);
+        }
     }
 
     #! Validates an object value
     private checkObjectValue(bool serialize, bool request, string channel, string operation, string pname,
             reference<hash<auto>> value) {
-        *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
+        *NotSchemaValue not_value = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
+            ? NotSchemaValue::take(self).not_value : NOTHING;
         # Check required properties
         foreach string reqProp in (keys required) {
             if (!value.hasKey(reqProp)) {
@@ -2622,12 +2670,14 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         push todo, source;
         while (todo) {
             auto part = pop todo;
-            if (part.typeCode() == NT_LIST) {
-                todo += part;
-            } else if (part.typeCode() == NT_HASH) {
-                todo += part.values();
-                if (part.hasKey("not")) {
-                    push found, part."not";
+            bool is_object = part.typeCode() == NT_HASH;
+            if (is_object && part.hasKey("not")) {
+                push found, part."not";
+            }
+            # only an object or a list can have a "not" in it
+            foreach auto value in (is_object ? part.values() : part) {
+                if (value.typeCode() == NT_HASH || value.typeCode() == NT_LIST) {
+                    push todo, value;
                 }
             }
         }
@@ -4668,6 +4718,16 @@ our *ValueCheckAccess shared_check_access;
 
 #! The same object for the checks in this thread, as a global variable is read with a lock
 thread_local *ValueCheckAccess check_access;
+
+#! The object that holds what is handed over for a "not" in this thread (see NotSchemaValue::getHandOver())
+thread_local *NotSchemaHandOver not_hand_over;
+
+#! Returns the object that holds what is handed over for a "not" in this thread
+NotSchemaHandOver sub get_not_hand_over() {
+    NotSchemaHandOver rv = NotSchemaValue::getHandOver(check_access ?? get_check_access());
+    not_hand_over = rv;
+    return rv;
+}
 
 #! Returns the access to the count of the checks of a value
 /** It is taken when the module is initialized.  If the DataProvider module could not tell then that this is a
