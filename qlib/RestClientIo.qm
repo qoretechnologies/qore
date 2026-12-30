@@ -9862,6 +9862,11 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
             } else if (updating && (rest_io_token_updates{id}.repair
                 || keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry))) {
+                if (!token_val.val()) {
+                    # a login failed meanwhile
+                    rest_io_token_updates{id}.gone = True;
+                    return False;
+                }
                 # another thread has set this token or a newer one meanwhile, or the client has it from a change that
                 # failed in the method of a subclass, which is completed now
                 remove rest_io_token_updates{id}.active;
@@ -9944,6 +9949,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             bool drop = isLoginLentTo(SandboxManager::getImmediateCaller());
             # True if the change of the token that the client holds is only completed
             bool repair = False;
+            list<auto> args = (token_type, token, new_refresh_token, token_expiry);
             {
                 AutoLock kept_lock(login_report_lock);
                 AutoWriteLock al(config_lock);
@@ -9972,6 +9978,10 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
             }
             setToken(token_type, token, new_refresh_token, token_expiry);
+            if (rest_io_token_updates{id}.gone) {
+                # the token that was to be completed is not there any more, so the given one is used
+                return updateToken(args[0], args[1], args[2], args[3]);
+            }
             # only now, as a subclass can have further steps
             if (*int change = rest_io_token_updates{id}.change) {
                 AutoLock al(login_report_lock);

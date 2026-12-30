@@ -38,10 +38,10 @@ public class SendCloudClientLogin {
 
     #! Returns @ref True if the server refused the login or could not be reached
     /** This is an answer for the waiting threads as well.  Other errors, such as the end of the time limit of the other
-        thread or the network policy of its caller, are not
+        thread, the network policy of its caller, or a cancelled request, are not
     */
     bool isRefused() {
-        return ex && ex.err =~ /^(HTTP|OAUTH2|REST|SOCKET|SSL)/;
+        return ex && ex.err =~ /^(HTTP|OAUTH2|REST|SOCKET|SSL)/ && ex.err !~ /-CANCELLED$/;
     }
 }
 
@@ -412,6 +412,16 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         while (True) {
             SendCloudClientLogin login;
             bool own = False;
+            # registered before the entry is made, so that no error can leave threads waiting for ever
+            on_exit if (own) {
+                defer_thread_cancel(sub () {
+                    {
+                        AutoLock al(base_url_clients_lock);
+                        remove base_url_logins{base_url};
+                    }
+                    login.done.dec();
+                });
+            }
             {
                 AutoLock al(base_url_clients_lock);
                 if (*RestClientIo::RestClientIo c = base_url_clients{base_url}) {
@@ -420,8 +430,9 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 if (base_url_logins{base_url}) {
                     login = base_url_logins{base_url};
                 } else {
-                    login = base_url_logins{base_url} = new SendCloudClientLogin();
+                    login = new SendCloudClientLogin();
                     own = True;
+                    base_url_logins{base_url} = login;
                 }
             }
             if (own) {
@@ -444,13 +455,6 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         @param login the object that other threads wait for
     */
     private:internal RestClientIo::RestClientIo makeBaseUrlClient(string base_url, SendCloudClientLogin login) {
-        on_exit defer_thread_cancel(sub () {
-            {
-                AutoLock al(base_url_clients_lock);
-                remove base_url_logins{base_url};
-            }
-            login.done.dec();
-        });
         on_error login.ex = $1;
         int updates;
         {

@@ -118,6 +118,11 @@ class LaterStepClient inherits RestClient::RestClient {
         }
         done = token;
     }
+
+    #! As a login that failed when the client had no token before
+    dropToken() {
+        remove self.token;
+    }
 }
 
 #! As LaterStepClient
@@ -140,6 +145,11 @@ class LaterStepClientIo inherits RestClientIo::RestClientIo {
             throw "TEST-STEP-ERROR", "the last step is not done";
         }
         done = token;
+    }
+
+    #! As a login that failed when the client had no token before
+    dropToken() {
+        remove token_val;
     }
 }
 
@@ -179,6 +189,23 @@ class HeaderStepClient inherits RestClient::RestClient {
             step();
         }
         RestClient::RestClient::addDefaultHeaders(h);
+    }
+}
+
+#! The same with a step after the token was set (a client of this class shares no login)
+class LaterHeaderStepClient inherits HeaderStepClient {
+    public {
+        *code after_set;
+    }
+
+    constructor(hash<auto> opts) : HeaderStepClient(opts) {
+    }
+
+    setToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+        RestClient::RestClient::setToken(token_type, token, refresh_token, token_expiry);
+        if (*code step = remove after_set) {
+            step();
+        }
     }
 }
 
@@ -258,7 +285,9 @@ public class UpdateTokenTest inherits QUnit::Test {
         }
         addTestCase("RestClient, a failed first login and an Authorization header of the caller",
             \failedFirstLoginTest());
-        addTestCase("RestClient, a thread that is stopped after it has written an old header", \lateHeaderTest());
+        addTestCase("RestClient, a thread that is stopped after it has written an old header",
+            \lateHeaderTest(), False);
+        addTestCase("RestClient, the same before the newer token is reported as complete", \lateHeaderTest(), True);
         addTestCase("RestClient, a late renewal while the client renews its login", \lateRenewalTest());
         addTestCase("RestClient, a login that fails after the token was set", \failedLoginTest());
         addTestCase("RestClient, a token after a failed login", \afterFailedLoginTest());
@@ -733,15 +762,25 @@ sub act(object client) {
     }
 
     #! The change of a thread that is stopped after it has written an old header is completed by the next call
-    lateHeaderTest() {
+    /** @param reported_later True if the thread that set the newer token reports it as complete only after that
+    */
+    lateHeaderTest(bool reported_later) {
         start();
-        HeaderStepClient a(getOptions());
+        LaterHeaderStepClient a(getOptions());
+        Queue set();
+        Queue written();
+        Queue done();
+        if (reported_later) {
+            a.after_set = sub () {
+                set.push(True);
+                assertTrue(written.get(20s));
+            };
+        }
         a.before_header = sub () {
-            Queue q();
             background sub () {
-                q.push(a.updateToken("Bearer", "newer"));
+                done.push(a.updateToken("Bearer", "newer"));
             }();
-            assertTrue(q.get(20s));
+            assertTrue((reported_later ? set : done).get(20s));
             assertEq("Bearer newer", a.getDefaultHeaders().Authorization);
             # the old header is written now, and the next step of this thread fails
             a.before_header = sub () {
@@ -749,6 +788,10 @@ sub act(object client) {
             };
         };
         assertThrows("TEST-HEADER-ERROR", sub () { a.setToken("Bearer", "given"); });
+        if (reported_later) {
+            written.push(True);
+            assertTrue(done.get(20s));
+        }
         assertEq("newer", a.getToken());
         assertEq("Bearer given", a.getDefaultHeaders().Authorization);
         assertTrue(a.updateToken("Bearer", "newer"));
@@ -772,6 +815,14 @@ sub act(object client) {
         assertTrue(a.updateToken("Bearer", "given"));
         assertEq("newer", getLogin(a).token);
         assertEq("Bearer newer", getAuthorization(a));
+
+        # the token that the client holds is gone before it is completed: the client gets the given one
+        a.fail = True;
+        assertThrows("TEST-STEP-ERROR", sub () { a.updateToken("Bearer", "last"); });
+        a.before_set = sub () { a.dropToken(); };
+        assertTrue(a.updateToken("Bearer", "last"));
+        assertEq("last", getLogin(a).token);
+        assertEq("Bearer last", getAuthorization(a));
     }
 
     #! The client has neither the token of the login that failed nor its header

@@ -1541,6 +1541,7 @@ thread_local *hash<string, int> rest_client_login_infos;
 /** - active: @ref True until the first call of RestClient::setToken() of the update
     - drop: @ref True if the update_options callback goes with the old token
     - repair: @ref True if only the change of the token that the client holds is completed
+    - gone: @ref True if the client has no token any more that could be completed
     - change: the number of the change of the token (see RestClient::token_changes)
 */
 thread_local *hash<string, hash<auto>> rest_client_token_updates;
@@ -12153,7 +12154,12 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
                     }
                 } else if (updating && (rest_client_token_updates{id}.repair
                     || keepHeldToken(token_type, token, refresh_token, token_expiry))) {
-                    if (token_changes_done == token_changes || !self.token.val()) {
+                    if (!self.token.val()) {
+                        # a login failed meanwhile
+                        rest_client_token_updates{id}.gone = True;
+                        return;
+                    }
+                    if (token_changes_done == token_changes) {
                         # another thread has set this token or a newer one meanwhile, or it has completed it
                         return;
                     }
@@ -12211,7 +12217,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             # the header can have the token of this thread in place of a newer one then: the change is not complete
             on_error defer_thread_cancel(sub () {
                 AutoLock al(login_report_lock);
-                token_changes_done = min(token_changes_done, token_changes - 1);
+                # a number of its own, as another thread can be about to report the change before as complete
+                ++token_changes;
             });
             while (True) {
                 putTokenHeader(token_type, token);
@@ -12259,6 +12266,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         bool drop = isLoginLentTo(SandboxManager::getImmediateCaller());
         # True if the change of the token that the client holds is only completed
         bool repair = False;
+        list<auto> args = (token_type, token, refresh_token, token_expiry);
         {
             AutoLock al(login_report_lock);
             if (keepHeldToken(token_type, token, refresh_token, token_expiry)) {
@@ -12285,6 +12293,10 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             }
         }
         setToken(token_type, token, refresh_token, token_expiry);
+        if (rest_client_token_updates{id}.gone) {
+            # the token that was to be completed is not there any more, so the given one is used
+            return updateToken(args[0], args[1], args[2], args[3]);
+        }
         # only now, as a subclass can put the token in the headers in a form of its own
         if (*int change = rest_client_token_updates{id}.change) {
             AutoLock al(login_report_lock);
