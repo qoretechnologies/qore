@@ -11,6 +11,11 @@
 
 %exec-class ImportSystemInjectedTest
 
+#! the function that the test injects under a name with a namespace path
+string sub injected_basename(string path) {
+    return "injected " + path;
+}
+
 #! Tests that the runtime imports of the system functions keep a function that was injected before them
 /** A function imported with injection stands in for the system function with its name: Program::importSystemFunctions()
     and Program::importSystemApi() leave it in place and import the other system functions
@@ -29,6 +34,7 @@ string sub call_sprintf() { return sprintf(\"%d\", 12); }
     constructor() : QUnit::Test("ImportSystemInjectedTest", "1.0", \ARGV) {
         addTestCase("importSystemFunctions() keeps an injected function", \functionsTest());
         addTestCase("importSystemApi() keeps an injected function", \apiTest());
+        addTestCase("a function injected under a name with a namespace path is kept", \pathTest());
         addTestCase("a function that is not injected is refused", \notInjectedTest());
         set_return_value(main());
     }
@@ -47,6 +53,21 @@ string sub call_sprintf() { return sprintf(\"%d\", 12); }
         p.importFunction("dirname", "basename", True);
         p.importSystemApi();
         checkCalls(p, "/first");
+    }
+
+    pathTest() {
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_ALLOW_INJECTION
+            | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("injected_basename", "Qore::basename", True);
+        p.importSystemFunctions();
+        checkCalls(p, "injected /first/second");
+
+        # without injection, the function is refused under such a name too
+        Program p1(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_ALLOW_INJECTION
+            | PO_NO_CHILD_PO_RESTRICTIONS);
+        p1.importFunction("injected_basename", "Qore::basename");
+        assertThrows("IMPORT-SYSTEM-API-ERROR", "cannot import system function Qore::basename",
+            \p1.importSystemFunctions());
     }
 
     notInjectedTest() {
