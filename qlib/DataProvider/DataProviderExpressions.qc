@@ -1112,10 +1112,8 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
         auto arg = exp.args[i];
         push values, arg.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, i, tc) : arg;
     }
-    if (values.size() == 1 && values[0].typeCode() == NT_LIST) {
-        values = values[0];
-    }
-    return dp_in3(value, values);
+    # one argument that is a list has the values
+    return dp_in3(value, values.size() == 1 && values[0].typeCode() == NT_LIST ? values[0] : values);
 }
 
 #! Evaluates a comparison of text as a condition: unknown if the text or what it is compared with is missing

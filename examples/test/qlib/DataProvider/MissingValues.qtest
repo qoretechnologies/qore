@@ -182,10 +182,10 @@ public class MissingValuesTest inherits QUnit::Test {
         code collect = sub (auto r) { push out, r; };
         filter.submit(collect, rec);
         assertEq(fits ? 1 : 0, out.size(), dpql + ": pipeline");
-        out = ();
         # two records in one block, both with the same values
-        filter.submit(collect, map {$1.key: ($1.value, $1.value)}, rec.pairIterator());
-        assertEq(fits ? 1 : 0, out.size(), dpql + ": pipeline block");
+        list<auto> out_block = ();
+        filter.submit(sub (auto r) { push out_block, r; }, map {$1.key: ($1.value, $1.value)}, rec.pairIterator());
+        assertEq(fits ? 1 : 0, out_block.size(), dpql + ": pipeline block");
     }
 
     truthTables() {

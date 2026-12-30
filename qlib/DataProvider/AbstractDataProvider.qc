@@ -8882,7 +8882,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                     return name;
                 }
             } else if (arg instanceof hash<DataProviderExpression> && !DpqlParser::isItemScopedArg(exp, $#)
-                && exists (*string field = AbstractDataProvider::getUnknownField(arg, fields, accepted))) {
+                && exists (*string field = AbstractDataProvider::getUnknownField(
+                    cast<hash<DataProviderExpression>>(arg), fields, accepted))) {
                 return field;
             }
         }
