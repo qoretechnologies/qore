@@ -1,0 +1,241 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires dataframe
+%requires tokenizer
+%requires ml
+%requires DataProviderML
+%exec-class RerankerKeepLimitTest
+
+#! Counts what the processors keep and refuses more than "max" values
+class CountingLimit inherits AbstractDataKeepLimit {
+    public {
+        int max;
+        int count = 0;
+        int size = 0;
+        list<auto> values = ();
+        list<string> kinds = ();
+    }
+
+    constructor(int max = 1000) {
+        self.max = max;
+    }
+
+    int keep(string what, auto value) {
+        if (count >= max) {
+            throw "TEST-LIMIT", sprintf("%s: no more than %d values", what, max);
+        }
+        ++count;
+        size += count;
+        push values, value;
+        push kinds, what;
+        return count;
+    }
+
+    int keepSize(string what, int bytes) {
+        return keep(what, bytes);
+    }
+
+    release(string what, int count, int size) {
+        self.count -= count;
+        self.size -= size;
+        push kinds, what;
+    }
+
+    string state() {
+        return sprintf("%d values, size %d", count, size);
+    }
+}
+
+public class RerankerKeepLimitTest inherits QUnit::Test {
+    private {
+        const Empty = "0 values, size 0";
+        const ModelPath = get_script_dir() + "/../../../../modules/ml/test/data/test_token_reranker.onnx";
+        const TokenizerPath = get_script_dir()
+            + "/../../../../modules/tokenizer/test/test_data/bert-base-uncased-tokenizer.json";
+
+        list<hash<auto>> records = map ("id": $1, "query": "machine learning", "passage": "machine " + $1 + " passage"),
+            xrange(0, 5);
+    }
+
+    constructor() : Test("RerankerKeepLimit", "1.0") {
+        addTestCase("same results with a limit", \sameResultsTest());
+        addTestCase("refused record", \refusedTest());
+        addTestCase("a block that is ranked at once is not kept", \blockAloneTest());
+        addTestCase("a block after a record", \blockAfterRecordTest());
+        addTestCase("a refused block does not change the output", \outputShapeTest());
+        addTestCase("discard and end of the processor", \endTest());
+        addTestCase("copy and serialization", \copyTest());
+        set_return_value(main());
+    }
+
+    private QoreRerankerProcessor processor(*hash<auto> opts, *AbstractDataKeepLimit limit) {
+        QoreRerankerProcessor rv({
+            "query_field": "query",
+            "passage_field": "passage",
+            "top_k": 2,
+            "reranker_mode": "onnx",
+            "reranker_model_path": ModelPath,
+            "tokenizer_config_path": TokenizerPath,
+            "onnx_session_config": <ML::OnnxSessionConfig>{"providers": ()},
+            "max_length": 24,
+        } + opts);
+        if (limit) {
+            rv.setKeepLimit(limit);
+        }
+        return rv;
+    }
+
+    #! submits the records in the given form
+    private static *auto submitAs(QoreRerankerProcessor proc, string shape, list<hash<auto>> recs) {
+        switch (shape) {
+            case "records":
+                map proc.processRecord($1), recs;
+                return;
+            case "list":
+                return proc.processRecords(recs);
+            case "columns":
+                return proc.processRecordsShape(AbstractDataProcessor::recordsToHashList(recs),
+                    DataProviderShape::HashOfLists);
+            case "frame":
+                return proc.processRecordsShape(new DataFrame(recs), DataProviderShape::DataFrameBlock);
+        }
+        throw "TEST-ERROR", shape;
+    }
+
+    #! returns the IDs of the flushed records
+    private static list<int> flushIds(QoreRerankerProcessor proc) {
+        return (map $1.id.toInt(), proc.flushRecords()) ?? ();
+    }
+
+    sameResultsTest() {
+        CountingLimit limit();
+        QoreRerankerProcessor with = processor(NOTHING, limit);
+        QoreRerankerProcessor without = processor();
+        for (int i = 0; i < 2; ++i) {
+            submitAs(with, "records", records);
+            submitAs(without, "records", records);
+            assertEq(5, limit.count);
+            assertEq(records, limit.values[(i * 5)..]);
+            assertEq(without.flushRecords(), with.flushRecords());
+            assertEq(Empty, limit.state());
+        }
+        assertEq({"reranker": True}, map {$1: True}, limit.kinds);
+    }
+
+    refusedTest() {
+        foreach string shape in (("records", "list")) {
+            CountingLimit limit(3);
+            QoreRerankerProcessor proc = processor(NOTHING, limit);
+            assertThrows("TEST-LIMIT", "reranker: no more than 3", \submitAs(), (proc, shape, records));
+            assertEq(3, limit.count);
+            assertThrows("TEST-LIMIT", \proc.processRecord(), (records[4],));
+            QoreRerankerProcessor without = processor();
+            submitAs(without, "records", records[0..2]);
+            assertEq(flushIds(without), flushIds(proc), "the accepted records are ranked");
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    blockAloneTest() {
+        foreach string shape in (("columns", "frame")) {
+            CountingLimit limit(0);
+            QoreRerankerProcessor proc = processor(NOTHING, limit);
+            auto result = submitAs(proc, shape, records);
+            assertEq(2, AbstractDataProcessor::shapeRecordCount(result, AbstractDataProcessor::detectShape(result)));
+            assertEq((), limit.kinds, "the limit is not asked");
+        }
+    }
+
+    blockAfterRecordTest() {
+        foreach string shape in (("columns", "frame")) {
+            CountingLimit limit(4);
+            QoreRerankerProcessor proc = processor(NOTHING, limit);
+            proc.processRecord(records[0]);
+            assertThrows("TEST-LIMIT", \submitAs(), (proc, shape, records[1..]  + records[0]));
+            assertEq(4, limit.count, "the rows before the refused one stay");
+            proc.discardPending();
+            assertEq(Empty, limit.state());
+            proc.processRecord(records[0]);
+            submitAs(proc, shape, records[1..3]);
+            assertEq(4, limit.count);
+            assertEq(2, flushIds(proc).lsize());
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    outputShapeTest() {
+        # a path as the field name has the rows of a block kept
+        CountingLimit limit(2);
+        QoreRerankerProcessor proc = processor({"query_field": "q.text"}, limit);
+        list<hash<auto>> recs = map $1 + {"q": {"text": $1.query}}, records;
+        proc.processRecordsShape(AbstractDataProcessor::recordsToHashList(recs[0..1]),
+            DataProviderShape::HashOfLists);
+        assertThrows("TEST-LIMIT", \submitAs(), (proc, "frame", recs));
+        *list<auto> data = proc.flushAndCollect();
+        assertEq(1, data.lsize());
+        assertEq(DataProviderShape::HashOfLists, AbstractDataProcessor::detectShape(data[0]));
+        assertEq(Empty, limit.state());
+
+        # a block that is accepted in part gives the output its form
+        assertThrows("TEST-LIMIT", \submitAs(), (proc, "frame", recs));
+        assertEq(2, limit.count);
+        data = proc.flushAndCollect();
+        assertEq(1, data.lsize());
+        assertEq(DataProviderShape::DataFrameBlock, AbstractDataProcessor::detectShape(data[0]));
+        assertEq(Empty, limit.state());
+    }
+
+    endTest() {
+        CountingLimit limit(6);
+        QoreRerankerProcessor p1 = processor(NOTHING, limit);
+        QoreRerankerProcessor p2 = processor(NOTHING, limit);
+        submitAs(p1, "records", records);
+        p2.processRecord(records[0]);
+        assertThrows("TEST-LIMIT", \p2.processRecord(), (records[1],));
+        delete p1;
+        assertEq(1, limit.count);
+        p2.processRecord(records[1]);
+        p2.discardPending();
+        assertEq(Empty, limit.state());
+        assertEq((), flushIds(p2));
+    }
+
+    copyTest() {
+        CountingLimit limit();
+        QoreRerankerProcessor proc = processor(NOTHING, limit);
+        submitAs(proc, "records", records);
+        assertThrows("PROCESSOR-ERROR", "cannot be copied", sub () { QoreRerankerProcessor other = proc.copy(); });
+        assertThrows("PROCESSOR-ERROR", "cannot be serialized", \Serializable::serialize(), (proc,));
+        assertEq(5, limit.count);
+        assertEq(2, flushIds(proc).lsize());
+        assertEq(Empty, limit.state());
+    }
+}

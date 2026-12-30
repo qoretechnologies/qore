@@ -233,6 +233,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
 
     private discardWindowImpl() {
         buffer = ();
+        releaseAllKept();
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -380,6 +381,13 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
             throw "PROCESSOR-ERROR",
                 "QoreRerankerProcessor: not configured; provide constructor options";
         }
+        if (hasKeepLimit()) {
+            keepValue("reranker", record);
+            on_error cancelKeptRecord();
+            push buffer, record;
+            acceptKeptRecord();
+            return;
+        }
         push buffer, record;
         return;
     }
@@ -422,6 +430,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
         }
 
         buffer = ();
+        releaseAllKept();
         return results;
     }
 
@@ -439,6 +448,14 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "QoreRerankerProcessor: not configured; provide constructor options";
         }
 
+        DataProvider::DataProviderShape old_shape = pending_output_shape;
+        bool old_shape_set = pending_output_shape_set;
+        int old_size = buffer.lsize();
+        # data of which nothing is accepted has no effect on the output
+        on_error if (hasKeepLimit() && buffer.lsize() == old_size) {
+            pending_output_shape = cast<enum<DataProvider::DataProviderShape>>(old_shape);
+            pending_output_shape_set = old_shape_set;
+        }
         updatePendingOutputShape(shape);
         if (shape == DataProvider::DataProviderShape::RowRecords) {
             return processRecordImpl(records);
