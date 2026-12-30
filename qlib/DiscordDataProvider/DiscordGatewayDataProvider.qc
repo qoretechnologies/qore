@@ -134,8 +134,9 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
     }
 
     private:internal {
-        #! Stops the events of the client for the code that created this object, if that code owns the client
-        /** For sandboxed code that this object is lent to; see @ref stopEvents() (qore#10065)
+        #! Stops the events of the client; set if the code that created this object owns the client
+        /** Used by the destructor, and by @ref stopEvents() also for sandboxed code that this object is lent to
+            (qore#10065)
         */
         *code<nothing()> stop_call;
 

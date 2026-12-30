@@ -540,6 +540,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       client, whichever code drops the last reference to the provider; the end of a copy of a data provider leaves the
       client connected; a copy whose connection is replaced has the new client for itself, and the original keeps its
       client and the observers
+    - @ref WebSocketClient::WebSocketClient::isReconnecting() "isReconnecting()" returns @ref False after
+      @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" and for a client that does not reconnect
+      automatically, unless it serves a call of @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()"; it
+      returned @ref True for each client that was not connected any more
+    - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" called by sandboxed code that does not own the
+      client connects it again, but does not enable automatic reconnects for later connections
 
     @section wsc_v2_26 v2.26
     - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie options
@@ -2751,6 +2757,11 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         #! Reconnect flag
         bool reconnect = False;
 
+        #! True if code that does not own the client called reconnect() while automatic reconnects were not enabled
+        /** The reconnect that it started is made all the same, and does not enable them; an explicit disconnect ends it
+        */
+        bool reconnect_once = False;
+
         #! True when an explicit disconnect must stop a pending reconnect worker
         bool reconnect_stopping = False;
 
@@ -4055,8 +4066,12 @@ ws.connect();
         manager, also if it made the connection; the client is not changed then (since WebSocketClient 2.23)
         @throw SANDBOX-ISOLATION-ERROR as for @ref connect() (since WebSocketClient 2.24)
 
-        @note in sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
-        second before the limit of the call; see @ref websocketclient_call_limits
+        @note
+        - in sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
+          second before the limit of the call; see @ref websocketclient_call_limits
+        - automatic reconnects are enabled for the new connection as well, except if sandboxed code that does not own
+          the client makes this call (since WebSocketClient 2.27): the client then tries until it is connected again,
+          or until disconnect() is called, and does not reconnect if it loses this connection
     */
     bool reconnect() {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
@@ -4130,7 +4145,9 @@ ws.connect();
 
             self.reconnect_stopping = False;
 
-            if (!self.reconnect) {
+            # whether the client reconnects by itself is for its owner to decide
+            reconnect_once = !self.reconnect && explicit && !isCallerOwner();
+            if (!self.reconnect && !reconnect_once) {
                 self.reconnect = True;
             }
 
@@ -4246,8 +4263,11 @@ ws.connect();
     }
 
     #! Returns @ref True if the client is reconnecting
+    /** @ref False if the client has never been connected, after an explicit @ref disconnect(), and if automatic
+        reconnects are not enabled and no call of @ref reconnect() is being served
+    */
     bool isReconnecting() {
-        if (!num_connects || isOpen()) {
+        if (!num_connects || isOpen() || reconnect_stopping || !(reconnect || do_reconnect)) {
             return False;
         }
         # a connection that ended with the time limit of the code that made it is not made again; the client's
@@ -4427,7 +4447,7 @@ ws.connect();
             }
             # an explicit disconnect() or the destructor stopped automatic reconnects meanwhile; checked in the
             # action, so no connection is published after them
-            if (reconnecting && (!self.reconnect || self.reconnect_stopping || self.stop)) {
+            if (reconnecting && isReconnectStopped()) {
                 throw "WEBSOCKET-RECONNECT-SUPERSEDED", "the automatic reconnect was stopped";
             }
 
@@ -4837,6 +4857,8 @@ ws.connect();
                     reconnect = False;
                 }
                 reconnect_stopping = True;
+                # connect() ends the stop above; the reconnect must not go on then if the new connection fails
+                reconnect_once = False;
                 stop = cmd;
                 # also if the connection is lost in the steps of the subclass
                 if (limited) {
@@ -8110,11 +8132,16 @@ ws.setEventQueue();
         lib_threads.waitOthers();
     }
 
+    #! Returns @ref True if no reconnect is to be made or continued; must be called with the client's lock held
+    private:internal bool isReconnectStopped() {
+        return !(self.reconnect || self.reconnect_once) || self.reconnect_stopping || self.stop.toBool();
+    }
+
     private startReconnect() {
         int token;
         {
             AutoLock al(m);
-            if (!self.reconnect || self.reconnect_stopping || self.stop) {
+            if (isReconnectStopped()) {
                 do_reconnect = False;
                 return;
             }
@@ -8182,7 +8209,7 @@ ws.setEventQueue();
             while (True) {
                 {
                     AutoLock al(m);
-                    if (!self.reconnect || self.reconnect_stopping || self.stop) {
+                    if (isReconnectStopped()) {
                         break;
                     }
                     if (reconnectSupersededUnlocked()) {
@@ -8198,7 +8225,7 @@ ws.setEventQueue();
                     int stop_cmd = 0;
                     {
                         AutoLock al(m);
-                        if (!self.reconnect || self.reconnect_stopping || self.stop) {
+                        if (isReconnectStopped()) {
                             stop_cmd = self.stop ? self.stop : WSCC_GoingAway;
                         }
                     }
@@ -8231,7 +8258,7 @@ ws.setEventQueue();
                     int gen = reconnect_wake.getGeneration();
                     {
                         AutoLock al(m);
-                        if (!self.reconnect || self.reconnect_stopping || self.stop) {
+                        if (isReconnectStopped()) {
                             break;
                         }
                         # checked under the lock before waiting, so a connection published before the wait is not
@@ -8255,7 +8282,7 @@ ws.setEventQueue();
             }
             if (self.stop || self.reconnect_stopping) {
                 logInfo("Reconnect %d: interrupted by disconnect request", retries);
-            } else if (!self.reconnect) {
+            } else if (!self.reconnect && !self.reconnect_once) {
                 logInfo("Reconnect %d: interrupted by reconnect disable request", retries);
             }
 
@@ -10922,7 +10949,13 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     #! Deletes the object
     /** The client is disconnected if the code that created this object owns the client.  It makes no difference which
         code or thread drops the last reference to this object.  The end of a copy does not disconnect the client,
-        unless the copy got a client of its own with @ref updateConnectionObjects().
+        unless the copy got a client of its own with @ref updateConnectionObjects(); the end of the original disconnects
+        the client that its copies still use.
+
+        The client is disconnected also if other code still needs its messages (see
+        @ref WebSocketClient::WebSocketClientWithSerialization::isNeeded() "isNeeded()"): this object connected the
+        client and stands for its connection, while a class such as DiscordGatewayDataProvider in the
+        DiscordDataProvider module only observes a client that others can use as well.
     */
     destructor() {
         if (get_object_unique_hash(self) != holder_id) {
@@ -10943,7 +10976,10 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         }
     }
 
-    #! Takes the call that disconnects the client, if the calling code owns the client
+    #! Takes the call that disconnects the client, if the code that created this object owns the client
+    /** Whoever calls them, the methods of an object that sandboxed code created run with the rights of its sandbox, so
+        that such an object never gets the call for a client of other code
+    */
     private:internal takeStopCall() {
         remove stop_call;
         try {
