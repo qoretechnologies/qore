@@ -6142,7 +6142,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         }
         # Open documents override indexed entries with live edited text
         foreach hash<auto> i in (documents.pairIterator()) {
-            hash<FileLoadInfo> li = FileIndex::extractLoadInfo(i.key, i.value.getText());
+            hash<FileLoadInfo> li = i.value.getLoadInfo();
             loadMap{i.key} = li;
             if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
                 dirToModule{dirname(i.key)} = li.moduleName;
@@ -6167,11 +6167,13 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
     }
 
     private:internal hash<string, Document> getReferenceCandidates(Document doc, hash<auto> position,
-            *hash<auto> scopeInfo, *reference<hash<string, int>> openVersions) {
+            *hash<auto> scopeInfo, *reference<hash<string, int>> openVersions,
+            *reference<bool> searchedStd) {
         string uri = doc.getUri();
         int startVersion = doc.getVersion();
         hash<string, Document> ret = {};
         openVersions = {};
+        searchedStd = False;
 
         *hash<auto> info = scopeInfo ?? doc.getReferenceScope(position);
         *string name = info.name ?? QLSServer::getIdentifierAt(doc, position);
@@ -6189,7 +6191,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         bool needForwardSeed = info && (info.kind == "unresolved"
             || (info.kind == "member" && info.scope != "module"));
         if (!inStd && stdModuleIndexLoaded && needForwardSeed) {
-            hash<FileLoadInfo> docLi = FileIndex::extractLoadInfo(uri, doc.getText());
+            hash<FileLoadInfo> docLi = doc.getLoadInfo();
             if (docLi.requiredModules || docLi.requiredUris) {
                 inStd = True;
             }
@@ -6303,6 +6305,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 inStd = needStd;
             }
         }
+        searchedStd = inStd;
 
         # Step 1: Bidirectional %include connected component from seed URIs (design point #3)
         hash<string, bool> reachable = {};
@@ -6433,54 +6436,99 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         @return list of {uri, range} locations, or @ref nothing
     */
-    #! Collects the class inheritance family (ancestors and descendants) for a type name
-    private:internal list<string> getRelatedTypeFamily(string ownerType, bool includeStd) {
-        hash<string, hash<string, bool>> adj = {};
-        code addEdge = sub (string child, string parent) {
-            string c = FileIndex::getLastComponent(child);
-            string p = FileIndex::getLastComponent(parent);
-            if (c && p && c != p) {
-                adj{c}{p} = True;
-                adj{p}{c} = True;
-            }
-        };
-        foreach FileIndex idx in (workspaceIndex.iterator()) {
-            foreach hash<IndexedClass> cls in (idx.getClasses()) {
-                map addEdge(cls.name, $1), cls.parents;
+    #! Builds the combined directed class graph from cached indexes and open documents
+    private:internal hash<ClassGraph> getCombinedClassGraph(bool includeStd) {
+        hash<ClassGraph> graph();
+        if (includeStd) {
+            graph = getIndexedClassGraph();
+        } else {
+            foreach FileIndex idx in (workspaceIndex.iterator()) {
+                idx.addToClassGraph(\graph);
             }
         }
-        if (includeStd && stdModuleIndexLoaded) {
-            foreach FileIndex idx in (stdModuleIndex.iterator()) {
-                foreach hash<IndexedClass> cls in (idx.getClasses()) {
-                    map addEdge(cls.name, $1), cls.parents;
-                }
-            }
+        foreach FileIndex idx in (getOpenDocumentIndexes()) {
+            idx.addToClassGraph(\graph);
         }
-        foreach Document d in (documents.iterator()) {
-            if (!d.getTree()) {
-                continue;
-            }
-            foreach hash<auto> sym in (d.findSymbols(True, True)) {
-                if (sym.kind == ASTSymbolKind.Class) {
-                    *list<string> ps = d.getSuperclassNames(sym.location.range.start);
-                    if (ps) {
-                        map addEdge(sym.name, $1), ps;
-                    }
-                }
-            }
-        }
-        string seed = FileIndex::getLastComponent(ownerType);
+        return graph;
+    }
+
+    #! Collects directed ancestors (inclusive) of a type name
+    private:internal list<string> getTypeAncestors(string typeName, hash<ClassGraph> graph) {
+        string seed = FileIndex::getLastComponent(typeName);
         hash<string, bool> visited = {seed: True};
         list<string> q = (seed,);
         for (int qi = 0; qi < q.size(); ++qi) {
-            foreach string nb in (keys adj{q[qi]}) {
-                if (!visited{nb}) {
-                    visited{nb} = True;
-                    push q, nb;
+            checkCancelled();
+            foreach string parent in (keys graph.parents{q[qi]}) {
+                if (!visited{parent}) {
+                    visited{parent} = True;
+                    push q, parent;
                 }
             }
         }
         return q;
+    }
+
+    #! Collects the directed class inheritance family (ancestors union descendants) for a type name
+    private:internal list<string> getRelatedTypeFamily(string ownerType, bool includeStd,
+            *hash<ClassGraph> prebuiltGraph) {
+        hash<ClassGraph> graph = prebuiltGraph ?? getCombinedClassGraph(includeStd);
+        string seed = FileIndex::getLastComponent(ownerType);
+        hash<string, bool> result = {seed: True};
+
+        # Directed walk up to ancestors (never crosses laterally into sibling subclasses)
+        list<string> up = (seed,);
+        for (int qi = 0; qi < up.size(); ++qi) {
+            checkCancelled();
+            foreach string parent in (keys graph.parents{up[qi]}) {
+                if (!result{parent}) {
+                    result{parent} = True;
+                    push up, parent;
+                }
+            }
+        }
+
+        # Directed walk down to descendants
+        hash<string, bool> downSeen = {seed: True};
+        list<string> down = (seed,);
+        for (int qi = 0; qi < down.size(); ++qi) {
+            checkCancelled();
+            foreach string child in (keys graph.children{down[qi]}) {
+                if (!downSeen{child}) {
+                    downSeen{child} = True;
+                    result{child} = True;
+                    push down, child;
+                }
+            }
+        }
+        return keys result;
+    }
+
+    #! Resolves the nearest class in typeName or its ancestors that declares memberName, or NOTHING
+    private:internal *string resolveInheritedMemberOwner(string typeName, string memberName, bool includeStd,
+            hash<ClassGraph> graph) {
+        list<string> ancestors = getTypeAncestors(typeName, graph);
+        if (!ancestors) {
+            return NOTHING;
+        }
+        hash<string, bool> memberClasses = {};
+        foreach FileIndex idx in (getOpenDocumentIndexes()) {
+            map memberClasses{$1} = True, idx.getClassesWithMember(memberName);
+        }
+        foreach FileIndex idx in (workspaceIndex.iterator()) {
+            map memberClasses{$1} = True, idx.getClassesWithMember(memberName);
+        }
+        if (includeStd && stdModuleIndexLoaded) {
+            foreach FileIndex idx in (stdModuleIndex.iterator()) {
+                map memberClasses{$1} = True, idx.getClassesWithMember(memberName);
+            }
+        }
+        foreach string cls in (ancestors) {
+            if (memberClasses{cls}) {
+                return cls;
+            }
+        }
+        return NOTHING;
     }
 
     private:internal *list<auto> findReferencesCrossDoc(Document doc, hash<auto> position, bool includeDecl,
@@ -6488,14 +6536,37 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         int startVersion = doc.getVersion();
         *hash<auto> scopeInfo = doc.getReferenceScope(position);
         hash<string, int> openVersions = {};
-        hash<string, Document> docs = getReferenceCandidates(doc, position, scopeInfo, \openVersions);
+        bool searchedStd = False;
+        hash<string, Document> docs = getReferenceCandidates(doc, position, scopeInfo, \openVersions, \searchedStd);
         searchedDocs = docs;
         *list<string> relatedTypes;
+        *string memberOwner;
         if (scopeInfo && scopeInfo.kind == "member" && scopeInfo.owner) {
-            relatedTypes = getRelatedTypeFamily(scopeInfo.owner, exists stdModuleIndex{doc.getUri()});
+            relatedTypes = getRelatedTypeFamily(scopeInfo.owner, searchedStd);
+        } else if (scopeInfo && scopeInfo.kind == "unresolved" && scopeInfo.name
+                && (scopeInfo.enclosing_class || scopeInfo.qualifier)) {
+            hash<ClassGraph> graph = getCombinedClassGraph(searchedStd);
+            if (scopeInfo.enclosing_class) {
+                *string declCls = resolveInheritedMemberOwner(
+                    scopeInfo.enclosing_class, scopeInfo.name, searchedStd, graph);
+                if (declCls) {
+                    memberOwner = declCls;
+                    relatedTypes = getRelatedTypeFamily(declCls, searchedStd, graph);
+                }
+            } else if (scopeInfo.qualifier) {
+                string q = FileIndex::getLastComponent(scopeInfo.qualifier);
+                *string declCls = resolveInheritedMemberOwner(q, scopeInfo.name, searchedStd, graph);
+                if (declCls) {
+                    memberOwner = declCls;
+                    relatedTypes = getRelatedTypeFamily(declCls, searchedStd, graph);
+                } else if (exists graph.parents{q}) {
+                    memberOwner = q;
+                    relatedTypes = getRelatedTypeFamily(q, searchedStd, graph);
+                }
+            }
         }
         *list<auto> rv = doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs),
-            relatedTypes, \skippedUntyped);
+            relatedTypes, \skippedUntyped, memberOwner);
         if (doc.getVersion() != startVersion) {
             throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
         }

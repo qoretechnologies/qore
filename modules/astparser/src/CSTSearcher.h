@@ -251,12 +251,15 @@ public:
         std::string scope;    //!< "local", "module", or "global"
         std::string kind;     //!< "local", "global", "member", "top_level", "unresolved", "hash_key", "named_arg"
         std::string owner;    //!< enclosing class/hashdecl name when kind == "member"
+        std::string enclosingClass; //!< innermost enclosing class/out-of-line method class when kind == "unresolved"
+        std::string qualifier;      //!< immediate scope qualifier before :: when kind == "unresolved"
         bool isPublic = false;
         bool isHashKey = false;
     };
 
     struct MemberRefContext {
         std::unordered_set<std::string> relatedTypes;
+        std::string resolvedMemberOwner; //!< promotes unresolved inherited/scoped class member to Member of this owner
         std::unordered_map<std::string, int>* skippedUntyped = nullptr;
     };
 

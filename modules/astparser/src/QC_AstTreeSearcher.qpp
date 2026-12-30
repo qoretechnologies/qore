@@ -1158,6 +1158,12 @@ if (info.docComment) {
     if (!info.owner.empty()) {
         h->setKeyValue("owner", new QoreStringNode(info.owner), xsink);
     }
+    if (!info.enclosingClass.empty()) {
+        h->setKeyValue("enclosing_class", new QoreStringNode(info.enclosingClass), xsink);
+    }
+    if (!info.qualifier.empty()) {
+        h->setKeyValue("qualifier", new QoreStringNode(info.qualifier), xsink);
+    }
     h->setKeyValue("is_public", info.isPublic, xsink);
     h->setKeyValue("is_hash_key", info.isHashKey, xsink);
     return h.release();
@@ -1179,7 +1185,7 @@ if (info.docComment) {
 
     @since %Qore 3.0
  */
-*list<auto> AstTreeSearcher::findReferencesCrossDoc(astparser::AstTree[AstTreeHolder] tree, string uri, int line, int col, bool includeDecl, *hash<auto> otherDocs, *list<string> relatedTypes, *reference<hash<auto>> skippedUntyped) {
+*list<auto> AstTreeSearcher::findReferencesCrossDoc(astparser::AstTree[AstTreeHolder] tree, string uri, int line, int col, bool includeDecl, *hash<auto> otherDocs, *list<string> relatedTypes, *reference<hash<auto>> skippedUntyped, *string memberOwner) {
     AstParseResult* result = tree->get();
     if (!result) {
         return QoreValue();
@@ -1247,11 +1253,14 @@ if (info.docComment) {
             }
         }
     }
+    if (memberOwner && memberOwner->size()) {
+        memberCtx.resolvedMemberOwner = memberOwner->c_str();
+    }
     if (skippedUntyped) {
         memberCtx.skippedUntyped = &skippedMap;
     }
     const CSTSearcher::MemberRefContext* ctxPtr =
-        (!memberCtx.relatedTypes.empty() || skippedUntyped) ? &memberCtx : nullptr;
+        (!memberCtx.relatedTypes.empty() || !memberCtx.resolvedMemberOwner.empty() || skippedUntyped) ? &memberCtx : nullptr;
     std::unique_ptr<std::vector<DefinitionResult>> vec(
         CSTSearcher::findReferencesCrossDoc(result,
             static_cast<uint32_t>(line), static_cast<uint32_t>(col),

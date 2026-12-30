@@ -67,6 +67,9 @@ public class Document {
 
         #! Cached set of identifiers in the text (invalidated on content change).
         *hash<string, bool> cachedIdentifiers;
+
+        #! Cached load metadata (%requires, %include, module declaration; invalidated on content change).
+        *hash<FileLoadInfo> cachedLoadInfo;
     }
 
     constructor(string n_uri, string n_text, string n_languageId, int n_version) {
@@ -126,6 +129,7 @@ public class Document {
     private:internal parseInit() {
         delete cachedIndex;
         delete cachedIdentifiers;
+        delete cachedLoadInfo;
         delete parseError;
         delete tree;
         parseOk = True;
@@ -180,6 +184,22 @@ public class Document {
     string getLanguageId() { return languageId; }
     int getVersion() { return version; }
     *string getText() { return text; }
+
+    #! Returns cached load metadata (%requires, %include, module declaration) for this document
+    hash<FileLoadInfo> getLoadInfo() {
+        if (!cachedLoadInfo) {
+            *string src = text;
+            if (!exists src) {
+                try {
+                    src = ReadOnlyFile::readTextFile(Document::getFilePath(uri), NOTHING, -1, ENCODING_ERRORS_KEEP);
+                } catch () {
+                    # ignore unreadable files
+                }
+            }
+            cachedLoadInfo = FileIndex::extractLoadInfo(uri, src);
+        }
+        return cachedLoadInfo;
+    }
 
     #! Get count of parse errors.
     int getParseErrorCount() {
@@ -340,11 +360,11 @@ public class Document {
     */
     *list<auto> findReferencesCrossDoc(hash<auto> Position, bool includeDecl,
             *hash<auto> otherDocs, *list<string> relatedTypes,
-            *reference<hash<auto>> skippedUntyped) {
+            *reference<hash<auto>> skippedUntyped, *string memberOwner) {
         AstTreeSearcher searcher();
         if (tree) {
             return searcher.findReferencesCrossDoc(tree, uri, Position.line,
-                Position.character, includeDecl, otherDocs, relatedTypes, \skippedUntyped);
+                Position.character, includeDecl, otherDocs, relatedTypes, \skippedUntyped, memberOwner);
         }
         return NOTHING;
     }

@@ -163,7 +163,7 @@ public class FileIndex {
     constructor(Document doc, int sourceSize) {
         uri = doc.getUri();
         self.sourceSize = sourceSize;
-        loadInfo = FileIndex::extractLoadInfo(uri, doc.getText());
+        loadInfo = doc.getLoadInfo();
         *astparser::AstTree tree = doc.getTree();
         if (tree) {
             identifierFilter = tree.getIdentifierFilter();
@@ -275,14 +275,15 @@ public class FileIndex {
             }
             *list<*string> m;
             if ((m = (line =~ x/^%requires(?:\(reexport\))?\s+([^\s<>=!]+)/))
-                    || (m = (line =~ x/^%try-module(?:\s*\(\s*\$?\w+\s*\))?\s+([^\s<>=!]+)/))) {
+                    || (m = (line =~ x/^%try-(?:reexport-)?module(?:\s*\(\s*\$?\w+\s*\))?\s+([^\s<>=!]+)/))) {
                 string arg = m[0];
                 if (arg.size() >= 2 && ((arg[0] == "\"" && arg[arg.size() - 1] == "\"")
                         || (arg[0] == "'" && arg[arg.size() - 1] == "'"))) {
                     arg = arg.substr(1, arg.size() - 2);
                 }
                 if (arg =~ /[\/\\]/ || arg =~ /\.qm$/) {
-                    string absPath = DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir);
+                    string absPath = DocumentLinks::normalizePath(
+                        DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir));
                     reqUris{Document::getFileUri(absPath)} = True;
                     if (absPath !~ /\.qm$/) {
                         reqUris{Document::getFileUri(absPath + ".qm")} = True;
@@ -300,7 +301,8 @@ public class FileIndex {
                         || (arg[0] == "'" && arg[arg.size() - 1] == "'"))) {
                     arg = arg.substr(1, arg.size() - 2);
                 }
-                string absPath = DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir);
+                string absPath = DocumentLinks::normalizePath(
+                    DocumentLinks::absolute(DocumentLinks::expand(arg, dir), dir));
                 incUris{Document::getFileUri(absPath)} = True;
             }
         }
