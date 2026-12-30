@@ -340,6 +340,10 @@ $function$
     @section pgsqlsqlutilbasev1_36 PgsqlSqlUtilBase v1.36
     - an alias of an expression with bound values gives its values in each place where it is used
       (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "PgsqlTable::describeForeignConstraints()"
+      reading owners, referenced key names (constraint or unique index), ordered column pairs, \c conenforced
+      (PostgreSQL 18+), \c convalidated (PostgreSQL 9.1+), deferrability, and referential actions directly from
+      \c pg_catalog (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
 
     @section pgsqlsqlutilbasev1_35 PgsqlSqlUtilBase v1.35
     - the name \c Orders without quotes now means the table <tt>"Orders"</tt> if it exists, and otherwise \c orders, in
@@ -1419,6 +1423,21 @@ int sub pgsql_get_server_version_num(AbstractDatasource ds) {
         return version.major_version.toInt() * 10000 + version.minor_version.toInt() * 100;
     }
     return version.toInt();
+}
+
+# returns True if the server has pg_constraint.convalidated (PostgreSQL 9.1+)
+bool sub pgsql_has_constraint_validated(int version) {
+    return version >= 90100;
+}
+
+# returns True if the server has pg_constraint.conparentid for partition-derived rows (PostgreSQL 11+)
+bool sub pgsql_has_constraint_parent(int version) {
+    return version >= 110000;
+}
+
+# returns True if the server has pg_constraint.conenforced (PostgreSQL 18+)
+bool sub pgsql_has_constraint_enforced(int version) {
+    return version >= 180000;
 }
 
 # returns True if the server supports the lock_wait mode: NOWAIT and SKIP LOCKED need PostgreSQL 9.5; PostgreSQL has no
@@ -10942,7 +10961,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # another table: it is a constraint of the partition, as is one declared on the partition itself.
         # conparentid exists in PostgreSQL 11 and later; earlier versions have no foreign constraints on partitioned
         # tables or that reference them
-        string derived_filter = pgsql_get_server_version_num(ds) >= 110000
+        string derived_filter = pgsql_has_constraint_parent(pgsql_get_server_version_num(ds))
             ? "and not exists (select 1 from pg_catalog.pg_constraint pcon where pcon.oid = con1.conparentid "
                 "and pcon.conrelid = con1.conrelid) "
             : "";
@@ -10995,6 +11014,102 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return new ForeignConstraints(rv);
     }
 
+    #! Builds the pg_catalog query used by describeForeignConstraintsImpl() for the given server version number
+    /** @param version the numeric PostgreSQL server version (for example \c 180000 for PostgreSQL 18.0)
+        @return SQL query accepting \c (relname, schema) bind arguments
+
+        @since PgsqlSqlUtilBase 1.36
+    */
+    static string buildDescribeForeignConstraintsSql(int version) {
+        string derived_filter = pgsql_has_constraint_parent(version)
+            ? "and not exists (select 1 from pg_catalog.pg_constraint pcon where pcon.oid = con1.conparentid "
+                "and pcon.conrelid = con1.conrelid) "
+            : "";
+        string enforced_expr = pgsql_has_constraint_enforced(version)
+            ? "con1.conenforced"
+            : "null::boolean as conenforced";
+        string validated_expr = pgsql_has_constraint_validated(version)
+            ? "con1.convalidated"
+            : "null::boolean as convalidated";
+        return "select con.constraint_name, con.source_owner, con.source_table, "
+            "tns.nspname as target_owner, tcl.relname as target_table, "
+            "case when coalesce(rcon.conname, rind.relname) is not null then tns.nspname else null end "
+            "as referenced_key_owner, "
+            "coalesce(rcon.conname, rind.relname) as referenced_key, "
+            "con.conenforced, con.convalidated, con.condeferrable, con.condeferred, "
+            "con.confdeltype, con.confupdtype, "
+            "att2.attname as source_column, att.attname as target_column "
+            "from (select con1.conname as constraint_name, ns.nspname as source_owner, cl.relname as source_table, "
+            + enforced_expr + ", " + validated_expr + ", "
+            "con1.condeferrable, con1.condeferred, con1.confdeltype, con1.confupdtype, "
+            "con1.conindid, con1.confrelid, con1.conrelid, "
+            "generate_subscripts(con1.conkey, 1) as rn, unnest(con1.conkey) as parent, unnest(con1.confkey) as child "
+            "from pg_catalog.pg_class cl join pg_catalog.pg_namespace ns on cl.relnamespace = ns.oid "
+            "join pg_catalog.pg_constraint con1 on con1.conrelid = cl.oid "
+            "where cl.relname = %v and ns.nspname = %v and con1.contype = 'f' " + derived_filter
+            + ") con "
+            "join pg_catalog.pg_class tcl on tcl.oid = con.confrelid "
+            "join pg_catalog.pg_namespace tns on tns.oid = tcl.relnamespace "
+            "join pg_catalog.pg_attribute att2 on att2.attrelid = con.conrelid and att2.attnum = con.parent "
+            "join pg_catalog.pg_attribute att on att.attrelid = con.confrelid and att.attnum = con.child "
+            "left join pg_catalog.pg_class rind on rind.oid = con.conindid "
+            "left join pg_catalog.pg_constraint rcon on con.conindid <> 0 and rcon.conindid = con.conindid "
+            "and rcon.conrelid = con.confrelid and rcon.contype in ('p', 'u') "
+            "order by con.constraint_name, con.rn";
+    }
+
+    #! Returns read-only foreign constraint catalog descriptions directly from pg_catalog
+    /** All identifiers are returned as exact unquoted catalog names stored in \c pg_catalog, symmetrically for
+        source and target (preserving mixed-case quoted identifiers).  \c enforced is populated on PostgreSQL 18+
+        (\c conenforced) and @ref nothing on earlier versions; \c validated is populated on PostgreSQL 9.1+
+        (\c convalidated) and @ref nothing on earlier versions.
+
+        @since PgsqlSqlUtilBase 1.36
+    */
+    private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
+        ensureCatalogNameResolved();
+        string sql = PgsqlTable::buildDescribeForeignConstraintsSql(pgsql_get_server_version_num(ds));
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("name", "schema"), sql, (getRelationName(), schema));
+        hash<string, hash<ForeignConstraintInfo>> rv();
+        if (!qh.constraint_name) {
+            return rv;
+        }
+        foreach hash<auto> row in (qh.contextIterator()) {
+            string cname = string(row.constraint_name);
+            if (!rv.hasKey(cname)) {
+                *string ref_key = exists row.referenced_key && row.referenced_key !== NULL
+                    ? string(row.referenced_key) : NOTHING;
+                *string ref_owner = exists ref_key && exists row.referenced_key_owner
+                    && row.referenced_key_owner !== NULL
+                    ? string(row.referenced_key_owner) : NOTHING;
+                rv{cname} = <ForeignConstraintInfo>{
+                    "name": cname,
+                    "source_owner": string(row.source_owner),
+                    "source_table": string(row.source_table),
+                    "target_owner": string(row.target_owner),
+                    "target_table": string(row.target_table),
+                    "referenced_key_owner": ref_owner,
+                    "referenced_key": ref_key,
+                    "columns": (),
+                    "enforced": exists row.conenforced && row.conenforced !== NULL
+                        ? boolean(row.conenforced) : NOTHING,
+                    "validated": exists row.convalidated && row.convalidated !== NULL
+                        ? boolean(row.convalidated) : NOTHING,
+                    "deferrable": boolean(row.condeferrable),
+                    "initially_deferred": boolean(row.condeferred),
+                    "on_delete": PgsqlForeignConstraint::actionFromCatalog(row.confdeltype),
+                    "on_update": PgsqlForeignConstraint::actionFromCatalog(row.confupdtype),
+                };
+            }
+            rv{cname}.columns += <ForeignConstraintColumnPairInfo>{
+                "source_column": string(row.source_column),
+                "target_column": exists row.target_column && row.target_column !== NULL
+                    ? string(row.target_column) : NOTHING,
+            };
+        }
+        return rv;
+    }
+
     private bool supportsCheckDescriptionsImpl() {
         return True;
     }
@@ -11004,13 +11119,13 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # their columns, since dropping a column would implicitly remove its check.
         int version = pgsql_get_server_version_num(ds);
         string reason = "case when not c.conislocal or c.coninhcount > 0 then 'inherited' ";
-        if (version >= 90100) {
+        if (pgsql_has_constraint_validated(version)) {
             reason += "when not c.convalidated then 'NOT VALID' ";
         }
         if (version >= 90200) {
             reason += "when c.connoinherit then 'NO INHERIT' ";
         }
-        if (version >= 180000) {
+        if (pgsql_has_constraint_enforced(version)) {
             reason += "when not c.conenforced then 'NOT ENFORCED' ";
         }
         *hash qh = pgsql_catalog_select(ds, "table", ("schema", "name"),

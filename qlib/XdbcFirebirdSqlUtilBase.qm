@@ -241,6 +241,10 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
     @section xdbcfirebirdsqlutilbasev_0_7 XdbcFirebirdSqlUtilBase Module v0.7
     - fixed \c in expressions with more than 1500 values when the first argument contains bound values, and recorded
       bound arguments for expression aliases (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints()
+      "XdbcFirebirdTable::describeForeignConstraints()" reading referenced key names, ordered column pairs,
+      deferrability, and referential actions from Firebird system tables
+      (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_6 XdbcFirebirdSqlUtilBase Module v0.6
     - the default value of a column is a value and not its SQL text
@@ -3182,6 +3186,71 @@ where
                     i.value.on_delete, i.value.on_update);
             }
             return new ForeignConstraints(rv);
+        }
+
+        #! Returns read-only foreign constraint catalog descriptions directly from Firebird system tables
+        /** All identifiers are lower-cased trimmed catalog names symmetrically for source and target.  Firebird has
+            no schemas or owners, so \c source_owner, \c target_owner, and \c referenced_key_owner are @ref nothing;
+            \c enforced and \c validated are @ref nothing.
+
+            @since XdbcFirebirdSqlUtilBase 0.7
+        */
+        private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
+            *hash<auto> qh = ds.select("select "
+                "   lower(trim(rc.rdb$constraint_name)) as \"constraint_name\", "
+                "   lower(trim(rc.rdb$relation_name)) as \"source_table\", "
+                "   lower(trim(tc.rdb$relation_name)) as \"target_table\", "
+                "   lower(trim(ref.rdb$const_name_uq)) as \"referenced_key\", "
+                "   trim(rc.rdb$deferrable) as \"deferrable\", "
+                "   trim(rc.rdb$initially_deferred) as \"initially_deferred\", "
+                "   lower(trim(sg.rdb$field_name)) as \"column_name\", "
+                "   lower(trim(tsg.rdb$field_name)) as \"target_column\", "
+                "   trim(ref.rdb$delete_rule) as \"delete_rule\", "
+                "   trim(ref.rdb$update_rule) as \"update_rule\" "
+                "from "
+                "   rdb$relation_constraints rc "
+                "   join rdb$ref_constraints ref on ref.rdb$constraint_name = rc.rdb$constraint_name "
+                "   join rdb$relation_constraints tc on tc.rdb$constraint_name = ref.rdb$const_name_uq "
+                "   join rdb$index_segments sg on sg.rdb$index_name = rc.rdb$index_name "
+                "   join rdb$index_segments tsg on tsg.rdb$index_name = tc.rdb$index_name "
+                "       and tsg.rdb$field_position = sg.rdb$field_position "
+                "where "
+                "   rc.rdb$constraint_type = 'FOREIGN KEY' and rc.rdb$relation_name = %v "
+                "order by "
+                "   rc.rdb$constraint_name, sg.rdb$field_position", firebird_get_catalog_name(name));
+            hash<string, hash<ForeignConstraintInfo>> rv();
+            if (!qh.constraint_name) {
+                return rv;
+            }
+            foreach hash<auto> row in (qh.contextIterator()) {
+                string cname = string(row.constraint_name);
+                if (!rv.hasKey(cname)) {
+                    rv{cname} = <ForeignConstraintInfo>{
+                        "name": cname,
+                        "source_owner": NOTHING,
+                        "source_table": string(row.source_table),
+                        "target_owner": NOTHING,
+                        "target_table": exists row.target_table && row.target_table !== NULL
+                            ? string(row.target_table) : NOTHING,
+                        "referenced_key_owner": NOTHING,
+                        "referenced_key": exists row.referenced_key && row.referenced_key !== NULL
+                            ? string(row.referenced_key) : NOTHING,
+                        "columns": (),
+                        "enforced": NOTHING,
+                        "validated": NOTHING,
+                        "deferrable": row.deferrable == "YES",
+                        "initially_deferred": row.initially_deferred == "YES",
+                        "on_delete": XdbcFirebirdForeignConstraint::actionFromCatalog(row.delete_rule),
+                        "on_update": XdbcFirebirdForeignConstraint::actionFromCatalog(row.update_rule),
+                    };
+                }
+                rv{cname}.columns += <ForeignConstraintColumnPairInfo>{
+                    "source_column": string(row.column_name),
+                    "target_column": exists row.target_column && row.target_column !== NULL
+                        ? string(row.target_column) : NOTHING,
+                };
+            }
+            return rv;
         }
 
         #! describes the unique constraints of the table from the catalog

@@ -209,6 +209,9 @@ hash<auto> desc = {
     @section mysqlsqlutilv114 MysqlSqlUtil v1.14
     - an alias of an expression with bound values gives its values in each place where it is used
       (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "MysqlTable::describeForeignConstraints()"
+      reading owners, referenced key names, ordered column pairs, and referential actions directly from
+      \c information_schema (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
 
     @section mysqlsqlutilv113 MysqlSqlUtil v1.13
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -3443,6 +3446,68 @@ end";
             }
 
             return new ForeignConstraints(rv);
+        }
+
+        #! Returns read-only foreign constraint catalog descriptions directly from information_schema
+        /** All identifiers are returned with their exact catalog case stored in \c information_schema, symmetrically
+            for source and target.  \c enforced, \c validated, \c deferrable, and \c initially_deferred are
+            @ref nothing.
+
+            @since MysqlSqlUtil 1.14
+        */
+        private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
+            *hash<auto> qh = ds.select("select t.constraint_name, t.table_schema source_owner, "
+                "t.table_name source_table, k.referenced_table_schema target_owner, "
+                "k.referenced_table_name target_table, r.unique_constraint_schema referenced_key_owner, "
+                "r.unique_constraint_name referenced_key, k.column_name source_column, "
+                "k.referenced_column_name target_column, r.delete_rule delete_rule, r.update_rule update_rule "
+                "from information_schema.table_constraints t inner join information_schema.key_column_usage k "
+                "on (t.constraint_schema = k.constraint_schema and t.table_name = k.table_name and "
+                "t.table_schema = k.table_schema and t.constraint_name = k.constraint_name) "
+                "inner join information_schema.referential_constraints r "
+                "on (r.constraint_schema = t.constraint_schema and r.constraint_name = t.constraint_name and "
+                "r.table_name = t.table_name) "
+                "where t.constraint_type = 'FOREIGN KEY' and t.table_name = %v and t.table_schema = %v "
+                "order by t.constraint_name, k.ordinal_position", name, schema);
+            hash<string, hash<ForeignConstraintInfo>> rv();
+            if (!qh.constraint_name) {
+                return rv;
+            }
+            foreach hash<auto> row in (qh.contextIterator()) {
+                string cname = string(row.constraint_name);
+                if (!rv.hasKey(cname)) {
+                    *string ref_key = exists row.referenced_key && row.referenced_key !== NULL
+                        ? string(row.referenced_key) : NOTHING;
+                    *string ref_owner = exists ref_key && exists row.referenced_key_owner
+                        && row.referenced_key_owner !== NULL
+                        ? string(row.referenced_key_owner) : NOTHING;
+                    rv{cname} = <ForeignConstraintInfo>{
+                        "name": cname,
+                        "source_owner": exists row.source_owner && row.source_owner !== NULL
+                            ? string(row.source_owner) : NOTHING,
+                        "source_table": string(row.source_table),
+                        "target_owner": exists row.target_owner && row.target_owner !== NULL
+                            ? string(row.target_owner) : NOTHING,
+                        "target_table": exists row.target_table && row.target_table !== NULL
+                            ? string(row.target_table) : NOTHING,
+                        "referenced_key_owner": ref_owner,
+                        "referenced_key": ref_key,
+                        "columns": (),
+                        "enforced": NOTHING,
+                        "validated": NOTHING,
+                        "deferrable": NOTHING,
+                        "initially_deferred": NOTHING,
+                        "on_delete": MysqlForeignConstraint::actionFromCatalog(row.delete_rule),
+                        "on_update": MysqlForeignConstraint::actionFromCatalog(row.update_rule),
+                    };
+                }
+                rv{cname}.columns += <ForeignConstraintColumnPairInfo>{
+                    "source_column": string(row.source_column),
+                    "target_column": exists row.target_column && row.target_column !== NULL
+                        ? string(row.target_column) : NOTHING,
+                };
+            }
+            return rv;
         }
 
         private Constraints getConstraintsImpl() {
