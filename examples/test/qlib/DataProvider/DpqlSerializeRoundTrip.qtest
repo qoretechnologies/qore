@@ -385,10 +385,24 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
         assertEq("is_null(@status)", odata_null_dpql);
         assertEq(odata_null, DataProvider::parseDpqlExpression(odata_null_dpql, odata));
 
+        # Explicit check for Salesforce SOQL_OP_NOT_IN: saved expression with name "not in" serializes via
+        # symbol "not-in" and parses back to the same "not in" expression
+        hash<string, hash<DataProviderExpressionInfo>> soql =
+            extractExpressionMap(SalesforceRestDataProvider::SoqlExpressions);
+        assertEq("not-in", soql{SalesforceRestDataProvider::SOQL_OP_NOT_IN}.symbol);
+        assertEq("not in", soql{SalesforceRestDataProvider::SOQL_OP_NOT_IN}.name);
+        hash<DataProviderExpression> soql_not_in = <DataProviderExpression>{
+            "exp": SalesforceRestDataProvider::SOQL_OP_NOT_IN,
+            "args": (<DataProviderFieldReference>{"field": "Name"}, ("a", "b")),
+        };
+        string soql_not_in_dpql = DataProvider::serializeDpqlExpression(soql_not_in, soql);
+        assertEq("not-in(@Name, (a,b))", soql_not_in_dpql);
+        assertEq(soql_not_in, DataProvider::parseDpqlExpression(soql_not_in_dpql, soql));
+
         # Sweep every provider-defined expression table
         hash<string, hash<string, hash<DataProviderExpressionInfo>>> tables = {
             "CDSRest": odata,
-            "Salesforce": extractExpressionMap(SalesforceRestDataProvider::SoqlExpressions),
+            "Salesforce": soql,
             "ServiceNow": extractExpressionMap(ServiceNowRestDataProvider::ServiceNowTableDataProvider::Expressions),
             "Mews": extractExpressionMap(MewsRestDataProvider::MewsRestTableDataProvider::Expressions),
             "Qdrant": extractExpressionMap(QdrantDataProvider::QdrantExpressions),
@@ -408,13 +422,6 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
                 if ((ename == DP_SEARCH_OP_IN || ename == DP_OP_NOT_IN) && expr.args.size() == 2
                         && expr.args[1].typeCode() != NT_LIST) {
                     expr.args[1] = ("a", "b");
-                }
-                # Salesforce SOQL_OP_NOT_IN uses "not in" (with a space) rather than DP_OP_NOT_IN ("not-in"),
-                # which cannot be serialized as a DPQL function call and must raise DPQL-SERIALIZE-ERROR
-                if (label == "Salesforce" && ename == SalesforceRestDataProvider::SOQL_OP_NOT_IN) {
-                    assertThrows("DPQL-SERIALIZE-ERROR", "not in",
-                        \DataProvider::serializeDpqlExpression(), (expr, emap));
-                    continue;
                 }
                 string serialized = DataProvider::serializeDpqlExpression(expr, emap);
                 hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized, emap);

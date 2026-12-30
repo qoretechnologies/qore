@@ -1454,7 +1454,7 @@ public const SoqlExpressions = {
             "type": DET_Operator,
             "display_name": "not in",
             "name": SOQL_OP_NOT_IN,
-            "symbol": "not in",
+            "symbol": "not-in",
             "groups": "Comparison",
             "desc": "Value is not in the specified list",
             "args": (DataProviderSignatureStringType, DataProviderSignatureListValueType),
