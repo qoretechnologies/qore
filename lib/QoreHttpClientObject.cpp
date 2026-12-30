@@ -15580,7 +15580,7 @@ void QoreHttpClientObject::setAssumedEncoding(const char* enc) {
 }
 
 #ifdef DEBUG
-int64 qore_http_client_debug_stale_conn_mgr_count(QoreObject* obj, ExceptionSink* xsink) {
+DLLLOCAL int64 qore_http_client_debug_stale_conn_mgr_count(QoreObject* obj, ExceptionSink* xsink) {
     PrivateDataRefHolder<QoreHttpClientObject> client(obj, CID_HTTPCLIENT, xsink);
     if (!client) {
         if (!*xsink) {

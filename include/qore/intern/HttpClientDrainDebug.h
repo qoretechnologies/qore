@@ -324,6 +324,12 @@ DLLLOCAL inline void qore_dbg_http_client_check_read_pass(const QoreHashNode* po
         QoreHttpClientDrainDebug::get().stranded_passes.fetch_add(1, std::memory_order_relaxed);
     }
 }
+
+//! Returns the number of retired connection managers that an HTTPClient object keeps (qore#9674)
+/** @param obj the HTTPClient object
+    @param xsink exceptions are raised here
+*/
+DLLLOCAL int64 qore_http_client_debug_stale_conn_mgr_count(QoreObject* obj, ExceptionSink* xsink);
 #endif
 
 #endif
