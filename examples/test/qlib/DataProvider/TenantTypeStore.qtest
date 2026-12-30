@@ -375,7 +375,7 @@ string sub id_lookup(softint id) {
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
         hash<auto> saw;
         runAsTrustedDeferredInit(app, sub () {
-            DataProvider::registerType(DeferredPath, hashType("d"));
+            DataProvider::registerType(DeferredPath, TenantTypeStoreTest::hashType("d"));
             DataProvider::markBuiltinTypes((DeferredPath,));
             saw.marked = True;
         });
@@ -723,8 +723,9 @@ string sub id_lookup(softint id) {
         # lateBuiltinTest and is legitimately a visible sibling by the time this test runs) (qore#10127)
         DataProvider::registerType(Prefix + "/nf-hidden", hashType("x"));
 
-        # the shared intermediate node (Prefix) has visible children (builtin, replace, tenant-a) beside hidden ones
-        # (hostonly, late): the error for an unknown child of it names the visible children, never the hidden ones
+        # the shared intermediate node (Prefix) has visible children (builtin, replace, tenant-a, and late once
+        # lateBuiltinTest marks it built-in) beside hidden ones (hostonly and the just-registered nf-hidden): the
+        # error for an unknown child of it names the visible children, never the hidden ones
         string mid = p.callFunction("read_error", Prefix + "/nosuch");
         assertNeq("", mid, "getTypeEx() of an unknown intermediate child throws");
         assertEq(-1, index(mid, "hostonly"), "the not-found error never names the hidden host-only sibling");
