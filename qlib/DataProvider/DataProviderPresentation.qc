@@ -1105,6 +1105,15 @@ string desc = DataProviderPresentation::describeMessageId(
         hashdecl describes are the same type here. The caller has opened the identities of types
         (Priv::open_type_identities()).
 
+        @param messages destination for the extracted messages
+        @param catalog_app name of the application in the catalog
+        @param action name of the action being visited
+        @param option name of the option whose type is being visited
+        @param type current type in the traversal
+        @param field_path field names from the option to the current type
+        @param union_path identities of the union alternatives on the current path
+        @param type_path identities on the active path used to cut recursion
+        @param type_seen identities visited for each set of option types
         @param option_types the types of the option above the first field layer, or @ref nothing in that part of the
         option, where the messages are identified by the option
     */

@@ -499,6 +499,9 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         lock afterwards, checked again, with no code running until it is indexed; an entry that the code of the type
         or another thread detached from the cache gets the type alone
 
+        @param entry cache entry that receives the new type
+        @param type type to assign to the entry
+        @param locked whether to protect the resulting entry from updates and deletion
         @param entered set to @ref True first, so that the caller can tell a call that the cache refused because it
         is being destroyed
     */
