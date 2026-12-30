@@ -1933,15 +1933,15 @@ module MyWorkerModule {
     - @ref qore_namespaces "namespaces": namespaces themselves must be declared <b><tt>public</tt></b> in order for any of their contents also to be exported (it is an error to try to declare public members of a module-private namespace). ex: @code{.py}
 public namespace MyNamespace { ... }@endcode
     - @ref qore_classes "classes": classes not declared <b><tt>public</tt></b> will not be exported; there is no way to export part of a class; either the entire class is exported or it is not. ex: @code{.py}
-public MyNamespace {
-    public MyClass { ... }
+public namespace MyNamespace {
+    public class MyClass { ... }
 }@endcode
     - @ref constants "constants": constants must be declared <b><tt>public</tt></b> to be exported; ex: @code{.py}
 public namespace MyNamespace {
     public const MyConst = 100;
 }@endcode
     - @ref qore_functions "functions": function variants must be declared <b><tt>public</tt></b> in order to be exported. ex: @code{.py}
-public MyNamespace {
+public namespace MyNamespace {
     public int sub my_func() { ... }
 }@endcode
     - @ref global_variables "global variables": only global variables declared <b><tt>public</tt></b> will be exported. ex: @code{.py}
@@ -2294,7 +2294,7 @@ module foo {
 
     del = sub () {
         print("goodbye, cruel world!\n");
-    }
+    };
 }
 
 # do not use "$", assume local scope for variables
