@@ -15,6 +15,9 @@ class DataFrameConcatStoppedTest inherits QUnit::Test {
     private {
         const Rows = 120;
 
+        #! where a stop must have been reached
+        const Stages = ("building string buffer offsets", "building string buffer data");
+
         const Code = "
 %modern
 our DataFrame::DataFrame a;
@@ -85,9 +88,10 @@ string sub op_in_scope() {
         Program p = getProgram(sm);
         list<string> failures = ();
         int stopped = 0;
-        bool dense = False;
-        # the first checks one by one, then some of the many checks of the changes of the result's elements
-        for (int check = 1; ; check += (check < 20 ? 1 : 37)) {
+        # the stops while the storage of the result's column is made, by the text of the exception
+        hash<string, bool> found;
+        # the first checks one by one, then some of them, if the result's column is made in many steps
+        for (int check = 1; ; check += (check < 60 ? 1 : 37)) {
             string result = "done";
             *buffer<*string> r;
             call_function("dbg_sandbox_interrupt_at_check", sm, check);
@@ -95,9 +99,7 @@ string sub op_in_scope() {
                 r = p.callFunction("op");
             } catch (hash<ExceptionInfo> ex) {
                 result = ex.err;
-                if (ex.desc.find("updating string buffer") >= 0) {
-                    dense = True;
-                }
+                map found{$1} = True, Stages, ex.desc.find($1) >= 0;
             }
             call_function("dbg_sandbox_interrupt_at_check", sm, 0);
             bool interrupted = sm.isInterruptRequested();
@@ -115,7 +117,7 @@ string sub op_in_scope() {
             ++stopped;
         }
         assertEq((), failures);
-        assertGe(20, stopped, "checks");
-        assertTrue(dense, "stopped in a change of the result's column");
+        assertGe(Stages.size(), stopped, "checks");
+        map assertTrue(found{$1} ?? False, "stopped at: " + $1), Stages;
     }
 }

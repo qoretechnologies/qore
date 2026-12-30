@@ -2253,9 +2253,10 @@ int qore_buffer_node_private::materializeDeviceStorageSlowImpl(QoreBufferNode* b
             return -1;
         }
     }
-    qore_aligned_byte_buffer_ops(b->data_buffer).swap(data);
+    // the data last: hasHostStorage() takes it as the sign that the host storage is there
     qore_aligned_byte_buffer_ops(b->validity_buffer).swap(validity);
     b->null_count = null_count;
+    qore_aligned_byte_buffer_ops(b->data_buffer).swap(data);
     return 0;
 }
 
