@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires HttpServer
+%requires GcpAuth
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+%requires ../../TestCertificates.qm
+
+%exec-class GoogleCloudStorageDataProviderCaFileTest
+
+class TokenEndpointHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "{\"access_token\":\"test-gcs-token\",\"expires_in\":3600}",
+            {"Content-Type": "application/json"});
+    }
+}
+
+class GoogleCloudStorageDataProviderCaFileTest inherits QUnit::Test {
+    private {
+        HttpServer hs;
+        int port;
+        TmpDir tmp;
+        string ca_file;
+        string sa_file;
+    }
+
+    constructor() : QUnit::Test("GoogleCloudStorageDataProviderCaFile", "1.0") {
+        Logger lg("gcs-ca-test", LoggerLevel::getLevelError());
+        hs = new HttpServer(<HttpServerOptionInfo>{"logger": lg});
+        hs.setDefaultHandler("token", new TokenEndpointHandler());
+        hash<auto> l = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        port = l.port;
+
+        tmp = new TmpDir("gcs-ca-test-");
+        ca_file = tmp.path + "/ca.pem";
+        File cf();
+        cf.open2(ca_file, O_CREAT | O_WRONLY | O_TRUNC);
+        cf.write(TestCertificates::CertPem);
+        cf.close();
+
+        sa_file = tmp.path + "/sa.json";
+        File sf();
+        sf.open2(sa_file, O_CREAT | O_WRONLY | O_TRUNC);
+        sf.write(sprintf(
+            "{\"type\":\"service_account\",\"client_email\":\"svc@proj.iam.gserviceaccount.com\","
+            "\"private_key\":%y,\"token_uri\":\"https://127.0.0.1:%d/token\"}",
+            TestCertificates::KeyPem, port));
+        sf.close();
+
+        addTestCase("GCS connection getDataProvider() token exchange trusts plain-path ssl_ca_file",
+            \testConnectionDataProviderPlainCaFile());
+        addTestCase("GCS connection getDataProvider() token exchange trusts file:// ssl_ca_file",
+            \testConnectionDataProviderFileUriCaFile());
+        addTestCase("GCS connection getDataProvider() and getAccessToken() trust ssl_ca_cert_data",
+            \testConnectionDataProviderCaCertData());
+        addTestCase("GCS connection getDataProvider() token exchange rejects untrusted CA",
+            \testConnectionDataProviderWrongCaRejected());
+        set_return_value(main());
+    }
+
+    destructor() {
+        if (hs) {
+            hs.stopImmediate();
+        }
+    }
+
+    private testConnectionDataProviderPlainCaFile() {
+        GcpAuth::clearTokenCache();
+        GoogleCloudStorageRestConnection conn("gcs-plain", "test", sprintf("gcs://127.0.0.1:%d", port), {}, {
+            "gcp_project_id": "test-proj",
+            "gcp_sa_json_path": sa_file,
+            "ssl_ca_file": ca_file,
+        });
+        AbstractDataProvider dp = conn.getDataProvider();
+        hash<auto> hdrs = dp.getRestClientForGenericCall().getDefaultHeaders();
+        assertEq("Bearer test-gcs-token", hdrs.Authorization,
+            "token exchange via conn.getDataProvider() must trust plain-path ssl_ca_file");
+    }
+
+    private testConnectionDataProviderFileUriCaFile() {
+        GcpAuth::clearTokenCache();
+        GoogleCloudStorageRestConnection conn("gcs-uri", "test", sprintf("gcs://127.0.0.1:%d", port), {}, {
+            "gcp_project_id": "test-proj",
+            "gcp_sa_json_path": sa_file,
+            "ssl_ca_file": "file://" + ca_file,
+        });
+        AbstractDataProvider dp = conn.getDataProvider();
+        hash<auto> hdrs = dp.getRestClientForGenericCall().getDefaultHeaders();
+        assertEq("Bearer test-gcs-token", hdrs.Authorization,
+            "token exchange via conn.getDataProvider() must trust file:// ssl_ca_file");
+    }
+
+    private testConnectionDataProviderCaCertData() {
+        GcpAuth::clearTokenCache();
+        GoogleCloudStorageRestConnection conn("gcs-data", "test", sprintf("gcs://127.0.0.1:%d", port), {}, {
+            "gcp_project_id": "test-proj",
+            "gcp_sa_json_path": sa_file,
+            "ssl_ca_cert_data": TestCertificates::CertPem,
+        });
+        assertEq("test-gcs-token", conn.getAccessToken(),
+            "conn.getAccessToken() must trust ssl_ca_cert_data");
+        GcpAuth::clearTokenCache();
+        AbstractDataProvider dp = conn.getDataProvider();
+        hash<auto> hdrs = dp.getRestClientForGenericCall().getDefaultHeaders();
+        assertEq("Bearer test-gcs-token", hdrs.Authorization,
+            "token exchange via conn.getDataProvider() must trust ssl_ca_cert_data");
+    }
+
+    private testConnectionDataProviderWrongCaRejected() {
+        GcpAuth::clearTokenCache();
+        GoogleCloudStorageRestConnection conn("gcs-bad", "test", sprintf("gcs://127.0.0.1:%d", port), {}, {
+            "gcp_project_id": "test-proj",
+            "gcp_sa_json_path": sa_file,
+        });
+        AbstractDataProvider dp = conn.getDataProvider();
+        assertThrows("GCP-AUTH-ERROR", \dp.getRestClientForGenericCall());
+    }
+}
