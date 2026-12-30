@@ -27,7 +27,7 @@
 
 %requires Util
 %requires(reexport) DataProvider >= 3.72
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) FileLocationHandler >= 3.26
 
 %modern
 
@@ -147,6 +147,9 @@ module FixedLengthUtil {
     - @ref FixedLengthUtil::FixedLengthWriteDataProvider "FixedLengthWriteDataProvider" asks the object given with
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()"
       before it keeps a record, if it has neither a path nor a stream
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - a path that is not a regular file, such as a named pipe, is opened once by \c FixedLengthReadDataProvider and can
+      be searched once; before, the search could wait without an end or miss records
       (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @section fixedlengthutil_v1_11 Version 1.11

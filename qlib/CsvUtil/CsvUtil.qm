@@ -29,7 +29,7 @@
 %requires ValueMask
 
 %requires(reexport) DataProvider >= 3.72
-%requires(reexport) FileLocationHandler >= 3.9
+%requires(reexport) FileLocationHandler >= 3.26
 
 %requires yaml
 
@@ -237,6 +237,9 @@ module CsvUtil {
     - @ref CsvUtil::CsvWriteDataProvider "CsvWriteDataProvider" asks the object given with
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()"
       before it keeps a record, if it generates the data in memory
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - a path that is not a regular file, such as a named pipe, is opened once by \c CsvReadDataProvider and can be
+      searched once; before, the search could wait without an end or miss records
       (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @section csvutil_v1_20 Version 1.20

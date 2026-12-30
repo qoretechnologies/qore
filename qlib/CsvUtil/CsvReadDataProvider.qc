@@ -482,6 +482,12 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         */
         *AbstractCsvIterator i;
 
+        #! makes the iterator over the stream that the constructor opened on a path that can be read only once
+        /** The iterator is made when the type or the records are read, as only the thread that makes an iterator can
+            use it (qoretechnologies/qore#10454)
+        */
+        *code<AbstractCsvIterator()> stream_iterator;
+
         #! makes a new iterator over the input of a provider made from a path or data; no value for a stream
         *code new_iterator;
 
@@ -520,17 +526,31 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         is @ref True "True" and \c "headers" is also present; unknown field type
 
         @note The file is opened here, to check that it can be read, and closed again; each search and each read of
-        the record type opens it again (qoretechnologies/qore#9422)
+        the record type opens it again (qoretechnologies/qore#9422).  A path that is not a regular file, such as a named
+        pipe, is opened once, and the provider can be searched once, in the thread that reads the record type if that
+        is read before (qoretechnologies/qore#10454)
     */
     constructor(string path, *hash<auto> opts) {
         object_name = path;
         # the path is the creator's input (qore#7806)
         check_creator_file_access("the path of a CSV read data provider");
+        Qore::InputStream is = new FileInputStream(path);
+        code<AbstractCsvIterator()> make = AbstractCsvIterator sub () {
+            # as CsvFileIterator reads the path
+            return new CsvIterator(CsvByteOrderMark::getLineIterator(is, opts.encoding, opts.eol,
+                opts.encoding_errors), opts);
+        };
+        setInputInfo(make());
+        *string type = hstat(path).type;
+        if (exists type && type != "REGULAR" && type != "DIRECTORY") {
+            # opening a pipe again would wait for another writer and lose what was written to this stream
+            stream_iterator = make;
+            return;
+        }
         # the path, checked above as the creator's input, is opened again for each search (qore#9422)
         new_iterator = AbstractCsvIterator sub () {
             return new CsvFileIterator(path, opts);
         };
-        setInputInfo(new_iterator());
     }
 
     #! Creates the CsvReadDataProvider with the input data stream and optionally an option hash
@@ -551,7 +571,9 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     /** @note With the \c "path" option, the location is opened here, to check that it can be read, and closed again;
         each search and each read of the record type opens it again, in the stricter of the
         @ref url_parse_modes "URL parse mode" of the code that creates the provider and the mode of the code that
-        searches it.  With the \c "stream" option, the provider can be searched once (qoretechnologies/qore#9422)
+        searches it.  With the \c "stream" option, the provider can be searched once (qoretechnologies/qore#9422).
+        A location that can be read only once, such as a named pipe, is opened once, and the provider can be searched
+        once, in the thread that reads the record type if that is read before (qoretechnologies/qore#10454)
     */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
@@ -571,14 +593,24 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
             # each search reads the location in the stricter of the creator's URL parse mode and that of the code that
             # searches
             UrlParseMode creator_url_mode = get_url_parse_mode();
-            new_iterator = AbstractCsvIterator sub () {
-                # the location is read again for each search (qore#9422)
-                Qore::InputStream is = call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
+            code<Qore::InputStream()> open = Qore::InputStream sub () {
+                return call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
                     return FileLocationHandler::getBinaryStreamFromLocation(location);
                 });
-                return new CsvIterator(is, encoding, iopts);
             };
-            setInputInfo(new_iterator());
+            Qore::InputStream is = open();
+            setInputInfo(new CsvIterator(is, encoding, iopts));
+            if (FileLocationHandler::isReadOnceLocation(location)) {
+                # opening a pipe again would wait for another writer and lose what was written to this stream
+                stream_iterator = AbstractCsvIterator sub () {
+                    return new CsvIterator(is, encoding, iopts);
+                };
+                return;
+            }
+            new_iterator = AbstractCsvIterator sub () {
+                # the location is read again for each search (qore#9422)
+                return new CsvIterator(open(), encoding, iopts);
+            };
             return;
         }
         if (copts."data") {
@@ -687,10 +719,19 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 getName());
         }
         stream_searched = True;
-        AbstractCsvIterator rv = i;
+        AbstractCsvIterator rv = getStreamIterator();
         # the search's record iterator releases it when it has read every record
         remove i;
         return rv;
+    }
+
+    #! Returns the iterator over the stream, which is made here for a path that can be read only once
+    private synchronized AbstractCsvIterator getStreamIterator() {
+        if (stream_iterator) {
+            code<AbstractCsvIterator()> make = remove stream_iterator;
+            i = make();
+        }
+        return i;
     }
 
     #! Returns the description of the record type, if any
@@ -712,7 +753,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     private synchronized *hash<string, AbstractDataField> getStreamRecordType() {
         if (!record_type_read) {
             # the type is always read before the stream is taken by a search (getSearchRecordIterator())
-            record_type = readRecordType(i);
+            record_type = readRecordType(getStreamIterator());
             record_type_read = True;
         }
         return record_type;

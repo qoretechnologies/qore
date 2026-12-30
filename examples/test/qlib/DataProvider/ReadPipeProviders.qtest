@@ -26,9 +26,11 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires CsvUtil
 %requires DataProvider
 %requires EdifactUtil
 %requires FileLocationHandler
+%requires FixedLengthUtil
 %requires FsUtil
 %requires Hl7v2Util
 %exec-class ReadPipeProvidersTest
@@ -126,6 +128,50 @@ class ReadPipeProvidersTest inherits QUnit::Test {
                     return new EdifactReadDataProvider({"path": "file://" + path});
                 },
             },
+            "CSV": CsvCase + {
+                "make": AbstractDataProvider sub (string path) {
+                    return new CsvReadDataProvider(path, {"header_names": True});
+                },
+            },
+            "CSV options": CsvCase + {
+                "make": AbstractDataProvider sub (string path) {
+                    return new CsvReadDataProvider({"path": path, "header_names": True});
+                },
+            },
+            "fixed-length": FixedCase + {
+                "make": AbstractDataProvider sub (string path) {
+                    return new FixedLengthReadDataProvider(path, FixedSpec);
+                },
+            },
+            "fixed-length options": FixedCase + {
+                "make": AbstractDataProvider sub (string path) {
+                    return new FixedLengthReadDataProvider({"path": path, "spec": FixedSpec});
+                },
+            },
+        };
+
+        const CsvCase = {
+            "head": "a,b\n1,2\n",
+            "rest": strmul("3," + strmul("4", 7000) + "\n", 12),
+            "found": ("1",) + (map "3", xrange(12)),
+            "err": "CSVREADDATAPROVIDER-ERROR",
+            "keeps": False,
+        };
+
+        const FixedCase = {
+            "head": "ab1" + strmul(" ", 7000) + "\n",
+            "rest": strmul("cd2" + strmul(" ", 7000) + "\n", 12),
+            "found": ("ab",) + (map "cd", xrange(12)),
+            "err": "FIXEDLENGTHREADDATAPROVIDER-ERROR",
+            "keeps": False,
+        };
+
+        const FixedSpec = {
+            "line": {
+                "text": {"length": 2, "type": "string"},
+                "num": {"length": 1, "type": "int"},
+                "rest": {"length": 7000, "type": "string"},
+            },
         };
 
         const EdifactCase = {
@@ -139,6 +185,7 @@ class ReadPipeProvidersTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("ReadPipeProviders", "1.0") {
         addTestCase("searches of a pipe", \searchTest());
+        addTestCase("the record type of CSV data", \csvTypeTest());
         addTestCase("a provider dropped without a search", \dropTest());
         addTestCase("files that can be read again", \fileTest());
         addTestCase("locations", \locationTest());
@@ -154,7 +201,8 @@ class ReadPipeProvidersTest inherits QUnit::Test {
 
     #! Returns what a record is known by
     private static string getMark(hash<auto> rec) {
-        return rec.tag;
+        # the records of fixed-length lines are below "record"
+        return rec.tag ?? (rec.record ?? rec).firstValue().toString();
     }
 
     #! Searches the provider in another thread and returns what it finds, or the error
@@ -200,6 +248,29 @@ class ReadPipeProvidersTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    csvTypeTest() {
+        # the record type is read from the stream of the only search
+        string path = makePipe();
+        PipeWriter writer(path, CsvCase.head, CsvCase.rest);
+        CsvReadDataProvider provider(path, {"header_names": True});
+        assertEq("head written", writer.start());
+        assertEq(("a", "b"), keys provider.getRecordType());
+        assertEq(("a", "b"), keys provider.getRecordType());
+        assertEq(CsvCase.found, (map ReadPipeProvidersTest::getMark($1), provider.searchRecords()));
+        assertEq("written", writer.finish());
+        assertEq(("a", "b"), keys provider.getRecordType());
+
+        # the iterator belongs to the thread that has read the type
+        path = makePipe();
+        writer = new PipeWriter(path, CsvCase.head, CsvCase.rest);
+        provider = new CsvReadDataProvider(path, {"header_names": True});
+        assertEq("head written", writer.start());
+        assertEq(("a", "b"), keys provider.getRecordType());
+        assertEq("ITERATOR-THREAD-ERROR", searchElsewhere(provider));
+        delete provider;
+        assertEq("FILE-WRITE-ERROR", writer.finish());
     }
 
     dropTest() {
