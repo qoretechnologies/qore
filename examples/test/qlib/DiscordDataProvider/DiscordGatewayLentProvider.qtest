@@ -743,22 +743,26 @@ object sub make_own_provider(hash<auto> opts) {
     #! The end of an object whose copy() method raised an exception changes nothing for the original
     copyTest() {
         DiscordWebSocketClient client = getClient("HTTP/1.1");
-        DiscordGatewayDataProvider provider(client);
+        *SignalingProvider provider = new SignalingProvider(client);
         Program p = getBorrower();
         Queue messages();
         p.callFunction("register", provider, messages, False);
         provider.observersReady();
         GatewayConnection conn = checkDelivery(messages, "before");
         int count = client.getObserverCount();
-        assertThrows("COPY-ERROR", "DiscordGatewayDataProvider", sub () { p.callFunction("copy_it", provider); });
+        assertThrows("COPY-ERROR", "SignalingProvider", sub () { p.callFunction("copy_it", provider); });
         assertTrue(client.isOpen(), "after the borrower's attempt");
         assertEq(count, client.getObserverCount());
-        assertThrows("COPY-ERROR", "DiscordGatewayDataProvider", sub () { object c = provider.copy(); });
+        assertThrows("COPY-ERROR", "SignalingProvider", sub () { object c = provider.copy(); });
         assertTrue(client.isOpen(), "after the owner's attempt");
         assertEq(count, client.getObserverCount());
         conn.message("later");
         assertEq("later", messages.get(30s), "the original still gets the events");
+        Queue ended = provider.ended;
+        # the queue has no signal of the refused copies
+        assertTrue(ended.empty(), "the attempts deleted nothing of the original");
         remove provider;
+        assertTrue(ended.get(30s), "the provider is gone");
         checkClosed(client);
     }
 
