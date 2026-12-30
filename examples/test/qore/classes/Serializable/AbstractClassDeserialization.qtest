@@ -30,6 +30,16 @@ class Square inherits Shape {
     }
 }
 
+class Marker inherits Serializable {
+    public {
+        int id = 1;
+    }
+}
+
+object sub make_marker() {
+    return new Marker();
+}
+
 object sub make_shape() {
     return new Shape();
 }
@@ -52,6 +62,34 @@ class Square inherits Shape {
     int area() {
         return 36;
     }
+}
+
+# counts each run of its own code
+class Marker inherits Serializable {
+    public {
+        int id = 1;
+        static int constructed = 0;
+        static int restored = 0;
+        static int destroyed = 0;
+    }
+    constructor() {
+        ++constructed;
+    }
+    destructor() {
+        ++destroyed;
+    }
+    private:internal deserializeMembers(*hash<auto> members) {
+        ++restored;
+        id = members.id;
+    }
+}
+
+hash<string, int> sub get_marker_counts() {
+    return {
+        \"constructed\": Marker::constructed,
+        \"restored\": Marker::restored,
+        \"destroyed\": Marker::destroyed,
+    };
 }
 
 auto sub read_binary(binary data) {
@@ -82,6 +120,7 @@ auto sub read_trusted(binary data) {
         reader.parse(ReaderSource, "reader");
 
         addTestCase("an object of an abstract class is refused", \refusedTest());
+        addTestCase("the classes of all objects are checked before the first object is made", \allCheckedFirstTest());
         addTestCase("an object of an implementing subclass is read", \implementedTest());
         addTestCase("an object of a class that is not abstract is read", \writerTest());
         set_return_value(main());
@@ -122,6 +161,37 @@ auto sub read_trusted(binary data) {
         checkRefused(shape, "object");
         checkRefused((square, shape), "list");
         checkRefused({"first": square, "second": {"shape": shape}}, "hash");
+    }
+
+    #! No object is made if the class of a later object in the data is refused
+    allCheckedFirstTest() {
+        object marker = writer.callFunction("make_marker");
+        object shape = writer.callFunction("make_shape");
+        # the class is allowed, and its counters work
+        object o = reader.deserialize(Serializable::serialize(marker));
+        assertEq({"constructed": 0, "restored": 1, "destroyed": 0}, reader.callFunction("get_marker_counts"));
+        delete o;
+        assertEq({"constructed": 0, "restored": 1, "destroyed": 1}, reader.callFunction("get_marker_counts"));
+
+        checkRefused((marker, shape), "allowed object first");
+        assertEq({"constructed": 0, "restored": 1, "destroyed": 1}, reader.callFunction("get_marker_counts"));
+
+        # the type of an object is checked right after the object is made; the classes of all objects are checked before
+        hash<SerializationInfo> single = Serializable::serializeToData(marker);
+        assertRegex("Marker$", single._index."0"._class);
+        single._index."0"._object_type = "NoSuchObjectType";
+        hash<SerializationInfo> both = Serializable::serializeToData((marker, shape));
+        # the list is in the index as well
+        list<string> objects = select keys both._index, both._index{$1}.hasKey("_class");
+        assertEq(2, objects.size());
+        assertRegex("Marker$", both._index{objects[0]}._class);
+        assertRegex("Shape$", both._index{objects[1]}._class);
+        both._index{objects[0]}._object_type = "NoSuchObjectType";
+        assertThrows("DESERIALIZATION-ERROR", "_object_type", \reader.callFunction(), ("read_hash", single));
+        assertThrows("ABSTRACT-CLASS-ERROR", "Shape.*area", \reader.callFunction(), ("read_hash", both));
+        assertThrows("DESERIALIZATION-ERROR", "_object_type", \reader.deserialize(), single);
+        assertThrows("ABSTRACT-CLASS-ERROR", "Shape.*area", \reader.deserialize(), both);
+        assertEq({"constructed": 0, "restored": 1, "destroyed": 1}, reader.callFunction("get_marker_counts"));
     }
 
     implementedTest() {
