@@ -339,8 +339,8 @@ class OpenApi3NotTest inherits QUnit::Test {
                 {"b": 1}),
             ("member of allOf", closed + {"allOf": (no_a,)}, value, True, {"b": 1}),
             ("alternative", closed + {"anyOf": ({"type": "object"} + no_a,)}, value, True, {"b": 1}),
-            # the property is left out by the schema of the object, and not by the alternative
-            ("declared by an alternative", open + {"anyOf": (closed + no_a,)}, value, False, value),
+            # the alternative now supplies the converted object
+            ("declared by an alternative", open + {"anyOf": (closed + no_a,)}, value, True, {"b": 1}),
             ("property", {"type": "object", "properties": {"o": closed},
                 "not": {"properties": {"o": {"required": ("a",)}}}},
                 {"o": value}, True, {"o": {"b": 1}}),
@@ -357,7 +357,7 @@ class OpenApi3NotTest inherits QUnit::Test {
                 row[0] + ", sent");
             # what is sent
             auto sent = row[2];
-            plain{name}.check(True, True, "/", "POST", "value", \sent);
+            (row[3] ? schemas : plain){name}.check(True, True, "/", "POST", "value", \sent);
             assertEq(make_json(row[4]), make_json(sent), row[0]);
             # the same text, received
             assertEq(row[3] ? NotSchemaRows::Valid : NotSchemaRows::Invalid,

@@ -94,6 +94,9 @@ module AsyncApi {
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
 
+    @section asyncapi_1_11 AsyncApi v1.11
+    - values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
+
     @section asyncapi_1_10 AsyncApi v1.10
     - a \c not is applied to values and is evaluated by the text of its schema; before, it had no effect.  A value for
       which it cannot be decided is refused with an error that names the reason (see @ref asyncapi_not).  Documents with
@@ -1881,7 +1884,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Returns a value as a \c "not" sees it: as it is received, or as this schema sends it
     /** A single value for an array is an array with one element, as the check accepts it.  A value that is sent is
-        converted like by the check; the alternatives of a composition convert nothing.
+        converted by the first matching alternative, as in the check.
 
         @param serialize if the value is sent
         @param value the value, which another schema of a composition can have converted
@@ -1908,12 +1911,52 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return getOwnNotValue(serialize, getMemberValue(serialize, value, before), before);
     }
 
-    #! Returns a value as the members of the \c "allOf" send it one after the other
-    /** The alternatives do not convert a value that is sent, but they have the formats of received dates
-    */
+    #! Apply all members of allOf, then the selected alternatives
     private:internal auto getMemberValue(bool serialize, auto value, hash<auto> before) {
-        list<auto> members = (allOf ?? ()) + (serialize ? () : (oneOf ?? ()) + (anyOf ?? ()));
-        return foldl $2.getNotValue(serialize, $1, before), (value,) + members;
+        # A received value retains its wire representation for "not". Only the format of a date
+        # can come from the members. Probing a received value here would recursively recheck its own "not".
+        if (!serialize) {
+            list<auto> members = (allOf ?? ()) + (oneOf ?? ()) + (anyOf ?? ());
+            return foldl $2.getNotValue(False, $1, before), (value,) + members;
+        }
+        foreach SchemaObject member in (allOf) {
+            value = member.getNotValue(serialize, value, before);
+        }
+        value = getAlternativeValue(serialize, oneOf, value, before);
+        return getAlternativeValue(serialize, anyOf, value, before);
+    }
+
+    #! Returns the value that the alternatives of a composition send: if it differs, that of the first one that accepts it
+    private:internal auto getAlternativeValue(bool serialize, *list<SchemaObject> schemas, auto value,
+            hash<auto> before) {
+        list<auto!> found = ();
+        # A scalar already wrapped by this array cannot enter that alternative again, including in the
+        # validation that selects a wire representation when the alternatives differ.
+        *list<SchemaObject> matching = select schemas, !(value.typeCode() == NT_HASH
+            && $1.excludesObject(before.value ?? value)) && !(value.typeCode() != NT_LIST && $1.type == "array"
+            && (before.lists{get_object_unique_hash($1)} || Priv::wrapping_arrays{get_object_unique_hash($1)}));
+        bool same = True;
+        foreach SchemaObject schema in (matching) {
+            push found, schema.getNotValue(serialize, value, before);
+            same = same && (found[0] === found[$#] || NotSchemaCheck::isSameValue(found[0], found[$#]));
+        }
+        foreach SchemaObject schema in (same ? () : matching) {
+            on_exit NotSchemaValue::give(schema);
+            try {
+                auto candidate = value;
+                NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
+                    {"value": found[$#]}));
+                schema.check(serialize, before.request, "", "", "", \candidate);
+                return found[$#];
+            } catch (hash<ExceptionInfo> ex) {
+                # this alternative does not accept the value, unless its check failed or was ended
+                if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
+                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+            }
+        }
+        return found ? found[0] : value;
     }
 
     #! Returns a value as this schema sends it without its composition
@@ -1995,7 +2038,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             budget.leave(mode);
         }
 
-        # each schema of a composition can convert the value, and only this one converts it after its alternatives
+        # Each schema of a composition can convert the value.
         *NotSchemaValue outermost;
         if (!not_value && ((uses_not ?? True) || (serialize && (uses_byte ?? True)))
             && (allOf || oneOf || anyOf || notSchema)) {
@@ -2032,6 +2075,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Handle oneOf - must match exactly one schema
         if (oneOf) {
             int matches = 0;
+            auto accepted;
             NotSchemaAlternatives alternatives(not_value);
             foreach SchemaObject schema in (oneOf) {
                 if (mode == ValueCheckAccess::Counted) {
@@ -2044,7 +2088,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     auto testVal = value;
                     NotSchemaValue::give(schema, not_value);
                     schema.check(serialize, request, channel, operation, pname, \testVal);
-                    matches += alternatives.isClear() ? 1 : 0;
+                    if (alternatives.isClear()) {
+                        accepted = testVal;
+                        ++matches;
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         # it is not known if this schema accepts the value
@@ -2059,6 +2106,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             if (matches > 1) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y matches multiple oneOf schemas", pname);
+            }
+            if (matches) {
+                value = accepted;
             }
         }
 
@@ -2078,6 +2128,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     NotSchemaValue::give(schema, not_value);
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     if (alternatives.isClear()) {
+                        value = testVal;
                         matched = True;
                         break;
                     }
