@@ -14,7 +14,7 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 SOURCES = sorted((REPO / "qlib" / "HttpClientIo").glob("*.q[cm]"))
 
 # the methods that may call recordClose(): each closes the connection also if its logger raises an error
-RECORDERS = {"closeRecorded", "releaseConnectionIntern", "handleConnectionResult"}
+RECORDERS = {"closeRecorded", "releaseConnectionIntern", "handleConnectionError", "handleConnectionClosed"}
 
 # the calls that close a connection
 CLOSE = re.compile(r"(?:\btry \{ )?(?:(?:[\w.\[\]]+\.)?close\(\)|closeRecorded\w*\(|closeOutsidePool\(|"
