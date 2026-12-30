@@ -107,29 +107,27 @@ printf("slice 2b: %y\n", l2b);
 # Takes a slice of different parts of the list
 list l3 = l[3,2..1,0];
 printf("slice 3: %y\n", l3);
-
-# -------------------------
-# the output is as follows:
-
+    @endcode \n
+    The output is as follows:
+    @verbatim
 slice 1a: [1, 2]
 slice 1b: [1, 2]
 slice 1c: [1, 2]
 slice 2a: [4, 3]
 slice 2b: [4, 3]
-slice 3: [4, 3, 2, 1];
-    @endcode \n
+slice 3: [4, 3, 2, 1]
+    @endverbatim \n
 
     When making a slice of a list with a list of elements and referring to an element index that does not exist,
     @ref nothing is returned for that list element in the resulting list as in the following example:
     @code{.py}
 list<int> l = (1, 2, 3, 4);
 printf("%y\n", l[2,4,6]);
-
-# -------------------------
-# the output is as follows:
-
-[3, null, null]
     @endcode
+    The output is as follows:
+    @verbatim
+[3, null, null]
+    @endverbatim
 
     @see
     - @ref list_type, @ref softlist_type
@@ -209,7 +207,7 @@ int port = ARGV.get(1, 8080).toInt(); # 8080 if there is no second argument
     @par Examples:
     @code{.py}
 buffer<int64> ids = new buffer<int64>((10, 20, 30));
-assert ids[0] == 10;
+@assert(ids[0] == 10);
 ids[1] = 25;
 
 buffer<int64> empty_ids = buffer<int64>::sized(1000);       # zero-filled
@@ -217,7 +215,7 @@ buffer<int64> retry_counts = buffer<int64>::filled(1000, 3);
 buffer<int64> retry_counts_named = buffer<int64>::filled(size: 1000, value: 3);
 
 buffer<*float64> scores = new buffer<*float64>((1.5, NULL, 4.25));
-assert scores[1] === NOTHING;
+@assert(scores[1] === NOTHING);
 
 buffer<*float64> missing_scores = buffer<*float64>::filled(1000, NOTHING);
 
@@ -225,9 +223,9 @@ buffer<*string> names = new buffer<*string>(("Alice", NOTHING, "Carol"));
 buffer<string> blanks = buffer<string>::filled(3, "");
 
 buffer<decimal128> amounts = new buffer<decimal128>((12.34n, 56.70n));
-assert amounts.sum() == 69.04n;
+@assert(amounts.sum() == 69.04n);
 
-foreach float score in (scores) {
+foreach *float score in (scores) {
     if (exists score) {
         printf("score=%f\n", score);
     }
@@ -278,7 +276,7 @@ if (measurements.externalStorage() || measurements.deviceStorage()) {
     measurements = measurements.clone();  # owned mutable host copy
 }
 
-assert measurements.hostStorage();
+@assert(measurements.hostStorage());
     @endcode
 
     Reads that have an exception sink, including indexing, iteration, \c toList(), reductions, ColumnarResult
@@ -322,11 +320,11 @@ buffer<bool> before_c = names < "C";     # buffer<bool>((True, True, False))
     Numeric and boolean buffers provide dense reductions:
     @code{.py}
 buffer<int64> ids = new buffer<int64>((10, 20, 30));
-assert ids.count() == 3;
-assert ids.sum() == 60;
-assert ids.mean() == 20.0;
-assert ids.min() == 10;
-assert ids.max() == 30;
+@assert(ids.count() == 3);
+@assert(ids.sum() == 60);
+@assert(ids.mean() == 20.0);
+@assert(ids.min() == 10);
+@assert(ids.max() == 30);
     @endcode
     String buffers do not provide numeric reductions; calling \c sum(), \c mean(), \c min(), or \c max() on
     \c buffer<string> raises \c BUFFER-OPERATION-ERROR.
@@ -633,15 +631,14 @@ printf("slice 3: %y\n", h.("x", "random"));
 
 # Creates an empty hash because hash h does not contain keys "abc" or "xyz".
 printf("slice 4: %y\n", h.("abc", "xyz"));
-
-# -------------------------
-# the output is as follows:
-
+    @endcode \n
+    The output is as follows:
+    @verbatim
 slice 1: {a: 3, b: 5}
 slice 2: {x: "test", y: 0, float: 2.71828}
 slice 3: {x: "test"}
 slice 4: {}
-    @endcode \n
+    @endverbatim \n
 
     All keys matching with the original hash's key-value pairs will be included in the newly created hash. Keys which are not in the original hash will be silently ignored.
 
