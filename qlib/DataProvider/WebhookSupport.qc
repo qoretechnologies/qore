@@ -668,8 +668,8 @@ public class WebhookTriggerState {
     /** This is for a webhook whose registration ended after the trigger was stopped, and for the stop itself.  An error
         of the service is only logged.  If the calling code was stopped (see @ref WebhookDelivery::isStop()), this
         object keeps \a id, and the next stop with stopWebhook(), also the one of the destructor, deletes the webhook at
-        the service.  A destructor runs with the cancellation of its thread deferred, but the limits of a sandbox apply
-        to it as well.
+        the service.  A destructor runs with the cancellation of its thread deferred, and when a limit of a sandbox was
+        reached before, it has a limited time (see @ref sandbox_limit_cleanup).
 
         @param unregister called with \a id to delete the webhook at the service
         @param id what finds the webhook at the service
