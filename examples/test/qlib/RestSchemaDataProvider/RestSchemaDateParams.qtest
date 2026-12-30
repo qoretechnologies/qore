@@ -172,6 +172,19 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
         swp.doRequest(args, {"path_vars": vars});
         handler.paths.get();
         assertEq(("false", "false,true"), handler.fields.get());
+        # Both the request and its headers can be inferred as homogeneous hashes.
+        swp.doRequest({"header": {"X-Flag": True}}, {"path_vars": vars});
+        handler.paths.get();
+        assertEq(("true", NOTHING), handler.fields.get());
+        swp.doRequest({"header": {"x-flag": True}}, {"path_vars": vars});
+        handler.paths.get();
+        assertEq(("true", NOTHING), handler.fields.get());
+        swp.doRequest({"header": {"x-flags": (True, False)}}, {"path_vars": vars});
+        handler.paths.get();
+        assertEq((NOTHING, "true,false"), handler.fields.get());
+        swp.doRequest({"query": {"v": True}, "header": {"x-flag": True}}, {"path_vars": vars});
+        assertEq("flags/true?v=true", handler.paths.get());
+        assertEq(("true", NOTHING), handler.fields.get());
         req.query.filter = {"n": 7, "note": "a,b"};
         oap.doRequest(req);
         assertEq("flags/true?v=false&values=true,false&n=7&note=a%2Cb", handler.paths.get());

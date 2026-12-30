@@ -138,6 +138,9 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             # Swagger advertises request headers as strings. Format native booleans before a soft string
             # conversion turns them into digits or rejects a list. Leave explicitly supplied text alone.
             if (req.typeCode() == NT_HASH && req.header.typeCode() == NT_HASH) {
+                # The input may constrain both hashes to the original boolean or list type.
+                hash<auto> hdr = {} + req.header;
+                bool changed = False;
                 hash<auto> headers;
                 foreach auto field in ((pio.parameters + op.parameters).iterator()) {
                     if (field.inLoc != "header") {
@@ -145,24 +148,29 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
                     }
                     string key = field.name.lwr();
                     # The operation follows the path. Only its spelling is published in the request type.
-                    if (headers{key} && req.header.hasKey(headers{key}.name)) {
-                        auto inherited = remove req.header{headers{key}.name};
-                        if (!req.header.hasKey(field.name)) {
-                            req.header{field.name} = inherited;
+                    if (headers{key} && hdr.hasKey(headers{key}.name)) {
+                        changed = True;
+                        auto inherited = remove hdr{headers{key}.name};
+                        if (!hdr.hasKey(field.name)) {
+                            hdr{field.name} = inherited;
                         }
                     }
                     headers{key} = field;
                 }
                 foreach auto field in (headers.iterator()) {
                     if (field instanceof TypedParameter) {
-                        auto value = req.header{field.name};
+                        auto value = hdr{field.name};
                         if ((field.type == "boolean" && value.typeCode() == NT_BOOLEAN)
                                 || (field.type == "array" && field.items.type == "boolean"
                                     && value.typeCode() == NT_LIST)) {
                             field.check(True, True, uri_path, op.method, field.name, \value);
-                            req.header{field.name} = value;
+                            hdr{field.name} = value;
+                            changed = True;
                         }
                     }
+                }
+                if (changed) {
+                    req = {} + req + {"header": hdr};
                 }
             }
             push sw_raw_req_stack, extractRawParamStrings(req);
