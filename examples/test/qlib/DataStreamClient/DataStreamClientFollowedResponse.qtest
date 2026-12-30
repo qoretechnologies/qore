@@ -12,6 +12,8 @@
 %requires yaml
 %requires DataStreamUtil
 %requires DataStreamClient
+%requires RestClientIo
+%requires DataStreamClientIo
 %requires QUnit
 
 %exec-class DataStreamClientFollowedResponseTest
@@ -28,6 +30,21 @@ class ConnectFirstClient inherits DataStreamClient {
 
     private DataStreamProtocol getEffectiveProtocol() {
         return DataStreamProtocol::Connect;
+    }
+}
+
+#! The same for DataStreamClientIo
+class ConnectFirstClientIo inherits DataStreamClientIo {
+    constructor(int port) : DataStreamClientIo({
+        "url": sprintf("http://127.0.0.1:%d", port),
+        "data": "yaml",
+        "timeout": 10000,
+        "protocol": "auto",
+    }) {
+    }
+
+    private bool useConnectForRecv(string method, string path) {
+        return True;
     }
 }
 
@@ -61,6 +78,17 @@ class DataStreamClientFollowedResponseTest inherits QUnit::Test {
             addTestCase(way + ", auto: the target of the redirect refuses the protocol", \refusedTest(), (way,));
             addTestCase(way + ", connect: an error after a redirect", \connectErrorTest(), (way,));
         }
+        foreach list<string> way in (Ways + (("raw-send", "datastream"), ("raw-recv", "datastream"))) {
+            foreach string method in (("POST", "PUT")) {
+                addTestCase(sprintf("%s, %s: the target of the redirect that answers a %s is gone", way[0], way[1],
+                    method), \goneTest(), (way[0], way[1], method));
+            }
+        }
+        foreach bool io in ((False, True)) {
+            addTestCase(sprintf("the server refuses the protocol and is gone%s", io ? ", DataStreamClientIo" : ""),
+                \fallbackTest(), (io,));
+        }
+        addTestCase("a signature that fails after an earlier request", \signerTest());
         set_return_value(main());
     }
 
@@ -106,6 +134,96 @@ class DataStreamClientFollowedResponseTest inherits QUnit::Test {
         assertEq(("POST /create", "GET /result"), (seen.get(10s), seen.get(10s)), error.desc);
         assertRegex("429", error.desc, error.err);
         assertFalse(error.desc =~ /303/, error.desc);
+    }
+
+    #! The error says that the server got the write if only the target of its redirect cannot be reached
+    goneTest(string way, string protocol, string method) {
+        Queue held();
+        Queue seen();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        int port = startLostServer(seen, held, done, 303, {"Location": "/result"});
+        DataStreamClient client = getClient(port, way, protocol);
+        *hash<ExceptionInfo> error;
+        try {
+            DataStreamClientFollowedResponseTest::send(client, way, NOTHING, method);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq(method + " /create", seen.get(10s), error.desc);
+        assertEq("SOCKET-CONNECT-ERROR", error.err, error.desc);
+        assertEq(method == "POST" ? True : NOTHING, get_exception_arg_hash(error.arg).request_sent);
+        assertEq(method == "PUT", RestClientIo::canRepeatRequest(method, error));
+    }
+
+    #! The same if the server refuses the protocol and is gone when the write is sent in the other one
+    fallbackTest(bool io) {
+        Queue held();
+        Queue seen();
+        Counter done(1);
+        on_exit assertEq(0, done.waitForZero(30s));
+        int port = startLostServer(seen, held, done, 415, {});
+        RestClient::AbstractRestClient client = io ? new ConnectFirstClientIo(port) : new ConnectFirstClient(port);
+        *hash<ExceptionInfo> error;
+        try {
+            call_object_method(client, "recvDataStream", sub (auto item) {}, sub (*string err) {}, "POST", "create",
+                {"id": 1});
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("POST /create", seen.get(10s), error.desc);
+        assertEq(io ? "HTTPCLIENT-CONNECT-ERROR" : "SOCKET-CONNECT-ERROR", error.err, error.desc);
+        assertEq(True, get_exception_arg_hash(error.arg).request_sent);
+        assertFalse(RestClientIo::canRepeatRequest("POST", error));
+    }
+
+    #! Starts a server that is gone after its first answer; returns its port
+    /** \a held gets a socket that holds the port without listening on it, so that no other server gets it
+    */
+    private int startLostServer(Queue seen, Queue held, Counter done, int status, hash<auto> headers) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        background sub () {
+            on_exit done.dec();
+            on_error seen.push($1.err);
+            Socket peer = listener.accept(10s);
+            on_exit peer.close();
+            string request = DataStreamClientFollowedResponseTest::readRequest(peer);
+            listener.close();
+            Socket holder();
+            holder.bind(sprintf("127.0.0.1:%d", port), True);
+            held.push(holder);
+            peer.sendHTTPResponse(status, "Answer", "1.1", headers + {"Connection": "close"});
+            seen.push(request);
+        }();
+        return port;
+    }
+
+    #! The information about an earlier request does not say that this one was sent
+    signerTest() {
+        foreach RestClient::RestClient client in (
+            new RestClient::RestClient({"url": "http://127.0.0.1:1", "data": "json"}, True),
+            getClient(1, "request", "datastream"),
+        ) {
+            hash<auto> info = {
+                "response-code": 200,
+                "response-headers": {"status_code": 200},
+                "redirects": ({"status_code": 303},),
+            };
+            *hash<ExceptionInfo> error;
+            try {
+                client.doSignedRequest("X-Signature", string sub (hash<auto> request) {
+                    throw "SOCKET-CONNECT-ERROR", "the signer cannot be reached";
+                }, "POST", "create", {"id": 1}, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertEq("SOCKET-CONNECT-ERROR", error.err, error.desc);
+            assertNothing(get_exception_arg_hash(error.arg).request_sent, client.className());
+            assertTrue(RestClientIo::canRepeatRequest("POST", error), client.className());
+        }
     }
 
     #! The header returned is that of the target of the redirect

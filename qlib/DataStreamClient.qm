@@ -27,7 +27,7 @@
 
 %requires Util >= 3.0
 %requires(reexport) DataStreamUtil >= 1.14
-%requires RestClient >= 2.51
+%requires RestClient >= 2.56
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil >= 1.7
@@ -215,6 +215,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     - the error of a stream keeps its own code when its argument cannot be masked, which is then not given
     - fixed the response of a request that was redirected: the status, the headers and the data are those of the target
       of the redirect, not of the redirect itself
+    - the error of a write that a redirect answered says so in its argument (\c request_sent), as with
+      @ref RestClient::RestClient "RestClient" (qore#10441)
 
     @subsection datastreamclient_v1_23 DataStreamClient v1.23
     - the constructor keeps the default headers that
@@ -598,6 +600,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                     method, http_mask_url(path), protocol_mode);
             }
         }
+        clearResponseInfo(\info);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -641,7 +644,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
 
         # prepare path
@@ -673,6 +676,11 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
             }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
                     && !exists info.redirects && isConnectRejection(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -798,6 +806,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 # the reference does not take a hash
             }
         }
+        clearResponseInfo(\info);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -881,7 +890,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
 
         # tracks observed response status, Connect protocol flag, and source usage
@@ -909,6 +918,11 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
             }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
                     && !exists info.redirects && isConnectRejection(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -1101,6 +1115,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 # the reference does not take a hash
             }
         }
+        clearResponseInfo(\info);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -1121,7 +1136,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
 
         # prepare path
@@ -1166,6 +1181,11 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
             }
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
                     && !exists info.redirects && isConnectRejection(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -1268,6 +1288,7 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Accept header would throw
         *hash<auto!> req_hdr = hdr;
+        clearResponseInfo(\info);
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
         on_error {
@@ -1288,7 +1309,7 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? req_hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
         if (!(select keys req_hdr, $1.lwr() == "accept")) {
             req_hdr.Accept = DataStreamMimeTypeYaml;
@@ -1342,6 +1363,7 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Content-Type header would throw
         *hash<auto!> req_hdr = hdr;
+        clearResponseInfo(\info);
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
         on_error {
@@ -1362,7 +1384,7 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
                 return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? req_hdr));
             });
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, safe.desc, getAnsweredErrorArg(method, safe.err, safe.arg, info);
         }
         hash<auto> rvhdr;
         code mrecv_callback = sub (hash<auto> h) {
@@ -1647,6 +1669,25 @@ rest.setContentEncoding("gzip");
         return h.hdr && (!rhdr || h.hdr.status_code.typeCode() == NT_INT);
     }
 
+    #! Removes the response of an earlier request from the request information
+    private:internal static clearResponseInfo(*reference<hash<auto>> info) {
+        if (info) {
+            info -= RestClient::RedirectedRequest::ResponseInfoKeys;
+        }
+    }
+
+    #! Returns the argument of an error of a request, which says that the request was sent if the server answered it
+    /** The server got the request if it answered it with a redirect or with an authentication challenge that HTTPClient
+        answers; a proxy that refused it did not send it on
+    */
+    private:internal static auto getAnsweredErrorArg(string method, string err, auto arg, *hash<auto> info) {
+        *int code = info."response-code" ?? info."response-headers".status_code;
+        if (exists info.redirects || (code && code != 407)) {
+            return RestClient::RedirectedRequest::getSentErrorArg(method, err, arg, exists info.redirects);
+        }
+        return arg;
+    }
+
     #! Returns a receive callback that reads each response with a callback of its own
     /** HTTPClient gives the header of a redirect that it follows, and then the response of its target
 
@@ -1725,7 +1766,9 @@ rest.setContentEncoding("gzip");
             } catch () {
                 # the reference does not take a hash
             }
+            rethrow $1.err, $1.desc, getAnsweredErrorArg(m, $1.err, $1.arg, info);
         }
+        clearResponseInfo(\info);
         /* we cannot just receive standard HTTP chunked data here since any Content-Encoding will not be
             respected, and any DataStream content encoding can only be applied to each chunk separately.  Therefore
             we have to intercept the chunked messages here to build the respose data and also capture the headers

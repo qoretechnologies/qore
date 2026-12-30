@@ -512,8 +512,11 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
 /** @page restclientrelnotes Release Notes
 
     @section restclientv2_56 RestClient v2.56
-    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
-      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
+    - a connect error after a redirected write, or after a write that the server answered and that is sent again
+      with another login, carries \c request_sent set to @ref True in its argument.  A non-hash argument such as an
+      error number is available under \c original_arg (qore#10441).
+      This includes a request whose authentication challenge \c HTTPClient answers, and a target of a redirect that
+      answers with status 429, as it refused its own request and not the write
 
     @section restclientv2_55 RestClient v2.55
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -4266,6 +4269,36 @@ public hashdecl RefusedRedirectInfo {
     @since RestClient 2.46
 */
 public class RedirectedRequest {
+    public {
+        #! The keys of the request information that an answer of the server sets
+        /** @since RestClient 2.56
+        */
+        const ResponseInfoKeys = ("redirects", "response-code", "response-headers");
+    }
+
+    #! Returns the argument of an error of a request that the server got
+    /** @param method the method of the request
+        @param err the code of the error
+        @param arg the argument of the error
+        @param redirected if a redirect answered the request
+
+        @return the argument; for a request that is not idempotent, \c request_sent is @ref True in it if the error is
+        that of a connection or a refused request, as the server got an earlier request, or if the target of a redirect
+        answered with status 429, as it refused its own request and not the one that the redirect answered
+
+        @since RestClient 2.56
+    */
+    static auto getSentErrorArg(string method, string err, auto arg, *bool redirected) {
+        if (HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+            return arg;
+        }
+        arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(err, arg);
+        if (redirected && arg.typeCode() == NT_HASH && arg.hasKey("status_code") && arg.status_code == 429) {
+            return {} + arg + {"request_sent": True};
+        }
+        return arg;
+    }
+
     #! Returns information about a redirect that already answered the original request, if there is one
     /** A redirect with status 303, or with status 301 or 302 for \c POST, is the answer to the original request: its
         target is requested with \c GET.
@@ -16729,6 +16762,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *code response_receiver = sent_token_request.receiver;
         # a renewal that ended since the request started; later attempts count from their own start
         *int start_renewals = rest_client_logins{id}.renewals;
+        # if the server answered the request: a later error, such as that of a repetition with another login, says that
+        # the request was sent
+        bool answered = False;
+        on_error {
+            if (answered) {
+                rethrow $1.err, $1.desc, RedirectedRequest::getSentErrorArg(m, $1.err, $1.arg);
+            }
+        }
         while (True) {
             int renewals = start_renewals ?? login_result.count;
             remove start_renewals;
@@ -16757,9 +16798,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 prior_redirects = info.redirects;
             }
             try {
-                # the information has the redirects of this request only, not of an earlier request
-                if (info.redirects) {
-                    info -= "redirects";
+                # the information has the redirects and the response of this request only, not of an earlier request
+                if (info) {
+                    info -= RedirectedRequest::ResponseInfoKeys;
                 }
                 on_exit {
                     if (prior_redirects) {
@@ -16820,6 +16861,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         ? send(send_body, send_method, send_path, hdr, False, \info, True)
                         : send(send_body, send_method, send_path, hdr, False, \info);
                 }
+                answered = True;
                 # before anything that can raise an exception
                 if (response_receiver) {
                     response_receiver(h);
@@ -16888,12 +16930,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (negotiate_retry && info."response-code" == 401 && (!refused || refused.repeat)
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
                     negotiate_retry = False;
+                    answered = True;
                     debug("RestClient retrying with Kerberos/SPNEGO Negotiate Authorization header");
                     continue;
                 }
                 if (retry && (!refused || refused.same_origin)
                         && needsOtherLogin(hdr.Authorization, ex, info)) {
                     on_error rethrow;
+                    answered = True;
                     add_note = exists refused;
                     detail("RestClient: authorization error; trying to acquire a new token");
                     getNewTokenForResponse(\refused, hdr.Authorization, renewals);
@@ -16905,13 +16949,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         continue;
                     }
                 }
+                # HTTPClient answers a Basic or Digest challenge itself; only the origin server got the request then,
+                # not a proxy that refused it
+                if (info."response-code" && info."response-code" != 407) {
+                    answered = True;
+                }
                 # HTTPClient records a redirect even if connecting to its target fails (qore#10441).
-                if (info.redirects && inlist(toupper(m), ("POST", "PATCH"))) {
-                    ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
-                    if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH
-                            && ex.arg.hasKey("status_code") && ex.arg.status_code == 429) {
-                        ex.arg = {} + ex.arg + {"request_sent": True};
-                    }
+                if (info.redirects || prior_redirects) {
+                    ex.arg = RedirectedRequest::getSentErrorArg(m, ex.err, ex.arg, True);
                 }
                 # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
                 # example) can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
@@ -20793,6 +20838,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         hash<auto> info;
         #! Inner poll operation for the HTTP I/O
         AbstractPollOperation poller;
+        #! If the server answered the request
+        bool submitted = False;
         #! Goal reached flag
         bool goal_reached = False;
         #! Output (deserialized response)
@@ -20891,7 +20938,12 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
             }) ?? {};
             # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
             set_masked_chain(safe.next);
-            rethrow safe.err, add_note ? RedirectedRequest::addNote(safe.desc, refused) : safe.desc, safe.arg;
+            auto arg = safe.arg;
+            if (submitted) {
+                arg = RedirectedRequest::getSentErrorArg(method, safe.err, arg,
+                    exists (prior_redirects ?? info.redirects));
+            }
+            rethrow safe.err, add_note ? RedirectedRequest::addNote(safe.desc, refused) : safe.desc, arg;
         }
         while (True) {
             # a refused response that is not requested again is processed when the new token was received
@@ -20941,6 +20993,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
             if (state == SPS_SEND_REQUEST || state == SPS_AUTH_RETRY) {
                 hash<auto> resp = refused_response ?? poller.getOutput();
+                # a later error, such as that of a repetition with another login, says that the server got the request
+                submitted = True;
                 if (!refused_response && prior_redirects) {
                     resp.info.redirects = prior_redirects + (resp.info.redirects ?? ());
                 }

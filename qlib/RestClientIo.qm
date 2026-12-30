@@ -290,8 +290,9 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_42 Version 1.42
-    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
-      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
+    - a connect error after a redirected write, or after a write that the server answered and that is sent again
+      with another login, carries \c request_sent set to @ref True in its argument.  A non-hash argument such as an
+      error number is available under \c original_arg (qore#10441).
 
     @subsection restclientio_v1_41 Version 1.41
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -4323,8 +4324,10 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             hash<auto> prepared;
             # follows redirects; created with the first request as it was sent
             *HttpRedirectFollower rf;
+            # if the server answered the request
+            bool answered = False;
             on_error {
-                if (rf && rf.getRedirects() && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                if (answered && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
                     rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.err, $1.arg);
                 }
             }
@@ -4354,6 +4357,9 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     hash<auto> response_start = readSseResponseStart(stream, method,
                         path, deadline);
                     *hash<auto> response = response_start.response;
+                    if (response) {
+                        answered = True;
+                    }
                     if (!redirected && !negotiate_retried && response && response.status_code == 401
                             && !request_context.authentication_given
                             && tryNegotiateAuthRetry(response.headers ?? {}, \hdr,
@@ -5377,8 +5383,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
             add_note = refused && isRefusedResponse(raw_resp);
 
+            # the server got the request: a later error, such as that of a repetition with another login, says so
             on_error {
-                if (raw_resp.redirects && inlist(toupper(method), ("POST", "PATCH"))) {
+                if (!HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
                     rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.err, $1.arg);
                 }
             }
@@ -8255,6 +8262,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
             add_note = refused && isRefusedResponse(raw);
+
+            # the server got the request (see restDoRequest())
+            on_error {
+                if (!HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                    rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.err, $1.arg);
+                }
+            }
 
             # 4. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (!own_auth && raw.status_code == 401 && (!refused || refused.repeat)
@@ -13148,9 +13162,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                     if (exists mex) {
                         # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                         set_masked_chain(mex.next);
-                        rethrow mex.err, addAnsweredNote(mex.desc), mex.arg;
+                        rethrow mex.err, addAnsweredNote(mex.desc), getErrorArg(mex.err, mex.arg);
                     }
-                    rethrow ex.err, addAnsweredNote(ex.desc), ex.arg;
+                    rethrow ex.err, addAnsweredNote(ex.desc), getErrorArg(ex.err, ex.arg);
                 }
                 return NOTHING;
             }
@@ -13348,6 +13362,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
 
                 io_notifier.acknowledge();
                 hash<auto> resp = pending_future.get();
+                # the server got the request, also if it is sent again with another login (see reject())
+                previous_submission = True;
                 delete pending_future;
                 delete pending_stream;
 
@@ -13471,6 +13487,14 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         if (refused && rcio.isRefusedResponseFor(RestClientIoRenewalAccess::get(), resp)) {
             answered = refused;
         }
+    }
+
+    #! Returns the argument of an error, which says that the request was sent if an earlier attempt sent it
+    private:internal auto getErrorArg(string err, auto arg) {
+        return (previous_submission || isRedirected())
+            && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)
+            ? HttpClientIo::HttpClientConnectionManager::afterSubmission(err, arg)
+            : arg;
     }
 
     #! Returns an error description with the note that a redirect already answered the request, if one did
@@ -13689,11 +13713,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         }
         promise_done = True;
         try {
-            if ((previous_submission || isRedirected())
-                    && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
-                ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
-            }
-            promise.setError(ex.err, addAnsweredNote(ex.desc), ex.arg);
+            promise.setError(ex.err, addAnsweredNote(ex.desc), getErrorArg(ex.err, ex.arg));
         } catch (hash<ExceptionInfo> ex2) {
             # an error that cannot be stored is replaced by the reason, as the operation ends with an error in any case
             promise.setError(ex2.err, ex2.desc);
@@ -14255,6 +14275,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
 
     private handleResponseStart(auto item, hash<auto> start_response) {
         response = start_response;
+        # the server got the request, also if it is sent again as the answer to a challenge
+        previous_submission = True;
         hash<auto> response_headers = response.headers ?? {};
         int status_code = response.status_code.toInt();
 
