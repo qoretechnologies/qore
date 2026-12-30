@@ -61,6 +61,10 @@ class WsBase inherits WebSocketConnection {
         send('registered');
         seen.push('sent');
     }
+
+    connectionClosed() {
+        seen.push('closed');
+    }
 }
 
 class SseBase inherits ServerSentEventConnection {
@@ -90,7 +94,12 @@ class SseSocketUser inherits ServerSentEventConnection {
 
 Socket sub use_socket(Socket sock, Queue seen) {
     try {
-        call_object_method(sock, 'sendErrorResponse', 418, {'content-type': 'text/plain'}, 'own');
+        if (sock.isServerOwned()) {
+            # the socket of an HTTP/1.1 connection
+            sock.sendHTTPResponse(418, 'own', '1.1', {'content-type': 'text/plain'}, 'own');
+        } else {
+            call_object_method(sock, 'sendErrorResponse', 418, {'content-type': 'text/plain'}, 'own');
+        }
         seen.push('sent a response');
     } catch (hash<ExceptionInfo> ex) {
         seen.push(ex.err + ': ' + ex.desc);
@@ -214,6 +223,22 @@ class HostNewWsHandler inherits WebSocketHandler {
     }
 }
 
+#! a WebSocket handler of the host that returns another object than the one that its parent class registered
+class HostOtherWsHandler inherits HostWsHandler {
+    private {
+        code make_other;
+    }
+
+    constructor(code make, code make_other) : HostWsHandler(make) {
+        self.make_other = make_other;
+    }
+
+    WebSocketConnection doNewConnection(hash<auto> cx, hash<auto> hdr, string cid) {
+        WebSocketHandler::doNewConnection(cx, hdr, cid);
+        return make_other(self);
+    }
+}
+
 #! an event-stream handler of the host whose connection objects are made by a closure
 class HostSseHandler inherits ServerSentEventHandler {
     public {
@@ -236,6 +261,14 @@ class HostSseHandler inherits ServerSentEventHandler {
 
     connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
         listed.push(True);
+    }
+}
+
+#! a handler of the host that answers each request itself
+class PlainHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "plain"};
     }
 }
 
@@ -311,8 +344,11 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
             }
             addTestCase("a copy ws " + proto, \copyTest(), proto);
             addTestCase("an own doNewConnection() ws " + proto, \newConnectionTest(), proto);
+            addTestCase("another object than the registered one ws " + proto, \otherObjectTest(), (proto, True));
+            addTestCase("an exception after the registration ws " + proto, \otherObjectTest(), (proto, False));
         }
         addTestCase("a handler of the host with a request socket sse h1", \requestSocketTest());
+        addTestCase("the socket of the connection with a response filter sse h1", \socketTest(), "h1");
         foreach string proto in ("h2", "h3") {
             addTestCase("a class of the host with a response filter sse " + proto, \filterTest(), proto);
             addTestCase("the socket of the request with a response filter sse " + proto, \socketTest(), proto);
@@ -350,15 +386,18 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
             });
     }
 
-    private HttpServer getServer(object handler, CountAppender log, bool filter) {
+    #! @param filtered if given, the server has a response filter, which records the path of each request in it
+    private HttpServer getServer(object handler, CountAppender log, *Queue filtered) {
         kept += handler;
         Logger logger("connection-class", LoggerLevel::getLevelError());
         logger.addAppender(log);
         HttpServer server(<HttpServerOptionInfo>{"logger": logger});
         server.setHandler("conn", "/conn", NOTHING, handler);
-        if (filter) {
+        if (filtered) {
+            server.setHandler("plain", "/plain", NOTHING, new PlainHandler());
             server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
                     hash<HttpResponseInfo> rv, *AbstractHttpRequestHandler h) {
+                filtered.push(cx.raw_path);
                 return rv;
             });
         }
@@ -401,9 +440,9 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
     }
 
     #! the connection is made, and its object sends to the client
-    private assertServed(string kind, string proto, object handler, Queue seen, bool filter = False) {
+    private assertServed(string kind, string proto, object handler, Queue seen, *Queue filtered) {
         CountAppender log();
-        HttpServer server = getServer(handler, log, filter);
+        HttpServer server = getServer(handler, log, filtered);
         on_exit server.stop();
         int port = addListener(server, proto);
         if (kind == "ws") {
@@ -427,6 +466,21 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
             client.connect();
             assertEq(Greeting, observer.events.get(HangGuard), "the client gets the event of the connection object");
             assertOneConnection(handler);
+            if (filtered) {
+                assertEq("/conn", filtered.get(HangGuard), "the filter gets the response of the event stream");
+                assertEq(0, filtered.size(), "and gets it once");
+                HttpClientIo::HttpClientConnectionManager other(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
+                    "protocol": proto,
+                    "request_timeout": HangGuard,
+                    "connect_timeout": HangGuard,
+                });
+                on_exit other.closeAll();
+                assertEq("plain", other.request("https://127.0.0.1:" + port, "GET", "/plain").body,
+                    "a later request is answered");
+                assertEq("/plain", filtered.get(HangGuard), "the filter gets the response of a later request");
+                assertEq(0, filtered.size(), "and gets it once");
+            }
         }
         assertEq("made", seen.get(HangGuard), "the object is made");
         assertEq("sent", seen.get(HangGuard), "the object is registered");
@@ -439,7 +493,7 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
     }
 
     #! the connection ends, the handler has none, and the server goes on serving
-    private assertRefused(string kind, string proto, object handler, bool filter = False) {
+    private assertRefused(string kind, string proto, object handler, *Queue filtered) {
         CountAppender log();
         # the server accepts the WebSocket before the handler makes the connection object, which waits here until the
         # client's connect has returned: the refusal always comes after it
@@ -447,7 +501,7 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
         if (kind == "ws") {
             handler.connected = connected;
         }
-        HttpServer server = getServer(handler, log, filter);
+        HttpServer server = getServer(handler, log, filtered);
         on_exit server.stop();
         int port = addListener(server, proto);
         Queue got();
@@ -493,7 +547,10 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
         assertEq(0, got.size(), "the client gets nothing from the connection object");
         # no request is in progress when the server has stopped
         server.stop();
-        if (!(handler instanceof HostNewWsHandler)) {
+        if (handler instanceof HostOtherWsHandler) {
+            assertTrue(handler.listed.get(HangGuard), "the handler ends the object that it registered");
+            assertEq(0, handler.listed.size(), "and no other object");
+        } else if (!(handler instanceof HostNewWsHandler)) {
             assertEq(0, handler.listed.size(), "the connection was never in the handler's list");
         }
         assertEq(1, log.count(Errors{kind}), "the server logs the refusal once");
@@ -584,7 +641,29 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
             return owner.callFunction("make_ws", own, seen);
         }));
         assertEq("made", seen.get(HangGuard), "the object is made");
-        assertEq(0, seen.size(), "the object is not registered");
+        assertEq(0, seen.size(), "no other method of the object is called");
+    }
+
+    #! @param returned True if the handler returns the refused object, False if its constructor raises the exception
+    otherObjectTest(string proto, bool returned) {
+        Queue seen();
+        Queue refused();
+        WebSocketHandler own = owner.callFunction("make_ws_handler", refused);
+        kept += own;
+        HostOtherWsHandler handler(object sub (WebSocketHandler h) {
+            return host.callFunction("make_ws", h, seen);
+        }, object sub (WebSocketHandler h) {
+            return owner.callFunction("make_ws", returned ? own : h, refused);
+        });
+        assertRefused("ws", proto, handler);
+        assertEq(0, (handler.getConnectionIds() ?? ()).size(), "the handler has no connection");
+        assertEq("made", seen.get(HangGuard), "the registered object is made");
+        assertEq("closed", seen.get(HangGuard), "its connectionClosed() is called");
+        assertEq(0, seen.size(), "once");
+        if (returned) {
+            assertEq("made", refused.get(HangGuard), "the refused object is made");
+        }
+        assertEq(0, refused.size(), "no other method of the refused object is called");
     }
 
     requestSocketTest() {
@@ -597,13 +676,15 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
 
     filterTest(string proto) {
         Queue seen();
-        assertServed("sse", proto, getHandler("sse", host, seen), seen, True);
+        assertServed("sse", proto, getHandler("sse", host, seen), seen, new Queue());
     }
 
     socketTest(string proto) {
         Queue seen();
-        assertRefused("sse", proto, getHandler("sse", owner, seen, "make_sse_user"), True);
-        assertRegex("^HTTP[23]-HANDLER-SOCKET-ERROR: .*the server has a response filter", seen.get(HangGuard),
+        assertRefused("sse", proto, getHandler("sse", owner, seen, "make_sse_user"), new Queue());
+        assertRegex(proto == "h1"
+            ? "^SOCKET-SERVER-OWNED-ERROR: "
+            : "^HTTP[23]-HANDLER-SOCKET-ERROR: .*the server has a response filter", seen.get(HangGuard),
             "the socket sends no response");
         assertEq(0, seen.size(), "the constructor of the class does not run");
     }

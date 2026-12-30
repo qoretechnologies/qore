@@ -13433,6 +13433,8 @@ public class AbstractHttpSocketHandlerInterface {
         of the object decides, also if it inherits a class of the host, not the code that created or holds the object.
         A handler of a restricted %Program can have connection objects of any class.
 
+        No other method of a refused object is called, but its destructor is, when the object is released.
+
         @param handler the handler of the connection
         @param conn the connection object
         @param err the error code of the exception

@@ -143,6 +143,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - <b>backwards compatibility</b>: a handler whose class is not of a restricted %Program refuses a connection object
       of a class of a restricted %Program with \c WEBSOCKET-HANDLER-ERROR (see
       @ref WebSocketHandler::WebSocketHandler::getConnectionImpl() "WebSocketHandler::getConnectionImpl()")
+    - a connection object that was registered is ended and removed from the handler if an overridden
+      @ref WebSocketHandler::WebSocketHandler::doNewConnection() "WebSocketHandler::doNewConnection()" then raises an
+      exception or returns another object that is refused
 
     @section websockethandler_v2_27 Version 2.27
     - a stream is ended at once if its close timer is refused as the sandbox of the handler has too many timers
@@ -1926,7 +1929,9 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         return the status code and reason with which the connection was closed
 
         The method is not called for a connection whose handler is deleted before its end starts, or if
-        \c finishConnection() or \c saveThreadLocalData() of the handler raises an exception when the connection ends
+        \c finishConnection() or \c saveThreadLocalData() of the handler raises an exception when the connection ends,
+        or if the handler refused the object (see
+        @ref WebSocketHandler::WebSocketHandler::getConnectionImpl() "WebSocketHandler::getConnectionImpl()")
 
         The implementation in this class is empty; implement this method in a subclass to provide custom behavior
     */
@@ -5765,12 +5770,17 @@ handler.setCloseTimeout(2s);
         # @debug(bool h2_ws_debug_frames = is_http2 && getenv("QORE_HTTP2_WS_DEBUG_FRAMES"));
         # the async I/O controller for the handler's code, as the handler's code would get it (qore#7213)
         *AsyncSocketIo::AsyncSocketIoController async_ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        code log_error = \logError();
         # get new connection object
         WebSocketConnection wsc;
         {
-            # a connection that is not created has no extensions
-            on_error remove pending_extensions{cid};
+            # a connection that is not created, or whose object is refused, is not in the handler and has no extensions;
+            # no method of a refused object is called
+            on_error WebSocketHandler::endNotCreated(self, ws_poll_op, cid, log_error);
             wsc = doNewConnection(cx, hdr, cid);
+            # a subclass can override doNewConnection()
+            HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(self, wsc,
+                "WEBSOCKET-HANDLER-ERROR");
         }
         # True once the end of an asynchronous connection has been handed to its poll operation or stream processor,
         # which then runs it when the connection ends (see getAsyncConnectionEnd()); set up as soon as the
@@ -5780,14 +5790,11 @@ handler.setCloseTimeout(2s);
         # the stream context that this method creates for HTTP/2 or HTTP/3; the stream processor reads the frames from
         # the context that the connection returns, and only a frame read from this one can pass its marker (qore#9079)
         *AsyncSocketIo::AbstractStreamContext ws_stream_ctx;
-        code log_error = \logError();
         # the code of the exit handlers of this method is in methods of its own: the compiler copies a handler to each
         # place where the method can end
         on_exit if (!deferred) {
             WebSocketHandler::endInThisThread(self, wsc, ws_poll_op, cid, ws_stream_ctx, log_error);
         }
-        # a subclass can override doNewConnection()
-        HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(self, wsc, "WEBSOCKET-HANDLER-ERROR");
         sock.setEncoding("UTF-8");
         wsc.setSocket(sock);
         # Publish the listener id and observe whether the listener has already been stopped.
@@ -6006,6 +6013,43 @@ handler.setCloseTimeout(2s);
                 WebSocketHandler::endWithoutHandler(wsc, ws_stream_ctx, True, log_error);
             });
         }
+    }
+
+    #! Ends a connection for which doNewConnection() returned no object, or one that is refused
+    /** A subclass can override doNewConnection() so that the method of this class registers an object and another one
+        is returned, or an exception is raised after that: the registered object is ended then, as it was accepted
+
+        @param handler the handler; @ref nothing if the application has deleted it
+        @param ws_poll_op the poll operation of an HTTP/1.1 connection
+        @param cid the connection ID
+        @param log_error the handler's logError()
+    */
+    private:internal static endNotCreated(*WebSocketHandler handler,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid, code log_error) {
+        if (!handler) {
+            return;
+        }
+        try {
+            # also in a thread that has been cancelled, which gets no lock
+            defer_thread_cancel(sub () {
+                *WebSocketConnection registered = handler.getRegistered(cid);
+                if (registered) {
+                    handler.finishConnectionIntern(registered, ws_poll_op, cid);
+                } else {
+                    handler.forgetConnection(cid);
+                }
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            WebSocketHandler::logEndError(log_error, "exception ending a WebSocket connection", ex);
+        }
+    }
+
+    #! Returns the connection object that is registered with the given ID, if any
+    private:internal *WebSocketConnection getRegistered(string cid) {
+        RWLock rwl_pin = rwl;
+        rwl_pin.readLock();
+        on_exit rwl_pin.readUnlock();
+        return ch{cid};
     }
 
     #! Takes the stream processor from a connection that startImpl() has not handed over
