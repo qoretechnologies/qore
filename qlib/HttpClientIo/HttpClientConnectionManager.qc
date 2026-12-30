@@ -3196,10 +3196,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         ++retries;
                     }
                     # Publish an ALPN refusal before the retry, as in request() (#9979).
-                    if (ex.arg.typeCode() == NT_HASH && isDefinitiveH2AlpnRefusal(ex.arg)) {
-                        handleProtocolFallback(url, ex.err, ex.arg, stream);
+                    {
+                        # also if the logger throws in the call: the failed connection must leave the pool
+                        on_exit evictDeadConnections(url);
+                        if (ex.arg.typeCode() == NT_HASH && isDefinitiveH2AlpnRefusal(ex.arg)) {
+                            handleProtocolFallback(url, ex.err, ex.arg, stream);
+                        }
                     }
-                    evictDeadConnections(url);
                     log(LoggerLevel::DEBUG, "streaming connection error %s, retrying%s (%d/%d)",
                         log_get_masked_exception_code(ex),
                         recycled ? " (a recycled pooled connection, not counted)" : "", retries,
@@ -3427,8 +3430,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
                         # h2c failure on plain HTTP → fall back to h1 for this host
-                        handleProtocolFallback(url, ex.err, ex.arg, stream);
-                        evictDeadConnections(url);
+                        {
+                            # also if the logger throws in the call: the failed connection must leave the pool
+                            on_exit evictDeadConnections(url);
+                            handleProtocolFallback(url, ex.err, ex.arg, stream);
+                        }
                         log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
                             log_get_masked_exception_code(ex),
                             recycled ? " (a recycled pooled connection, not counted)" : "", retries,
@@ -5461,6 +5467,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         is closed, or @ref nothing to remove it; an exception that it raises is ignored, as nothing may be logged
         before the close
 
+        @note The caller of closeRecorded() can hold a lock of the manager, so the hook must not call the manager
+
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
         @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
         @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
@@ -7363,8 +7371,11 @@ printf("%d connection(s) migrated\n", migrated);
             return False;
         }
         alpn_fallback_done = True;
-        handleProtocolFallback(url, ex.err, ex.arg, stream);
-        evictDeadConnections(url);
+        {
+            # also if the logger throws in the call: the failed connection must leave the pool
+            on_exit evictDeadConnections(url);
+            handleProtocolFallback(url, ex.err, ex.arg, stream);
+        }
         log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1 without using a retry",
             http_client_diagnostic_target(get_masked_url(url)));
         return True;
@@ -10880,8 +10891,11 @@ printf("%d connection(s) migrated\n", migrated);
             countResend(\state, recycled);
             if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
                 # h2c failure on plain HTTP → fall back to h1 for this host
-                handleProtocolFallback(url, ex.err, ex.arg, stream);
-                evictDeadConnections(url);
+                {
+                    # also if the logger throws in the call: the failed connection must leave the pool
+                    on_exit evictDeadConnections(url);
+                    handleProtocolFallback(url, ex.err, ex.arg, stream);
+                }
                 log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
                     log_get_masked_exception_code(ex), counted,
                     state.retries, max_retries);

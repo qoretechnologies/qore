@@ -62365,7 +62365,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
     thread: a close or a cancellation through the controller waits for the release, while the calls that do not wait
-    for the I/O thread (abort(), the cancellation or registration of a stream) do not; a test that holds such a point
+    for the I/O thread (abort(), the cancellation of an HTTP/2 stream, the registration of a stream) do not (the
+    cancellation of an HTTP/3 stream waits, except in a thread running a continuePoll()); a test that holds such a point
     releases it before it waits for such a close.  The points that are reached with a lock held, or whose hold
     would keep the operation that a test performs there from completing, can only report: they are refused with a
     release Counter that is not 0 (see the exception below; qore#8819).

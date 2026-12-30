@@ -37,9 +37,9 @@
     an HTTP/3 client connection reaches, so the server's own error handling in this process cannot take the hold); the
     I/O thread is released when the manager has recorded that it closes the connection, which it does before the close
     waits for the I/O thread (a debug hook of the manager; the message of HttpClientConnection::close() comes only
-    after that wait), when the request reaches its submit (a manager that did
-    not stop it in the reservation window), or when the request's attempt has failed, so that neither a working nor a
-    broken manager runs into the 60 s bound of the hold.
+    after that wait), when the request reaches its submit (a manager that did not stop it in the reservation window),
+    or when the request's attempt has failed, so that neither a working nor a broken manager runs into the 60 s bound
+    of the hold.
 
     The close in the reservation window is observed, not only the assertion that it avoids: the manager records
     the close while the I/O thread still holds, before the I/O thread records the session's error (which the

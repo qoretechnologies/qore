@@ -578,25 +578,33 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
             }
         }
 
-        # the messages of the requests themselves come after the change as well
+        # the messages of the requests themselves come after the change as well, and the failed connection leaves the
+        # pool also if the logger throws at the message about the change
         ClosingServer server();
         on_exit server.close();
         string origin = "127.0.0.1:" + server.port;
-        foreach string api in ("request", "async") {
-            RecordingManager mgr = getManager({"protocol": "h2", "max_request_retries": 1});
-            on_exit mgr.closeAll();
-            mgr.setLogger(getThrowingLogger("retrying|sending the request again"));
-            try {
-                switch (api) {
-                    case "request": mgr.request("http://" + origin, "GET", "/"); break;
-                    case "async": mgr.submitRequestAsync("http://" + origin, "GET", "/").waitForResponse(); break;
+        foreach string pattern in ("h2c failed", "retrying|sending the request again") {
+            foreach string api in ("request", "async") {
+                string label = api + ": the logger throws at " + pattern;
+                RecordingManager mgr = getManager({"protocol": "h2", "max_request_retries": 1});
+                on_exit mgr.closeAll();
+                # only the request itself takes the failed connection out of the pool
+                mgr.skipFailedResults();
+                mgr.setLogger(getThrowingLogger(pattern));
+                try {
+                    switch (api) {
+                        case "request": mgr.request("http://" + origin, "GET", "/"); break;
+                        case "async": mgr.submitRequestAsync("http://" + origin, "GET", "/").waitForResponse(); break;
+                    }
+                    fail(label + ": no exception raised");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("TEST-LOGGER-ERROR", ex.err, label + ": " + ex.desc);
                 }
-                fail(api + ": no exception raised");
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("TEST-LOGGER-ERROR", ex.err, api + ": " + ex.desc);
+                mgr.setLogger();
+                assertEq("h1", mgr.getRememberedProtocol(origin), label);
+                assertEq(1, mgr.getConnections().size(), label + ": connections made");
+                assertEq(0, mgr.getStats().total_connections, label + ": connections in the pool");
             }
-            mgr.setLogger();
-            assertEq("h1", mgr.getRememberedProtocol(origin), api);
         }
     }
 
