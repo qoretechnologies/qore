@@ -7559,12 +7559,27 @@ public:
     //! executing/caller Program for builtin frames, or nullptr if the code owner cannot be determined (callers fail
     //! closed on nullptr).
     DLLLOCAL virtual const QoreProgram* getCodeProgram() const = 0;
+
+    //! Returns the frame whose code has the owner that getCodeProgram() returns
+    /** This frame, or for a frame that has the owner of its caller's code the next outer one that names its own.  Every
+        frame between the two has the same owner (see QoreFrameOwnerWalk)
+    */
+    DLLLOCAL virtual const QoreStackLocation* getCodeOwnerFrame() const {
+        return this;
+    }
 };
 
 #ifdef DEBUG
 DLLLOCAL void qore_dbg_call_stack_filter_hold_arm();
 DLLLOCAL bool qore_dbg_call_stack_filter_wait_held(int64 timeout_ms = 10000);
 DLLLOCAL void qore_dbg_call_stack_filter_release();
+//! arms a one-shot hold of a scrub of an exception's host paths; see dbg_host_path_scrub_hold() (qore#9181)
+DLLLOCAL void qore_dbg_host_path_scrub_hold_arm();
+//! returns true if a thread is held within the time; false if the hold was released before, or after the time, which
+//! disarms it
+DLLLOCAL bool qore_dbg_host_path_scrub_wait_held(int64 timeout_ms);
+//! releases the thread held, if any, and disarms the hold
+DLLLOCAL void qore_dbg_host_path_scrub_release();
 #endif
 
 class QoreInternalCallStackLocationHelper : public QoreInternalStackLocation {

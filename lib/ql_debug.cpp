@@ -1722,6 +1722,35 @@ static QoreValue f_dbg_call_stack_filter_release(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! Arms a one-shot hold of the next thread that converts an exception of trusted code for restricted code: it waits
+//! after it has copied a list or hash that a weak reference designates, without any lock, until
+//! dbg_host_path_scrub_release() (qore#9181)
+static QoreValue f_dbg_host_path_scrub_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_host_path_scrub_hold_arm();
+#endif
+    return QoreValue();
+}
+
+//! Waits until a thread is held by dbg_host_path_scrub_hold(); returns False if it was released before a
+//! thread was held, or after 60 seconds, which disarms the hold
+static QoreValue f_dbg_host_path_scrub_wait_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_dbg_host_path_scrub_wait_held(60000);
+#else
+    return false;
+#endif
+}
+
+//! Releases the thread held by dbg_host_path_scrub_hold(), if any, and disarms the hold (qore#9181)
+static QoreValue f_dbg_host_path_scrub_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_host_path_scrub_release();
+#endif
+    return QoreValue();
+}
+
 //! Frees the retired declarations that can be freed now and returns their number (issue #6419)
 /** The calling thread runs Qore code: it is quiescent for the scan, as a builtin's quiescent wait makes it, so that
     the items that only it holds back are freed
@@ -55907,6 +55936,23 @@ static QoreValue f_dbg_get_container_copy_count(const QoreListNode* params, Runt
     return q_get_container_copy_count();
 }
 
+//! raises a copy of the exception being handled, with at most the number of exceptions given and a note for the rest
+/** A load of a module that failed before is reported with such a copy.  A failure is kept for that only if no user code
+    ran, so tests use this for the copy of a chain that Qore::set_exception_chain() made.
+*/
+static QoreValue f_dbg_raise_bounded_copy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 max_count = get_param_value(params, 0).getAsBigInt();
+    ExceptionSink* owner;
+    const QoreException* ex = catch_get_current_exception(owner);
+    if (!ex || max_count < 1) {
+        xsink->raiseException("DEBUG-HOOK-ERROR", "dbg_raise_bounded_copy() needs an exception being handled and a "
+            "positive number");
+        return QoreValue();
+    }
+    qore_es_private::get(*xsink)->insert(QoreException::copyBounded(*ex, max_count));
+    return QoreValue();
+}
+
 //! returns the number of hashes that the current thread has created
 /** Code that builds a container where it could read an existing one - a constant rebuilt at each read, for example -
     creates one for each time it runs, so tests use this to verify that code which reads containers creates none.
@@ -68867,6 +68913,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_call_stack_filter_release", f_dbg_call_stack_filter_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_host_path_scrub_hold", f_dbg_host_path_scrub_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_host_path_scrub_wait_held", f_dbg_host_path_scrub_wait_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_host_path_scrub_release", f_dbg_host_path_scrub_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_completion_reject_op", f_dbg_completion_reject_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -70346,6 +70398,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_container_copy_count", f_dbg_get_container_copy_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_raise_bounded_copy", f_dbg_raise_bounded_copy, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_count");
     qns.addBuiltinVariant("dbg_get_hash_create_count", f_dbg_get_hash_create_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_list_create_count", f_dbg_get_list_create_count, QCF_NO_FLAGS,
