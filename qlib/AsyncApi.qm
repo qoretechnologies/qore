@@ -115,6 +115,8 @@ module AsyncApi {
     - a received message is checked as it was received and is not changed: before, it was checked as a message to send,
       so that the base64 text of a value with the format \c byte was encoded once more, and a text that is not base64
       text was accepted (see @ref asyncapi_received)
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a header given as text are those of this text,
+      also for the formats \c date, \c date-time and \c byte
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -1467,7 +1469,9 @@ public class MessageObject inherits ObjectBase {
                 # a transport gives the text of a header
                 SchemaObject schema = declared{name};
                 val = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
-                    schema.items, channel, operation, name, val, False, False);
+                    schema.items, channel, operation, name, val, False, False,
+                    # base64 text is encoded again if it is checked as a text to send
+                    (schema.type == "array" ? schema.items.format : schema.format) != "byte");
             }
             obj{name} = val;
             names{key} = name;

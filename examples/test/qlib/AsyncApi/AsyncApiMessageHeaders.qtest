@@ -102,6 +102,20 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
         refuse(s, h + {"X-Sizes": "1,x"}, "X-Sizes");
         # digits are the text of a string
         check(s, {"X-Request-ID": "123"});
+        # the limits are those of the text that is given, not of the text of the date or of the data
+        s = schema({"type": "object", "properties": {
+            "X-Min": {"type": "string", "format": "date-time", "minLength": 15},
+            "X-Max": {"type": "string", "format": "date-time", "maxLength": 20},
+            "X-Data": {"type": "string", "format": "byte", "maxLength": 4},
+            "X-List": {"type": "array", "items": {"type": "string", "format": "byte", "maxLength": 4}},
+        }});
+        check(s, {"X-Min": "2026-12-30T10:00:00Z", "X-Max": "2026-12-30T10:00:00Z", "X-Data": "YWJj",
+            "X-List": "YWJj,ZGVm"});
+        refuse(s, {"X-Min": "2026-12-30"}, "X-Min");
+        refuse(s, {"X-Max": "2026-12-30T10:00:00.000Z"}, "X-Max");
+        refuse(s, {"X-Data": "YWJjYWJj"}, "X-Data");
+        refuse(s, {"X-Data": "a!!"}, "X-Data");
+        refuse(s, {"X-List": "YWJj,YWJjYWJj"}, "X-List");
     }
 
     outgoingTest() {

@@ -120,6 +120,11 @@ module RestSchemaValidator {
       @ref RestSchemaValidator::SchemaVisit "SchemaVisit", which records the schemas that a check has met
     - an array schema takes a single value as a list with one element only once: a single value for an array whose
       elements lead back to the array, such as a list of lists of any depth, is refused with \c SCHEMA-VALIDATION-ERROR
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
+      \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
+      so that a value that broke them was accepted
+    - @ref RestSchemaValidator::AbstractParameterObject::convertQueryArg() "AbstractParameterObject::convertQueryArg()"
+      has the argument \a keep_text, with which such a text is not converted before the check of its schema
 
     @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
     - checking a value takes less work if its schema has no \c enum or \c not
@@ -2032,6 +2037,10 @@ public namespace RestSchemaValidator {
                         break;
                 }
             } else {
+                if (inlist(format, ("byte", "date", "date-time"))) {
+                    # the limits are those of the text, which the conversion does not keep
+                    checkStringIntern(path, method, name, v);
+                }
                 switch (format) {
                     # NOTE: deserializes to a binary object
                     case "byte":
@@ -6087,6 +6096,9 @@ public namespace RestSchemaValidator {
             @param dates if @ref True, a date, such as \c "2026-01-31", is accepted for every integer, as its
             epoch seconds; otherwise only for an integer with the format \c "unix-time" (since RestSchemaValidator
             2.20)
+            @param keep_text if @ref True, a string with the format \c "date", \c "date-time" or \c "byte" is returned
+            as it is, for a value that was received: the check of its schema applies the limits to the text and then
+            converts it (since RestSchemaValidator 2.27)
 
             @return the converted value; a value the schema does not describe is returned unchanged
 
@@ -6099,10 +6111,11 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         static auto convertQueryArg(*string type, *string format, *AbstractSchemaObject items, string path,
-                string method, string name, auto value, bool allow_empty = False, bool dates = True) {
+                string method, string name, auto value, bool allow_empty = False, bool dates = True,
+                bool keep_text = False) {
             if (type != "array") {
                 return AbstractParameterObject::convertQueryScalar(type, format, path, method, name, value,
-                    allow_empty, dates);
+                    allow_empty, dates, keep_text);
             }
             switch (value.typeCode()) {
                 case NT_STRING:
@@ -6120,7 +6133,7 @@ public namespace RestSchemaValidator {
             list<auto> rv = ();
             foreach auto v in (value) {
                 rv += AbstractParameterObject::convertQueryScalar(items.type, items.format, path, method,
-                    name, v, allow_empty, dates);
+                    name, v, allow_empty, dates, keep_text);
             }
             return rv;
         }
@@ -6129,7 +6142,11 @@ public namespace RestSchemaValidator {
         /** @see @ref convertQueryArg()
         */
         private static auto convertQueryScalar(*string type, *string format, string path, string method,
-                string name, auto value, bool allow_empty = False, bool dates = True) {
+                string name, auto value, bool allow_empty = False, bool dates = True, bool keep_text = False) {
+            if (keep_text && type == "string" && value.typeCode() == NT_STRING
+                && inlist(format, ("byte", "date", "date-time"))) {
+                return value;
+            }
             switch (type) {
                 case "integer": {
                     if (value.typeCode() == NT_STRING) {

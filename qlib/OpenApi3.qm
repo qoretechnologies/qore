@@ -593,6 +593,12 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       \c STACK-LIMIT-EXCEEDED (<a href="https://github.com/qoretechnologies/qore/issues/10270">issue 10270</a>)
     - a reference to another file or location gives one schema for each place in it, so that a schema there that refers
       back to itself is found as one in the document is; before, a value for it ended with \c STACK-LIMIT-EXCEEDED
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
+      \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
+      so that a value that broke them was accepted, in bodies and in parameters
+    - each schema of a composition checks a received value as it came, also the elements of a list and the properties of
+      an object; before, a schema got what the schema before it had converted, so that its limits were ignored for a
+      date
 
     @section openapi3_1_24 OpenApi3 v1.24
     - checking a value takes less work if its schema has no \c not
@@ -5444,7 +5450,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                             if (cookies.hasKey(prop.key)) {
                                 found = True;
                                 obj{prop.key} = OperationObject::convertCookieValueForSchema(prop.value, path, method,
-                                    prop.key, cookies{prop.key});
+                                    prop.key, cookies{prop.key}, True);
                             }
                         }
                         if (found) {
@@ -6037,7 +6043,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
     #! Converts a cookie wire value for a given schema (scalar or array) without exposing the value on error
     private static auto convertCookieValueForSchema(SchemaObject schema, string path, string method, string name,
-            auto value) {
+            auto value, bool keep_text = False) {
         if (ParameterObject::listedSchema(schema)) {
             return ParameterObject::convertListed(schema, path, method, name, value);
         }
@@ -6062,11 +6068,12 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 SchemaObject elem = cast<SchemaObject>(schema.items);
                 rv += ParameterObject::listedSchema(elem)
                     ? ParameterObject::convertListed(elem, path, method, name, item)
-                    : OperationObject::convertCookieScalar(elem.type, elem.format, path, method, name, item);
+                    : OperationObject::convertCookieScalar(elem.type, elem.format, path, method, name, item,
+                        keep_text);
             }
             return rv;
         }
-        return OperationObject::convertCookieScalar(schema.type, schema.format, path, method, name, value);
+        return OperationObject::convertCookieScalar(schema.type, schema.format, path, method, name, value, keep_text);
     }
 
     #! Parses the HTTP \c Cookie header from a request header or message hash into a map of cookie name to value
@@ -6137,7 +6144,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     }
 
     #! Converts a cookie parameter wire value (\c form style) to its target schema type without exposing the value on error
-    static auto convertCookieArg(ParameterObject po, string path, string method, string name, auto value) {
+    static auto convertCookieArg(ParameterObject po, string path, string method, string name, auto value,
+            bool keep_text = False) {
         if (!po.schema) {
             return value;
         }
@@ -6160,18 +6168,18 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 *SchemaObject prop_schema = cast<*SchemaObject>(po.schema.properties{prop_name});
                 if (prop_schema) {
                     prop_val = OperationObject::convertCookieValueForSchema(prop_schema, path, method, prop_name,
-                        prop_val);
+                        prop_val, keep_text);
                 }
                 obj{prop_name} = prop_val;
             }
             return obj;
         }
-        return OperationObject::convertCookieValueForSchema(po.schema, path, method, name, value);
+        return OperationObject::convertCookieValueForSchema(po.schema, path, method, name, value, keep_text);
     }
 
     #! Converts one scalar cookie wire value to its declared schema type without including the value in any error
     private static auto convertCookieScalar(*string type, *string format, string path, string method, string name,
-            auto value) {
+            auto value, bool keep_text = False) {
         if (value.typeCode() != NT_STRING) {
             return value;
         }
@@ -6189,7 +6197,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 "\"boolean\" is invalid", name, path, method);
         }
         return RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, NOTHING, path,
-            method, name, value, False, False);
+            method, name, value, False, False, keep_text);
     }
 
     #! Formats one cookie parameter value into a wire \c "name=value" (or repeated pairs for exploded arrays)
@@ -6745,9 +6753,9 @@ public class ParameterObject inherits ParameterBase {
                 value = convertListed(schema, path, method, name, value);
             }
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
-                schema.items, path, method, name, value, allowEmptyValue);
+                schema.items, path, method, name, value, allowEmptyValue, True, !serialize);
         } else if (inLoc == "cookie") {
-            value = OperationObject::convertCookieArg(self, path, method, name, value);
+            value = OperationObject::convertCookieArg(self, path, method, name, value, !serialize);
         } else if (inLoc == "header") {
             auto arg = convertHeaderArg(path, method, value);
             if (serialize && value.typeCode() == NT_STRING && arg.typeCode() != NT_STRING) {
@@ -7045,7 +7053,7 @@ public class ParameterObject inherits ParameterBase {
         }
         return part && listedSchema(part) ? convertListed(part, path, method, key, value)
             : RestSchemaValidator::AbstractParameterObject::convertQueryArg(part.type, part.format, part.items,
-                path, method, key, value);
+                path, method, key, value, False, True, True);
     }
 
     #! Serialize a query object with delimiters outside the encoded property names and values.
@@ -8534,6 +8542,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         /** Not known in the same cases as @ref uses_not; see usesByte()
         */
         *bool uses_byte;
+
+        #! If the schema can convert a property as a member of an \c "allOf"; not set before this is known
+        *bool converts_member;
 
         #! What is needed to compose the schema when the outermost schema is read; not set later (qore#9810)
         transient *hash<auto> pending_composition;
@@ -10468,6 +10479,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 : getNotValue(serialize, value, {"value": value, "request": request}));
         }
 
+        # for a received value: the value as it came, and what the schemas of a composition have made of it
+        bool joined;
+        auto given;
+        auto converted;
+
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
         if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
@@ -10477,6 +10493,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
+            # each schema gets a received value as it came: its limits are those of the texts, not of what another
+            # schema has converted them to
+            given = value;
             if (allOf) {
                 # the elements of a list are checked by each member and by this schema, so the checks of the members are
                 # counted like those of alternatives
@@ -10488,8 +10507,18 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         budget.useAlternative(mode, start, value);
                     }
                     NotSchemaValue::give(member, not_value);
+                    if (!serialize) {
+                        auto result = given;
+                        member.check(serialize, request, path, method, name, \result);
+                        value = SchemaObject::joinConverted(given, value, result);
+                        continue;
+                    }
                     member.check(serialize, request, path, method, name, \value);
                 }
+            }
+            if (!serialize && value.typeCode() == NT_LIST && given.typeCode() != NT_LIST) {
+                # a single value for an array is a list now
+                given = (given,);
             }
             foreach string keyword in (("oneOf", "anyOf")) {
                 list<SchemaObject> branches = keyword == "oneOf" ? oneOf : anyOf;
@@ -10506,11 +10535,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     if (mode == ValueCheckAccess::Counted) {
                         budget.useAlternative(mode, start, value);
                     }
-                    if (!SchemaObject::matchesScalarBranch(member, value)) {
+                    if (!SchemaObject::matchesScalarBranch(member, serialize ? value : given)) {
                         continue;
                     }
                     try {
-                        auto candidate = value;
+                        auto candidate = serialize ? value : given;
                         NotSchemaValue::give(member, not_value);
                         member.check(serialize, request, path, method, name, \candidate);
                         if (!matches) {
@@ -10535,8 +10564,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         method.upr(), path, name, keyword);
                 }
                 if (matches) {
-                    value = accepted;
+                    value = serialize ? accepted : SchemaObject::joinConverted(given, value, accepted);
                 }
+            }
+            if (!serialize) {
+                # this schema checks the value as it came, too
+                joined = True;
+                converted = value;
+                value = given;
             }
         }
 
@@ -10585,9 +10620,72 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         } else {
             SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
         }
+        if (joined) {
+            value = SchemaObject::joinConverted(given, converted, value);
+        }
         if (outermost) {
             outermost.checkDecided(name);
         }
+    }
+
+    #! Returns @ref True if this member of an \c "allOf" can convert a property of a received object
+    /** The properties that it declares are checked by the schema with the \c "allOf"
+    */
+    private:internal bool convertsMember() {
+        if (!exists converts_member) {
+            bool rv = oneOf || anyOf;
+            foreach SchemaObject member in (allOf) {
+                if (rv) {
+                    break;
+                }
+                rv = member.convertsMember();
+            }
+            converts_member = rv;
+        }
+        return converts_member;
+    }
+
+    #! Returns a received value with the conversions of two schemas that have both checked it as it came
+    /** @param given the value as it came
+        @param value the value with the conversions of the schemas before
+        @param result the value with the conversions of the next schema
+
+        A part that the next schema has not converted stays as the schemas before have made it.
+    */
+    private:internal static auto joinConverted(auto given, auto value, auto result) {
+        int code = result.typeCode();
+        if (code == NT_LIST && given.typeCode() != NT_LIST) {
+            # a single value for an array
+            if (value.typeCode() != NT_LIST) {
+                return result;
+            }
+            given = (given,);
+        }
+        if (result === given) {
+            return value;
+        }
+        if (value.typeCode() != code) {
+            return result;
+        }
+        if (code == NT_LIST && value.size() == result.size() && given.size() == result.size()) {
+            list<auto!> rv = ();
+            foreach auto element in (result) {
+                push rv, SchemaObject::joinConverted(given[$#], value[$#], element);
+            }
+            return rv;
+        }
+        if (code == NT_HASH) {
+            # a check can leave out a property without a value
+            hash<auto!> rv = {};
+            foreach string key in (keys result) {
+                if (!value.hasKey(key)) {
+                    continue;
+                }
+                rv{key} = SchemaObject::joinConverted(given{key}, value{key}, result{key});
+            }
+            return rv;
+        }
+        return result;
     }
 
     #! Returns @ref True if the parts of a value are checked only once although the schema has a composition
@@ -11055,10 +11153,22 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 not_value ? not_value.getOther(judged).getReceived(self) : judged);
         }
 
+        # each schema gets a received object as it came: the limits of its properties are those of the texts, not of
+        # what another schema has converted them to
+        hash<auto> came = value;
+        bool converted;
+
         # check "allOf" schemas, if any
         foreach SchemaObject schema in (allOf) {
             NotSchemaValue::give(schema, not_value, sender);
-            schema.checkIntern(serialize, request, type, NOTHING, path, method, name, v, \value, True);
+            hash<auto> result = serialize ? value : came;
+            schema.checkIntern(serialize, request, type, NOTHING, path, method, name, v, \result, True);
+            if (serialize) {
+                value = result;
+            } else if (schema.convertsMember()) {
+                value = converted ? SchemaObject::joinConverted(came, value, result) : result;
+                converted = True;
+            }
         }
 
         # check "oneOf" schemas, if any - value must match exactly one schema
@@ -11079,7 +11189,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     continue;
                 }
                 try {
-                    hash<auto> test_value = value;
+                    hash<auto> test_value = serialize ? value : came;
                     # the properties are checked, unlike for "allOf" above: an alternative is chosen by
                     # whether the value satisfies it, and its properties are usually the only thing that
                     # tells one alternative from another.  Skipping them made every alternative match
@@ -11112,7 +11222,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
             }
             if (matches) {
-                value = accepted;
+                value = converted ? SchemaObject::joinConverted(came, value, accepted) : accepted;
+                converted = !serialize;
             }
         }
 
@@ -11132,13 +11243,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     continue;
                 }
                 try {
-                    hash<auto> test_value = value;
+                    hash<auto> test_value = serialize ? value : came;
                     # the properties are checked, for the same reason as "oneOf" above
                     NotSchemaValue::give(schema, not_value, sender);
                     schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                         \test_value, NOTHING, True);
                     if (alternatives.isClear()) {
-                        value = test_value;
+                        value = converted ? SchemaObject::joinConverted(came, value, test_value) : test_value;
+                        converted = !serialize;
                         matched = True;
                         break;
                     }
@@ -11170,6 +11282,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # controls unknown keys only; it must not disable validation of keys whose schemas are known.
         if (type != "any" && !no_check_others) {
             *SchemaVisit part = SchemaVisit::enterPart();
+            # without a declaration of a property there is nothing to check in the values
+            *hash<auto> before;
+            if (converted && (properties || additionalProperties instanceof SchemaObject)) {
+                before = value;
+                value = came;
+            }
             # issue #4825: write the hash keys to another hash in case values need to change type
             hash<auto> nv;
             foreach string key in (keys value) {
@@ -11201,6 +11319,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             if (nv) {
                 value = nv;
+            }
+            if (before) {
+                value = SchemaObject::joinConverted(came, before, value);
             }
         }
         # check for missing required properties

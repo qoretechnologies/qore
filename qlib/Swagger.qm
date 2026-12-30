@@ -167,6 +167,9 @@ RestHandler handler(NOTHING, swagger);
       shows the way (see @ref swagger_circles)
     - a reference to another file or location gives one schema for each place in it, so that a schema there that refers
       back to itself is found as one in the document is; before, a value for it ended with \c STACK-LIMIT-EXCEEDED
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
+      \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
+      so that a value that broke them was accepted, in bodies and in parameters
 
     @section swagger_2_31 Swagger v2.31
     - operation headers override inherited headers regardless of case and boolean query and header values are sent as
@@ -5232,7 +5235,7 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         # issue #2388 ensure that query parameters are converted to their target type first
         if (inLoc == "query") {
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, items, path,
-                method, name, value, allowEmptyValue);
+                method, name, value, allowEmptyValue, True, !serialize);
         } else if (inLoc == "header" && exists value) {
             if (!serialize && type != "array" && value.typeCode() == NT_LIST && value
                 && !(map True, value, $1.typeCode() != NT_STRING)) {

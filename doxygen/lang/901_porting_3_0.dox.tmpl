@@ -2284,6 +2284,11 @@
     oneOf or first matching anyOf alternative. With OpenApi3, a received date or byte string can now be a date or
     binary value: remove any second conversion in application code.
 
+    @par Limits of Received Dates and Base64 Texts
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" check \c enum, \c pattern, \c minLength and
+    \c maxLength of a string with the format \c byte, \c date or \c date-time with the text that they receive, and
+    refuse a value that breaks them. Before, these limits were ignored for received values.
+
     @par OpenAPI 3.1 Lists of Types
     @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
     \c 007 and \c abc now stay strings. With boolean before integer, \c 1 now gives the integer 1.
