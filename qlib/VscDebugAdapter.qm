@@ -35,7 +35,7 @@
 %allow-weak-references
 
 module VscDebugAdapter {
-    version = "0.4";
+    version = "0.4.2";
     desc = "Implements Visual Studio Code Debug Adapter protocol";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,17 @@ module VscDebugAdapter {
       stops when it runs again; with \c stopAllThreads \c false, a breakpoint or a pause stops only the thread that
       reaches it
     - the client is not notified when another debugger client changes a breakpoint
+
+    @subsection vda_v0_4_2 VscDebugAdapter v0.4.2
+    - the exception that ends a launched program is sent to the IDE before the end of the session
+    - a debugging session does not end while a thread that was just started has not begun
+
+    @subsection vda_v0_4_1
+    - a debugging session ends when the last thread of the program has ended, also when a thread ends after the main
+      code of the program, and not while a thread runs that the IDE has not asked for; the end is reported once, and
+      a remote debug server that does not answer in time does not end the session
+    - a breakpoint is no longer passed over when a request to stop the thread that has been met already stops the
+      thread at the same statement
 
     @subsection vda_v0_4
     - the errors that the adapter logs are masked, as they can carry credentials
@@ -368,11 +379,12 @@ public class VscDebugAdapter inherits DebugCommandLine {
 
     #! push event from debug server in queue
     public nothing pushEvent(auto event) {
+        # The session can depend on this event even if the logger blocks or throws.
+        m_queue.push(event);
         if (event.type != "vsc_output") {
             # only the type of the event: its data has values of the debugged program (qore#9192)
             debug("Event: type: %y cmd: %y", event.type, event.cmd);
         }
-        m_queue.push(event);
     }
 
     #! Ends the debug session when the connection to a remote debug server has been closed
@@ -529,6 +541,11 @@ vda.run();
                     processDebugEvent(msg);
                 } else if (msg.type == "vsc_output") {
                     sendVscEvent("output", {"category": msg.category, "output": msg.output});
+                } else if (msg.type == "vsc_run_ended") {
+                    # all threads of the program have ended; see reportsRunEnd()
+                    if (msg.pgmid == m_currentPgmId && m_programState{msg.pgmid}.startMethod == START_LAUNCH) {
+                        programEnded();
+                    }
                 } else if (msg.type == "vsc_server_closed") {
                     # the debug server cannot be reached any more; see serverClosed()
                     sendVscEvent("output", {"category": "important", "output": msg.reason + "\n"});
@@ -686,6 +703,8 @@ vda.run();
                 }
                 # the name of the thread, which it may have changed since its last event
                 m_programState{event.pgmid}.threadNames{event.tid} = event.threadname;
+                # a thread that stops has not ended: a new thread can have the TID of one that has
+                remove m_programState{event.pgmid}.detachedThreads{event.tid};
                 if (!m_programState{event.pgmid}.vcsThreadNotified{event.tid}) {
                     sendVscEvent("thread", ("threadId": event.tid, "reason": "started"));
                     m_programState{event.pgmid}.vcsThreadNotified{event.tid} = True;
@@ -755,7 +774,9 @@ vda.run();
                 #   next statement; the thread is handled as a thread that attaches: it runs on, after the configuration
                 #   phase
                 # - when all threads stop together, a thread whose stop was requested before the client continued all
-                #   threads, as the thread was waiting; it runs on
+                #   threads, as the thread was waiting; it runs on, unless a breakpoint on the statement stops it: the
+                #   event does not give the breakpoint, as the thread stops there for the request
+                bool runs_on = False;
                 if (event.func == "step" && !exists event.bkptid && !stepping
                     && !m_programState{event.pgmid}.pauseRequests{event.tid}) {
                     if (remove m_programState{event.pgmid}.allStopRequests{event.tid}) {
@@ -775,8 +796,7 @@ vda.run();
                     }
                     if (m_programState{event.pgmid}.startMethod == START_ATTACH
                         || m_programState{event.pgmid}.stopAllThreads) {
-                        resumeThread(event.tid);
-                        return;
+                        runs_on = True;
                     }
                 }
                 # an exception stops the thread if its type is selected, or if it is not caught and uncaught exceptions
@@ -802,9 +822,9 @@ vda.run();
                 }
                 # the breakpoints that stop the thread: a breakpoint with a condition or a hit condition stops it
                 # only when they are met, and a logpoint writes its message and does not stop it
-                list<int> hits = getHitBreakpoints(event, entry);
+                list<int> hits = getHitBreakpoints(event, entry || runs_on);
                 list<int> ids = getStoppingBreakpoints(event, hits);
-                if (!ids && (hits || entry) && !hasOtherStopReason(event, entry)) {
+                if (!ids && (runs_on || ((hits || entry) && !hasOtherStopReason(event, entry)))) {
                     resumeThread(event.tid);
                     return;
                 }
@@ -826,25 +846,21 @@ vda.run();
             # the variable references of a thread are valid while it is stopped
             removeVarRefs(event.tid);
             if (event.runstate == "attach") {
-                remove m_programState{m_currentPgmId}.detachedThreads{event.tid};
+                remove m_programState{event.pgmid}.detachedThreads{event.tid};
             }
             if (event.runstate == "detach") {
                 remove m_programState{event.pgmid}.vcsThreadNotified{event.tid};
                 remove m_programState{event.pgmid}.pauseRequests{event.tid};
-                m_programState{m_currentPgmId}.detachedThreads{event.tid} = True;
-                if (!getThreads()) {
-                    # a program that is restarted is launched again; the IDE sets its breakpoints again after the
-                    # "initialized" event (see vsc_restart())
-                    if (m_restartArgs) {
-                        remove m_programState{event.pgmid};
-                        vsc_launch(remove m_restartArgs);
-                        break;
-                    }
-                    doCommand(("cmd": "shutdown"));
-                    # the program has ended: the IDE gets all of its output before the end of the session
-                    sendVscEventAfterOutput("terminated");
+                m_programState{event.pgmid}.detachedThreads{event.tid} = True;
+                # the end of the program is handled once: the events of other threads that had ended when the last one
+                # was looked for can still follow; a program that is launched again has a state of its own
+                # the end of the run of a program that was launched here follows with an event of its own (see
+                # reportsRunEnd())
+                if (event.pgmid == m_currentPgmId && (m_restartArgs || !m_programState{event.pgmid}.ended)
+                    && !(reportsRunEnd() && m_programState{event.pgmid}.startMethod == START_LAUNCH)
+                    && !hasRunningThreads()) {
+                    programEnded();
                 }
-
             } else {
                 sendVscEvent("continued", ("threadId": event.tid, "allThreadsContinued": False));
             }
@@ -888,6 +904,32 @@ vda.run();
         }
     }
 
+    #! Handles the end of the current program: launches it again if a restart was requested, or ends the session
+    private:internal programEnded() {
+        # a program that is restarted is launched again; the IDE sets its breakpoints again after the "initialized"
+        # event (see vsc_restart())
+        if (m_restartArgs) {
+            remove m_programState{m_currentPgmId};
+            vsc_launch(remove m_restartArgs);
+            return;
+        }
+        m_programState{m_currentPgmId}.ended = True;
+        doCommand(("cmd": "shutdown"));
+        # the program has ended: the IDE gets all of its output before the end of the session
+        sendVscEventAfterOutput("terminated");
+    }
+
+    #! Returns True if the end of the run of a launched program is reported with a \c "vsc_run_ended" message
+    /** This message (see pushEvent()), with the ID of the program as \c pgmid, then ends the session: it comes when
+        all threads of the program have ended and the exception that ended it has been written.  Otherwise, as with a
+        remote debug server, the session ends when no thread of the program is left in the list of the debugger.
+
+        @since VscDebugAdapter 0.4.2
+    */
+    private bool reportsRunEnd() {
+        return False;
+    }
+
     #! Returns the IDs of the source and function breakpoints of the given program on the given statement
     private:internal list<int> getBreakpointsOnStatement(softstring pgmId, *softint statementId) {
         if (!exists statementId) {
@@ -909,26 +951,21 @@ vda.run();
         return ids;
     }
 
-    #! Returns the reason of a stop as the Debug Adapter Protocol gives it
-    /** @param event the interrupt event of the stopped thread
-        @param entry True if the thread stopped at the first statement of a launched program
-
-        @return the \c reason and \c description of the \c stopped event; with \c hitBreakpointIds when the thread
-        stopped at breakpoints of the client, and with \c text, the name of the exception, when it stopped at an
-        exception
-    */
     #! Returns the IDs of the breakpoints that the given stop of a thread is at
-    /** A thread that arrives at the first statement of a launched program by a step does not report the breakpoints
-        on the statement
+    /** A thread that arrives at the first statement of a launched program by a step, or that stops at a statement for
+        a request to stop that no longer applies, does not report the breakpoints on the statement
+
+        @param event the interrupt event of the stopped thread
+        @param check True to look for the breakpoints on the statement when the event gives none
     */
-    private:internal list<int> getHitBreakpoints(hash<auto> event, bool entry) {
+    private:internal list<int> getHitBreakpoints(hash<auto> event, bool check) {
         # a debugger that checks the breakpoints of the statement gives all those that stop the thread
         if (event.bkptids) {
             return map int($1), event.bkptids;
         }
         return exists event.bkptid
             ? (int(event.bkptid),)
-            : (entry ? getBreakpointsOnStatement(event.pgmid, event.statementid) : ());
+            : (check ? getBreakpointsOnStatement(event.pgmid, event.statementid) : ());
     }
 
     #! Returns the IDs of the breakpoints that stop the thread among the given ones
@@ -1016,6 +1053,15 @@ vda.run();
         )).result;
     }
 
+    #! Returns the reason of a stop as the Debug Adapter Protocol gives it
+    /** @param event the interrupt event of the stopped thread
+        @param entry True if the thread stopped at the first statement of a launched program
+        @param ids the IDs of the breakpoints that the thread stopped at
+
+        @return the \c reason and \c description of the \c stopped event; with \c hitBreakpointIds when the thread
+        stopped at breakpoints of the client, and with \c text, the name of the exception, when it stopped at an
+        exception
+    */
     private:internal hash<auto> getStopInfo(hash<auto> event, bool entry, list<int> ids) {
         # a pause request of the client is answered by the next stop of the thread
         bool pause = boolean(remove m_programState{event.pgmid}.pauseRequests{event.tid});
@@ -1462,6 +1508,22 @@ vda.run();
         return select m_programState{m_currentPgmId}.info.threads, !exists m_programState{m_currentPgmId}.detachedThreads{$1};
     }
 
+    #! Returns True if the program has threads that have not ended
+    /** The threads are requested from the debugger: the cached list has the threads of the time when the IDE requested
+        them last, without a thread that the program has started since then, which can end after the main thread.
+
+        A remote debug server that does not answer in time says nothing about the threads: then the threads of the last
+        list and those that have attached since then count, without those whose end has been reported.
+    */
+    private:internal bool hasRunningThreads() {
+        *hash<auto> response = doCommand({"cmd": "program/=" + m_currentPgmId + "/list"});
+        if (!response) {
+            return getThreads() || m_programState{m_currentPgmId}.vcsThreadNotified;
+        }
+        m_programState{m_currentPgmId}.info.threads = response.result{m_currentPgmId}.threads ?? ();
+        return boolean(getThreads());
+    }
+
     private hash<auto> getCommands() {
         hash cmds = DebugCommandLine::getCommands();
         # any extra commands ?
@@ -1521,6 +1583,8 @@ vda.run();
             "cmd": "program/"+pgmId+"/add",
         ));
         m_currentPgmId = int(pgmId);
+        # the end of a program that is attached again is reported again
+        remove m_programState{pgmId}.ended;
         m_programState{pgmId} += (
             "startMethod": START_ATTACH,
             "attachArgs": args,

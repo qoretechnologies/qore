@@ -115,8 +115,8 @@ restricting code relies on that call context for the rule. Clearing a creator wi
 transfers its own manager and keeps references to both creator managers under `sm_lock`, publishing
 `has_context_sandbox` before clearing `any_sandbox_manager`. Only stack walks see these references, with the same
 policy selection and additive rules as before, so deletion leaves the exact restriction and policy state the Program
-had while alive. They last until the Program is destroyed (or a later full release), independently of the shorter
-lifetime of the references kept for module teardown.
+had while alive. They last until the Program is destroyed (or a later full release). `clear()` transfers them last, once
+everything of the Program that can run a destructor is released.
 The Program constructor
 throws `std::bad_alloc` if the creator's sandbox cannot be resolved (no Program is created); the parse entry points
 raise an out-of-memory exception and do not parse.

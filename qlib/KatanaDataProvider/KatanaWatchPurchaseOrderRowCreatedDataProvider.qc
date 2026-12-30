@@ -35,10 +35,9 @@ public class KatanaWatchPurchaseOrderRowCreatedDataProvider
     list<hash<auto>> fetchRecords(date since) {
         hash<auto> params = {
             "created_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
-            "limit": MaxPageSize,
         };
         try {
-            return doGetList(getEndpoint(), params);
+            return fetchAllPages(getEndpoint(), params);
         } catch (hash<ExceptionInfo> ex) {
             LoggerWrapper::error("Error fetching new purchase-order rows: %s", log_get_masked_exception_summary(ex));
             return ();

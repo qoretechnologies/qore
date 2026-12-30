@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class HashDeclFirstUseTest
+
+class HashDeclFirstUseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("hashdecl inheritance at first use", "1.0") {
+        string decl = "hashdecl P { int a; } hashdecl C inherits P { int c; } ";
+        addTestCase("one parent", \firstUse(),
+            (decl + 'hash<C> h({"a": 7, "c": 2}); return h.a;',));
+        addTestCase("two parents", \firstUse(),
+            (decl + 'hashdecl D inherits C { int d; } hash<D> h({"a": 5, "c": 2, "d": 1}); return h.a + h.c;',));
+        addTestCase("namespaced declaration", \firstUse(),
+            ("namespace N { " + decl + '} hash<N::C> h({"a": 7}); return h.a;',));
+        addTestCase("declaration after use", \firstUse(),
+            ('hash<C> h({"a": 7}); ' + decl + 'return h.a;',));
+        addTestCase("list element", \firstUse(),
+            (decl + 'list<hash<C>> l = (new hash<C>({"a": 7}),); return l[0].a;',));
+        addTestCase("hash value", \firstUse(),
+            (decl + 'hash<string, hash<C>> m = {"k": new hash<C>({"a": 7})}; return m.k.a;',));
+        addTestCase("parameter default", \firstUse(),
+            (decl + 'int sub f(hash<C> h = new hash<C>({"a": 7})) { return h.a; } return f();',));
+        addTestCase("member default", \firstUse(),
+            ('hashdecl M { hash<C> x = new hash<C>({"a": 7}); } ' + decl + 'hash<M> h(); return h.x.a;',));
+        addTestCase("inherited member of a typed source", \typedSource(), (decl,));
+        addTestCase("incompatible inherited value", \incompatibleValue());
+        addTestCase("unknown key", \unknownKey(), (decl,));
+        set_return_value(main());
+    }
+
+    # Use a fresh Program for each case: an earlier <C>{...} would already have resolved the parent.
+    firstUse(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "first-use");
+        assertEq(7, p.run(), code);
+    }
+
+    typedSource(string decl) {
+        # Parse only: the source global has no value. Its only common member with T is inherited.
+        foreach string init in ("hash<T> h(x);", "hash<T> h = cast<hash<T>>(x);") {
+            Program p(PO_NEW_STYLE);
+            p.parse(decl + "hashdecl T { int a; } our hash<C> x; " + init, "source");
+        }
+    }
+
+    incompatibleValue() {
+        Program p(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", "due to member 'a' with incompatible type 'string'", \p.parse(),
+            ("hashdecl P { string a; } hashdecl C inherits P { int c; } our hash<C> x; hash<string, int> h(x);",
+                "source"));
+    }
+
+    unknownKey(string decl) {
+        Program p(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION",
+            "hashdecl 'C' initializer value from initializer value contains unknown key 'wrong'", \p.parse(),
+            (decl + 'hash<C> h({"wrong": 7});', "unknown"));
+    }
+}

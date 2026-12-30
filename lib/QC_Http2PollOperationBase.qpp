@@ -120,50 +120,73 @@ QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
     // the streams of the bodies that end in this step are released after op_lock too (qore#9742); an exception of a
     // destructor that this runs is discarded, as with HTTP/3
     QuicReleaseScope release_scope;
-    AutoLocker al(op_lock);
-    // take the results of watched responses written in this cycle on every exit, while op_lock is held; responses
-    // are also written by the socket's enqueue operations, whose results are taken in the next cycle, which the
-    // caller's wake triggers
-    struct ResponseSendResultCollector {
-        Http2PollOperationPriv& op;
-        ResponseSendResultCollector(Http2PollOperationPriv& op) : op(op) {
-        }
-        ~ResponseSendResultCollector() {
-            op.collectResponseSendResults();
-        }
-    } response_send_result_collector(*this);
+    // if a request completes (REQUEST_READY) while the session still has outbound data that the socket did not accept,
+    // submit a lightweight flush operation after op_lock is released so other streams are not delayed (qore#9967)
+    int pending_flush_events = 0;
+    ReferenceHolder<QoreSocketObject> flush_sock(xsink);
+    std::shared_ptr<std::atomic<bool>> flush_cancel_flag;
+    QoreHashNode* rv = nullptr;
+    {
+        AutoLocker al(op_lock);
+        // take the results of watched responses written in this cycle on every exit, while op_lock is held; responses
+        // are also written by the socket's enqueue operations, whose results are taken in the next cycle, which the
+        // caller's wake triggers
+        struct ResponseSendResultCollector {
+            Http2PollOperationPriv& op;
+            ResponseSendResultCollector(Http2PollOperationPriv& op) : op(op) {
+            }
+            ~ResponseSendResultCollector() {
+                op.collectResponseSendResults();
+            }
+        } response_send_result_collector(*this);
 
-    while (true) {
-        switch (h2_state) {
-            case H2ServerState::INIT:
-            case H2ServerState::READING:
-            case H2ServerState::WAIT_READ: {
+        bool done_loop = false;
+        while (!done_loop) {
+            switch (h2_state) {
+                case H2ServerState::INIT:
+                case H2ServerState::READING:
+                case H2ServerState::WAIT_READ: {
 #ifdef DEBUG
-                QoreHashNode* rv = continueReadPoll(released, xsink);
-                closeOnError(released, xsink);
-                dbg_pass_poll_info = nullptr;
-                dbgFinishDrainReadPass(rv, xsink);
-                return rv;
+                    rv = continueReadPoll(released, pending_flush_events, xsink);
+                    closeOnError(released, xsink);
+                    dbg_pass_poll_info = nullptr;
+                    dbgFinishDrainReadPass(rv, xsink);
 #else
-                QoreHashNode* rv = continueReadPoll(released, xsink);
-                closeOnError(released, xsink);
-                return rv;
+                    rv = continueReadPoll(released, pending_flush_events, xsink);
+                    closeOnError(released, xsink);
 #endif
-            }
+                    if (pending_flush_events && sock && !*xsink && h2_state != H2ServerState::CLOSED) {
+                        sock->ref();
+                        flush_sock = sock;
+                        if (!flush_cancelled) {
+                            flush_cancelled = std::make_shared<std::atomic<bool>>(false);
+                        }
+                        flush_cancel_flag = flush_cancelled;
+                    }
+                    done_loop = true;
+                    break;
+                }
 
-            case H2ServerState::SENDING: {
-                QoreHashNode* rv = continueSendPoll(released, xsink);
-                closeOnError(released, xsink);
-                return rv;
-            }
+                case H2ServerState::SENDING: {
+                    rv = continueSendPoll(released, xsink);
+                    closeOnError(released, xsink);
+                    done_loop = true;
+                    break;
+                }
 
-            case H2ServerState::REQUEST_READY:
-            case H2ServerState::SENT:
-            case H2ServerState::CLOSED:
-                return nullptr;
+                case H2ServerState::REQUEST_READY:
+                case H2ServerState::SENT:
+                case H2ServerState::CLOSED:
+                    done_loop = true;
+                    break;
+            }
         }
     }
-    return nullptr;
+    if (flush_sock) {
+        qore_socket_object_private(*flush_sock).submitHttp2SessionFlushOnIoThread(pending_flush_events,
+            std::move(flush_cancel_flag));
+    }
+    return rv;
 }
 
 void Http2PollOperationPriv::endWithError() {
@@ -171,9 +194,22 @@ void Http2PollOperationPriv::endWithError() {
     ExceptionSink xsink;
     // the references of ended registrations are released after op_lock
     ReleasedRegistrations released(&xsink);
-    AutoLocker al(op_lock);
-    if (h2_state != H2ServerState::CLOSED) {
-        setClosed(released, "the socket was closed or replaced while the operation waited for it");
+    std::string wake_flush_hash;
+    {
+        AutoLocker al(op_lock);
+        if (flush_cancelled) {
+            flush_cancelled->store(true, std::memory_order_release);
+            flush_cancelled.reset();
+            if (sock) {
+                wake_flush_hash = sock->getIoIdentityHash();
+            }
+        }
+        if (h2_state != H2ServerState::CLOSED) {
+            setClosed(released, "the socket was closed or replaced while the operation waited for it");
+        }
+    }
+    if (!wake_flush_hash.empty()) {
+        qore_http_stream_wake_socket(wake_flush_hash);
     }
 }
 
@@ -217,6 +253,9 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
     ReferenceHolder<QoreObject> qobj(xsink);
     // the references of the stream registrations, released after op_lock too
     ReleasedRegistrations released(xsink);
+    // if a lightweight session flush operation was submitted on REQUEST_READY, stop it via its shared flag and wake
+    // the socket after op_lock (qore#9967)
+    std::string wake_flush_hash;
     // true if another abort aborts the inner operation: this one returns once it is aborted
     bool wait_inner = false;
     {
@@ -230,11 +269,21 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
         } else if (inner_abort_gate.runningLocked()) {
             wait_inner = true;
         }
+        if (flush_cancelled) {
+            flush_cancelled->store(true, std::memory_order_release);
+            flush_cancelled.reset();
+            if (sock) {
+                wake_flush_hash = sock->getIoIdentityHash();
+            }
+        }
         setClosed(released, "the operation was aborted");
         q = persistent_session_queue;
         qobj = persistent_session_queue_obj;
         persistent_session_queue = nullptr;
         persistent_session_queue_obj = nullptr;
+    }
+    if (!wake_flush_hash.empty()) {
+        qore_http_stream_wake_socket(wake_flush_hash);
     }
     if (inner) {
         ServerInnerAbortGate::End end(inner_abort_gate, op_lock);
@@ -342,25 +391,39 @@ void Http2PollOperationPriv::replaceCurrentOpLocked(SocketPollOperationBase* op,
 void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
     // released after op_lock (qore#9678)
     ReferenceHolder<QoreHashNode> old_request(xsink);
-    AutoLocker al(op_lock);
-    if (h2_state == H2ServerState::REQUEST_READY && request_pending) {
-        // A request was found by continuePoll() but not yet consumed by
-        // getOutput().  A handler thread (via resumeMultiplexedReading) is
-        // racing with the I/O controller's dispatch callback.
-        xsink->raiseException("HTTP2-STATE-ERROR",
-            "cannot continue reading: request pending dispatch");
-        return;
+    // stop any lightweight REQUEST_READY flush op before resuming reads so the main op is the sole reader (qore#9967)
+    std::string wake_flush_hash;
+    {
+        AutoLocker al(op_lock);
+        if (h2_state == H2ServerState::REQUEST_READY && request_pending) {
+            // A request was found by continuePoll() but not yet consumed by
+            // getOutput().  A handler thread (via resumeMultiplexedReading) is
+            // racing with the I/O controller's dispatch callback.
+            xsink->raiseException("HTTP2-STATE-ERROR",
+                "cannot continue reading: request pending dispatch");
+            return;
+        }
+        if (h2_state != H2ServerState::REQUEST_READY) {
+            xsink->raiseException("HTTP2-STATE-ERROR",
+                "cannot continue reading in state: '%s'", getH2StateLocked());
+            return;
+        }
+        if (flush_cancelled) {
+            flush_cancelled->store(true, std::memory_order_release);
+            flush_cancelled.reset();
+            if (sock) {
+                wake_flush_hash = sock->getIoIdentityHash();
+            }
+        }
+        old_request = request;
+        request = nullptr;
+        request_pending = false;
+        empty_read_count = 0;
+        h2_state = H2ServerState::READING;
     }
-    if (h2_state != H2ServerState::REQUEST_READY) {
-        xsink->raiseException("HTTP2-STATE-ERROR",
-            "cannot continue reading in state: '%s'", getH2StateLocked());
-        return;
+    if (!wake_flush_hash.empty()) {
+        qore_http_stream_wake_socket(wake_flush_hash);
     }
-    old_request = request;
-    request = nullptr;
-    request_pending = false;
-    empty_read_count = 0;
-    h2_state = H2ServerState::READING;
 }
 
 void Http2PollOperationPriv::cleanup(ExceptionSink* xsink) {
@@ -480,7 +543,8 @@ void Http2PollOperationPriv::dbgFinishDrainReadPass(const QoreHashNode* rv, Exce
 }
 #endif
 
-QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& released, ExceptionSink* xsink) {
+QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& released, int& pending_flush_events,
+        ExceptionSink* xsink) {
     // Handle WAIT_READ: start fresh from the existing inner op
     if (h2_state == H2ServerState::WAIT_READ) {
         h2_state = H2ServerState::READING;
@@ -536,15 +600,6 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
         return nullptr;
     }
 
-    // Release a persistent dedicated handler thread if the client abandoned a
-    // stream on this still-open connection (peer RST_STREAM) — see issue #5339.
-    deliverPersistentSessionClose(released, xsink);
-    if (*xsink) {
-        setClosed(released, "the end of a persistent request could not be delivered to its handler (see the error)");
-        poll_info = nullptr;
-        return nullptr;
-    }
-
     int flush_events = 0;
 
     // Flush pending outgoing data (responses queued by handler threads via
@@ -576,6 +631,18 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
                 return nullptr;
             }
         }
+    }
+
+    // Release a persistent dedicated handler thread or notify watched stream
+    // owners if a stream ended on this still-open connection — either from a
+    // peer RST_STREAM processed during the read step above or from a server
+    // send-bound reset submitted during flushHttp2PendingDataForAsyncPoll()
+    // (issues #5339, #9504).
+    deliverPersistentSessionClose(released, xsink);
+    if (*xsink) {
+        setClosed(released, "the end of a persistent request could not be delivered to its handler (see the error)");
+        poll_info = nullptr;
+        return nullptr;
     }
 
     if (poll_info) {
@@ -614,6 +681,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
                     static_cast<int32_t>(request->getKeyValue("stream_id").getAsBigInt()));
             }
             h2_state = H2ServerState::REQUEST_READY;
+            pending_flush_events = flush_events;
             return nullptr;
         }
 

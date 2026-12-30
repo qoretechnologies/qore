@@ -415,12 +415,12 @@
           "message": "Polia"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.short_desc": {
-          "source": "A map of field names to their configurations",
+          "source": "A map of field names to field configurations",
           "message": "Mapa názvov polí a ich konfigurácií"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of field names to their configurations. Field names must be unique, non-empty strings of at most 64 bytes and must not start with `$`, which introduces a filter operator.\nNames starting with `_` are reserved: this covers `_id`, `_values`, `_sparse_values`, and every other underscore-prefixed name. Two reserved names are accepted, and only as the whole schema: `_values` (type `dense_vector`) and/or `_sparse_values` (type `sparse_vector`) with no other fields. Such a schema creates a classic vector index, which is read and written through the vectors API rather than the documents API — the same index that earlier API versions created from `dimension`, `metric`, and `vector_type`. Reserved fields do not accept a `description`. Any other field named with a leading `_`, or a reserved field combined with other fields, is rejected.\nThe map may not be empty: a schema with no fields is rejected with `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`.",
-          "message": "Mapa názvov polí a ich konfigurácií. Názvy polí musia byť jedinečné, neprázdne reťazce s maximálne 64 bajtmi a nesmú začínať `$`, ktorý zavádza operátor filteru.\nNázvy začínajúce `_` sú vyhradené: to zahŕňa `_id`, `_values`, `_sparse_values` a každý iný podtržníkom začínajúci názov. Sú prijímané dva vyhradené názvy, a to len ako celá schéma: `_values` (typ `dense_vector`) a/alebo `_sparse_values` (typ `sparse_vector`) bez iných polí. Takáto schéma vytvorí klasický vektorový index, ktorý sa číta a zapisuje cez API vektorov, nie cez API dokumentov – rovnaký index, ktorý staršie verzie API vytvárali z `dimension`, `metric` a `vector_type`. Vyhradené polia neprijímajú `description`. Akékoľvek iné pole s predponou `_` alebo vyhradené pole kombinované s inými poliami je zamietnuté.\nMapa nemôže byť prázdna: schéma bez polí je zamietnutá s `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`."
+          "source": "A map of field names to field configurations. Names are at most 64 bytes and can't start with `$`. Names starting with `_` are reserved; to create a vector index with the reserved `_values` and `_sparse_values` fields, see [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code).",
+          "message": "Mapa názvov polí a ich konfigurácií. Názvy môžu mať najviac 64 bajtov a nesmú začínať znakom `$`. Názvy začínajúce znakom `_` sú vyhradené. Postup vytvorenia vektorového indexu s vyhradenými poľami `_values` a `_sparse_values` nájdete v príručke [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.display_name": {
           "source": "Deployment",
@@ -443,8 +443,8 @@
           "message": "Verejný cloud, na ktorom sa má index hostovať"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.desc": {
-          "source": "The public cloud where the index is hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "Verejný cloud, kde je index uložený.\nMožné hodnoty: `gcp`, `aws` alebo `azure`."
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Verejný cloud, kde je index uložený.\n\nMožné hodnoty: `gcp`, `aws` alebo `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -663,8 +663,8 @@
           "message": "Čítanie na vyžiadanie alebo dedikované uzly na čítanie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type` a `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type`, `dedicated.scaling` a `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -691,7 +691,7 @@
           "message": "Konfigurácia pre dedikovanú čítaciu kapacitu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Konfigurácia pre dedikovanú čítaciu kapacitu. Pozrite si [túto príručku](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) pre viac informácií o tom, ako konfigurovať dedikovanú čítaciu kapacitu."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6UmVhZENhcGFjaXR5RGVkaWNhdGVkQ29uZmlnIzNlNzVkODkxZjE5NTA5NTFkNTdmYTFkNTIwZWFlOGEyOWEzZGM0ZjhlNDQ1NWExMWY5NTllNDJjYzQzMGE4MWQ.field.bWFudWFs.display_name": {
@@ -763,8 +763,8 @@
           "message": "Čítanie na vyžiadanie alebo dedikované uzly na čítanie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type` a `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type`, `dedicated.scaling` a `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -815,8 +815,8 @@
           "message": "Verejný cloud, na ktorom sa má index hostovať"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.desc": {
-          "source": "The public cloud where you would like your index hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "Verejný cloud, v ktorom chcete index hostovať.\nMožné hodnoty: `gcp`, `aws` alebo `azure`."
+          "source": "The public cloud where you would like your index hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Verejný cloud, v ktorom chcete index hostovať.\n\nMožné hodnoty: `gcp`, `aws` alebo `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -1039,8 +1039,8 @@
           "message": "Mapa názvov polí metadát a ich konfigurácií"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
-          "message": "Mapa názvov polí metadát a ich konfigurácií. Názov poľa musí byť platný názov poľa metadát. Názov poľa musí byť jedinečný. Môže byť deklarovaných najviac 50 polí.\nNázvy polí nesmú začínať `$`, ktorý zavádza operátor filteru. Keď sa deklarujú pri vytváraní indexu, sú tiež zamietané názvy poľa začínajúce `_` (vyhradené pre interné použitie)."
+          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
+          "message": "Mapa názvov polí metadát a ich konfigurácií. Názov poľa musí byť platný názov poľa metadát. Názov poľa musí byť jedinečný. Môže byť deklarovaných najviac 50 polí.\n\nNázvy polí nesmú začínať `$`, ktorý zavádza operátor filteru. Keď sa deklarujú pri vytváraní indexu, sú tiež zamietané názvy poľa začínajúce `_` (vyhradené pre interné použitie)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
           "source": "Read capacity",
@@ -1063,8 +1063,8 @@
           "message": "Čítanie na vyžiadanie alebo dedikované uzly na čítanie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type` a `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type`, `dedicated.scaling` a `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1091,7 +1091,7 @@
           "message": "Konfigurácia pre dedikovanú čítaciu kapacitu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Konfigurácia pre dedikovanú čítaciu kapacitu. Pozrite si [túto príručku](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) pre viac informácií o tom, ako konfigurovať dedikovanú čítaciu kapacitu."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTpSZWFkQ2FwYWNpdHlEZWRpY2F0ZWRDb25maWcjM2U3NWQ4OTFmMTk1MDk1MWQ1N2ZhMWQ1MjBlYWU4YTI5YTNkYzRmOGU0NDU1YTExZjk1OWU0MmNjNDMwYTgxZA.field.bWFudWFs.display_name": {
@@ -1163,8 +1163,8 @@
           "message": "Čítanie na vyžiadanie alebo dedikované uzly na čítanie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type` a `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type`, `dedicated.scaling` a `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1363,8 +1363,8 @@
           "message": "Čítanie na vyžiadanie alebo dedikované uzly na čítanie"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type` a `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type`, `dedicated.scaling` a `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1731,8 +1731,8 @@
           "message": "Názov obnoveného indexu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.desc": {
-          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "Názov indexu. Názov prostriedku musí mať 1 – 45 znakov, začínať a končiť alfanumerickým znakom a obsahovať iba malé alfanumerické písmená alebo znak „-“.\n"
+          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "Názov indexu. Názov prostriedku musí mať 1 – 45 znakov, začínať a končiť alfanumerickým znakom a obsahovať iba malé alfanumerické písmená alebo znak „-“."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
           "source": "Deletion protection",
@@ -1795,8 +1795,8 @@
           "message": "Čítanie na vyžiadanie alebo dedikované uzly na čítanie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type` a `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type`, `dedicated.scaling` a `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1823,7 +1823,7 @@
           "message": "Konfigurácia pre dedikovanú čítaciu kapacitu"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Konfigurácia pre dedikovanú čítaciu kapacitu. Pozrite si [túto príručku](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) pre viac informácií o tom, ako konfigurovať dedikovanú čítaciu kapacitu."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p5YjIwdFltRmphM1Z3OlJlYWRDYXBhY2l0eURlZGljYXRlZENvbmZpZyMzZTc1ZDg5MWYxOTUwOTUxZDU3ZmExZDUyMGVhZThhMjlhM2RjNGY4ZTQ0NTVhMTFmOTU5ZTQyY2M0MzBhODFk.field.bWFudWFs.display_name": {
@@ -1895,8 +1895,8 @@
           "message": "Čítanie na vyžiadanie alebo dedikované uzly na čítanie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type` a `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Režim indexu. Možné hodnoty: `OnDemand` alebo `Dedicated`. Predvolené je `OnDemand`. Ak je nastavené na `Dedicated`, musia byť špecifikované `dedicated.node_type`, `dedicated.scaling` a `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1913,6 +1913,86 @@
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOkRlZGljYXRlZA.desc": {
           "source": "Reads are served by dedicated nodes, for a predictable workload.  Requires `node_type` and `scaling` beside it.",
           "message": "Čítania sú poskytované pomocou vlastných uzlov pre predvídateľný zaťaženie. Vyžaduje `node_type` a `scaling` okrem toho."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.display_name": {
+          "source": "Deployment",
+          "message": "Nasadenie"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.short_desc": {
+          "source": "Where to create the index",
+          "message": "Kde vytvoriť index"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.desc": {
+          "source": "Where to create the index. Defaults to the cloud and region, or the BYOC environment, the backup was taken in.\n\n- `managed`: A serverless index in the given cloud and region. The cloud must match the backup's cloud.\n- `byoc`: A BYOC index. The environment must be the one the backup was taken in.",
+          "message": "Kde vytvoriť index. Predvolene sa použije cloud a oblasť alebo prostredie BYOC, v ktorom bola vytvorená záloha.\n\n- `managed`: Bezserverový index v určenom cloude a oblasti. Cloud musí byť rovnaký ako pri vytvorení zálohy.\n- `byoc`: Index BYOC. Prostredie musí byť rovnaké ako pri vytvorení zálohy."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.display_name": {
+          "source": "Cloud",
+          "message": "Cloud"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.short_desc": {
+          "source": "The public cloud where the index is hosted",
+          "message": "Verejný cloud, kde je index uložený"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.desc": {
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Verejný cloud, kde je index uložený.\n\nMožné hodnoty: `gcp`, `aws` alebo `azure`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "Typ nasadenia"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a managed (serverless) deployment",
+          "message": "Identifikuje toto nasadenie ako spravované (serverless)"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a managed (serverless) deployment. Must be `managed`.",
+          "message": "Identifikuje toto nasadenie ako spravované (serverless). Musí byť `managed`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOm1hbmFnZWQ.display_name": {
+          "source": "managed",
+          "message": "spravované"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.display_name": {
+          "source": "Region",
+          "message": "Región"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.short_desc": {
+          "source": "The region where the index is hosted",
+          "message": "Oblasť, v ktorej je index hosťovaný"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.desc": {
+          "source": "The region where the index is hosted.",
+          "message": "Oblasť, v ktorej je index hosťovaný."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "Typ nasadenia"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a BYOC deployment",
+          "message": "Identifikuje toto nasadenie ako BYOC"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a BYOC deployment. Must be `byoc`.",
+          "message": "Identifikuje toto nasadenie ako BYOC. Musí byť `byoc`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOmJ5b2M.display_name": {
+          "source": "byoc",
+          "message": "byoc"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.display_name": {
+          "source": "Environment",
+          "message": "Prostredie"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.short_desc": {
+          "source": "The BYOC environment where the index is hosted",
+          "message": "BYOC prostredie, kde je index umiestnený"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.desc": {
+          "source": "The BYOC environment where the index is hosted.",
+          "message": "BYOC prostredie, kde je index umiestnený."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.display_name": {
           "source": "List backup schedules",
@@ -2375,8 +2455,8 @@
           "message": "Názov novej kolekcie"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.desc": {
-          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "Názov kolekcie, ktorá sa má vytvoriť. Názov prostriedku musí mať 1 – 45 znakov, začínať a končiť alfanumerickým znakom a obsahovať iba malé alfanumerické písmená alebo znak „-“.\n"
+          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "Názov kolekcie, ktorá sa má vytvoriť. Názov prostriedku musí mať 1 – 45 znakov, začínať a končiť alfanumerickým znakom a obsahovať iba malé alfanumerické písmená alebo znak „-“."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
           "source": "Source index",

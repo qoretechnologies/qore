@@ -41,6 +41,9 @@ public class BitlyEventsDataProvider inherits BitlyDataProviderBase {
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions;
 
+        #! The names of the options that belong to the connection; the actions of the events do not have them
+        const ConnectionOptions = keys BitlyDataProviderBase::BaseConstructorOptions;
+
         #! Child provider map
         const ChildMap = {
             EVENT_BITLINK_CLICK: Class::forName("BitlyWatchBitlinkClicksDataProvider"),
@@ -67,10 +70,15 @@ public class BitlyEventsDataProvider inherits BitlyDataProviderBase {
     }
 
     #! Returns a child provider by name
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
+    */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (cls) {
-            return cls.newObject(rest);
+            return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
         }
     }
 

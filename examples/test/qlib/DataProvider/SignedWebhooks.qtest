@@ -54,10 +54,17 @@ class FakePaddleClient inherits PaddleRestClient::PaddleRestClientIo {
     }
 }
 
+#! Refuses a request in the form of a REST client, whose exception has the request
+sub refuse(hash<auto> body) {
+    throw "REST-RESPONSE-ERROR", "HTTP 400 response received", {"status_code": 400, "request_body": make_json(body)};
+}
+
 class FakeGitHubClient inherits GitHubRestClient::GitHubRestClientIo {
     public {
         #! the secret that the module gave GitHub
         string secret;
+        #! True if a registration is refused
+        bool fail;
     }
 
     constructor() : GitHubRestClientIo({"token": "fake"}) {
@@ -65,6 +72,9 @@ class FakeGitHubClient inherits GitHubRestClient::GitHubRestClientIo {
 
     hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
         secret = body.config.secret;
+        if (fail) {
+            refuse(body);
+        }
         return answer({"id": 42});
     }
 
@@ -77,6 +87,8 @@ class FakeEasyPostClient inherits RestClientIo::RestClientIo {
     public {
         #! the secret that the module gave EasyPost
         string secret;
+        #! True if a registration is refused
+        bool fail;
     }
 
     constructor() : RestClientIo({"url": "https://api.example.invalid"}) {
@@ -85,6 +97,9 @@ class FakeEasyPostClient inherits RestClientIo::RestClientIo {
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
         if (*string sent = (body.webhook ?? body).webhook_secret) {
             secret = sent;
+            if (fail) {
+                refuse(body);
+            }
         }
         return answer({"id": "hook_1"});
     }
@@ -136,9 +151,6 @@ class SignedTrigger {
         #! the headers that the callback must ask for
         list<string> headers;
         string body;
-    }
-
-    private {
         object client;
     }
 
@@ -241,8 +253,29 @@ class SignedWebhooksTest inherits QUnit::Test {
         foreach string app in (("Stripe", "Paddle")) {
             addTestCase(app + ": a delivery of another time is refused, with its time in the log", \timeTest(), (app,));
         }
+        foreach string app in (("GitHub", "EasyPost")) {
+            addTestCase(app + ": the error of a failed registration does not have the secret", \errorTest(), (app,));
+        }
+        addTestCase("GitHub: a body is UTF-8 in every encoding of the infrastructure", \encodingTest());
         addTestCase("a digest is the one that GitHub publishes for its example", \publishedTest());
         set_return_value(main());
+    }
+
+    #! JSON is UTF-8, whatever encoding the infrastructure gave the text of the body
+    encodingTest() {
+        SignedTrigger trigger("GitHub");
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = "{ \"action\": \"opened\", \"issue\": {\"number\": 7, \"title\": \"Z\u00fcrich \u20ac\"} }";
+        hash<string, string> hdr = trigger.sign(body);
+        foreach auto value in ((body, binary(body), binary(body).toString("ISO-8859-1"))) {
+            deliver(value, hdr);
+        }
+        assertEq(3, trigger.observer.events.size(), trigger.log.text);
+        foreach hash<auto> event in (trigger.observer.events) {
+            assertRegex("Z\u00fcrich \u20ac", sprintf("%y", event));
+        }
     }
 
     #! Delivers a request as an infrastructure does that knows the key, or as one that does not
@@ -254,6 +287,22 @@ class SignedWebhooksTest inherits QUnit::Test {
         }
         hash<string, string> hdr = map {$1.key.lwr(): $1.value}, request_headers.pairIterator(), asked{$1.key.lwr()};
         config.callback({"hdr": hdr, "body": body});
+    }
+
+    errorTest(string app) {
+        SignedTrigger trigger(app);
+        trigger.client.fail = True;
+        *hash<ExceptionInfo> error;
+        try {
+            trigger.provider.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertRegex("HTTP 400", error.desc);
+        assertEq(400, error.arg.status_code ?? error.arg.status);
+        assertGt(0, trigger.client.secret.size());
+        assertEq(-1, sprintf("%y", error).find(trigger.client.secret));
+        assertNothing(config);
     }
 
     signedTest(string app) {
@@ -315,10 +364,18 @@ class SignedWebhooksTest inherits QUnit::Test {
         on_exit trigger.provider.stopEvents();
 
         deliver(trigger.body, trigger.sign(trigger.body), False);
+        if (app == "GitHub") {
+            # a body that is not an object
+            foreach auto value in (("text", 7, (1,), True, NOTHING, NULL)) {
+                config.callback(value);
+            }
+            assertEq(6, (trigger.log.text =~ x/(dropping a delivery without headers)/g).size(), trigger.log.text);
+        }
         assertEq((), trigger.observer.events);
         assertRegex("raw body is not available", trigger.log.text);
     }
-    #! Nobody has a secret yet, so nothing can be verified
+
+    #! Before the service has the address and the secret, no delivery is an event
     earlyTest(string app) {
         SignedTrigger trigger(app);
         int deliveries = 0;
@@ -335,7 +392,8 @@ class SignedWebhooksTest inherits QUnit::Test {
         on_exit trigger.provider.stopEvents();
         assertEq(3, deliveries);
         assertEq((), trigger.observer.events);
-        assertEq(3, (trigger.log.text =~ x/(cannot be verified)/g).size(), trigger.log.text);
+        # each of them is logged: GitHub's trigger has its secret already, the others have none yet
+        assertEq(3, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
 
         # afterwards it can be
         deliver(trigger.body, trigger.sign(trigger.body));
@@ -355,7 +413,17 @@ class SignedWebhooksTest inherits QUnit::Test {
             string before = hour();
             deliver(trigger.body, trigger.sign(trigger.body, offset));
             assertEq((), trigger.observer.events);
-            assertRegex(sprintf("signature did not verify; it was signed at (%s|%s)", before, hour()), trigger.log.text);
+            assertRegex(sprintf("signature did not verify; it was signed at (%s|%s)", before, hour()),
+                trigger.log.text);
+            trigger.log.text = "";
+        }
+        # a time that is none is refused in the same way, not with an exception
+        foreach string time in (("12345678901234567890", "123456789012", "-1", "1e9", "now")) {
+            hash<string, string> hdr = map {$1.key: regex_subst($1.value, "(ts?)=[0-9]+", "$1=" + time)},
+                trigger.sign(trigger.body).pairIterator();
+            deliver(trigger.body, hdr);
+            assertEq((), trigger.observer.events, time);
+            assertRegex("dropping a delivery whose .* header has no valid ", trigger.log.text, time);
             trigger.log.text = "";
         }
         # four minutes are within the limit

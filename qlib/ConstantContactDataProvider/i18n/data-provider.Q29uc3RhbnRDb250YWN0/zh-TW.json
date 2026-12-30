@@ -840,8 +840,8 @@
           "message": "更新現有聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
-          "message": "在 Constant Contact 中更新現有的聯絡人。\n\n省略的欄位會保留其值，填入空值的欄位則會被清空。系統會先讀取聯絡人，再連同變更一併送回，因此在兩次請求之間所做的變更可能會遺失"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of them. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "在 Constant Contact 中更新現有的聯絡人。\n\n省略的欄位會保留其值，填入空值的欄位則會被清空。填入的電話號碼、地址、聯絡人清單或標籤清單會取代聯絡人的整份清單；不在所填清單中的自訂欄位會保留，而空清單會移除所有自訂欄位。系統會先讀取聯絡人，再連同變更一併送回，因此在兩次請求之間所做的變更可能會遺失"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -3248,12 +3248,24 @@
           "message": "輪詢間隔"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.display_name": {
           "source": "New email campaign",
@@ -3272,12 +3284,24 @@
           "message": "輪詢間隔"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.display_name": {
           "source": "New contact list",
@@ -3296,12 +3320,24 @@
           "message": "輪詢間隔"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "僅偵測在此日期之後建立的記錄"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "僅偵測在此日期/時間之後建立的記錄"
         }
       }
     }

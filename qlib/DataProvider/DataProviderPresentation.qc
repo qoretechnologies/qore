@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProviderPresentation.qc language-independent data-provider presentation localization
 
-/** DataProviderPresentation.qc Copyright 2026 Qore Technologies, s.r.o.
+/* DataProviderPresentation.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -478,9 +478,10 @@ public class DataProviderPresentation {
 
     #! Returns a stable presentation message id for a field of a type reached below the options of an action
     /** Below the first field layer of an option, the fields of a type are identified by the type's action-scoped
-        identity (see @ref actionTypePresentationIdentity()): traversal visits each concrete type object once per
-        action, keeping work proportional to distinct schema objects rather than to the potentially exponential number
-        of paths through a shared type DAG, and gives one message to a text that several options reach.
+        identity (see @ref actionTypePresentationIdentity()): traversal visits each type once per action for all
+        options that have the same types above their first field layer, keeping work proportional to distinct schema
+        objects rather than to the potentially exponential number of paths through a shared type DAG, and gives one
+        message to a text that several options reach.  The messages do not depend on the order of the options.
 
         @param app exact technical app identifier
         @param type_identity stable identity returned by @ref actionTypePresentationIdentity()
@@ -608,9 +609,9 @@ public class DataProviderPresentation {
     static hash<string, hash<auto>> buildSourceCatalogs(hash<auto> app,
             list<hash<auto>> actions, bool include_app = True) {
         hash<string, hash<auto>> domain_messages = {};
-        # domain -> action scope -> concrete type object, or hashdecl with the types above it in the option -> seen
+        # domain -> action scope -> type, with the types above the first field layer of the option -> seen
         #
-        # Repeated paths to the same object are bounded, while distinct objects
+        # Repeated paths to the same type are bounded, while distinct objects
         # claiming the same stable presentation identity are still traversed so
         # addRecordMessages() can reject conflicting source text.
         hash<string, hash<string, hash<string, bool>>> domain_type_seen = {};
@@ -1094,14 +1095,15 @@ string desc = DataProviderPresentation::describeMessageId(
 
     #! Adds presentation reachable through one option type
     /** \a type_path is passed by value deliberately and cuts a genuinely recursive root edge. Below the first
-        field layer, \a type_seen makes traversal proportional to distinct type objects rather than paths through the
-        type DAG: each concrete type object is visited once per action, whichever option reaches it, and its fields
-        are identified by its action-scoped identity (@ref actionTypePresentationIdentity()). Distinct objects sharing
-        a stable presentation identity are compared so conflicting source text remains a hard extraction error.
+        field layer, \a type_seen makes traversal proportional to distinct types rather than paths through the type
+        DAG: each type is visited once per action for each \a option_types, as \a type_path cuts other types below
+        other options, and its fields are identified by its action-scoped identity
+        (@ref actionTypePresentationIdentity()). Distinct objects sharing a stable presentation identity are compared
+        so conflicting source text remains a hard extraction error.
 
         The member of a @ref hashdecl "hashdecl" has a new type object at each reference: the types that only the same
-        hashdecl describes are visited once for each \a option_types, as \a type_path cuts other types below other
-        options. The caller has opened the identities of types (Priv::open_type_identities()).
+        hashdecl describes are the same type here. The caller has opened the identities of types
+        (Priv::open_type_identities()).
 
         @param option_types the types of the option above the first field layer, or @ref nothing in that part of the
         option, where the messages are identified by the option
@@ -1134,15 +1136,11 @@ string desc = DataProviderPresentation::describeMessageId(
             ? typePresentationIdentity(type)
             : actionTypePresentationIdentity(action, type);
         if (!option_scoped) {
-            # each concrete type object is visited once per action, whichever option reaches it first
-            # the type of a hashdecl is visited once per action for each option_types
+            # a type is visited once per action for each option_types: what type_path cuts below one option can be
+            # reached below another
             string seen_key = identitySegment(catalog_app) + ":"
                 + identitySegment(action);
-            string seen_identity = get_object_unique_hash(type);
-            if (type_identity != seen_identity) {
-                # the type is identified by its hashdecl
-                seen_identity = option_types + ">" + type_identity;
-            }
+            string seen_identity = option_types + ">" + type_identity;
             if (type_seen{seen_key}{seen_identity}) {
                 return;
             }

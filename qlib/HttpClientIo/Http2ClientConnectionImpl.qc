@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http2ClientConnectionImpl.qc HTTP/2 client connection implementation
 
-/** Http2ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http2ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -375,6 +375,15 @@ public class Http2ClientConnection inherits HttpClientConnection {
     */
     registerStreamListener(int stream_id, object listener) {
         poll_op.registerStreamListener(stream_id, listener);
+    }
+
+    #! Removes the listener of a stream; see @ref HttpClientConnectionView::removeStreamListener()
+    /** @param stream_id the HTTP/2 stream ID
+
+        @since HttpClientIo 1.47
+    */
+    removeStreamListener(int stream_id) {
+        poll_op.removeStreamListener(stream_id);
     }
 
     #! Records on the stream's frame state that the application sends its WebSocket close frame itself

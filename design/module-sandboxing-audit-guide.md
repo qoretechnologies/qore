@@ -413,6 +413,12 @@ Its parameters have no type or simple types: it validates the arguments first an
 a hashdecl after that, as the conversion runs the hashdecl's member initializers (see "Conversions to a type are not
 checked" in `reflection-caller-privilege.md`).
 
+- **Outputs of trusted code, a policy barrier, or a system-policy capability reach the caller unchecked:** the core
+  does not filter the return value, an exception (`err`, `desc`, `arg`, and the `next` chain), values written into
+  reference (lvalue) arguments or caller-supplied objects, or module globals, static members, and thread-local data
+  that the caller can read.  Such operations must expose plain data through all of these channels, not objects of
+  Program-owned uncontrolled-API classes (for example classes imported from a language runtime; qore#8632).
+
 ##### Work done for sandboxed callers on a trusted thread
 
 A system-policy capability masks filesystem and network policy only: what trusted code creates while it serves a
@@ -618,9 +624,15 @@ A Program also keeps the sandbox of the code that created it or added code to it
 with its own manager; `QoreSandboxManagerHelper(QoreProgram*)` returns only its own manager, and
 `qore_program_get_creator_sandbox()` (`_QORE_HAS_PROGRAM_CREATOR_SANDBOX`) returns both managers of the creating code
 (the governing one and the policy one, each referenced or `nullptr`).  A module that decides whether a Program's code
-is sandboxed checks all three.  The teardown of a Program keeps the creator's managers for this function until the
-modules' external data of the Program has been released (they govern no code meanwhile), so a module that asks while
-its data is released gets them; the caller holds a reference to the Program.
+is sandboxed checks all three.  The teardown of a Program releases all of its managers as its last step
+(`releaseSandboxManagers()` after `del()`): the statements, expressions, defines, constants and variables of the
+Program and the errors of the modules that it failed to load can hold the last reference to an object, whose destructor
+then runs in the teardown and must find the sandboxes of the Program, and so must a module that asks while its data in
+the Program is released.  The caller holds a reference to the Program.
+A module that finds no manager that restricts the Program then asks `qore_program_lost_sandbox()`
+(`_QORE_HAS_PROGRAM_LOST_SANDBOX`): it returns true for a Program that lost its own manager, also while it has one of
+its creator, or the managers of its creator. Such a Program must not be taken for one that no sandbox restricts; a
+living Program whose host removed its manager counts as sandboxed until it gets another one.
 `examples/test/module-cpp-api/call-site-program/` covers both.
 
 #### Process-wide registries
@@ -1421,8 +1433,9 @@ Further rules of the generic path:
   `qore/security/sandbox-registered-before-store.qtest` (`hostFromTenantTest`) checks that classification, so that a
   change that makes the barrier reachable fails a test and gets one of its own
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
-  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`).  Only a shared object opens a
-  scope (qore#8934): the class code that writes a cache in a scope tests the shared mark only (a caller's data goes to
+  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, QoreEnteredCode::GOVERNED)`).  Only a
+  shared object opens a scope (qore#8934): the class code that writes a cache in a scope tests the shared mark only
+  (a caller's data goes to
   the per-Program cache only for a shared object), so a scope for a registered object that is not shared let
   restricted readers store their own objects in it and change what every reader gets.  A registered object is not
   shared when restricted code created it and host code registered it, and also when host code created it without
@@ -2319,6 +2332,7 @@ Guidance for module authors:
 | `pthread_create`, `std::thread` | Bypasses the thread limit and sandbox inheritance; use `q_start_thread()` |
 | Large `malloc()` / `realloc()` buffers for a caller | Not counted against the memory limit; use `q_sb_malloc()` |
 | Native recursion over untrusted data | May exhaust the stack; call `q_check_stack()` |
+| A count or limit of its own for each sandbox, by the address of the manager | If more than one sandbox governs the code, the manager is a combination made for each lookup, so the count never adds up; count for each number of `qore_sandbox_member_ids()` (`QORE_HAVE_SANDBOX_MEMBER_IDS`) |
 
 #### Qore-Language Modules
 

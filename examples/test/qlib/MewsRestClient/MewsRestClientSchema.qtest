@@ -1,0 +1,221 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  MewsRestClientSchema.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires json
+%requires Swagger
+%requires MewsRestClient
+%requires MewsRestDataProvider
+
+%exec-class MewsRestClientSchemaTest
+
+#! All Mews clients share the schema of the module's own document, which the code that needs it does not read itself
+/** The first use in the process is made by the code of a sandbox without access to the file system, so this is a test
+    of its own.
+*/
+class MewsRestClientSchemaTest inherits QUnit::Test {
+    private {
+        #! The options of a client; no request is made
+        const ClientOptions = {
+            "url": "https://api.mews-demo.com",
+            "client_token": "client",
+            "access_token": "access",
+        };
+
+        #! The code of a sandbox and of the host
+        const Source = "
+%modern
+object sub new_client(hash<auto> opts) {
+    return new MewsRestClientIo(opts);
+}
+string sub client_schema(hash<auto> opts) {
+    return new_client(opts).getValidator().uniqueHash();
+}
+string sub connection_schema(object conn) {
+    return conn.getAsync(False).getValidator().uniqueHash();
+}
+list<string> sub request_fields(object conn) {
+    return keys conn.getDataProvider().getChildProviderPath(\"api/rates/getAll/POST\").getRequestType().getFields().body
+        .getType().getFields();
+}
+list<string> sub table_fields(object conn) {
+    return keys conn.getDataProvider().getChildProviderPath(\"tables/payments\").getRecordType();
+}
+nothing sub set_base_path(hash<auto> opts) {
+    new_client(opts).getValidator().setBasePath(\"/other\");
+}
+";
+    }
+
+    constructor() : Test("MewsRestClientSchemaTest", "1.0", \ARGV) {
+        addTestCase("code without access to files uses a connection first", \firstUseTest());
+        addTestCase("code without access to files creates a client", \clientTest());
+        addTestCase("the shared schema cannot be changed by the code of a sandbox", \changeTest());
+        addTestCase("a client with other accepted errors has a schema of its own", \ownSchemaTest());
+        addTestCase("MewsRestClient uses a schema given with the openapi3 option", \openApi3Test(),
+            MewsRestClient sub (hash<auto> opts) { return new MewsRestClient(opts, True); });
+        addTestCase("MewsRestClientIo uses a schema given with the openapi3 option", \openApi3Test(),
+            MewsRestClientIo sub (hash<auto> opts) { return new MewsRestClientIo(opts); });
+        set_return_value(main());
+    }
+
+    #! The code of a sandbox is the first one that needs the schema; the host and another sandbox get the same one
+    firstUseTest() {
+        MewsRestConnection conn({
+            "name": "mews",
+            "desc": "mews",
+            "url": "https://api.mews-demo.com",
+            "opts": {"client_token": "client", "access_token": "access"},
+        });
+        Program a = makeTenant("a");
+        # the control: the code has no access to the document
+        assertThrows("PERMISSION-DENIED", sub () {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.loadModule("Swagger");
+            p.parse("sub load(string path) { SwaggerLoader::fromUrl(path); }", "control");
+            p.callFunction("load", get_script_dir() + "/../../../../qlib/MewsRestDataProvider/mews-swagger-2.0.yaml");
+        });
+
+        list<string> request = a.callFunction("request_fields", conn);
+        assertTrue(inlist("RateIds", request), sprintf("%y", request));
+        list<string> table = a.callFunction("table_fields", conn);
+        assertGt(5, table.size());
+        string schema = a.callFunction("connection_schema", conn);
+        foreach Program p in ((makeTenant("b"), makeHost())) {
+            assertEq(request, p.callFunction("request_fields", conn));
+            assertEq(table, p.callFunction("table_fields", conn));
+            assertEq(schema, p.callFunction("connection_schema", conn));
+        }
+        assertEq(schema, cast<MewsRestClientIo>(conn.getAsync(False)).getValidator().uniqueHash());
+    }
+
+    #! A client of the code of a sandbox has the schema, too
+    clientTest() {
+        MewsRestClientIo io(ClientOptions);
+        string schema = io.getValidator().uniqueHash();
+        assertEq("SwaggerSchema", io.getValidator().className());
+        foreach Program p in ((makeTenant("a"), makeTenant("b"), makeHost())) {
+            assertEq(schema, p.callFunction("client_schema", ClientOptions));
+            # the errors that all clients accept, given explicitly
+            assertEq(schema, p.callFunction("client_schema", ClientOptions + {
+                "swagger_lax_parsing": MewsRestClientBase::DefaultLaxParsing,
+            }));
+        }
+        MewsRestClient rest(ClientOptions, True);
+        assertEq(schema, rest.getValidator().uniqueHash());
+    }
+
+    #! The code of a sandbox cannot change what the clients of other code use
+    changeTest() {
+        MewsRestClientIo io(ClientOptions);
+        AbstractRestSchemaValidator schema = io.getValidator();
+        string base_path = schema.getBasePath();
+        *string err;
+        try {
+            makeTenant("a").callFunction("set_base_path", ClientOptions);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertRegex("^(SCHEMA-PUBLISHED-ERROR|SANDBOX-|SHARED-OBJECT-ERROR)", err ?? "no error");
+        assertEq(base_path, schema.getBasePath());
+    }
+
+    #! With another value for the accepted errors, the client reads the document itself, with the rights of its code
+    ownSchemaTest() {
+        MewsRestClientIo io(ClientOptions);
+        string shared = io.getValidator().uniqueHash();
+        Program tenant = makeTenant("a");
+        Program host = makeHost();
+        foreach auto value in ((True, False, LM_ACCEPT_ALL_PROPERTIES)) {
+            hash<auto> opts = ClientOptions + {"swagger_lax_parsing": value};
+            string label = sprintf("%y", value);
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \tenant.callFunction(), ("client_schema", opts), label);
+            assertNeq(shared, host.callFunction("client_schema", opts), label);
+        }
+        # the shared one is still the one of all others
+        assertEq(shared, tenant.callFunction("client_schema", ClientOptions));
+    }
+
+    #! A schema given with the openapi3 option is used and not replaced by the shared one
+    openApi3Test(code make) {
+        TmpDir dir();
+        string path = dir.path + "/api.json";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "own", "version": "1"},
+            "paths": {
+                "/own": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }));
+        f.close();
+        hash<auto> opts = ClientOptions + {"openapi3": "file://" + path};
+        assertEq("OpenApi3Schema", make(opts).getValidator().className());
+        # a validator object is taken before it, as in the other clients
+        AbstractRestSchemaValidator own = make(ClientOptions).getValidator();
+        assertEq("SwaggerSchema", own.className());
+        assertEq(own.uniqueHash(), make(opts + {"validator": own}).getValidator().uniqueHash());
+    }
+
+    #! Returns a Program without access to the file system, with a sandbox of an isolation domain of its own
+    private Program makeTenant(string name) {
+        Program p = makeProgram(PO_NEW_STYLE | PO_NO_FILESYSTEM, name);
+        SandboxManager sm();
+        sm.setIsolationDomain(name);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! Returns a Program without restrictions
+    private Program makeHost() {
+        return makeProgram(PO_NEW_STYLE, "host");
+    }
+
+    #! Returns a Program with the code of the test
+    private Program makeProgram(int options, string name) {
+        Program p(options);
+        p.loadModule("MewsRestClient");
+        p.parse(Source, name);
+        return p;
+    }
+}

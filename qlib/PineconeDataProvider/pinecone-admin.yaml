@@ -1,7 +1,7 @@
 openapi: "3.0.3"
 info:
   title: "Pinecone Admin API"
-  description: "Provides an API for managing a Pinecone organization and its resources, including projects, API keys, organization users and invites, service accounts, and role bindings.\n"
+  description: "Provides an API for managing a Pinecone organization and its resources, including projects, API keys, organization users and invites, service accounts, role bindings, and cost usage exports.\n"
   contact:
     name: "Pinecone Support"
     url: "https://support.pinecone.io"
@@ -31,13 +31,13 @@ paths:
           type: "string"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "A list of projects."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectList"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -57,7 +57,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -94,13 +94,13 @@ paths:
               $ref: "#/components/schemas/CreateProjectRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "The project was successfully created."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Project"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -114,7 +114,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -128,13 +128,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -146,7 +146,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -177,13 +177,13 @@ paths:
           type: "string"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "A list of organizations."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrganizationList"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -203,7 +203,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -242,13 +242,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The details of a project."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Project"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -262,7 +262,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -274,7 +274,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -312,9 +312,9 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "Project deletion request accepted. Other project resources, such as API keys, are deleted automatically."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -328,13 +328,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -346,7 +346,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -391,13 +391,13 @@ paths:
               $ref: "#/components/schemas/UpdateProjectRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "The project was successfully updated."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Project"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -411,7 +411,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -425,13 +425,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -443,7 +443,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -481,13 +481,13 @@ paths:
           type: "string"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The details of an organization."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Organization"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -501,7 +501,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -513,7 +513,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -550,9 +550,9 @@ paths:
           type: "string"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "Organization deletion request accepted."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -566,13 +566,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -584,7 +584,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -628,13 +628,13 @@ paths:
               $ref: "#/components/schemas/UpdateOrganizationRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "The organization was successfully updated."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Organization"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -648,7 +648,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -662,13 +662,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -680,7 +680,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -719,13 +719,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "A list of API keys."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ListApiKeysResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -745,7 +745,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -790,13 +790,13 @@ paths:
               $ref: "#/components/schemas/CreateAPIKeyRequest"
         required: true
       responses:
-        201:
+        "201":
           description: "API key created successfully."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIKeyWithSecret"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -810,7 +810,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -824,7 +824,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Not enough available quota to complete this operation."
           content:
             application/json:
@@ -836,7 +836,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -875,13 +875,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The details of the API key, excluding the API key secret."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIKey"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -895,7 +895,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -907,7 +907,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -945,9 +945,9 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "API key deletion request accepted."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -961,13 +961,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -979,7 +979,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1024,13 +1024,13 @@ paths:
               $ref: "#/components/schemas/UpdateAPIKeyRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "API key updated successfully."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIKey"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1044,7 +1044,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1058,7 +1058,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
@@ -1070,7 +1070,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1124,7 +1124,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A paginated list of users. Role bindings are not included; use `GET /admin/role-bindings` to list them."
           content:
             application/json:
@@ -1153,7 +1153,7 @@ paths:
                   value:
                     data: []
                     pagination: null
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1167,7 +1167,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1181,7 +1181,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
@@ -1193,7 +1193,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1232,13 +1232,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The user's details. Role bindings are not included; use `GET /admin/role-bindings` to list the user's roles."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1252,13 +1252,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -1270,7 +1270,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1308,9 +1308,9 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "User removal request accepted. The user's role bindings are revoked immediately; the user then returns 404, and repeating the request returns 404 as well."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1324,19 +1324,19 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        409:
+        "409":
           description: "Conflict. The request conflicts with the persisted state of the resource. Common causes include invariant violations (e.g., removing the last `OrgOwner`), lifecycle-state mismatches (e.g., resending an invite that is not pending), and constraint violations checked against persisted data."
           content:
             application/json:
@@ -1405,7 +1405,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1451,13 +1451,13 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A paginated list of pending and expired invites; processed and deleted invites are excluded. To view an invite's role bindings, call `GET /admin/role-bindings` with `principal_type=invite` as a filter."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/InviteList"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1471,7 +1471,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1485,7 +1485,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
@@ -1497,7 +1497,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1552,13 +1552,13 @@ paths:
                     role: "ProjectMember"
         required: true
       responses:
-        200:
+        "200":
           description: "Invite created and email sent. The invite's role bindings are first-class; view or change them through the role-binding endpoints."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Invite"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -1572,7 +1572,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1586,13 +1586,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        409:
+        "409":
           description: "Conflict. The request conflicts with the persisted state of the resource. Common causes include invariant violations (e.g., removing the last `OrgOwner`), lifecycle-state mismatches (e.g., resending an invite that is not pending), and constraint violations checked against persisted data."
           content:
             application/json:
@@ -1661,7 +1661,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1700,13 +1700,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The invite details. To view this invite's role bindings, call `GET /admin/role-bindings` with `principal_type=invite` as a filter."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Invite"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1720,13 +1720,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -1738,7 +1738,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1776,9 +1776,9 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "Invite deletion request accepted. The invite and its role bindings are removed immediately; the invite then returns 404, and repeating the request returns 404 as well."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1792,19 +1792,19 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        409:
+        "409":
           description: "Conflict. The request conflicts with the persisted state of the resource. Common causes include invariant violations (e.g., removing the last `OrgOwner`), lifecycle-state mismatches (e.g., resending an invite that is not pending), and constraint violations checked against persisted data."
           content:
             application/json:
@@ -1873,7 +1873,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -1912,7 +1912,7 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Invite resent successfully. The invite returns to a pending status and its expiration is extended to 7 days from now."
           content:
             application/json:
@@ -1928,7 +1928,7 @@ paths:
                     id: "9c8e3528-b9c0-4358-84ce-84c28e91b566"
                     processed_at: null
                     status: "pending"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -1942,19 +1942,19 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        409:
+        "409":
           description: "Conflict. The request conflicts with the persisted state of the resource. Common causes include invariant violations (e.g., removing the last `OrgOwner`), lifecycle-state mismatches (e.g., resending an invite that is not pending), and constraint violations checked against persisted data."
           content:
             application/json:
@@ -2017,7 +2017,7 @@ paths:
                       code: "ABORTED"
                       message: "Cannot delete the last organization-membership role binding for a pending invite; delete the invite instead."
                     status: 409
-        429:
+        "429":
           description: "Rate limit exceeded. The org has sent the maximum number of invite emails for the current hour."
           content:
             application/json:
@@ -2029,7 +2029,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2075,13 +2075,13 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A paginated list of service accounts. Role bindings are not included; use `GET /admin/role-bindings` to list them."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ServiceAccountList"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2095,7 +2095,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2109,7 +2109,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
@@ -2121,7 +2121,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2174,13 +2174,13 @@ paths:
                     role: "OrgManager"
         required: true
       responses:
-        201:
+        "201":
           description: "Service account created. Role bindings are not returned here; use `GET /admin/role-bindings` to list them."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ServiceAccountWithSecret"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2194,7 +2194,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2208,7 +2208,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
@@ -2220,7 +2220,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2259,13 +2259,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The service account details (without the client secret). Role bindings are not included; use `GET /admin/role-bindings` to list them."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ServiceAccount"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2279,13 +2279,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -2297,7 +2297,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2335,9 +2335,9 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "Service account deletion request accepted. The service account and its role bindings are removed immediately; it then returns 404, and repeating the request returns 404 as well."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2351,13 +2351,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -2369,7 +2369,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2414,13 +2414,13 @@ paths:
               $ref: "#/components/schemas/UpdateServiceAccountRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "Service account updated successfully."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ServiceAccount"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2434,7 +2434,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2448,13 +2448,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -2466,7 +2466,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2505,13 +2505,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Secret rotated successfully. The new `client_secret` is in the response body and is returned exactly once. Repeating the request rotates again and invalidates the previously returned secret."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ServiceAccountWithSecret"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2525,13 +2525,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -2543,7 +2543,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2578,7 +2578,7 @@ paths:
         description: "Filter by principal type. Required when `principal_id` is set."
         schema:
           example: "service_account"
-          description: "The kind of principal that receives permissions from a role binding.\nPossible values: `user`, `service_account`, `api_key`, `invite`."
+          description: "The kind of principal that receives permissions from a role binding.\n\nPossible values: `user`, `service_account`, `api_key`, `invite`."
           x-enum:
           - "user"
           - "service_account"
@@ -2597,7 +2597,7 @@ paths:
         description: "Filter by resource type. Required when `resource_id` is set."
         schema:
           example: "project"
-          description: "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`."
+          description: "The kind of resource scope a role binding applies to.\n\nPossible values: `organization`, `project`."
           x-enum:
           - "organization"
           - "project"
@@ -2647,7 +2647,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A paginated list of role bindings. When multiple filters are supplied, they are combined with AND."
           content:
             application/json:
@@ -2667,7 +2667,7 @@ paths:
                       role: "OrgMember"
                     pagination:
                       next: "eyJsYXN0X2lkIjoiNWE4NmVkMjEifQ=="
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2681,7 +2681,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2695,7 +2695,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
@@ -2707,7 +2707,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2767,13 +2767,13 @@ paths:
                   role: "DataPlaneEditor"
         required: true
       responses:
-        200:
+        "200":
           description: "Role binding created."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RoleBinding"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -2787,7 +2787,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2801,19 +2801,19 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        409:
+        "409":
           description: "Conflict. The request conflicts with the persisted state of the resource. Common causes include invariant violations (e.g., removing the last `OrgOwner`), lifecycle-state mismatches (e.g., resending an invite that is not pending), and constraint violations checked against persisted data."
           content:
             application/json:
@@ -2882,7 +2882,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2921,13 +2921,13 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The role binding."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RoleBinding"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -2941,13 +2941,13 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -2959,7 +2959,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -2997,9 +2997,9 @@ paths:
           format: "uuid"
         style: "simple"
       responses:
-        202:
+        "202":
           description: "Role binding deletion accepted. The binding is removed immediately; it then returns 404, and repeating the request returns 404 as well."
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -3013,19 +3013,19 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        403:
+        "403":
           description: "Forbidden"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        409:
+        "409":
           description: "Conflict. The request conflicts with the persisted state of the resource. Common causes include invariant violations (e.g., removing the last `OrgOwner`), lifecycle-state mismatches (e.g., resending an invite that is not pending), and constraint violations checked against persisted data."
           content:
             application/json:
@@ -3094,7 +3094,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -3130,7 +3130,7 @@ components:
           type: "array"
           items:
             example: "ProjectEditor"
-            description: "A role that can be assigned to an API key.\nPossible values: `ProjectEditor`, `ProjectViewer`, `ControlPlaneEditor`, `ControlPlaneViewer`, `DataPlaneEditor`, or `DataPlaneViewer`."
+            description: "A role that can be assigned to an API key.\n\nPossible values: `ProjectEditor`, `ProjectViewer`, `ControlPlaneEditor`, `ControlPlaneViewer`, `DataPlaneEditor`, or `DataPlaneViewer`."
             x-enum:
             - "ProjectEditor"
             - "ProjectViewer"
@@ -3170,7 +3170,7 @@ components:
           type: "array"
           items:
             example: "ProjectEditor"
-            description: "A role that can be assigned to an API key.\nPossible values: `ProjectEditor`, `ProjectViewer`, `ControlPlaneEditor`, `ControlPlaneViewer`, `DataPlaneEditor`, or `DataPlaneViewer`."
+            description: "A role that can be assigned to an API key.\n\nPossible values: `ProjectEditor`, `ProjectViewer`, `ControlPlaneEditor`, `ControlPlaneViewer`, `DataPlaneEditor`, or `DataPlaneViewer`."
             x-enum:
             - "ProjectEditor"
             - "ProjectViewer"
@@ -3222,7 +3222,7 @@ components:
       properties:
         principal_type:
           example: "service_account"
-          description: "The kind of principal that receives permissions from a role binding.\nPossible values: `user`, `service_account`, `api_key`, `invite`."
+          description: "The kind of principal that receives permissions from a role binding.\n\nPossible values: `user`, `service_account`, `api_key`, `invite`."
           x-enum:
           - "user"
           - "service_account"
@@ -3235,7 +3235,7 @@ components:
           type: "string"
         resource_type:
           example: "project"
-          description: "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`."
+          description: "The kind of resource scope a role binding applies to.\n\nPossible values: `organization`, `project`."
           x-enum:
           - "organization"
           - "project"
@@ -3306,7 +3306,7 @@ components:
           type: "object"
           properties:
             code:
-              description: "The error code.\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `QUOTA_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `UNIMPLEMENTED`, `INTERNAL`, `UNAVAILABLE`, `DATA_LOSS`, `FORBIDDEN`, or `UNPROCESSABLE_ENTITY`.        "
+              description: "The error code.\n\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `QUOTA_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `UNIMPLEMENTED`, `INTERNAL`, `UNAVAILABLE`, `DATA_LOSS`, `FORBIDDEN`, or `UNPROCESSABLE_ENTITY`."
               x-enum:
               - "OK"
               - "UNKNOWN"
@@ -3361,7 +3361,7 @@ components:
           format: "email"
         status:
           example: "pending"
-          description: "The lifecycle status of an invite.\nPossible values: `pending`, `expired`, `processed`. List endpoints return only `pending` and `expired` invites; `processed` is returned only when fetching a single invite by ID."
+          description: "The lifecycle status of an invite.\n\nPossible values: `pending`, `expired`, `processed`. List endpoints return only `pending` and `expired` invites; `processed` is returned only when fetching a single invite by ID."
           x-enum:
           - "pending"
           - "expired"
@@ -3410,16 +3410,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-            description: "Pagination metadata for list responses. When `next` is present, pass it as `paginationToken` on the following request."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-                description: "Opaque cursor for the next page. Do not parse or construct. Invalid or expired tokens return `400`."
-                type: "string"
+          - $ref: "#/components/schemas/PaginationResponse"
       required:
       - "data"
     ListApiKeysResponse:
@@ -3489,6 +3480,16 @@ components:
             $ref: "#/components/schemas/Organization"
       required:
       - "data"
+    PaginationResponse:
+      example:
+        next: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
+      description: "Pagination metadata for list responses. When `next` is present, pass it as `paginationToken` on the following request."
+      type: "object"
+      properties:
+        next:
+          example: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
+          description: "Opaque cursor for the next page. Do not parse or construct. Invalid or expired tokens return `400`."
+          type: "string"
     Project:
       description: "The details of a project."
       type: "object"
@@ -3548,7 +3549,7 @@ components:
           format: "uuid"
         principal_type:
           example: "service_account"
-          description: "The kind of principal that receives permissions from a role binding.\nPossible values: `user`, `service_account`, `api_key`, `invite`."
+          description: "The kind of principal that receives permissions from a role binding.\n\nPossible values: `user`, `service_account`, `api_key`, `invite`."
           x-enum:
           - "user"
           - "service_account"
@@ -3561,7 +3562,7 @@ components:
           type: "string"
         resource_type:
           example: "project"
-          description: "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`."
+          description: "The kind of resource scope a role binding applies to.\n\nPossible values: `organization`, `project`."
           x-enum:
           - "organization"
           - "project"
@@ -3600,12 +3601,12 @@ components:
       - "role"
       - "created_at"
     RoleBindingInput:
-      description: "A role to grant to the principal being created. `resource_type` selects the binding scope and acts as the tag for the entry.\nFor `organization` scope, omit `resource_id`; the binding applies to the principal's organization (inferred from the request context). For `project` scope, `resource_id` is required and must be the project UUID."
+      description: "A role to grant to the principal being created. `resource_type` selects the binding scope and acts as the tag for the entry.\n\nFor `organization` scope, omit `resource_id`; the binding applies to the principal's organization (inferred from the request context). For `project` scope, `resource_id` is required and must be the project UUID."
       type: "object"
       properties:
         resource_type:
           example: "project"
-          description: "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`."
+          description: "The kind of resource scope a role binding applies to.\n\nPossible values: `organization`, `project`."
           x-enum:
           - "organization"
           - "project"
@@ -3659,16 +3660,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-            description: "Pagination metadata for list responses. When `next` is present, pass it as `paginationToken` on the following request."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-                description: "Opaque cursor for the next page. Do not parse or construct. Invalid or expired tokens return `400`."
-                type: "string"
+          - $ref: "#/components/schemas/PaginationResponse"
       required:
       - "data"
     ServiceAccount:
@@ -3730,16 +3722,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-            description: "Pagination metadata for list responses. When `next` is present, pass it as `paginationToken` on the following request."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-                description: "Opaque cursor for the next page. Do not parse or construct. Invalid or expired tokens return `400`."
-                type: "string"
+          - $ref: "#/components/schemas/PaginationResponse"
       required:
       - "data"
     ServiceAccountWithSecret:
@@ -3772,11 +3755,11 @@ components:
           minLength: 1
           maxLength: 80
         roles:
-          description: "A new set of roles for the API key. Existing roles will be removed if not included.\nIf this field is omitted, the roles will not be updated.\n"
+          description: "A new set of roles for the API key. Existing roles will be removed if not included.\n\nIf this field is omitted, the roles will not be updated."
           type: "array"
           items:
             example: "ProjectEditor"
-            description: "A role that can be assigned to an API key.\nPossible values: `ProjectEditor`, `ProjectViewer`, `ControlPlaneEditor`, `ControlPlaneViewer`, `DataPlaneEditor`, or `DataPlaneViewer`."
+            description: "A role that can be assigned to an API key.\n\nPossible values: `ProjectEditor`, `ProjectViewer`, `ControlPlaneEditor`, `ControlPlaneViewer`, `DataPlaneEditor`, or `DataPlaneViewer`."
             x-enum:
             - "ProjectEditor"
             - "ProjectViewer"
@@ -3861,16 +3844,7 @@ components:
           description: "Cursor envelope for the next page. `null` (or absent) on the final page of results."
           type: "object"
           allOf:
-          - example:
-              next: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-            description: "Pagination metadata for list responses. When `next` is present, pass it as `paginationToken` on the following request."
-            x-component-name: "PaginationResponse"
-            type: "object"
-            properties:
-              next:
-                example: "eyJsYXN0X2lkIjogImluZGV4LTQifQ=="
-                description: "Opaque cursor for the next page. Do not parse or construct. Invalid or expired tokens return `400`."
-                type: "string"
+          - $ref: "#/components/schemas/PaginationResponse"
       required:
       - "data"
   securitySchemes:
@@ -3895,3 +3869,5 @@ tags:
   description: "Actions that manage service accounts. Role bindings are not included in service account responses; use the Role Bindings endpoints to view them."
 - name: "Role Bindings"
   description: "Actions that manage role bindings."
+- name: "Cost Usage Exports"
+  description: "Actions that export an organization's cost and usage records as a file."

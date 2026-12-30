@@ -50955,6 +50955,30 @@
           "source": "Fires for each contact created or changed in the organisation.\n\nXero positions a contact by `UpdatedDateUTC` and offers no \"created since\" filter, so a contact edited later fires this again. The event carries the contact record Xero returns.",
           "message": "Uruchamia się dla każdego utworzonego lub zmodyfikowanego kontaktu w organizacji.\n\nXero pozycjonuje kontakt według `UpdatedDateUTC` i nie oferuje filtra „utworzono od”, więc kontakt edytowany później uruchamia to zdarzenie ponownie. Zdarzenie zawiera rekord kontaktu zwracany przez Xero."
         },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Jak często odpytywać Xero, w sekundach (minimum 60).\n\nXero pozwala na 60 wywołań na minutę i 5000 dziennie na organizację; minimum chroni te limity."
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później.\n\nBez tej wartości dostarczane są tylko rekordy zmienione po uruchomieniu zdarzenia."
+        },
         "app.WGVybw.action.bmV3X2JpbGw.display_name": {
           "source": "New bill",
           "message": "Nowy rachunek"
@@ -50966,6 +50990,30 @@
         "app.WGVybw.action.bmV3X2JpbGw.desc": {
           "source": "Fires for each bill created or changed.\n\nA bill is an invoice of type `ACCPAY`, which is the filter this event applies; a sales invoice (`ACCREC`) does not fire it. The event carries the invoice record Xero returns.",
           "message": "Uruchamia się dla każdego utworzonego lub zmodyfikowanego rachunku.\n\nRachunek to faktura typu `ACCPAY`, co stanowi filtr stosowany przez to zdarzenie; faktura sprzedaży (`ACCREC`) go nie uruchamia. Zdarzenie zawiera rekord faktury zwracany przez Xero."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Jak często odpytywać Xero, w sekundach (minimum 60).\n\nXero pozwala na 60 wywołań na minutę i 5000 dziennie na organizację; minimum chroni te limity."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później.\n\nBez tej wartości dostarczane są tylko rekordy zmienione po uruchomieniu zdarzenia."
         },
         "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.display_name": {
           "source": "New credit note",
@@ -50979,6 +51027,30 @@
           "source": "Fires for each credit note created or changed.\n\nThe event carries the credit note record Xero returns. The application this module replaces polled credit notes without exporting any way to list or read one; **Find Credit Notes** exists so that this event has a counterpart.",
           "message": "Uruchamia się dla każdej utworzonej lub zmodyfikowanej noty kredytowej.\n\nZdarzenie zawiera rekord noty kredytowej zwracany przez Xero. Aplikacja, którą ten moduł zastępuje, odpytywała noty kredytowe bez udostępniania możliwości ich wyświetlenia lub odczytania; akcja **Find Credit Notes** istnieje po to, aby to zdarzenie miało swój odpowiednik."
         },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Jak często odpytywać Xero, w sekundach (minimum 60).\n\nXero pozwala na 60 wywołań na minutę i 5000 dziennie na organizację; minimum chroni te limity."
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później.\n\nBez tej wartości dostarczane są tylko rekordy zmienione po uruchomieniu zdarzenia."
+        },
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.display_name": {
           "source": "New bank transaction",
           "message": "Nowa transakcja bankowa"
@@ -50990,6 +51062,30 @@
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.desc": {
           "source": "Fires for each bank transaction created or changed - money spent or received against a bank account.\n\nThe event carries the bank transaction record Xero returns.",
           "message": "Uruchamia się dla każdej utworzonej lub zmodyfikowanej transakcji bankowej — pieniędzy wydanych lub otrzymanych na rachunku bankowym.\n\nZdarzenie zawiera rekord transakcji bankowej zwracany przez Xero."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Jak często odpytywać Xero, w sekundach (minimum 60).\n\nXero pozwala na 60 wywołań na minutę i 5000 dziennie na organizację; minimum chroni te limity."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później.\n\nBez tej wartości dostarczane są tylko rekordy zmienione po uruchomieniu zdarzenia."
         },
         "app.WGVybw.action.bmV3X3BheW1lbnQ.display_name": {
           "source": "New payment",
@@ -51003,6 +51099,30 @@
           "source": "Fires for each payment created or changed against an invoice or a credit note.\n\nThe event carries the payment record Xero returns.",
           "message": "Uruchamia się dla każdej płatności utworzonej lub zmodyfikowanej dla faktury lub noty kredytowej.\n\nZdarzenie zawiera rekord płatności zwracany przez Xero."
         },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Jak często odpytywać Xero, w sekundach (minimum 60).\n\nXero pozwala na 60 wywołań na minutę i 5000 dziennie na organizację; minimum chroni te limity."
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później.\n\nBez tej wartości dostarczane są tylko rekordy zmienione po uruchomieniu zdarzenia."
+        },
         "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.display_name": {
           "source": "New purchase order",
           "message": "Nowe zamówienie zakupu"
@@ -51015,6 +51135,30 @@
           "source": "Fires for each purchase order created or changed.\n\nThe event carries the purchase order record Xero returns.",
           "message": "Uruchamia się dla każdego utworzonego lub zmodyfikowanego zamówienia zakupu.\n\nZdarzenie zawiera rekord zamówienia zakupu zwracany przez Xero."
         },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Jak często odpytywać Xero, w sekundach (minimum 60).\n\nXero pozwala na 60 wywołań na minutę i 5000 dziennie na organizację; minimum chroni te limity."
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później.\n\nBez tej wartości dostarczane są tylko rekordy zmienione po uruchomieniu zdarzenia."
+        },
         "app.WGVybw.action.bmV3X2VtcGxveWVl.display_name": {
           "source": "New employee",
           "message": "Nowy pracownik"
@@ -51026,6 +51170,30 @@
         "app.WGVybw.action.bmV3X2VtcGxveWVl.desc": {
           "source": "Fires for each employee added to the organisation's payroll or changed.\n\n**Which payroll API is polled comes from the connection's `payroll_region`**: Australia is served at `payroll.xro/1.0` and New Zealand and the United Kingdom at `payroll.xro/2.0`. A connection with no region set reports that rather than guessing one.\n\nThe application this module replaces polled employees through the **accounting** API, where they do not exist, so this event never fired at all.",
           "message": "Uruchamia się dla każdego pracownika dodanego do listy płac organizacji lub zmodyfikowanego.\n\n**To, które API listy płac jest odpytywane, zależy od `payroll_region` połączenia**: Australia jest obsługiwana pod adresem `payroll.xro/1.0`, a Nowa Zelandia i Wielka Brytania pod adresem `payroll.xro/2.0`. Połączenie bez ustawionego regionu zgłasza ten fakt, zamiast zgadywać region.\n\nAplikacja, którą ten moduł zastępuje, odpytywała pracowników za pośrednictwem API **accounting**, gdzie oni nie istnieją, więc to zdarzenie nigdy się nie uruchamiało."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Jak często odpytywać Xero, w sekundach (minimum 60).\n\nXero pozwala na 60 wywołań na minutę i 5000 dziennie na organizację; minimum chroni te limity."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Dostarczaj rekordy zmienione w tym czasie lub później.\n\nBez tej wartości dostarczane są tylko rekordy zmienione po uruchomieniu zdarzenia."
         }
       }
     }

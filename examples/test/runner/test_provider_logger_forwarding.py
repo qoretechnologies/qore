@@ -50,6 +50,10 @@ REGEX_OP_RE = re.compile(r"[=!]~\s*(?P<kind>s|x|tr)?(?=/)")
 #: classes that intentionally do not forward setLogger() to their REST client: class name -> reason
 INTENDED_CLASSES = {
     "GenericApiCallProvider": "the client is the one of the caller and keeps its logger",
+    "JotformFormWebhooks":
+        "a helper of a trigger: the client is the one of the trigger, which gives it its logger",
+    "ShipStationWebhooks":
+        "a helper of a trigger: the client is the one of the trigger, which gives it its logger",
 }
 
 #: REST client members intentionally excluded from setLogger(): (file relative to qlib, class, member) -> reason

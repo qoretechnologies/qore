@@ -1,0 +1,427 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  dataframe-string-row-selection.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+
+%requires QUnit
+%requires dataframe
+
+%exec-class DataFrameStringRowSelectionTest
+
+class DataFrameStringRowSelectionTest inherits QUnit::Test {
+    constructor() : Test("DataFrameStringRowSelectionTest", "1.0") {
+        addTestCase("string row selection matches list-made reference", \referenceParityTest());
+        addTestCase("non-nullable string buffer preserves nullability", \nonNullableTest());
+        addTestCase("sliced and viewed string sources", \viewsAndSlicesTest());
+        addTestCase("vertical concat of dense string columns", \concatTest());
+        addTestCase("columnToQoreBuffer and ColumnarResult filter/take", \columnarAndBufferTest());
+        addTestCase("sandbox memory refusal leaves source intact", \sandboxMemoryLimitTest());
+        addTestCase("cancellation leaves source intact", \cancellationTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("O(1) string storage builds per column", \storageBuildCountTest());
+        }
+        set_return_value(main());
+    }
+
+    private hash<auto> makeSampleColumns() {
+        list<int> ids = range(20);
+        list<*string> texts = (
+            "",
+            "alpha",
+            NOTHING,
+            "café",
+            "日本語",
+            "rocket 🚀🔥",
+            "",
+            "Αλφα",
+            NOTHING,
+            "plain-9",
+            "mixed-ä€😀-10",
+            NOTHING,
+            "beta",
+            "",
+            "gamma",
+            "delta",
+            NOTHING,
+            "epsilon",
+            "zeta-Ω",
+            "last",
+        );
+        return {"id": ids, "text": texts};
+    }
+
+    private assertFramesEqual(DataFrame::DataFrame expected, DataFrame::DataFrame actual, string label) {
+        assertEq(expected.numRows(), actual.numRows(), label + ": row count");
+        assertEq(expected.columnNames(), actual.columnNames(), label + ": column names");
+        foreach string col in (expected.columnNames()) {
+            list<auto> exp_vals = expected.getColumn(col);
+            list<auto> act_vals = actual.getColumn(col);
+            assertEq(exp_vals.size(), act_vals.size(), label + " (" + col + "): size");
+            for (int i = 0; i < exp_vals.size(); ++i) {
+                assertEq(exp_vals[i], act_vals[i], sprintf("%s (%s[%d]): value", label, col, i));
+                assertEq(exp_vals[i].typeCode(), act_vals[i].typeCode(),
+                    sprintf("%s (%s[%d]): typeCode", label, col, i));
+            }
+        }
+    }
+
+    referenceParityTest() {
+        hash<auto> cols = makeSampleColumns();
+        DataFrame::DataFrame ref_df(cols);
+        DataFrame::DataFrame dense_df = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash(cols));
+
+        # Non-contiguous RowMask filter (every odd row, plus row 0)
+        list<bool> mask = map ($1 == 0 || ($1 % 2) == 1), xrange(20);
+        assertFramesEqual(ref_df.filter(new DataFrame::RowMask(mask)),
+            dense_df.filter(new DataFrame::RowMask(mask)), "non-contiguous RowMask filter");
+
+        # Predicate filter
+        assertFramesEqual(ref_df.filter("id", ">=", 10), dense_df.filter("id", ">=", 10),
+            "contiguous predicate filter");
+        assertFramesEqual(ref_df.filter("id", "<", 0), dense_df.filter("id", "<", 0),
+            "empty predicate filter");
+
+        # Arbitrary order and repeated indices (including nulls, empty strings, UTF-8)
+        list<int> dup_idx = (5, 0, 2, 5, 4, 0, 10, 2, 18, 6, 3, 5);
+        assertFramesEqual(ref_df.takeRows(dup_idx), dense_df.takeRows(dup_idx),
+            "takeRows with arbitrary order and repeated indices");
+        assertFramesEqual(ref_df.takeRows(()), dense_df.takeRows(()),
+            "takeRows with empty index list");
+
+        # sortBy ascending and descending
+        assertFramesEqual(ref_df.sortBy(("text", "id"), (True, True)),
+            dense_df.sortBy(("text", "id"), (True, True)), "sortBy ascending");
+        assertFramesEqual(ref_df.sortBy(("id",), (False,)),
+            dense_df.sortBy(("id",), (False,)), "sortBy id descending");
+
+        # dropna
+        assertFramesEqual(ref_df.dropna(), dense_df.dropna(), "dropna");
+    }
+
+    nonNullableTest() {
+        list<string> raw = ("", "one", "café", "🚀", "five", "six", "", "eight");
+        buffer<string> buf = new buffer<string>(raw);
+        ColumnarResult cr = ColumnarResult::fromColumnHash({
+            "id": range(raw.size()),
+            "s": buf,
+        });
+        DataFrame::DataFrame df = DataFrame::DataFrame::fromColumnarResult(cr);
+        list<int> idx = (6, 3, 0, 3, 2, 7);
+        DataFrame::DataFrame sel = df.takeRows(idx);
+        list<string> expected = map raw[$1], idx;
+        assertEq(expected, sel.getColumn("s"), "non-nullable selected values");
+        auto out_buf = sel.getColumnBuffer("s");
+        assertEq(NT_BUFFER, out_buf.typeCode(), "selected column remains dense buffer");
+        assertEq("buffer<string>", out_buf.fullType(), "non-nullable string buffer stays non-nullable");
+        assertFalse(sel.toColumnarResult().schemaV2()[1].nullable, "schema remains non-nullable");
+        assertEq(expected, out_buf.toList(), "non-nullable buffer toList matches");
+    }
+
+    viewsAndSlicesTest() {
+        list<*string> texts = map ($1 % 4 == 0 ? NOTHING : ($1 % 4 == 1 ? "" : sprintf("s-%d-é-😀", $1))), xrange(40);
+        buffer<*string> src_buf = new buffer<*string>(texts);
+        buffer<*string> src_view = src_buf.view(5, 30);
+
+        # 1. DataFrame built from a buffer<*string> view (non-byte-aligned bit offset 5)
+        DataFrame::DataFrame df_view = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash({"id": range(30), "text": src_view}));
+        list<int> rows = (29, 0, 3, 0, 17, 16, 4, 29, 1);
+        DataFrame::DataFrame taken = df_view.takeRows(rows);
+        list<*string> exp = map texts[$1 + 5], rows;
+        assertEq(exp, taken.getColumn("text"), "takeRows from buffer view");
+
+        # 2. DataFrame::slice at non-byte-aligned offset, then filter/takeRows/concat
+        DataFrame::DataFrame df_full = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash({"id": range(40), "text": src_buf}));
+        DataFrame::DataFrame df_slice = df_full.slice(7, 37);
+        list<bool> mask = map ($1 % 3 != 0), xrange(30);
+        DataFrame::DataFrame sliced_filtered = df_slice.filter(new DataFrame::RowMask(mask));
+        list<*string> exp_sf = ();
+        for (int i = 0; i < 30; ++i) {
+            if (mask[i]) {
+                push exp_sf, texts[i + 7];
+            }
+        }
+        assertEq(exp_sf, sliced_filtered.getColumn("text"), "filter on sliced DataFrame");
+
+        # Source buffer and view must be completely unchanged
+        assertEq(texts, src_buf.toList(), "source buffer unchanged");
+        assertEq(texts[5..34], src_view.toList(), "source view unchanged");
+    }
+
+    concatTest() {
+        list<*string> a_txt = ("", "a1", NOTHING, "café", "🚀");
+        list<*string> b_txt = ("b0", NOTHING, "", "日本語");
+        DataFrame::DataFrame ref_a({"id": (0, 1, 2, 3, 4), "text": a_txt});
+        DataFrame::DataFrame ref_b({"id": (5, 6, 7, 8), "text": b_txt});
+        DataFrame::DataFrame ref_missing({"id": (9, 10)});
+
+        DataFrame::DataFrame dense_a = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash({"id": (0, 1, 2, 3, 4), "text": a_txt}));
+        DataFrame::DataFrame dense_b = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash({"id": (5, 6, 7, 8), "text": b_txt}));
+        DataFrame::DataFrame dense_missing = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash({"id": (9, 10)}));
+
+        assertFramesEqual(
+            DataFrame::DataFrame::concat((ref_a, ref_b)),
+            DataFrame::DataFrame::concat((dense_a, dense_b)),
+            "concat two dense string DataFrames");
+
+        assertFramesEqual(
+            DataFrame::DataFrame::concat((ref_a, ref_missing, ref_b)),
+            DataFrame::DataFrame::concat((dense_a, dense_missing, dense_b)),
+            "concat with missing string column in middle DataFrame");
+
+        # Concat of sliced views
+        DataFrame::DataFrame sa = dense_a.slice(1, 4);
+        DataFrame::DataFrame sb = dense_b.slice(1, 4);
+        assertEq(("a1", NOTHING, "café", NOTHING, "", "日本語"),
+            DataFrame::DataFrame::concat((sa, sb)).getColumn("text"),
+            "concat of sliced dense string DataFrames");
+
+        # Concat with non-nullable first frame and nullable second frame -> result is nullable
+        buffer<string> nn_buf = new buffer<string>(("x0", "x1", "x2"));
+        DataFrame::DataFrame nn_first = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash({"id": (0, 1, 2), "text": nn_buf}));
+        assertEq("buffer<string>", nn_first.getColumnBuffer("text").fullType(),
+            "first frame starts non-nullable");
+        DataFrame::DataFrame cat_nullable = DataFrame::DataFrame::concat((nn_first, dense_b));
+        assertEq(("x0", "x1", "x2", "b0", NOTHING, "", "日本語"), cat_nullable.getColumn("text"),
+            "concat non-nullable first + nullable second values");
+        auto cat_nullable_buf = cat_nullable.getColumnBuffer("text");
+        assertEq(NT_BUFFER, cat_nullable_buf.typeCode(), "concat nullable second keeps dense buffer");
+        assertEq("buffer<*string>", cat_nullable_buf.fullType(),
+            "concat non-nullable first + nullable second has nullable buffer fullType");
+        assertTrue(cat_nullable.toColumnarResult().schemaV2()[1].nullable,
+            "concat non-nullable first + nullable second schema is nullable");
+
+        # Concat with non-nullable first frame and second frame missing the string column -> nullable
+        DataFrame::DataFrame cat_missing = DataFrame::DataFrame::concat((nn_first, dense_missing));
+        assertEq(("x0", "x1", "x2", NOTHING, NOTHING), cat_missing.getColumn("text"),
+            "concat non-nullable first + missing column values");
+        auto cat_missing_buf = cat_missing.getColumnBuffer("text");
+        assertEq(NT_BUFFER, cat_missing_buf.typeCode(), "concat missing column keeps dense buffer");
+        assertEq("buffer<*string>", cat_missing_buf.fullType(),
+            "concat non-nullable first + missing column has nullable buffer fullType");
+        assertTrue(cat_missing.toColumnarResult().schemaV2()[1].nullable,
+            "concat non-nullable first + missing column schema is nullable");
+    }
+
+    columnarAndBufferTest() {
+        hash<auto> cols = makeSampleColumns();
+        DataFrame::DataFrame list_df(cols);
+        auto buf = list_df.getColumnBuffer("text");
+        assertEq(NT_BUFFER, buf.typeCode(), "getColumnBuffer returns buffer");
+        assertEq(cols.text, buf.toList(), "columnToQoreBuffer values match");
+
+        ColumnarResult cr = ColumnarResult::fromColumnHash(cols);
+        list<bool> mask = map ($1 % 3 == 0), xrange(20);
+        buffer<bool> bmask = new buffer<bool>(mask);
+        ColumnarResult cr_f = cr.filter(bmask);
+        list<*string> exp_f = ();
+        for (int i = 0; i < 20; ++i) {
+            if (mask[i]) {
+                push exp_f, cols.text[i];
+            }
+        }
+        assertEq(exp_f, cr_f.getColumn("text").toList(), "ColumnarResult::filter values match");
+
+        list<int> idx = (19, 2, 0, 5, 2, 10);
+        ColumnarResult cr_t = cr.take(idx);
+        assertEq((map cols.text[$1], idx), cr_t.getColumn("text").toList(), "ColumnarResult::take values match");
+    }
+
+    sandboxMemoryLimitTest() {
+        int n = 4000;
+        string payload = strmul("x", 256);
+        list<int> ids = range(n);
+        list<*string> texts = map ($1 % 11 == 0 ? NOTHING : sprintf("%s-%05d", payload, $1)), xrange(n);
+        ColumnarResult cr = ColumnarResult::fromColumnHash({"id": ids, "text": texts});
+        DataFrame::DataFrame df = DataFrame::DataFrame::fromColumnarResult(cr);
+        list<bool> mask = map ($1 % 2 == 0), xrange(n);
+        DataFrame::RowMask row_mask(mask);
+        list<int> take_idx = map ($1 * 2), xrange(n / 2);
+        buffer<bool> bmask = new buffer<bool>(mask);
+
+        SandboxManager sm();
+        sm.setMemoryLimit(128 * 1024);
+
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("dataframe");
+        p.parse("
+%modern
+sub run_filter(DataFrame::DataFrame d, DataFrame::RowMask m) { d.filter(m); }
+sub run_take(DataFrame::DataFrame d, list<int> idx) { d.takeRows(idx); }
+sub run_concat(DataFrame::DataFrame d) { DataFrame::DataFrame::concat((d, d)); }
+sub run_cr_filter(ColumnarResult c, buffer<bool> m) { c.filter(m); }
+", "sandbox-mem");
+
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("run_filter", df, row_mask));
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("run_take", df, take_idx));
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("run_concat", df));
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("run_cr_filter", cr, bmask));
+
+        # Source DataFrame and ColumnarResult are completely intact after refused allocations
+        assertEq(n, df.numRows(), "source DataFrame row count intact");
+        assertEq(texts[0], df.getColumn("text")[0], "source DataFrame first row intact");
+        assertEq(texts[n - 1], df.getColumn("text")[n - 1], "source DataFrame last row intact");
+        assertEq(n, cr.numRows(), "source ColumnarResult row count intact");
+    }
+
+    cancellationTest() {
+        int n = 2000;
+        list<int> ids = range(n);
+        list<*string> texts = map ($1 % 7 == 0 ? NOTHING : sprintf("cancel-row-%05d", $1)), xrange(n);
+        DataFrame::DataFrame df = DataFrame::DataFrame::fromColumnarResult(
+            ColumnarResult::fromColumnHash({"id": ids, "text": texts}));
+        DataFrame::RowMask row_mask(map ($1 % 2 == 0), xrange(n));
+
+        SandboxManager sm();
+        sm.requestInterrupt();
+
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("dataframe");
+        p.parse("
+%modern
+sub run_filter(DataFrame::DataFrame d, DataFrame::RowMask m) { d.filter(m); }
+sub run_concat(DataFrame::DataFrame d) { DataFrame::DataFrame::concat((d, d)); }
+", "sandbox-cancel");
+
+        assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("run_filter", df, row_mask));
+        assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("run_concat", df));
+
+        assertEq(n, df.numRows(), "source DataFrame intact after cancellation");
+        assertEq(texts[1], df.getColumn("text")[1], "source DataFrame content intact after cancellation");
+
+        # Place interrupts inside the new string-selection and concat loops via dbg_sandbox_interrupt_at_check
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            list<*string> str300 = map ($1 % 13 == 0 ? NOTHING : sprintf("s-%03d", $1)), xrange(300);
+            DataFrame::DataFrame str_only = DataFrame::DataFrame::fromColumnarResult(
+                ColumnarResult::fromColumnHash({"text": str300}));
+            # Non-contiguous index order of 250 rows so selectRows takes the dense string loop
+            list<int> nc_idx = map (($1 * 7) % 300), xrange(250);
+
+            DataFrame::DataFrame str_small = DataFrame::DataFrame::fromColumnarResult(
+                ColumnarResult::fromColumnHash({"text": str300[0..49]}));
+            DataFrame::DataFrame missing_big = DataFrame::DataFrame::fromColumnarResult(
+                ColumnarResult::fromColumnHash({"other": range(250)}));
+
+            SandboxManager sm2();
+            Program p2(PO_NEW_STYLE);
+            p2.setSandboxManager(sm2);
+            p2.loadModule("dataframe");
+            p2.parse("
+%modern
+sub run_take(DataFrame::DataFrame d, list<int> idx) { d.takeRows(idx); }
+sub run_concat2(DataFrame::DataFrame a, DataFrame::DataFrame b) { DataFrame::DataFrame::concat((a, b)); }
+", "sandbox-cancel-loop");
+
+            auto run_until_complete = list<string> sub (code fn) {
+                list<string> descs = ();
+                on_exit {
+                    call_function("dbg_sandbox_interrupt_at_check", sm2, 0);
+                    sm2.clearInterrupt();
+                }
+                for (int check = 1; check <= 200; ++check) {
+                    sm2.clearInterrupt();
+                    call_function("dbg_sandbox_interrupt_at_check", sm2, check);
+                    try {
+                        fn();
+                        call_function("dbg_sandbox_interrupt_at_check", sm2, 0);
+                        break;
+                    } catch (hash<ExceptionInfo> ex) {
+                        call_function("dbg_sandbox_interrupt_at_check", sm2, 0);
+                        assertEq("PROGRAM-INTERRUPTED", ex.err, sprintf("check %d raised PROGRAM-INTERRUPTED", check));
+                        push descs, ex.desc;
+                    }
+                }
+                return descs;
+            };
+
+            list<string> select_descs = run_until_complete(sub () { p2.callFunction("run_take", str_only, nc_idx); });
+            assertTrue((select select_descs, $1 =~ /selecting dense DataFrame rows/).size() > 0,
+                sprintf("interrupt reached selectRows dense string loop (saw: %y)", select_descs));
+
+            list<string> concat_copy_descs = run_until_complete(sub () {
+                p2.callFunction("run_concat2", str_only, str_only);
+            });
+            assertTrue((select concat_copy_descs, $1 =~ /concatenating dense DataFrame rows/).size() > 0,
+                sprintf("interrupt reached concat dense string copy loop (saw: %y)", concat_copy_descs));
+
+            list<string> concat_missing_descs = run_until_complete(sub () {
+                p2.callFunction("run_concat2", str_small, missing_big);
+            });
+            assertTrue((select concat_missing_descs, $1 =~ /concatenating dense DataFrame rows/).size() > 0,
+                sprintf("interrupt reached concat dense string missing-column loop (saw: %y)", concat_missing_descs));
+
+            assertEq(300, str_only.numRows(), "str_only intact after loop interrupts");
+            assertEq(str300[1], str_only.getColumn("text")[1], "str_only data intact after loop interrupts");
+            assertEq(50, str_small.numRows(), "str_small intact after loop interrupts");
+        }
+    }
+
+    storageBuildCountTest() {
+        int n = 1000;
+        list<int> ids = range(n);
+        list<*string> t1 = map ($1 % 5 == 0 ? NOTHING : sprintf("t1-%04d", $1)), xrange(n);
+        list<*string> t2 = map ($1 % 7 == 0 ? "" : sprintf("t2-é-%04d", $1)), xrange(n);
+        ColumnarResult cr = ColumnarResult::fromColumnHash({"id": ids, "t1": t1, "t2": t2});
+        DataFrame::DataFrame df = DataFrame::DataFrame::fromColumnarResult(cr);
+        list<bool> mask = map ($1 % 2 == 0), xrange(n);
+        DataFrame::RowMask row_mask(mask);
+        buffer<bool> bmask = new buffer<bool>(mask);
+
+        # 1. DataFrame::filter (non-contiguous, 500 selected rows, 2 string columns) -> 2 builds (1 per column)
+        int b0 = call_function("dbg_buffer_string_storage_builds");
+        DataFrame::DataFrame filtered = df.filter(row_mask);
+        int b1 = call_function("dbg_buffer_string_storage_builds");
+        assertEq(500, filtered.numRows());
+        assertEq(2, b1 - b0, "DataFrame::filter builds each string column storage once (O(1) builds, not O(N))");
+
+        # 2. DataFrame::takeRows (500 rows with duplicates, 2 string columns) -> 2 builds
+        list<int> idx = map (($1 * 3) % n), xrange(500);
+        b0 = call_function("dbg_buffer_string_storage_builds");
+        DataFrame::DataFrame taken = df.takeRows(idx);
+        b1 = call_function("dbg_buffer_string_storage_builds");
+        assertEq(500, taken.numRows());
+        assertEq(2, b1 - b0, "DataFrame::takeRows builds each string column storage once");
+
+        # 3. DataFrame::concat (2 x 500 rows = 1000 rows, 2 string columns) -> 2 builds
+        DataFrame::DataFrame half1 = df.slice(0, 500);
+        DataFrame::DataFrame half2 = df.slice(500, 1000);
+        b0 = call_function("dbg_buffer_string_storage_builds");
+        DataFrame::DataFrame cat = DataFrame::DataFrame::concat((half1, half2));
+        b1 = call_function("dbg_buffer_string_storage_builds");
+        assertEq(1000, cat.numRows());
+        assertEq(2, b1 - b0, "DataFrame::concat builds each string column storage once");
+
+        # 4. columnToQoreBuffer (df_column.cpp) from list-backed DataFrame -> 1 build
+        DataFrame::DataFrame list_df({"t1": t1});
+        b0 = call_function("dbg_buffer_string_storage_builds");
+        auto buf = list_df.getColumnBuffer("t1");
+        b1 = call_function("dbg_buffer_string_storage_builds");
+        assertEq(n, buf.size());
+        assertEq(1, b1 - b0, "getColumnBuffer builds string column storage once");
+
+        # 5. ColumnarResult::filter and take (2 string columns) -> 2 builds each
+        b0 = call_function("dbg_buffer_string_storage_builds");
+        ColumnarResult cr_f = cr.filter(bmask);
+        b1 = call_function("dbg_buffer_string_storage_builds");
+        assertEq(500, cr_f.numRows());
+        assertEq(2, b1 - b0, "ColumnarResult::filter builds each string column storage once");
+
+        b0 = call_function("dbg_buffer_string_storage_builds");
+        ColumnarResult cr_t = cr.take(idx);
+        b1 = call_function("dbg_buffer_string_storage_builds");
+        assertEq(500, cr_t.numRows());
+        assertEq(2, b1 - b0, "ColumnarResult::take builds each string column storage once");
+    }
+}

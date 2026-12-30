@@ -7608,8 +7608,8 @@
           "message": "Ne se déclencher que pour les tâches créées après cette date"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only fire for jobs created on or after this date.  Without it, the first cycle fires for every finished job in the account.",
-          "message": "Ne se déclencher que pour les tâches créées à partir de cette date.  Sans elle, le premier cycle se déclenche pour toutes les tâches terminées du compte."
+          "source": "Only fire for jobs created on or after this date.  Without it, the trigger starts at the current time.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Ne se déclencher que pour les tâches créées à partir de cette date.  Sans elle, le déclencheur commence à l’heure actuelle.\n\nUne fois que le déclencheur a transmis quelque chose, il reprend à partir de là : une date ultérieure ne saute rien ; une date antérieure, ou indiquée pour la première fois, le fait revenir une fois à cette date."
         }
       }
     }

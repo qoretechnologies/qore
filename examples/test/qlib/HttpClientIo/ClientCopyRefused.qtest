@@ -230,7 +230,7 @@ class ClientCopyRefusedTest inherits QUnit::Test {
             assertEq("echo one", messages.get(30s));
             client.disconnect();
             delete client;
-            assertFalse(ended.get(), "and the original");
+            assertFalse(ended.get(30s), "and the original");
         });
     }
 

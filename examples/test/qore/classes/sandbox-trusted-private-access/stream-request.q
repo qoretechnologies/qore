@@ -148,15 +148,31 @@ server.setHandler("tenant", "/ts", NOTHING, handler);
 int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 server.waitForAsyncIo();
 
-HTTPClient client({"url": "http://127.0.0.1:" + port});
-hash<auto> info;
-string body = client.send("request-body", "POST", "/ts", {
-    "Content-Type": "text/plain",
-    "Authorization": "Basic dGVzdDp0ZXN0",
-    "Proxy-Authorization": "Basic dGVzdDp0ZXN0",
-    "Cookie": "session=secret",
-}, False, \info).body;
-on_exit client.disconnect();
+# a raw socket sends every field as given (an HTTP client sends a Proxy-Authorization field only to a proxy), so
+# that the server gets all of the credentials; the I/O limit is the default one of HTTPClient: the harness compiles
+# every function with the JIT at its first call, and the server's answer includes this time
+const IoTimeout = 5m;
+string body;
+{
+    Socket client();
+    client.connectINET("127.0.0.1", port, IoTimeout);
+    on_exit client.close();
+    client.sendHTTPMessage("POST", "/ts", "1.1", {
+        "Host": "127.0.0.1:" + port,
+        "Connection": "close",
+        # a compressed response, as an HTTP client asks for one, so that the request has an encoding
+        "Accept-Encoding": "gzip",
+        "Content-Type": "text/plain;charset=utf-8",
+        "Authorization": "Basic dGVzdDp0ZXN0",
+        "Proxy-Authorization": "Basic dGVzdDp0ZXN0",
+        "Cookie": "session=secret",
+    }, "request-body", NOTHING, IoTimeout);
+    hash<auto> hdr = client.readHTTPHeader(IoTimeout);
+    binary b = hdr."transfer-encoding" =~ /chunked/i
+        ? client.readHTTPChunkedBodyBinary(IoTimeout).body
+        : client.recvBinary(hdr."content-length".toInt(), IoTimeout);
+    body = hdr."content-encoding" == "gzip" ? gunzip_to_string(b) : b.toString();
+}
 printf("response: %s\n", body);
 printf("withheld: %y\n", handler.withheld);
 printf("raw credentials for the trusted handler: %y\n", handler.raw_credentials);

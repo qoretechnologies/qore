@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore TallyDataProvider module definition
 
-/** TallyWatchDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TallyWatchDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -38,6 +38,9 @@ public namespace TallyDataProvider {
       first seen
     - if a partial submission keeps its time when it is completed, this is seen for up to @ref PartialSubmissionWindow
     - submissions of one poll are reported from the oldest to the newest one
+    - a submission that is deleted while a poll reads several pages can move another one to a page that was read
+      before; the next poll starts at the same time again and finds it.  If the first poll read several pages, the
+      submissions from before the start that the next one finds are not reported either
 
     @note While a partial submission is not completed, each poll reads all submissions since then again, for up to
     @ref PartialSubmissionWindow, with one request for each @ref MaxPageSize of them.  Tally allows 100 requests a
@@ -52,6 +55,7 @@ public namespace TallyDataProvider {
     "since": <submissions up to this time are not read any more>,
     "completed": <the times of the completed submissions since then by ID>,
     "partial": <the times of the partial submissions since then by ID>,
+    "started": <the time of the first poll, only until all submissions from before it were read>,
 }
     @endcode
     It is stored after each submission that was reported, so no more than one is reported again after a failure.
@@ -107,7 +111,7 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         #! If partial submissions are reported
         bool include_partial;
 
-        #! The time of the first poll, also if it failed
+        #! The time of the first poll, also if it failed; not set when all submissions from before it were read
         *date first_attempt;
 
         #! Submissions up to this time are not read any more; not set before the first poll that succeeds
@@ -118,6 +122,12 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
 
         #! The times of the partial submissions after @ref since by ID
         hash<string, date> partial = {};
+
+        #! If the last poll read several pages, so that it can have missed a submission
+        bool several_pages = False;
+
+        #! If the current poll repeats the time of the last one, because that one read several pages
+        bool repeated = False;
     }
 
     #! Creates the object from a RestClientIo client
@@ -144,7 +154,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     private setWatchOptions(*hash<auto> options) {
         *hash<auto> ctx = DataProviderDataContextHelper::getHash();
         form_id = options.form_id ?? ctx.form_id ?? "";
-        include_partial = options.include_partial ?? ctx.include_partial ?? False;
+        auto partial_option = options.include_partial ?? ctx.include_partial;
+        # "false" and "no" are texts that a soft boolean type would take as True
+        include_partial = exists partial_option && parse_boolean(partial_option.toString());
     }
 
     #! The order in which Tally lists submissions is not documented
@@ -184,10 +196,15 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         if (!TallyWatchDataProviderBase::isTime(checkpoint.since)) {
             throw "WATCH-CHECKPOINT-ERROR", "invalid Tally watch checkpoint; expecting an absolute date in \"since\"";
         }
+        if (exists checkpoint.started && !TallyWatchDataProviderBase::isTime(checkpoint.started)) {
+            throw "WATCH-CHECKPOINT-ERROR", "invalid Tally watch checkpoint; expecting an absolute date in "
+                "\"started\"";
+        }
         hash<string, date> restored_completed = TallyWatchDataProviderBase::restoreTimes(checkpoint, "completed");
         partial = TallyWatchDataProviderBase::restoreTimes(checkpoint, "partial");
         completed = restored_completed;
         since = checkpoint.since;
+        first_attempt = checkpoint.started;
     }
 
     #! Returns the times by submission ID under the given key of a checkpoint
@@ -213,16 +230,21 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     }
 
     #! Durably stores which submissions were seen, and then remembers them
-    private commitCheckpoint(date since, hash<string, date> completed, hash<string, date> partial) {
-        persistCheckpoint({
+    private commitCheckpoint(date since, hash<string, date> completed, hash<string, date> partial, *date started) {
+        hash<auto> checkpoint = {
             "version": 2,
             "since": since,
             "completed": completed,
             "partial": partial,
-        });
+        };
+        if (started) {
+            checkpoint.started = started;
+        }
+        persistCheckpoint(checkpoint);
         self.since = since;
         self.completed = completed;
         self.partial = partial;
+        first_attempt = started;
     }
 
     #! Reports the submissions that are new, and the partial submissions that were completed, since the last poll
@@ -235,10 +257,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
             return;
         }
         date now = now_us();
-        if (!exists first_attempt) {
+        if (!exists since && !exists first_attempt) {
             first_attempt = now;
         }
-        bool first_poll = !exists since;
         date start = since ?? (first_attempt - PartialSubmissionWindow);
         list<hash<auto>> submissions = fetchSubmissions(start);
 
@@ -253,15 +274,17 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
             if (exists new_completed{id} || (!is_completed && exists new_partial{id})) {
                 continue;
             }
+            # from before the start, unless it is a partial submission of an earlier poll that is completed now
+            bool is_old = first_attempt && i.time <= first_attempt && !exists new_partial{id};
             if (is_completed) {
                 new_completed{id} = i.time;
                 remove new_partial{id};
             } else {
                 new_partial{id} = i.time;
             }
-            if ((!first_poll || i.time > first_attempt) && (is_completed || include_partial)) {
+            if (!is_old && (is_completed || include_partial)) {
                 notifyObservers(getEventName(), TallyWatchDataProviderBase::getEventData(i.submission));
-                commitCheckpoint(start, new_completed, new_partial);
+                commitCheckpoint(start, new_completed, new_partial, first_attempt);
             }
         }
         # the list is not complete if polling was stopped while it was read
@@ -271,7 +294,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     }
 
     #! Moves the start of the next poll forward, and forgets the submissions before it
-    /** @param now the time when the poll started
+    /** After a poll that read several pages, the next poll starts at the same time once more.
+
+        @param now the time when the poll started
         @param start the start of this poll
         @param completed the completed submissions that were seen
         @param partial the partial submissions that were seen
@@ -279,6 +304,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     private finishPoll(date now, date start, hash<string, date> completed, hash<string, date> partial) {
         list<auto> times = sort_descending(completed.values() + partial.values());
         date next = start;
+        repeated = several_pages && !repeated;
+        # until the first poll was repeated, submissions from before the start can be found that were not seen
+        *date started = repeated ? first_attempt : NOTHING;
         if (times) {
             # a time in the future must not hide the submissions until then
             next = min(times[0], now) - PollOverlap;
@@ -288,15 +316,15 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
                     next = time - 1us;
                 }
             }
-            next = max(next, start);
+            next = repeated ? start : max(next, start);
             if (times.size() > MaxSeenSubmissions) {
                 next = max(next, times[MaxSeenSubmissions]);
             }
         }
         completed = TallyWatchDataProviderBase::getTimesAfter(next, completed);
         partial = TallyWatchDataProviderBase::getTimesAfter(next, partial);
-        if (next != since || completed != self.completed || partial != self.partial) {
-            commitCheckpoint(next, completed, partial);
+        if (next != since || completed != self.completed || partial != self.partial || started != first_attempt) {
+            commitCheckpoint(next, completed, partial, started);
         }
     }
 
@@ -311,15 +339,19 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     /** @param start the time; submissions at exactly this time are not returned
 
         @return a list of hashes with the keys \c time and \c submission
+
+        @throw PAGINATION-LIMIT-ERROR the list has no end
     */
     private list<hash<auto>> fetchSubmissions(date start) {
         string path = sprintf("forms/%s/submissions?filter=all&limit=%d&startDate=%s&page=", form_id, MaxPageSize,
             encode_url(TallyWatchDataProviderBase::formatTime(start), True));
         # by ID, as a submission that arrives meanwhile can move others to the next page
         hash<string, hash<auto>> found = {};
-        int page = 0;
+        hash<string, bool> seen_pages();
+        int page = 1;
         while (True) {
-            hash<auto> response = doRestCommand("GET", path + ++page);
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(page), page);
+            hash<auto> response = doRestCommand("GET", path + page);
             *list<auto> submissions = response.body.submissions;
             foreach hash<auto> submission in (submissions) {
                 *date time = TallyWatchDataProviderBase::getTime(submission.submittedAt);
@@ -331,7 +363,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
             if (!submissions || !response.body.hasMore || isStopping()) {
                 break;
             }
+            ++page;
         }
+        several_pages = page > 1;
         return sort(found.values(), int sub (hash<auto> a, hash<auto> b) {
             return a.time <=> b.time;
         });

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProviderActionCatalog.qc provides the DataProvider catalog API
 
-/** DataProviderActionCatalog.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DataProviderActionCatalog.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -7122,7 +7122,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return the action definition for the given application name and action; throws an exception if the app is not
         registered
 
-        @throw APP-ERROR the given application is not registered
+        @throw APP-ACTION-ERROR the given application is not registered
         @throw ACTION-ERROR the given action is not registered
 
         @see getAppAction()
@@ -11374,15 +11374,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Stops the catalog worker for good; the exit hook created when the module was loaded
     /** The worker ends after the job it runs, if any; the jobs queued for it end with
         \c DATA-PROVIDER-LAZY-WORKER-STOPPED for their readers, and no worker is started afterwards: a later sandboxed
-        reader is refused (see initPending())
+        reader is refused (see initPending()).  The shutdown is marked before the fork generation is compared, and
+        startLazyWorker() sets the generation before it reads the mark: a child of a fork() that has started no worker
+        of its own returns without taking the lock, which a thread of the parent may have held at the fork()
     */
     private:internal static stopLazyWorker() {
-        AutoLock al(lazy_worker_lck);
         lazy_worker_shutdown = True;
-        # one end marker for every worker, also for those started that have not registered yet
-        if (lazy_worker_fork_gen == get_fork_generation()) {
-            map lazy_jobs.push(NOTHING), xrange(lazy_workers.size() + lazy_workers_starting);
+        if (lazy_worker_fork_gen != get_fork_generation()) {
+            return;
         }
+        AutoLock al(lazy_worker_lck);
+        # one end marker for every worker, also for those started that have not registered yet
+        map lazy_jobs.push(NOTHING), xrange(lazy_workers.size() + lazy_workers_starting);
     }
 
     #! Recovers the deferred initialization state in the child of a fork()

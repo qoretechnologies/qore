@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProviderType class definition
 
-/** AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -391,6 +391,11 @@ public hashdecl DataTypeGraphInfo {
     provided by this module, and are part of the type's description, so that a type restored from its description
     with @ref AbstractDataProviderType::get() "AbstractDataProviderType::get()" enforces them too.
 
+    The \c minimum, \c maximum, \c exclusive_minimum and \c exclusive_maximum comparisons use all decimal
+    digits needed to recover a float, both for the value and for the limit. The same applies to numbers
+    indistinguishable from widened floats. For example, the float sum \c 0.1 + \c 0.2 is 0.30000000000000004
+    and exceeds a maximum of 0.3. Only \c multiple_of allows for accumulated float rounding error.
+
     @since DataProvider 3.8
 */
 public hashdecl DataTypeConstraintInfo {
@@ -407,6 +412,10 @@ public hashdecl DataTypeConstraintInfo {
     *softnumber exclusive_maximum;
 
     #! Numbers must be a multiple of this value
+    /** For floats and numbers indistinguishable from widened floats, the quotient may differ from
+        an integer by up to 1e-12 of the quotient's magnitude, capped at one millionth of a step (1e-6).
+        Whole operands are checked exactly.
+    */
     *softnumber multiple_of;
 
     #! The minimum number of characters in a string
@@ -488,6 +497,12 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             constructor and by copy(); see checkChange(), freeze() and DataProviderSandboxState::takeForCallerTenant()
         */
         transient bool tenant_owned = False;
+
+        #! The build that created the type, if only that build changes it
+        /** Set by the constructor and by copy(); see checkChange() and
+            DataProviderSandboxState::runImmutableTypeBuild()
+        */
+        transient *int immutable_build;
     }
 
     private {
@@ -512,6 +527,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         #! Validation constraints, if any
         *hash<DataTypeConstraintInfo> constraints;
+
+        #! Decimal comparison bounds, rebuilt on first use after deserialization
+        transient *hash<string, number> decimal_limits;
 
         #! The compiled pattern of the constraints (\c src: the pattern, \c re: its Regex), if any (qore#6603)
         transient *hash<auto> pattern_cache;
@@ -601,7 +619,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         AbstractDataProviderType rv = self.copy();
         # an empty constraints hash means no constraints
-        rv.constraints = constraints ?: NOTHING;
+        rv.setTypeConstraints(constraints ?: NOTHING);
         rv.pattern_cache = pc;
         return rv;
     }
@@ -792,35 +810,137 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
     }
 
-    #! Checks a numeric value against the numeric constraints of the type
-    private checkNumericConstraints(auto value) {
-        # compare decimal values: a float converted directly to a number carries its binary rounding error
-        number n = value.typeCode() == NT_FLOAT ? number(value.toString()) : number(value);
-        if (exists constraints.minimum && n < constraints.minimum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
-                constraints.minimum.toString(), n.toString());
-        }
-        if (exists constraints.maximum && n > constraints.maximum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
-                constraints.maximum.toString(), n.toString());
-        }
-        if (exists constraints.exclusive_minimum && n <= constraints.exclusive_minimum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
-                constraints.exclusive_minimum.toString(), n.toString());
-        }
-        if (exists constraints.exclusive_maximum && n >= constraints.exclusive_maximum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
-                constraints.exclusive_maximum.toString(), n.toString());
-        }
-        if (constraints.multiple_of) {
-            # division of decimal values is not exact, so the quotient is compared with its nearest integer
-            number q = n / constraints.multiple_of;
-            number nearest = number((q + (q < 0 ? -0.5n : 0.5n)).toInt());
-            if (abs(q - nearest) > 0.000000001n * (abs(q) > 1n ? abs(q) : 1n)) {
-                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
-                    constraints.multiple_of.toString(), n.toString());
+    # Keep the original bounds for getConstraints(), descriptions and serialization.
+    private setTypeConstraints(*hash<DataTypeConstraintInfo> data) {
+        constraints = data;
+        decimal_limits = makeDecimalLimits(data);
+    }
+
+    private static hash<string, number> makeDecimalLimits(*hash<DataTypeConstraintInfo> data) {
+        # An empty hash marks a type without bounds. NOTHING means the transient member was not restored.
+        hash<string, number> limits = {};
+        foreach string key in (("minimum", "maximum", "exclusive_minimum", "exclusive_maximum")) {
+            if (exists data{key}) {
+                limits{key} = decimalOperand(data{key});
             }
         }
+        return limits;
+    }
+
+    #! Checks a numeric value against the numeric constraints of the type
+    private checkNumericConstraints(auto value) {
+        *hash<string, number> limits = decimal_limits;
+        if (!exists limits) {
+            # Publish the complete bounds in the same update scope as the compiled pattern.
+            limits = makeDecimalLimits(constraints);
+            if (SandboxManager::isSharedObject(self)) {
+                SandboxManager::updateSharedObject(self, sub () { decimal_limits = limits; });
+            } else {
+                Priv::write_unshared_cache(self, sub () { decimal_limits = limits; });
+            }
+        }
+        if (limits) {
+            number n = decimalOperand(value);
+            if (exists limits.minimum && n < limits.minimum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
+                    constraints.minimum.toString(), n.toString());
+            }
+            if (exists limits.maximum && n > limits.maximum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
+                    constraints.maximum.toString(), n.toString());
+            }
+            if (exists limits.exclusive_minimum && n <= limits.exclusive_minimum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
+                    constraints.exclusive_minimum.toString(), n.toString());
+            }
+            if (exists limits.exclusive_maximum && n >= limits.exclusive_maximum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
+                    constraints.exclusive_maximum.toString(), n.toString());
+            }
+        }
+        if (constraints.multiple_of && !isMultipleOf(value, constraints.multiple_of, True)) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
+                constraints.multiple_of.toString(), decimalOperand(value).toString());
+        }
+    }
+
+    #! Returns whether a finite numeric value is a multiple of a finite, nonzero divisor
+    /** Missing operands and a zero divisor return False. The sign of either operand is immaterial.
+        An operand too large for its precision to distinguish consecutive integers also returns False.
+
+        Set \a allow_float_error to True to apply the same bounded rounding allowance for calculated
+        floats as the \c multiple_of data type constraint. The default is False.
+
+        @since DataProvider 3.71
+    */
+    static bool isMultipleOf(auto value, auto divisor, bool allow_float_error = False) {
+        if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
+                || !inlist(divisor.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))) {
+            return False;
+        }
+        number n = abs(decimalOperand(value));
+        number d = abs(decimalOperand(divisor));
+        if (!d || n.nanp() || d.nanp() || n.infp() || d.infp()) {
+            return False;
+        }
+        # At 2^p a p-bit number can no longer distinguish adjacent integers. Reject either
+        # operand there and above, since a rounded input can look like an exact multiple.
+        if (n >= exp2(number(n.prec())) || d >= exp2(number(d.prec()))) {
+            return False;
+        }
+        if (!n) {
+            return True;
+        }
+        if (round(n) == n && round(d) == d) {
+            if (n < 9223372036854775808n && d < 9223372036854775808n) {
+                return !(n.toInt() % d.toInt());
+            }
+            # % narrows to int64. Binary long division keeps the remainder exact: each subtraction
+            # is between numbers within a factor of two, and scaling by powers of two is exact.
+            if (n < d) {
+                return False;
+            }
+            number step = d;
+            number half = n / 2n;
+            while (step <= half) {
+                step *= 2n;
+            }
+            while (step >= d) {
+                if (n >= step) {
+                    n -= step;
+                    if (!n) {
+                        return True;
+                    }
+                }
+                step /= 2n;
+            }
+            return False;
+        }
+        number q = n / d;
+        # Sums of many float amounts accumulate more than a single rounding error.
+        # The optional allowance never exceeds a millionth of a step.
+        if (allow_float_error && isFloatOperand(value, number(value))) {
+            return !q.infp() && q && abs(q - round(q)) <= min(q * 0.000000000001n, 0.000001n);
+        }
+        # MPFR rounds each input and the division to within 2^-p relative error at p bits.
+        # Allow four such errors at the least precision (at least 128 bits for decimal inputs).
+        # Cap the absolute error so a large quotient never admits an appreciable fractional part.
+        number tolerance = q * exp2(number(2 - min(n.prec(), d.prec(), q.prec())));
+        return !q.infp() && q && abs(q - round(q)) <= min(tolerance, 0.000000000001n);
+    }
+
+    # A softnumber can already have been widened from a float. Use the same printed decimal
+    # as for a direct float, without converting arbitrary-precision inputs through double.
+    private static bool isFloatOperand(auto value, number n) {
+        return value.typeCode() == NT_FLOAT || (n != round(n) && number(n.toFloat()) == n);
+    }
+
+    private static number decimalOperand(auto value) {
+        number n = number(value);
+        if (isFloatOperand(value, n)) {
+            return number(n.toFloat().toStringRoundTrip());
+        }
+        return n;
     }
 
     #! Copy and set new tags to the copy
@@ -1069,6 +1189,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             if (*AbstractDataProviderType etype = getElementType()) {
                 rv.element_type = etype.getInfo(simple);
             }
+            if (*AbstractDataProviderType dftype = getDefaultFieldTypeForInfo()) {
+                rv.default_field_type_info = dftype.getInfo(simple);
+            }
         }
         if (exists (auto v = getDefaultValue())) {
             rv.default_value = v;
@@ -1081,6 +1204,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             imap{ck} = rv;
         }
         return rv;
+    }
+
+    #! Returns any default field type to describe in getInfo() while this type is on the active recursion stack
+    private *AbstractDataProviderType getDefaultFieldTypeForInfo() {
+        return NOTHING;
     }
 
     #! Returns a description of the type in which each type with fields and each union type is described once
@@ -1748,6 +1876,30 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         return DataProviderSandboxState::runOutsideTenantBuildScope(build);
     }
 
+    #! Runs a type build of a schema that every caller shares, whose types nobody changes afterwards
+    /** For the code of a tenant (see createsTenantTypes()) that asks for a type of a schema that it does not own: the
+        types and fields that the code of the schema modules (see runTenantTypeBuild()) creates in the build are not
+        shared objects, so that the build can complete them, and they belong to no tenant: only the build changes them,
+        and neither the tenant nor any other code changes them once it has ended, also with an exception.  A thread that
+        the build starts is not in it.  For any other caller, the build runs directly
+
+        @param build the build
+
+        @return the value that \a build returns
+
+        @since DataProvider 3.71
+    */
+    static auto runImmutableTypeBuild(code build) {
+        return DataProviderSandboxState::runImmutableTypeBuild(build);
+    }
+
+    #! Returns @ref True if the calling code is not in a build with runImmutableTypeBuild(), but would need one
+    /** @since DataProvider 3.71
+    */
+    static bool needsImmutableTypeBuild() {
+        return SandboxManager::isSandboxed() && DataProviderSandboxState::needsImmutableBuild();
+    }
+
     #! Returns @ref True if a tenant build scope is open on the current thread (see runTenantTypeBuild())
     /** @since DataProvider 3.15
     */
@@ -1768,6 +1920,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
         tenant_owned = False;
+        remove immutable_build;
         initTenantOwnership();
         frozen = False;
     }
@@ -1778,9 +1931,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     private:internal initTenantOwnership() {
         # no call where no tenant build scope is open on the current thread (the cost of the common path)
-        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
-            tenant_owned = True;
-            shared_object = False;
+        if (Priv::_tenant_build_scope) {
+            if (DataProviderSandboxState::takeForCallerTenant(self)) {
+                tenant_owned = True;
+                shared_object = False;
+            } else if (*int id = DataProviderSandboxState::getImmutableBuildId()) {
+                immutable_build = id;
+                shared_object = False;
+            }
         }
     }
 
@@ -1909,17 +2067,23 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         to that tenant and is not shared: only the tenant and code that no sandbox governs can change it (qore#8966;
         see DataProviderSandboxState::takeForCallerTenant())
 
+        A type that a schema module creates in a build with runImmutableTypeBuild() is changed only by that build, and
+        by nobody once the build has ended.
+
         @param what what is changed, for the error message
 
         @throw SANDBOX-REGISTRATION-ERROR the type is shared, and the caller is restricted or acts for restricted
         code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
-        type
+        type; or only the build that created the type changes it
         @throw SANDBOX-OBJECT-ACCESS-ERROR the tenant of an isolation domain owns the type, and the caller's sandbox
         does not own it
 
         @since DataProvider 3.12
     */
     checkChange(string what) {
+        if (immutable_build && !DataProviderSandboxState::isInImmutableBuild(immutable_build)) {
+            DataProviderSandboxState::refuseImmutableChange(sprintf("change the %s of data type %y", what, getName()));
+        }
         if (shared_object || SandboxManager::isSharedObject(self)) {
             if (!DataProviderSandboxState::mayChangeShared(self)) {
                 DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what,
@@ -1930,6 +2094,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             DataProviderSandboxState::checkTenantChange(self, sprintf("change the %s of data type %y", what,
                 getName()));
         }
+    }
+
+    #! Returns @ref True if only the type build that created the type can change it (see checkChange())
+    private final bool isChangedByBuildOnly() {
+        return exists immutable_build;
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -2608,7 +2777,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             AbstractDataProviderType provisional = AbstractDataProviderTypeMap."auto";
             QoreUnionDataType rv((provisional, provisional), attr ? cast<hash<NameDescInfo>>(attr) : NOTHING);
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);
@@ -2637,7 +2806,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             # the type is complete except for its fields before they are restored, and it is known by its key, so
             # that a field that refers back to it, directly or through other types, is the type itself
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);
@@ -2685,7 +2854,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 : new ListDataType(info.name, provisional, !info.mandatory, info.options, info.tags,
                     info.default_value, name_desc);
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);

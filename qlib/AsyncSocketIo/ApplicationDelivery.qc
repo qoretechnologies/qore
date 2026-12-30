@@ -124,6 +124,36 @@ public class ApplicationDelivery {
         return ticket;
     }
 
+    #! Runs a delivery on a thread of the application without the context of the calling code
+    /** For work of a module that must be done after the time limit of the application's call is over: the limits, the
+        sandbox and the restrictions of the calling code don't apply to it.  Code of the application that the delivery
+        calls, and the methods of its objects, run in its own sandbox with new limits, as in any call from trusted
+        code.  A static method, as a method of an object that sandboxed code created is governed by that sandbox.
+
+        @param delivery the object of the application
+        @param task the code to run; it must be the code of a module
+        @param dropped see @ref submit()
+
+        @return a ticket to take the delivery back as long as it waits
+
+        @throw PERMISSION-DENIED the calling code is sandboxed; a module calls this from a trusted build (see
+        @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()")
+
+        @note only a sandbox is a security boundary here: code that only parse options restrict is not refused
+
+        @since AsyncSocketIo 3.11
+    */
+    static DeliveryTicket submitDetached(ApplicationDelivery delivery, code<nothing()> task,
+            code<nothing()> dropped) {
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "sandboxed code cannot run a delivery without its sandbox";
+        }
+        DeliveryTicket ticket(delivery.pool);
+        Priv::DeliveryPools::submit(delivery.pool, ticket, NOTHING, AsyncIoController::wrapModuleCleanupWork(task),
+            dropped);
+        return ticket;
+    }
+
     #! Returns @ref True if the calling thread runs a delivery, of whatever application
     /** Other deliveries can need such a thread, so code that would wait for another delivery or for the end of a
         callback asks this first
@@ -297,7 +327,7 @@ class DeliveryPools {
     }
 
     #! Gives a delivery to the pool
-    static submit(DeliveryPool pool, AsyncSocketIo::DeliveryTicket ticket, CallContext ctx, code<nothing()> task,
+    static submit(DeliveryPool pool, AsyncSocketIo::DeliveryTicket ticket, *CallContext ctx, code<nothing()> task,
             code<nothing()> dropped) {
         # without the capability, the thread pool gives the delivery the context of this thread
         DeliveryPools::callTrusted("submit", pool, ticket, trusted_call ? ctx : NOTHING, task, dropped);
@@ -310,7 +340,10 @@ class DeliveryPools {
         process does.
 
         The data of the modules is destroyed afterwards, and a destructor can still use a client: its deliveries get
-        new threads, too
+        new threads, too.
+
+        Called from the module's \c del closure during \c qore_cleanup(), which defers any pending cancellation of the
+        main thread while process-end teardown runs (qore#10197).
     */
     static stop() {
         int end_us = clock_getmicros_monotonic() + MaxStopTime.durationMicroseconds();

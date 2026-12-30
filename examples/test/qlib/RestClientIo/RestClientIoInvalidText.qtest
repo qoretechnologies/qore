@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires RestClientIo
+
+%exec-class RestClientIoInvalidTextTest
+
+#! Answers with a status and a JSON body whose text is not valid UTF-8
+class InvalidTextHandler inherits AbstractHttpRequestHandler {
+    public {
+        const Body = <7b2261223a22e97a227d>;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": (hdr.path =~ x/([0-9]+)$/)[0].toInt(),
+            "hdr": {"Content-Type": "application/json;charset=utf-8"},
+            "body": Body,
+        };
+    }
+}
+
+#! An answer whose text is not valid in its encoding keeps its status where the body is not needed
+class RestClientIoInvalidTextTest inherits QUnit::Test {
+    private {
+        HttpServer server(<HttpServerOptionInfo>{});
+        RestClientIo client;
+    }
+
+    constructor() : Test("RestClientIo invalid text test", "1.0") {
+        server.setDefaultHandler("text", new InvalidTextHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        client = new RestClientIo({"url": "http://127.0.0.1:" + port, "max_request_retries": 0});
+        addTestCase("an error answer raises an error with its status", \errorTest());
+        addTestCase("an answer that is returned", \returnedTest());
+        addTestCase("the text is an error where the body is needed", \neededTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete client;
+        server.stop();
+    }
+
+    errorTest() {
+        foreach int status in (400, 404, 503) {
+            foreach bool any in (False, True) {
+                try {
+                    client.restDoRequestWithOptions("GET", "/" + status, NOTHING, NOTHING,
+                        {"allow_any_response": any});
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("REST-RESPONSE-ERROR", ex.err, ex.desc);
+                    assertEq(status, ex.arg.status_code);
+                    assertEq(InvalidTextHandler::Body, ex.arg.body);
+                }
+            }
+        }
+    }
+
+    returnedTest() {
+        foreach int status in (200, 404, 503) {
+            hash<auto> resp = client.restDoRequestWithOptions("GET", "/" + status, NOTHING, NOTHING,
+                {"allow_any_response": True, "error_passthru": True});
+            assertEq(status, resp.status_code);
+            assertEq(InvalidTextHandler::Body, resp.body);
+        }
+    }
+
+    neededTest() {
+        foreach hash<auto> i in ({"status": 200, "passthru": False}, {"status": 200, "passthru": True},
+                {"status": 503, "passthru": True}) {
+            assertThrows("INVALID-ENCODING", \client.restDoRequestWithOptions(), ("GET", "/" + i.status, NOTHING,
+                NOTHING, {"error_passthru": i.passthru}), sprintf("%y", i));
+        }
+    }
+}

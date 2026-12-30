@@ -38,13 +38,13 @@
 %requires(reexport) Logger >= 1.12
 %requires Mime
 %requires(reexport) DataProvider >= 3.14
-%requires AsyncApi >= 1.0
+%requires AsyncApi >= 1.9
 
 %requires json
 %requires reflection
 
 module ServerSentEventHandler {
-    version = "1.8";
+    version = "1.9";
     desc = "User module for handling SSE connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -89,6 +89,15 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @endcode
 
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
+
+    @subsection serversenteventhandler_v1_9 Version 1.9
+    - added the \c asyncapi_perspective option to @ref ServerSentEventHandler::ServerSentEventHandler
+      "ServerSentEventHandler" and @ref ServerSentEventHandler::SseObservableBridge "SseObservableBridge" (and the
+      optional perspective parameter to
+      @ref ServerSentEventHandler::ServerSentEventConnection::setAsyncApiValidator()
+      "ServerSentEventConnection::setAsyncApiValidator()") and honored the AsyncAPI document's \c x-qore-perspective
+      mark (see @ref asyncapi_perspective;
+      <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @subsection serversenteventhandler_v1_8 Version 1.8
     - an override of \c getHeartbeatMessage() runs on a thread of the server's handler pool; if no thread takes the call

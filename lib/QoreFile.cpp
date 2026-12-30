@@ -3123,9 +3123,9 @@ int QoreFile::readBinary(BinaryNode& b, qore_offset_t size, ExceptionSink* xsink
     if (!buf)
         return -1;
 
+    std::unique_ptr<char, decltype(&free)> buf_guard(buf, &free);
     if (size)
-        b.append(buf, size);
-    free(buf);
+        b.append(buf_guard.get(), size);
     return 0;
 }
 

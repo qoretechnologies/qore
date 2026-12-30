@@ -1,0 +1,202 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  The server decides from the REST classes of a handler which socket the handler gets for a request.  The decision is
+    the same for a plain RestHandler and for a class that inherits another request handler as well, before or after
+    RestHandler, or that has a hostedObjects() method of its own.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestHandler
+
+%exec-class RestHandlerHostedObjectsTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+const ClassSource = "%modern
+%requires HttpServerUtil
+%requires RestHandler
+class NameClass inherits AbstractRestClass {
+    private {
+        string class_name;
+    }
+
+    constructor(string class_name) {
+        self.class_name = class_name;
+    }
+
+    string name() {
+        return class_name;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, class_name);
+    }
+}
+
+AbstractRestClass sub make_class(string class_name) {
+    return new NameClass(class_name);
+}
+";
+
+class OtherHandler inherits AbstractHttpRequestHandler {
+}
+
+class PlainHandler inherits RestHandler {
+    public {
+        #! the class of the socket of each request
+        Queue sockets();
+    }
+
+    removeRootPath(reference<string> path) {
+        path =~ s/^\/?rest\///;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        sockets.push(get_class_name(s));
+        return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+class OtherFirstHandler inherits OtherHandler, PlainHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return PlainHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+class OtherLastHandler inherits PlainHandler, OtherHandler {
+}
+
+#! gives the object to other code in its constructor
+class EarlyBase inherits AbstractHttpRequestHandler {
+    constructor(code early) {
+        early(self);
+    }
+}
+
+class EarlyHandler inherits EarlyBase, PlainHandler {
+    constructor(code early) : EarlyBase(early) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return PlainHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+class OwnListHandler inherits PlainHandler {
+    private list<object> hostedObjects() {
+        return ();
+    }
+}
+
+class RestHandlerHostedObjectsTest inherits QUnit::Test {
+    private {
+        #! the Programs of the REST classes, which are never deleted
+        Program host;
+        Program owner;
+        #! the class of the socket that a plain REST handler gets: without and with a class of the owner
+        string host_socket;
+        string owner_socket;
+    }
+
+    constructor() : Test("RestHandlerHostedObjects", "1.0", \ARGV) {
+        host = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        host.parse(ClassSource, "host");
+        owner = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        owner.parse(ClassSource, "owner");
+        owner.setSandboxManager(new SandboxManager());
+
+        addTestCase("a plain REST handler", \plainTest());
+        addTestCase("another handler first", \handlerTest(), new OtherFirstHandler());
+        addTestCase("another handler last", \handlerTest(), new OtherLastHandler());
+        addTestCase("the class has a hostedObjects() method of its own", \handlerTest(), new OwnListHandler());
+        addTestCase("a copy of a handler", \copyTest());
+        addTestCase("a handler that is set before the constructor of RestHandler has run", \earlyTest());
+
+        # the threads of a server can still release objects of the owner's class when its test case has ended: exit()
+        # ends the process without deleting the Programs, also after a failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! returns the class of the socket that the handler gets for a request
+    private string getSocket(PlainHandler handler) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("rest", "/rest", NOTHING, handler);
+        return requestSocket(server, handler);
+    }
+
+    #! the same for a server that has the handler; the name of the class that answers is given
+    private string requestSocket(HttpServer server, PlainHandler handler, string name = "h") {
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        HTTPClient c({
+            "url": "http://127.0.0.1:" + port,
+            "timeout": HangGuard,
+            "headers": {"Accept": "application/x-yaml"},
+        });
+        on_exit c.disconnect();
+        hash<auto> r = c.send(NOTHING, "GET", "/rest/" + name);
+        assertEq(200, r.status_code, "the request is answered");
+        assertRegex("\"" + name + "\"", r.body, "the REST class answers");
+        return handler.sockets.get(HangGuard);
+    }
+
+    #! returns the class of the socket without and with a class of the owner
+    private list<string> check(PlainHandler handler) {
+        assertFalse(handler.hostsSandboxedCode(), "a handler without REST classes");
+        handler.addClass(host.callFunction("make_class", "h"));
+        assertFalse(handler.hostsSandboxedCode(), "a handler with a class of the host");
+        string first = getSocket(handler);
+        handler.addClass(owner.callFunction("make_class", "a"));
+        assertTrue(handler.hostsSandboxedCode(), "a handler with a class of a sandboxed Program");
+        return (first, getSocket(handler));
+    }
+
+    plainTest() {
+        list<string> names = check(new PlainHandler());
+        host_socket = names[0];
+        owner_socket = names[1];
+        assertNeq(host_socket, owner_socket, "the handler with the class of a sandboxed Program gets another socket");
+    }
+
+    handlerTest(PlainHandler handler) {
+        assertEq((host_socket, owner_socket), check(handler), "the sockets are those of a plain REST handler");
+    }
+
+    earlyTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        EarlyHandler handler(sub (AbstractHttpRequestHandler h) {
+            server.setHandler("rest", "/rest", NOTHING, h);
+        });
+        handler.addClass(owner.callFunction("make_class", "owned"));
+        assertEq(owner_socket, requestSocket(server, handler, "owned"), "the socket is that of a plain REST handler");
+    }
+
+    copyTest() {
+        PlainHandler handler();
+        PlainHandler copied = handler.copy();
+        copied.addClass(owner.callFunction("make_class", "a"));
+        assertTrue(copied.hostsSandboxedCode(), "the copy has a class of a sandboxed Program");
+        assertFalse(handler.hostsSandboxedCode(), "the object that was copied has none");
+    }
+}

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore Observer class definition
 
-/** Observer.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* Observer.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -52,5 +52,19 @@ public class Observer {
         for why observers must not swallow processing failures
     */
     abstract update(string event_id, hash<auto> data_);
+}
+
+#! An observer that only forwards the events to the observers of another object
+/** Such an observer needs the events only while that object has an observer; see
+    @ref DataProvider::Observable::hasListeners() "Observable::hasListeners()".
+
+    @since DataProvider 3.70
+*/
+public class ForwardingObserver inherits Observer {
+    #! Returns @ref True if the object that the events are forwarded to has an observer
+    /** Must not call @ref DataProvider::Observable::hasListeners() "hasListeners()" of the object that this observer is
+        registered with, which calls this method.
+    */
+    abstract bool isListening();
 }
 }

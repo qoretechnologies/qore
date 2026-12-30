@@ -566,6 +566,9 @@ public:
         return goaway_error_sent;
     }
 
+    //! Returns a human-readable description (e.g. "PROTOCOL_ERROR (1)") of the connection-error GOAWAY sent, or ""
+    DLLLOCAL std::string getGoawayErrorSentDescription() const;
+
     //! Returns true if startDrain() was called; lock-free, so that the paths that end a stream pay for the
     //! completion check only while draining
     DLLLOCAL bool isDraining() const {
@@ -947,7 +950,7 @@ public:
     */
     DLLLOCAL bool isRequestStreamGone(int32_t stream_id) const;
 
-    //! Returns true if the peer reset the stream of a request whose dispatch has not ended
+    //! Returns true if the stream has been reset by the peer or ended by a server send bound
     /** Unlike the one-shot report (takePendingPeerResetReports()), the record is kept until the application releases
         the stream (cleanupStream(), releaseStream()), and that of a server's tunnel after that (@ref tunnel_resets);
         see @ref QuicSession::isStreamPeerReset().
@@ -955,7 +958,9 @@ public:
     DLLLOCAL bool isStreamPeerReset(int32_t stream_id) const {
         std::lock_guard<std::recursive_mutex> lg(m);
         auto it = streams.find(stream_id);
-        return (it != streams.end() && it->second->reset) || peer_reset_streams.count(stream_id);
+        return (it != streams.end() && it->second->reset)
+            || peer_reset_streams.count(stream_id)
+            || bound_ended_streams.count(stream_id);
     }
 
     //! Check if the remote peer has closed their side of the stream (sent END_STREAM)
@@ -1389,6 +1394,28 @@ public:
     //! Returns the last stream ID from GOAWAY
     DLLLOCAL int32_t getLastStreamId() const { return last_stream_id; }
 
+    //! Temporarily enables keep_open_on_eof on a socket and restores its previous value on scope exit (qore#9967)
+    class KeepOpenOnPeerEofGuard {
+    public:
+        DLLLOCAL explicit KeepOpenOnPeerEofGuard(qore_socket_private* s, bool enable = true);
+        DLLLOCAL ~KeepOpenOnPeerEofGuard();
+        KeepOpenOnPeerEofGuard(const KeepOpenOnPeerEofGuard&) = delete;
+        KeepOpenOnPeerEofGuard& operator=(const KeepOpenOnPeerEofGuard&) = delete;
+
+    private:
+        qore_socket_private* sock;
+        bool prev;
+    };
+
+    //! Returns the underlying qore_socket_private pointer
+    DLLLOCAL qore_socket_private* getSocketPriv() const { return sock; }
+
+    //! Records a fatal I/O or protocol error seen by a background flush helper so the owning poll operation reports it
+    DLLLOCAL void recordDeferredIoError(ExceptionSink* xsink);
+
+    //! Records peer EOF seen by a background flush helper so the owning poll operation reports closure without hanging
+    DLLLOCAL void recordDeferredPeerEof();
+
     //! Returns true if the session wants to read
     DLLLOCAL bool wantRead() const;
 
@@ -1696,6 +1723,13 @@ private:
     std::atomic<bool> draining{false};
     int32_t last_stream_id = 0;
 
+    //! Deferred error or peer EOF observed by QoreSocketObjectHttp2SessionFlushPollOperation while the owning
+    //! Http2PollOperationPriv was paused at REQUEST_READY; protected by m (qore#9967)
+    std::string deferred_io_err;
+    std::string deferred_io_desc;
+    QoreValue deferred_io_arg;
+    bool deferred_peer_eof = false;
+
     // Request body data for callbacks - owns the data
     struct BodyData {
         std::vector<uint8_t> data;
@@ -1765,6 +1799,13 @@ private:
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, uint32_t> peer_reset_streams;
+
+    //! Streams ended by a server send bound (minimum rate or stall timeout), mapped to the STREAM-SEND-TIMEOUT
+    //! description; recorded in endBoundBody() in the same locked step as submitRstStream() so onStreamCloseCallback()
+    //! does not blame the peer and sendStreamData() raises STREAM-SEND-TIMEOUT instead of HTTP2-STREAM-RESET.
+    //! Removed by cleanupStream() or releaseStream(), and bounded to @ref MaxTunnelResets by boundTunnelResetLocked()
+    //! for server CONNECT tunnels.
+    std::unordered_map<int32_t, std::string> bound_ended_streams;
 
     //! The most records in @ref peer_reset_streams of a server's tunnels whose dispatch has returned
     static constexpr size_t MaxTunnelResets = 100;
@@ -2075,7 +2116,8 @@ private:
         frees: an HTTP2-SEND-BOUND-ERROR exception is raised, which ends the connection's operation; so it is when the
         RST_STREAM frame cannot be submitted, as the body's data is not released without it
     */
-    DLLLOCAL void endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink);
+    DLLLOCAL void endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink,
+        const char* send_timeout_desc = nullptr);
 
     //! Checks the bounds of the response bodies; the bodies of a client below them are ended (qore#7280, qore#7653)
     DLLLOCAL void checkInputStreamSendBound(ExceptionSink* xsink);

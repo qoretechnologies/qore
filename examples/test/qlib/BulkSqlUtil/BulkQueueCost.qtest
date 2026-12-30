@@ -1,0 +1,195 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cost of queueing rows in bulk SQL operations: each row is appended to the columns of the buffer in place, so that
+# the work for a row does not depend on the number of the rows before it
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires BulkSqlUtil
+%requires QUnit
+%requires SqlUtil
+%requires FsUtil
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class BulkQueueCostTest
+
+class BulkQueueCostTest inherits QUnit::Test {
+    private {
+        #! the number of records of a small run
+        const Records = 1000;
+
+        #! the number of fields of each record
+        const Fields = 6;
+
+%ifndef NoSqlite3
+        TmpDir tmp_dir("qore-bulk-queue-cost-");
+        Datasource ds;
+        Table table;
+%endif
+    }
+
+    constructor() : Test("BulkQueueCostTest", "1.0", \ARGV) {
+        addTestCase("a list of rows queued for an insert", \insertListTest());
+        addTestCase("a list of rows queued for an upsert", \upsertListTest());
+        addTestCase("blocks of rows", \insertBlockTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        ds = new Datasource("sqlite3", NOTHING, NOTHING, tmp_dir.path + "/test.sqlite");
+        ds.exec("create table items (id integer primary key, f1 integer, f2 integer, f3 integer, f4 integer, "
+            "f5 integer)");
+        ds.commit();
+        table = new Table(ds, "items");
+%endif
+    }
+
+    globalTearDown() {
+%ifndef NoSqlite3
+        delete table;
+        delete ds;
+%endif
+    }
+
+    #! Returns the columns of the records
+    private static hash<auto> getBlock(list<hash<auto>> records) {
+        hash<auto> rv = {};
+        foreach string key in (keys records[0]) {
+            rv{key} = map $1{key}, records;
+        }
+        return rv;
+    }
+
+%ifndef NoSqlite3
+    #! Returns the rows of the table and removes them
+    private list<auto> takeRows() {
+        list<auto> rv = ds.selectRows("select * from items order by id");
+        ds.exec("delete from items");
+        ds.commit();
+        return rv;
+    }
+%endif
+
+    insertListTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        # the rows fill several blocks, and some stay in the buffer until the flush
+        foreach int block_size in (1, 3, 10, 100) {
+            BulkInsertOperation op(table, {"block_size": block_size});
+            op.queueData(getRecords(10));
+            op.flush();
+            assertEq(10, op.getRowCount(), "block size " + block_size);
+            assertEq(getRecords(10), takeRows(), "block size " + block_size);
+        }
+        checkCost("a list for an insert", sub (int n) {
+            BulkInsertOperation op(table, {"block_size": 1000000});
+            op.queueData(getRecords(n));
+            op.discard();
+        });
+        # the rows that fill a block
+        checkCost("a list for an insert that fills a block", sub (int n) {
+            BulkInsertOperation op(table, {"block_size": n});
+            op.queueData(getRecords(n));
+            op.discard();
+            takeRows();
+        });
+%endif
+    }
+
+    upsertListTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        foreach int block_size in (1, 3, 10, 100) {
+            BulkUpsertOperation op(table, {"block_size": block_size});
+            op.queueData(getRecords(10));
+            op.flush();
+            assertEq(getRecords(10), takeRows(), "block size " + block_size);
+        }
+        checkCost("a list for an upsert", sub (int n) {
+            BulkUpsertOperation op(table, {"block_size": 1000000});
+            op.queueData(getRecords(n));
+            op.discard();
+        });
+%endif
+    }
+
+    insertBlockTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        list<hash<auto>> records = getRecords(20);
+        list<hash<auto>> more = records[10..];
+        records = records[0..9];
+        hash<auto> block = getBlock(records);
+        foreach int block_size in (1, 3, 4, 10, 100) {
+            BulkInsertOperation op(table, {"block_size": block_size});
+            op.queueData(block);
+            op.queueData(getBlock(more));
+            op.flush();
+            assertEq(records + more, takeRows(), "block size " + block_size);
+        }
+%endif
+    }
+
+    #! Checks that the work for a record does not depend on the number of records before it
+    /** With library debugging the copies of hashes and lists are counted: a push to a column that something else holds
+        as well copies the column, which is at least one copy for each field of each record.  Without it the time for
+        16 times as many records is compared, with a wide margin: about 16 times is right, and with a copy of the column
+        for each record it is more than 100 times for these numbers of records.
+
+        @param label the name of the operation
+        @param run runs the operation with the given number of records
+    */
+    private checkCost(string label, code<nothing(int)> run) {
+        # the first run loads and prepares what is needed once
+        run(10);
+%ifdef QoreDebug
+        if (HAVE_LIBRARY_DEBUGGING) {
+            int copies = dbg_get_container_copy_count();
+            run(Records);
+            copies = dbg_get_container_copy_count() - copies;
+            if (m_options.verbose > 2) {
+                printf("%s: %d copies for %d records\n", label, copies, Records);
+            }
+            assertGt(copies, Records * Fields, sprintf("%s: %d copies for %d records", label, copies, Records));
+            return;
+        }
+%endif
+        int small = getTime(run, Records);
+        int large = getTime(run, Records * 16);
+        assertGt(large, small * 50, sprintf("%s: %d us for %d records, %d us for %d", label, small, Records, large,
+            Records * 16));
+    }
+
+    #! Returns the shortest time of three runs in microseconds
+    private static int getTime(code<nothing(int)> run, int records) {
+        int rv;
+        for (int i = 0; i < 3; ++i) {
+            date start = now_us();
+            run(records);
+            int us = (now_us() - start).durationMicroseconds();
+            if (!i || us < rv) {
+                rv = us;
+            }
+        }
+        return max(rv, 1);
+    }
+
+    #! Returns records with the same fields
+    private static list<hash<auto>> getRecords(int count) {
+        list<hash<auto>> rv = ();
+        for (int i = 0; i < count; ++i) {
+            push rv, {"id": i} + (map {"f" + $1: i * 100 + $1}, xrange(1, Fields));
+        }
+        return rv;
+    }
+}

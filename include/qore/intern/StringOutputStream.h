@@ -33,7 +33,9 @@
 #define _QORE_STRINGOUTPUTSTREAM_H
 
 #include <stdint.h>
+#include <atomic>
 #include "qore/OutputStream.h"
+#include "qore/intern/QoreInUseMark.h"
 
 /**
  * @brief Private data for the Qore::StringOutputStream class.
@@ -55,18 +57,27 @@ public:
     DLLLOCAL bool isIoThreadSafe() const override { return true; }
 
     DLLLOCAL bool isClosed() override {
-        return !buf;
+        return closed;
     }
 
     DLLLOCAL void close(ExceptionSink* xsink) override {
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return;
+        }
         if (isClosed()) {
             raiseClosed(xsink);
             return;
         }
+        closed = true;
         buf = 0;
     }
 
     DLLLOCAL void write(const void* ptr, int64 count, ExceptionSink* xsink) override {
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return;
+        }
         if (isClosed()) {
             raiseClosed(xsink);
             return;
@@ -81,22 +92,39 @@ public:
 
     DLLLOCAL bool hasData(ExceptionSink* xsink) {
         if (!check(xsink)) {
-            return 0;
+            return false;
         }
-        return buf && !buf->empty();
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return false;
+        }
+        return !closed && !buf->empty();
     }
 
     DLLLOCAL QoreStringNode* getData(ExceptionSink* xsink) {
         if (!check(xsink)) {
-            return 0;
+            return nullptr;
         }
-        assert(!isClosed());
-        QoreStringNode *ret = buf.release();
-        buf = new QoreStringNode(enc);
-        return ret;
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return nullptr;
+        }
+        // asked again with the mark: another call can have closed the stream since then
+        if (isClosed()) {
+            raiseClosed(xsink);
+            return nullptr;
+        }
+        // the new buffer comes first: if there is no memory for it, the stream keeps its data and can be used
+        return buf.swap(new QoreStringNode(enc));
     }
 
+protected:
+    //! held by each call that uses the buffer: other streams can write to this one, each in a thread of its own
+    QoreInUseMark mark;
+
 private:
+    //! asked without the mark by streams that write to this one, also while getData() replaces the buffer
+    std::atomic<bool> closed {false};
     const QoreEncoding* enc;
     SimpleRefHolder<QoreStringNode> buf;
 };

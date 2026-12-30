@@ -25,6 +25,38 @@ switch (ARGV[0]) {
         held = Holder::hold(p.callFunction("get", p));
         break;
     }
+    case "method": {
+        Program p(PO_NEW_STYLE);
+        # the closure keeps the Program and the object; the Program does not load the module
+        p.parse("code sub get(Program p, object o) { return sub () { if (p) { o.use(); } }; }", "method");
+        held = Holder::hold(p.callFunction("get", p, new Resource()));
+        break;
+    }
+    case "static": {
+        Program p(PO_NEW_STYLE);
+        p.parse("code sub get(Program p) {
+                return sub () { if (p) { printf(\"%y\\n\", Resource::value); flush(); } };
+            }", "static");
+        held = Holder::hold(p.callFunction("get", p));
+        break;
+    }
+    case "init": {
+        Program p(PO_NEW_STYLE);
+        p.parse("class Child inherits Initialized { constructor() { printf(\"child created\\n\"); flush(); } }
+            code sub get(Program p) { return sub () { if (p) { new Child(); } }; }", "init");
+        held = Holder::hold(p.callFunction("get", p));
+        break;
+    }
+    case "other-method": {
+        Program op(PO_NEW_STYLE);
+        op.parse("class Other { use() { printf(\"other used\\n\"); flush(); } }
+            Other sub get() { return new Other(); }", "other");
+        Program p(PO_NEW_STYLE);
+        p.parse("code sub get(Program p, object o) { return sub () { if (p) { o.use(); } }; }", "method");
+        held = Holder::hold(p.callFunction("get", p, op.callFunction("get")));
+        delete op;
+        break;
+    }
     case "other": {
         Program p(PO_NEW_STYLE);
         p.parse("class Other { use() {} destructor() { printf(\"other destroyed\\n\"); flush(); } }

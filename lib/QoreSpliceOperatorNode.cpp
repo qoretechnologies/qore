@@ -186,7 +186,9 @@ QORE_INTERN_ALWAYS_INLINE int QoreSpliceOperatorNode::spliceOn(LValueHelper& val
         ValueEvalOptimizedRefHolder& eoffset, ValueEvalOptimizedRefHolder& elength, ValueEvalOptimizedRefHolder& exp,
         ReferenceHolder<QoreListNode>& holder, QoreValue& rv, ExceptionSink* xsink) const {
     if (!converted.isNothing()) [[unlikely]] {
-        val.saveTemp(converted);
+        // the operand with the values that the last round converted (qore#9672)
+        val.saveTemp(exp.takeReferencedValue());
+        exp.setValue(converted, true);
     }
 
     // if value is not a list or string, throw exception
@@ -280,7 +282,7 @@ QORE_INTERN_ALWAYS_INLINE int QoreSpliceOperatorNode::spliceOn(LValueHelper& val
                 // an element type that can bind a reference: the values are checked with a probe before the list
                 // is changed (qore#7391)
                 std::optional<QoreReferenceBindProbe> probe;
-                if (qore_list_private::get(*vl)->elementMayBindReference()) [[unlikely]] {
+                if (qore_list_private::get(*vl)->elementStoreNeedsProbe(ins, true)) [[unlikely]] {
                     LexicalSemanticPolicy policy;
                     if constexpr (Lexical) {
                         policy = getSemanticPolicy();

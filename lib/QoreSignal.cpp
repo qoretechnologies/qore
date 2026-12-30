@@ -219,6 +219,18 @@ void QoreSignalManager::init(bool disable_signal_mask) {
     }
 }
 
+void QoreSignalManager::blockThreadSignals(sigset_t* old) const {
+    sigset_t set = thread_mask;
+    for (const auto& i : fmap) {
+        // the library's own reserved signals stay in the set as they are in the mask of its threads
+        sig_map_t::const_iterator si = sys_fmap.find(i.first);
+        if (si == sys_fmap.end() || si->second != i.second) {
+            sigdelset(&set, i.first);
+        }
+    }
+    qore_sigmask(SIG_BLOCK, &set, old);
+}
+
 void QoreSignalManager::setThreadMask(sigset_t* old) const {
     qore_sigmask(SIG_SETMASK, &thread_mask, old);
 }
@@ -410,13 +422,20 @@ void QoreSignalManager::waitForBlockUnlocked() {
 
 void QoreSignalManager::preFork() {
     SafeLocker sl(&mutex);
-    if (!running())
+    if (!enabled()) {
         return;
+    }
 
     // if another block is already in progress then wait for it to complete
     waitForBlockUnlocked();
+    // also if the signal thread does not run: no other thread can set a handler, and so start the signal thread, before
+    // postFork() is called
     block = true;
     block_tid = ::q_gettid();
+    block_restart = running();
+    if (!block_restart) {
+        return;
+    }
     stop_signal_thread_unlocked();
 
     // wait for thread to exit (may be already gone)
@@ -432,9 +451,13 @@ void QoreSignalManager::postFork(bool new_process, ExceptionSink *xsink) {
     }
 
     AutoLocker al(mutex);
+    // set by this thread in preFork(); the child has it from the process that it is a copy of
+    assert(block);
+    bool restart = block_restart;
     // the block is lifted under the lock, and the threads that wait for it are woken; in the child they do not exist
     // (see forkChild())
     block = false;
+    block_restart = false;
     block_tid = -1;
     if (waiting) {
         cond.broadcast();
@@ -453,10 +476,15 @@ void QoreSignalManager::postFork(bool new_process, ExceptionSink *xsink) {
     }
 #endif
 
-    printd(5, "QoreSignalManager::postFork() pid: %d, new_process: %d, starting signal thread\n", getpid(),
-        new_process);
+    printd(5, "QoreSignalManager::postFork() pid: %d, new_process: %d, restart: %d\n", getpid(), new_process,
+        restart);
 
-    start_signal_thread(xsink);
+    // Only the thread that preFork() stopped is started again.  It did not run in a child that native code created with
+    // fork(): the calling thread can have every signal unblocked there, and would take a signal that has a handler.  It
+    // is started with the next signal handler, which blocks the signals first (see setHandler()).
+    if (restart) {
+        start_signal_thread(xsink);
+    }
 }
 
 void QoreSignalManager::forkPrepare() {
@@ -477,6 +505,7 @@ void QoreSignalManager::forkChild(int fork_tid) {
         // another thread's fork() set the block; its postFork() does not run in the child
         block = false;
         block_tid = -1;
+        block_restart = false;
     }
     int signal_threads = 0;
     if (thread_running && fork_tid == tid) {
@@ -815,6 +844,28 @@ extern "C" void *sig_thread(void *x) {
     return 0;
 }
 
+#ifdef DEBUG
+std::atomic<int> qore_qsm_fail_thread_starts{0};
+#endif
+
+int QoreSignalManager::startSignalThreadForHandlerUnlocked(ExceptionSink* xsink) {
+    if (thread_running) {
+        return 0;
+    }
+    // Before the thread is started, so that a signal that comes from now on waits for it.  In a child that native code
+    // created with fork(), the calling thread can have every signal unblocked (as after Python's os.fork() in module
+    // python, which empties the mask): it would take a signal with a handler, whose default action ends the process.
+    // Threads of the child that were started before have the mask that they inherited: they are not changed here, so
+    // a handler must be set before they are started.
+    sigset_t old;
+    blockThreadSignals(&old);
+    int rc = start_signal_thread(xsink);
+    if (rc) {
+        qore_sigmask(SIG_SETMASK, &old, nullptr);
+    }
+    return rc;
+}
+
 int QoreSignalManager::start_signal_thread(ExceptionSink *xsink) {
     printd(5, "QoreSignalManager::start_signal_thread() pid: %d, start_signal_thread() called\n", getpid());
     tid = get_signal_thread_entry();
@@ -824,7 +875,16 @@ int QoreSignalManager::start_signal_thread(ExceptionSink *xsink) {
     tcount.inc();
     assert(tcount.getCount() == 1);
 
-    int rc = pthread_create(&ptid, ta_default.get_ptr(), sig_thread, 0);
+    int rc;
+#ifdef DEBUG
+    if (qore_qsm_fail_thread_starts.load() > 0) {
+        --qore_qsm_fail_thread_starts;
+        rc = EAGAIN;
+    } else
+#endif
+    {
+        rc = pthread_create(&ptid, ta_default.get_ptr(), sig_thread, 0);
+    }
     if (rc) {
         qore_counter_ops(tcount).dec();
         deregister_signal_thread();
@@ -865,15 +925,17 @@ int QoreSignalManager::setHandler(int sig, const ResolvedCallReferenceNode *fr, 
             return -1;
         }
 
+        // also if the signal has a handler: a child that native code created with fork() has the handlers of the
+        // parent, but not the thread that runs them
+        if (startSignalThreadForHandlerUnlocked(xsink)) {
+            return -1;
+        }
+
         bool already_set = true;
 
         QoreProgram* pgm = getProgram();
         if (!handlers[sig].isSet()) {
             already_set = false;
-            // start signal thread for first handler
-            if (!thread_running && start_signal_thread(xsink))
-                return -1;
-
             // a handler must get a signal that the process inherited as ignored, as SIGHUP with nohup: macOS discards
             // an ignored signal when it is sent, also if a thread waits for it; SIGPIPE stays ignored in any case
             struct sigaction sa_old;

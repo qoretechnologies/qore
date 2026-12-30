@@ -60,7 +60,7 @@ template <bool Lexical>
 static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethodVariant_call_VoVV_impl(LexicalSemanticPolicy policy, QoreObject* self, QoreReflectionVariant* v, const QoreListNode* args, RuntimeConfig& runtime_cfg, ExceptionSink* xsink, QoreObject* obj) {
     // the privileges of the calling code, captured before switching to the method's Program
     QoreReflectionCaller caller;
-    if (reflection_check_program_access(caller, obj->getProgram(), "call methods on objects of", xsink)) {
+    if (reflection_check_program_write_access(caller, obj->getProgram(), "call methods on objects of", xsink)) {
         return QoreValue();
     }
     // get read access to program object
@@ -105,7 +105,7 @@ template <bool Lexical>
 static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethodVariant_callArgs_VoC15_softlist_auto__impl(LexicalSemanticPolicy policy, QoreObject* self, QoreReflectionVariant* v, const QoreListNode* args, RuntimeConfig& runtime_cfg, ExceptionSink* xsink, QoreObject* obj, const QoreListNode* argv) {
     // the privileges of the calling code, captured before switching to the method's Program
     QoreReflectionCaller caller;
-    if (reflection_check_program_access(caller, obj->getProgram(), "call methods on objects of", xsink)) {
+    if (reflection_check_program_write_access(caller, obj->getProgram(), "call methods on objects of", xsink)) {
         return QoreValue();
     }
     // get read access to program object

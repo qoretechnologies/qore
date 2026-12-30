@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpAsyncSocketIoController.qc HTTP-aware async I/O controller
 
-/** HttpAsyncSocketIoController.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
+/* HttpAsyncSocketIoController.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -209,6 +209,11 @@ public class HttpAsyncSocketIoController {
         #! the test hook that a submission of a connection operation calls when it is refused after its count was
         #! released (see dbgSetSubmissionRefusedHook()): not readable by subclasses
         static *code<nothing(string, bool)> dbg_submission_refused_hook;
+
+        #! the test hook that drainServerResumes() calls after drainPendingServerResumes() returns and before
+        #! acquiring resume_notifier_lock to re-arm the notifier (see dbgSetServerResumeDrainHook()): not readable by
+        #! subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_server_resume_drain_hook;
 
         #! The submissions of connection operations that passed their stopping check and have not been made yet
         /** A stop waits for them after it sets its flag, before it cancels the connections' operations, so that an
@@ -713,12 +718,14 @@ public class HttpAsyncSocketIoController {
 
     #! Resumes multiplexed reading with the server's own authority when this controller was created by trusted
     #! host code and called from a sandboxed handler (qore#9767)
-    private:internal resumeMultiplexedReadingWithServerAuthority(AbstractPollOperation op, string uh, string state) {
+    private:internal resumeMultiplexedReadingWithServerAuthority(AbstractPollOperation op, string uh, string state,
+            *reference<bool> submitted) {
         if (server_resume_multiplexed_call && SandboxManager::isSandboxed()) {
             server_resume_multiplexed_call(self, op, uh, state);
+            submitted = True;
             return;
         }
-        resumeMultiplexedReading(op, uh, state);
+        resumeMultiplexedReading(op, uh, state, \submitted);
     }
 
     #! Enqueues a multiplexed resume to run on the host callback dispatcher (zero sandbox context; qore#9767)
@@ -728,8 +735,9 @@ public class HttpAsyncSocketIoController {
             AutoLock al(resume_notifier_lock);
             n = resume_notifier;
             if (!n) {
-                logIntern(LoggerLevel::ERROR,
-                    "cannot enqueue server resume for %y (%s): server resume notifier is not armed", uh, state);
+                logIntern(stopping ? LoggerLevel::DEBUG : LoggerLevel::ERROR,
+                    "cannot enqueue server resume for %y (%s): server resume notifier is not armed%s",
+                    uh, state, stopping ? " (controller stopping)" : "");
                 throw "HTTP-SERVER-RESUME-ERROR", sprintf("cannot resume %s stream %y: server resume notifier is "
                     "not armed", state, uh);
             }
@@ -739,7 +747,10 @@ public class HttpAsyncSocketIoController {
                 "state": state,
             });
         }
-        n.notify();
+        try {
+            n.notify();
+        } catch () {
+        }
     }
 
     #! Lazily submits the host-owned resume notifier on the host dispatch thread so sandboxed callers can trigger
@@ -798,9 +809,32 @@ public class HttpAsyncSocketIoController {
         });
     }
 
+    #! Drains and resumes all currently queued host-authority multiplexed resumes on the calling host thread (qore#9767)
+    private:internal drainPendingServerResumes() {
+        while (True) {
+            *hash<QueueTryResult<auto>> qr;
+            try {
+                qr = pending_server_resumes.tryGet();
+            } catch () {
+                break;
+            }
+            if (!qr) {
+                break;
+            }
+            hash<auto> item = qr.value;
+            try {
+                resumeMultiplexedReading(item.op, item.uh, item.state);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::DEBUG, "deferred server resume failed for %y: %s",
+                    item.uh, log_get_masked_exception_summary(ex));
+            }
+        }
+    }
+
     #! Clears and optionally re-arms the server resume notifier if its poll op ends with cancellation or error (qore#9767)
     private:internal onServerResumeNotifierEnded(EventNotifier n, hash<SocketPollResultInfo> result) {
         bool need_renotify = False;
+        bool drain_leftovers = False;
         *EventNotifier rearmed;
         {
             AutoLock al(resume_notifier_lock);
@@ -835,6 +869,9 @@ public class HttpAsyncSocketIoController {
                 } catch (hash<ExceptionInfo> ex) {
                     logIntern(LoggerLevel::ERROR, "failed to re-arm server resume notifier after failure: %s",
                         log_get_masked_exception_summary(ex));
+                    # We are on a host thread and resume_notifier is cleared, so resume any queued entries now
+                    # instead of leaving them stranded until a later streamed request re-arms the notifier
+                    drain_leftovers = True;
                 }
             }
         }
@@ -843,6 +880,8 @@ public class HttpAsyncSocketIoController {
                 rearmed.notify();
             } catch () {
             }
+        } else if (drain_leftovers) {
+            drainPendingServerResumes();
         }
     }
 
@@ -860,25 +899,12 @@ public class HttpAsyncSocketIoController {
             n.acknowledge();
         } catch () {
         }
-        while (True) {
-            *hash<QueueTryResult<auto>> qr;
-            try {
-                qr = pending_server_resumes.tryGet();
-            } catch () {
-                break;
-            }
-            if (!qr) {
-                break;
-            }
-            hash<auto> item = qr.value;
-            try {
-                resumeMultiplexedReading(item.op, item.uh, item.state);
-            } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::DEBUG, "deferred server resume failed for %y: %s",
-                    item.uh, log_get_masked_exception_summary(ex));
-            }
-        }
+        drainPendingServerResumes();
+%ifdef QoreDebug
+        HttpAsyncSocketIoController::callServerResumeDrainHook(self);
+%endif
         bool need_renotify = False;
+        bool drain_leftovers = False;
         {
             AutoLock al(resume_notifier_lock);
             if (!stopping && resume_notifier) {
@@ -892,6 +918,11 @@ public class HttpAsyncSocketIoController {
                     remove resume_notifier_owner;
                     logIntern(LoggerLevel::ERROR, "failed to re-arm server resume notifier: %s",
                         log_get_masked_exception_summary(ex));
+                    # Resume any entries pushed between the drain above and clearing resume_notifier directly on this
+                    # host thread so they are not stranded until a later request re-arms the notifier
+                    if (pending_server_resumes.size() > 0) {
+                        drain_leftovers = True;
+                    }
                 }
             }
         }
@@ -900,6 +931,8 @@ public class HttpAsyncSocketIoController {
                 n.notify();
             } catch () {
             }
+        } else if (drain_leftovers) {
+            drainPendingServerResumes();
         }
     }
 
@@ -1148,6 +1181,33 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_running_dispatch_end_hook = hook;
+    }
+
+    #! Sets the test hook that drainServerResumes() calls after draining queued resumes and before acquiring
+    #! resume_notifier_lock to re-arm the notifier (debug builds of the library only)
+    /** For tests: the hook runs on the host callback dispatcher thread in the window between
+        drainPendingServerResumes() returning and acquiring resume_notifier_lock to re-arm the notifier, so that a
+        test can deterministically enqueue another server resume before a failing re-arm (qore#9767).  It is
+        process-wide (it is called by every controller in the process), so only trusted code with process control can
+        set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetServerResumeDrainHook(*code<nothing(HttpAsyncSocketIoController)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the server resume drain hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the server resume drain hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_server_resume_drain_hook = hook;
     }
 
     #! Sets the test hook that the runner of a task of submitToHandlerPool() calls when its run raised an exception
@@ -2817,7 +2877,7 @@ public class HttpAsyncSocketIoController {
         # threads are blocked on done.waitForZero() until onComplete signals them.
         # Without this flush, handler_pool.stopWait() deadlocks.
         try {
-            controller.flushCallbacks();
+            flushStoppedOwners(listener_keys, conn_keys);
         } catch (hash<ExceptionInfo> ex) {
             HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing cancellation callbacks", ex);
         }
@@ -2964,7 +3024,7 @@ public class HttpAsyncSocketIoController {
             callStopPhaseHook("last-flush");
         }
         try {
-            controller.flushCallbacks();
+            flushStoppedOwners(listener_keys, conn_keys);
         } catch (hash<ExceptionInfo> ex) {
             HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing late cancellation callbacks", ex);
         }
@@ -3092,6 +3152,23 @@ public class HttpAsyncSocketIoController {
         return True;
     }
 
+    #! Waits for the callbacks of the operations and timers that a stop of the controller has canceled
+    /** All callbacks of the host are waited for, but of those of sandboxed code only the ones of the given listeners and
+        connections: the callback of a sandbox that has nothing to do with this controller can take any time, and must
+        not hold up its stop
+
+        @param listener_owners the owners of the operations of the listeners
+        @param conn_owners the owners of the operations of the connections
+    */
+    private:internal flushStoppedOwners(*list<string> listener_owners, *list<string> conn_owners) {
+        list<string> owners = listener_owners ?? cast<list<string>>(());
+        foreach string owner in (conn_owners) {
+            push owners, owner;
+            push owners, HttpAsyncSocketIoController::getDelayedResponseOwner(owner);
+        }
+        controller.flushHostCallbacks(owners);
+    }
+
     #! Cancels and closes the connections of a stopped controller (see stopIntern(), qore#8088)
     /** Called with no lock held; raises no exception
 
@@ -3118,7 +3195,7 @@ public class HttpAsyncSocketIoController {
         }
         # the completions of the cancelled operations have run when the stop returns
         try {
-            controller.flushCallbacks();
+            flushStoppedOwners(NOTHING, keys conns);
         } catch (hash<ExceptionInfo> ex) {
             HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing left cancellation callbacks", ex);
         }
@@ -7852,16 +7929,18 @@ public class HttpAsyncSocketIoController {
                         }
                     }
                     if (should_resume) {
+                        bool submitted = False;
                         try {
                             if (connection_sandboxed) {
-                                resumeMultiplexedReading(h3op, uh, HttpConnectionState::Http3);
+                                resumeMultiplexedReading(h3op, uh, HttpConnectionState::Http3, \submitted);
                             } else {
-                                resumeMultiplexedReadingWithServerAuthority(h3op, uh, HttpConnectionState::Http3);
+                                resumeMultiplexedReadingWithServerAuthority(h3op, uh, HttpConnectionState::Http3,
+                                    \submitted);
                             }
                         } catch () {
-                            # Failed to hand off the resume (e.g. unarmed server resume notifier): release the claim
-                            # so the host dispatch thread's cleanup path can still resume the connection directly.
-                            {
+                            # Failed before submission (e.g. unarmed server resume notifier): release the claim so
+                            # another caller (such as a persistent session handler) can still retry the resume.
+                            if (!submitted) {
                                 AutoLock al(h3_resume_m);
                                 h3_resume_once.inc();
                             }
@@ -7871,22 +7950,12 @@ public class HttpAsyncSocketIoController {
                 });
             };
         }
-        # also called for a request that has waited for a handler thread
-        code<bool()> to_session = bool sub () {
-            return pushPersistentQueue(persistent_uh, hdr, {
-                "type": "request",
-                "conn_info": conn_info,
-                "stream_id": stream_id,
-                "body_streaming": body_streaming,
-                "resume_reading": resume_reading,
-            }, sub () {
-                logIntern(LoggerLevel::DEBUG, "HTTP/3 request routed to persistent queue: %y "
-                    "session=%d stream=%d %s %s",
-                    persistent_uh, session_id, stream_id, request.method,
-                    getLogRequestPath(request.path));
-            });
-        };
-        if (to_session()) {
+        # asked without the mutex first, as few connections have such a session; one that starts after this is not
+        # missed: a request that waits asks again under the mutex (see HttpRequestPlace::prepare()), and
+        # sessionStarted() asks for those that wait already; one that has a free handler thread is handled as if it had
+        # come before the session
+        if (persistent_queues{persistent_uh}
+                && pushMultiplexedRequest(persistent_uh, conn_info, stream_id, resume_reading)) {
             return;
         }
 
@@ -7928,7 +7997,7 @@ public class HttpAsyncSocketIoController {
             body.start();
             return;
         }
-        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, to_session);
+        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, True, resume_reading);
     }
 
     #! Prepares an HTTP/3 request and submits it to the handler pool
@@ -7938,13 +8007,14 @@ public class HttpAsyncSocketIoController {
         @param uh the key of the listener's entry in \c connections
         @param session_id the request's QUIC session
         @param stream_id the request's stream
-        @param to_session gives the request to the connection's persistent session, if there is one now; not for a
-        request whose body was collected
+        @param to_session True if a request that waits is given to the connection's persistent session when there is
+        one; not for a request whose body was collected
+        @param resume_reading the call that resumes the connection's reads, for the persistent session
         @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp3Request(hash<HttpActiveConnectionInfo> new_cinfo, hash<HttpConnectionInfo> conn_info,
-            Socket listener, string uh, int session_id, int stream_id, *code<bool()> to_session,
-            *Priv::HttpRequestPlace place) {
+            Socket listener, string uh, int session_id, int stream_id, bool to_session = False,
+            *code<nothing()> resume_reading, *Priv::HttpRequestPlace place) {
         string base_uh = get_object_unique_hash(listener);
         *HttpServer::DeferredRequestBody deferred = conn_info.header_info.deferred_body;
         if (!place) {
@@ -7967,10 +8037,11 @@ public class HttpAsyncSocketIoController {
                     HttpAsyncSocketIoController ctrl @= self;
                     Http3ServerPollOperation h3op = cast<Http3ServerPollOperation>(new_cinfo.stream_op);
                     waitForPlace(conn, max, listener,
-                            new Priv::Http3WaitingStream(h3op, listener, session_id, stream_id), deferred, to_session,
+                            new Priv::Http3WaitingStream(h3op, listener, session_id, stream_id), deferred,
+                            to_session ? getSessionCode(conn, conn_info, stream_id, resume_reading) : NOTHING,
                             sub (Priv::HttpRequestPlace p) {
                         ctrl.dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id,
-                            NOTHING, p);
+                            False, NOTHING, p);
                     }, connect);
                     return;
                 }
@@ -8271,9 +8342,7 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
             int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
-        defer_thread_cancel(sub () {
-            sendHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, result, place);
-        });
+        defer_thread_cancel(\sendHttp3MultiplexedResult(), uh, cinfo, session_id, stream_id, result, place);
     }
 
     #! Implements handleHttp3MultiplexedResult(), which defers the cancellation of the thread
@@ -8659,14 +8728,19 @@ public class HttpAsyncSocketIoController {
         @param stream_op the Http2PollOperation or Http3ServerPollOperation to resume
         @param uh the unique connection handle
         @param state the connection state to set (HttpConnectionState::Http2 or Http3)
+        @param submitted set to @ref True when the connection has been submitted for I/O polling or needs no
+        submission
     */
     private resumeMultiplexedReading(AbstractPollOperation stream_op, string uh,
-            string state) {
+            string state, *reference<bool> submitted) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         try {
             call_object_method(stream_op, "continueReading");
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTP2-STATE-ERROR" && ex.err != "HTTP3-STATE-ERROR") {
+                rethrow;
+            }
             *string op_state;
             try {
                 op_state = call_object_method(stream_op, "getState");
@@ -8680,6 +8754,7 @@ public class HttpAsyncSocketIoController {
             } else {
                 # Already in STATE_READING (getOutput() transitioned atomically)
                 # or request pending dispatch — nothing to do here
+                submitted = True;
                 return;
             }
         }
@@ -8699,7 +8774,10 @@ public class HttpAsyncSocketIoController {
         }
         if (resumed_cinfo) {
             submitConnectionOp(uh, resumed_cinfo);
+            submitted = True;
             controller.wakeSocket(resumed_cinfo.sock);
+        } else {
+            submitted = True;
         }
     }
 
@@ -9820,6 +9898,7 @@ public class HttpAsyncSocketIoController {
                     *binary part = body_op.getOutput();
                     if (part && !cinfo.pending_body && part.size() == cinfo.pending_body_size) {
                         # the whole body, in the time of its first part: dispatch to handler with full request
+                        try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
                         handleBodyComplete(uh, cinfo, part);
                     } else {
                         # a part of the body has arrived: read on
@@ -9827,6 +9906,7 @@ public class HttpAsyncSocketIoController {
                     }
                 } else {
                     # Error reading body — close connection
+                    try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
                     handleConnectionClosed(uh, cinfo);
                 }
                 break;
@@ -9998,6 +10078,24 @@ public class HttpAsyncSocketIoController {
             }
         }
 
+        if (state == HttpConnectionState::ReadBody) {
+            try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
+        }
+
+        # a failed write (EPIPE/ECONNRESET/peer close) of a half-closed body 400 response produces no error in the log
+        # (qore#10277)
+        if (state == HttpConnectionState::SendStreamResponse && cinfo.suppress_send_error_log
+                && (ex.err == "SOCKET-SEND-ERROR" || ex.err == "SOCKET-SSL-ERROR" || ex.err == "SOCKET-CLOSED")) {
+            logIntern(LoggerLevel::DEBUG, "Suppressing send error on half-closed 400 response for %y: %s", uh,
+                log_get_masked_exception_summary(ex));
+            {
+                AutoWriteLock al(m_pin);
+                remove connections{uh};
+            }
+            try { cinfo.sock.close(); } catch () {}
+            return;
+        }
+
         if ((state == HttpConnectionState::Idle || state == HttpConnectionState::KeepAlive
                 || state == HttpConnectionState::ReadHeader
                 || state == HttpConnectionState::SendAndReadHeader
@@ -10090,12 +10188,15 @@ public class HttpAsyncSocketIoController {
     /** @param uh the connection's unique hash
         @param cinfo the connection
         @param desc why the header could not be read; sent as the body of the response
+        @param code the status code of the response
+        @param reason the reason phrase of the response
+        @param silent_send_error if @ref True, a response that cannot be sent is not logged as an error
 
         @return @ref True if the response is being sent; the connection is closed after it is sent, with a lingering
         close; @ref False if the response could not be started, in which case the caller closes the connection
     */
     private bool sendBadRequest(string uh, hash<HttpActiveConnectionInfo> cinfo, string desc, int code = 400,
-            string reason = "Bad Request") {
+            string reason = "Bad Request", bool silent_send_error = False) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         AbstractPollOperation op;
@@ -10119,6 +10220,7 @@ public class HttpAsyncSocketIoController {
             "stream_op": op,
             "ssl": cinfo.ssl,
             "return_to_idle_after_send": False,
+            "suppress_send_error_log": silent_send_error,
         };
         {
             AutoWriteLock al(m_pin);
@@ -10273,6 +10375,9 @@ public class HttpAsyncSocketIoController {
             if (pre_read_body && !has_expect) {
                 try {
                     softint cl = content_length;
+                    # keep the socket open on a clean peer read-EOF during the HTTP/1.1 body read so we can answer
+                    # a half-closed incomplete body with 400 Bad Request before closing (qore#10277)
+                    dispatch_sock.setKeepOpenOnPeerEof(True);
                     # the body is read as it arrives, and must arrive in time (see RequestBodyBound), so that a slow
                     # client is not refused as long as it sends; most bodies arrive at once, and only another one needs
                     # a PendingRequestBody
@@ -10283,6 +10388,7 @@ public class HttpAsyncSocketIoController {
                         AutoWriteLock al(m_pin);
                         # a connection whose listener's connections were closed is not registered again (qore#7692)
                         if (have_removed_listeners && connectionRefusedUnlocked(dispatch_uh, dispatch_sock)) {
+                            try { dispatch_sock.setKeepOpenOnPeerEof(False); } catch () {}
                             return;
                         }
                         hash<HttpActiveConnectionInfo> upd =
@@ -10301,6 +10407,7 @@ public class HttpAsyncSocketIoController {
                     submitConnectionOp(dispatch_uh, new_cinfo);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
+                    try { dispatch_sock.setKeepOpenOnPeerEof(False); } catch () {}
                     # the cast of the entry raises an exception if the entry was removed after it was read: a stop of
                     # the controller, or the close of the listener's connections, took it; the connection is gone,
                     # and its request is not dispatched (qore#8044).  The entry is tested here, on the error path, so
@@ -10675,6 +10782,18 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Calls the test hook between drainPendingServerResumes() and notifier re-arm (see dbgSetServerResumeDrainHook());
+    #! an exception that it raises is ignored
+    private:internal static callServerResumeDrainHook(*HttpAsyncSocketIoController ctrl) {
+        *code<nothing(HttpAsyncSocketIoController)> hook = dbg_server_resume_drain_hook;
+        if (hook && ctrl) {
+            try {
+                hook(ctrl);
+            } catch () {
+            }
+        }
+    }
+
     #! Ends an HTTP/1.1 dispatch of a controller that was deleted (qore#7784)
     /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
         and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
@@ -10944,6 +11063,18 @@ public class HttpAsyncSocketIoController {
         bool first = False;
         # no data: the client closed the connection before the end of the body
         if (!data) {
+            try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
+            # on a clean half-close (plain FIN or TLS close_notify), the socket stayed open: answer with 400 Bad
+            # Request (non-blocking, with ordinary response timeout; a failed write on full-close produces no error
+            # in the log; qore#10277)
+            if (cinfo.sock.isOpen()) {
+                int have = pending ? pending.getReceived() : 0;
+                if (sendBadRequest(uh, cinfo,
+                        sprintf("Incomplete request body: client closed connection after %d of %d bytes",
+                            have, cinfo.pending_body_size), 400, "Bad Request", True)) {
+                    return;
+                }
+            }
             handleConnectionClosed(uh, cinfo);
             return;
         }
@@ -10960,11 +11091,13 @@ public class HttpAsyncSocketIoController {
             # a body that is complete, or for which there is no room beside the others: a handler thread reads the rest
             # of it then, after the login was checked
             if (!rest || (first && !pending.reserve(pending_bodies))) {
+                try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
                 handleBodyComplete(uh, cinfo, rest ? NOTHING : pending.take(), pending);
                 return;
             }
             body_op = cinfo.sock.startPollRecvAvailableBinary(rest);
         } catch (hash<ExceptionInfo> ex) {
+            try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
             if (ex.err == "HTTP-REQUEST-BODY-TIMEOUT" && refuseSlowBody(uh, cinfo, ex)) {
                 return;
             }
@@ -11528,6 +11661,7 @@ public class HttpAsyncSocketIoController {
                         "after_send": after_send,
                         "return_to_idle_after_send": exists after_send && !result.close && result.return_to_idle,
                         "ttl": result.ttl ?? DefaultIdleTimeout,
+                        "suppress_send_error_log": result.suppress_send_error_log,
                     };
                     hash<HttpActiveConnectionInfo> cinfo = writeResponseEntry(uh, new_cinfo);
                     submitConnectionOp(uh, cinfo);
@@ -12382,17 +12516,19 @@ public class HttpAsyncSocketIoController {
             resume_body_once = sub () {
                 defer_thread_cancel(sub () {
                     if (claim_body_resume()) {
+                        bool submitted = False;
                         try {
                             if (connection_sandboxed) {
-                                resumeMultiplexedReading(dispatch_h2op, dispatch_uh, HttpConnectionState::Http2);
+                                resumeMultiplexedReading(dispatch_h2op, dispatch_uh, HttpConnectionState::Http2,
+                                    \submitted);
                             } else {
                                 resumeMultiplexedReadingWithServerAuthority(dispatch_h2op, dispatch_uh,
-                                    HttpConnectionState::Http2);
+                                    HttpConnectionState::Http2, \submitted);
                             }
                         } catch () {
-                            # Failed to hand off the resume (e.g. unarmed server resume notifier): release the claim
-                            # so the host dispatch thread's cleanup path can still resume the connection directly.
-                            {
+                            # Failed before submission (e.g. unarmed server resume notifier): release the claim so the
+                            # host dispatch thread's cleanup path can still resume the connection directly.
+                            if (!submitted) {
                                 AutoLock al(body_resume_m);
                                 body_resume_once.inc();
                             }
@@ -12541,22 +12677,9 @@ public class HttpAsyncSocketIoController {
         # Check for persistent queue — if a dedicated thread is waiting for this
         # connection and the request matches the session filter, route the request
         # to the dedicated thread instead of the pool
-        *code<nothing()> resume_reading = resume_body_once;
-        # also called for a request that has waited for a handler thread
-        code<bool()> to_session = bool sub () {
-            return pushPersistentQueue(dispatch_uh, hdr, {
-                "type": "request",
-                "conn_info": conn_info,
-                "stream_id": dispatch_stream_id,
-                "body_streaming": body_streaming,
-                "resume_reading": resume_reading,
-            }, sub () {
-                logIntern(LoggerLevel::DEBUG, "HTTP/2 request routed to persistent queue: %y stream=%d %s %s",
-                    dispatch_uh, dispatch_stream_id, request.method,
-                    getLogRequestPath(request.path));
-            });
-        };
-        if (to_session()) {
+        # asked without the mutex first: see the same question for HTTP/3
+        if (persistent_queues{dispatch_uh}
+                && pushMultiplexedRequest(dispatch_uh, conn_info, dispatch_stream_id, resume_body_once)) {
             return;
         }
 
@@ -12582,7 +12705,7 @@ public class HttpAsyncSocketIoController {
             return;
         }
         dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
-            resume_body_once, to_session);
+            resume_body_once, True);
     }
 
     #! Returns True if the body of the request can be collected before the request is dispatched
@@ -12659,6 +12782,39 @@ public class HttpAsyncSocketIoController {
         return (listener ? listener.getMaxConnectionHandlerThreads() : NOTHING) ?? max_connection_handler_threads;
     }
 
+    #! Gives an HTTP/2 or HTTP/3 request to the persistent session of its connection
+    /** @param key the key of the connection or QUIC session
+        @param conn_info the request
+        @param stream_id the stream of the request
+        @param resume_reading resumes the connection's reads; only for a request with a body
+
+        @return False if there is no such session, or the request is not for it
+    */
+    private:internal bool pushMultiplexedRequest(string key, hash<HttpConnectionInfo> conn_info, int stream_id,
+            *code<nothing()> resume_reading) {
+        return pushPersistentQueue(key, conn_info.hdr, {
+            "type": "request",
+            "conn_info": conn_info,
+            "stream_id": stream_id,
+            "body_streaming": conn_info.header_info.body_streaming,
+            "resume_reading": resume_reading,
+        }, sub () {
+            logIntern(LoggerLevel::DEBUG, "%s request routed to persistent queue: %y stream=%d %s %s",
+                conn_info.hdr.http_version, key, stream_id, conn_info.hdr.method,
+                getLogRequestPath(conn_info.hdr.path));
+        });
+    }
+
+    #! Returns the call that gives a request that waits to the persistent session of its connection
+    /** Made only for a request that waits, as each request would pay for it otherwise
+    */
+    private:internal code<bool()> getSessionCode(string key, hash<HttpConnectionInfo> conn_info, int stream_id,
+            *code<nothing()> resume_reading) {
+        return bool sub () {
+            return pushMultiplexedRequest(key, conn_info, stream_id, resume_reading);
+        };
+    }
+
     #! Lets a request wait until its connection has a handler thread for it
     /** The caller returns after this call: the request is dispatched when its turn comes, in the context of this call,
         or its stream is ended without it
@@ -12690,13 +12846,13 @@ public class HttpAsyncSocketIoController {
         @param claim_body_resume returns True for the first resume of the connection's reads; only for a request with a
         body
         @param resume_body_once resumes the connection's reads once; only for a request with a body
-        @param to_session gives the request to the connection's persistent session, if there is one now; not for a
-        request whose body was collected
+        @param to_session True if a request that waits is given to the connection's persistent session when there is
+        one; not for a request whose body was collected
         @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
             hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
-            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once, *code<bool()> to_session,
+            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once, bool to_session = False,
             *Priv::HttpRequestPlace place) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
@@ -12717,7 +12873,9 @@ public class HttpAsyncSocketIoController {
                     HttpAsyncSocketIoController ctrl @= self;
                     waitForPlace(dispatch_uh, max, dispatch_sock,
                             new Priv::Http2WaitingStream(dispatch_h2op, dispatch_sock, dispatch_stream_id), deferred,
-                            to_session, sub (Priv::HttpRequestPlace p) {
+                            to_session
+                                ? getSessionCode(dispatch_uh, conn_info, dispatch_stream_id, resume_body_once)
+                                : NOTHING, sub (Priv::HttpRequestPlace p) {
                         # a target that was deleted while the request waited (no value) refuses it (qore#8091)
                         if (!dispatch_cinfo.target) {
                             p.release();
@@ -12738,7 +12896,7 @@ public class HttpAsyncSocketIoController {
                             return;
                         }
                         ctrl.dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
-                            claim_body_resume, resume_body_once, NOTHING, p);
+                            claim_body_resume, resume_body_once, False, p);
                     });
                     return;
                 }
@@ -12769,19 +12927,17 @@ public class HttpAsyncSocketIoController {
         # keeps a stream that was dispatched with its headers for the handler until then, and the record of a reset by
         # the client for every stream, so without this a long-lived connection would keep one record for every request
         # it served
+        # The caller defers the cancellation of the thread: this must also run in a canceled thread
         code<nothing()> cleanup_stream = sub () {
-            # also in a canceled thread
-            defer_thread_cancel(sub () {
-                if (deferred) {
-                    deferred.release();
-                }
-                if (end_body_queue) {
-                    end_body_queue();
-                }
-                try {
-                    dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
-                } catch () {}
-            });
+            if (deferred) {
+                deferred.release();
+            }
+            if (end_body_queue) {
+                end_body_queue();
+            }
+            try {
+                dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
+            } catch () {}
         };
 
         # the place of the request while it waits for a thread, if their number has a limit
@@ -12795,7 +12951,7 @@ public class HttpAsyncSocketIoController {
                 prepared_result = dispatch_target.prepareHttpRequest(conn_info);
             }
             if (prepared_result) {
-                on_exit cleanup_stream();
+                on_exit defer_thread_cancel(cleanup_stream);
                 if (body_streaming) {
                     resume_body_once();
                 }
@@ -12866,7 +13022,7 @@ public class HttpAsyncSocketIoController {
                 on_exit {
                     # the connection is cleared last, also when the cleanup or the release of the hold raise an error
                     on_exit Priv::running_stream_conn = NOTHING;
-                    cleanup_stream();
+                    defer_thread_cancel(cleanup_stream);
                     remove request_hold;
                 }
                 if (Priv::aborting_task) {
@@ -13496,9 +13652,7 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp2MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
             int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
-        defer_thread_cancel(sub () {
-            sendHttp2MultiplexedResult(uh, cinfo, stream_id, result, place);
-        });
+        defer_thread_cancel(\sendHttp2MultiplexedResult(), uh, cinfo, stream_id, result, place);
     }
 
     #! Implements handleHttp2MultiplexedResult(), which defers the cancellation of the thread
@@ -14668,14 +14822,16 @@ class Http3WaitingStream inherits HttpWaitingStream {
 }
 
 #! The place of a request among the handler threads of its connection
+/** Nearly every request gets its place at once: what only a request that waits needs is made when it waits
+*/
 class HttpRequestPlace {
     public {
         #! the key of the connection
         string conn;
         #! the most handler threads of the connection
         int max;
-        #! the key among the waiting requests of the connection
-        string id;
+        #! the key among the waiting requests of the connection; only for a request that waits
+        *string id;
         #! changed only with the lock of the HttpConnectionPlaces object
         HttpRequestPlaceState state = HttpRequestPlaceState::Waiting;
         #! the number of requests with a place on the connection when this one got its place at its arrival
@@ -14718,8 +14874,8 @@ class HttpRequestPlace {
         self.conn = conn;
         self.conn_obj = conn_obj;
         self.max = max;
-        id = get_object_unique_hash(self);
         if (stream) {
+            id = get_object_unique_hash(self);
             self.stream = stream;
             self.deferred = deferred;
             self.to_session = to_session;
@@ -14733,9 +14889,7 @@ class HttpRequestPlace {
         given back is lost for the life of the connection
     */
     release() {
-        defer_thread_cancel(sub () {
-            places.release(self);
-        });
+        defer_thread_cancel(\places.release(), self);
     }
 
     #! Gives the place back when the request has been handled, unless a thread that reads the body of its answer does so
@@ -14998,12 +15152,13 @@ class HttpConnectionPlaces {
         HttpRequestPlace rv(self, conn, conn_obj, max);
         AutoLock al(lck);
         int n = taken{conn} ?? 0;
-        if (!canStart(conn, max, connect)) {
+        # nothing waits on any connection in most cases
+        if ((n >= max || waiting) && !canStart(conn, max, connect)) {
             return;
         }
-        taken{conn} = n + 1;
+        taken{conn} = ++n;
         rv.state = HttpRequestPlaceState::Taken;
-        rv.number = n + 1;
+        rv.number = n;
         return rv;
     }
 
@@ -16520,6 +16675,9 @@ hashdecl HttpActiveConnectionInfo {
         HttpAsyncSocketIoController::writeResponseEntry())
     */
     bool return_to_idle_after_send = False;
+
+    #! True to suppress error logging if sending a half-closed body 400 response fails (EPIPE/ECONNRESET; qore#10277)
+    bool suppress_send_error_log = False;
 }
 
 #! Internal delayed-response timer info

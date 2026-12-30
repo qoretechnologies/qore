@@ -30,8 +30,8 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.67
-%requires GoogleRestClient
+%requires(reexport) DataProvider >= 3.70
+%requires GoogleRestClient >= 1.3.0
 %requires FileLocationHandler >= 3.10
 %requires RestClientIo >= 1.25
 %requires json
@@ -40,7 +40,7 @@ module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.6";
+    version = "1.8";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -695,6 +695,16 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_8 GoogleDriveDataProvider v1.8
+    - Resumable uploads stop on a 308 with a Location header even when the response also acknowledges bytes.
+
+    @subsection googledrivedataprovider_v1_7 GoogleDriveDataProvider v1.7
+    - the triggers use the poll interval of their form; before, they always used the default interval
+    - the triggers watch the folder and the shared drive of their form; before, they always watched My Drive.  A folder
+      does not change where a trigger goes on.  Each shared drive has a position of its own in Google Drive, so a
+      trigger with one in its form starts at the current time once after the update, and one whose shared drive is
+      removed later goes on where it was before it had the drive
 
     @subsection googledrivedataprovider_v1_6 GoogleDriveDataProvider v1.6
     - @ref googledrivedataprovider_upload "resumable uploads" recover after a temporary error or a lost reply

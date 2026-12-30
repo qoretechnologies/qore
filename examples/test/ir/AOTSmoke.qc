@@ -6321,7 +6321,7 @@ sub main() {
             "missing host constant reports the unresolved stub-derived constant path: " + run_missing);
         assertTrue(run_missing.regex("runtime host must inject the external constant"),
             "missing host constant diagnostic explains the qcc --stub contract: " + run_missing);
-        assertTrue(run_missing.regex("EXIT=1"),
+        assertTrue(run_missing.regex("EXIT=3"),
             "missing host constant fails fast instead of using a stub placeholder: " + run_missing);
     }
 

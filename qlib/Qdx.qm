@@ -31,7 +31,7 @@
 %requires astparser
 
 module Qdx {
-    version = "1.1.3";
+    version = "1.2.1";
     desc    = "module providing support for documentation generation with doxygen";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -58,9 +58,26 @@ module Qdx {
     - @ref Qdx::QorePostProcessingTexInputStreamLineIterator "QorePostProcessingTexInputStreamLineIterator"
 
     Functions:
+    - @ref Qdx::add_doxygen_namespaces() "add_doxygen_namespaces()"
     - @ref Qdx::formatParseDiagnostics() "formatParseDiagnostics()"
+    - @ref Qdx::get_doxygen_config_list() "get_doxygen_config_list()"
+    - @ref Qdx::get_doxygen_tag_namespaces() "get_doxygen_tag_namespaces()"
 
     @section qdxrelnotes Release Notes
+
+    @subsection qdx_1_2_1 Qdx v1.2.1
+    - a documentation comment describes only the declaration after it, and not the other declarations on the same line
+      or the declaration on the line after a comment at the end of a line of code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - the parameters of functions and methods are documented in the order of the source, also if a parameter with a
+      default value is followed by others, and with their default values
+
+    @subsection qdx_1_2 Qdx v1.2
+    - module documentation links the types of the language and of imported modules when they are given without their
+      namespace, such as \c LoggerInterface; see the \c --use-namespaces option of \c qdx and
+      @ref Qdx::add_doxygen_namespaces() "add_doxygen_namespaces()"
+    - type and parameter names in signatures no longer link to functions with the same name, such as
+      <tt>int()</tt> and <tt>hash()</tt>
 
     @subsection qdx_1_1_3 Qdx v1.1.3
     - %Qore code fragments in HTML documentation are highlighted with the tree-sitter grammar of %Qore instead of
@@ -1868,6 +1885,8 @@ string html = highlighter.process(File::readTextFile("index.html"));
             *QoreCodeFragmentHighlighter highlighter;
             #! the line separator inserted between the lines of a code fragment when lines are trimmed
             *string trimmedLineSeparator;
+            #! matches links to other modules' types with a name that more than one namespace has
+            *string ambiguousLinks;
         }
 
         /** Creates the object for iterating over the given @ref Qore::InputStream "InputStream"
@@ -1981,6 +2000,41 @@ string html = highlighter.process(File::readTextFile("index.html"));
             highlightCode = enable;
         }
 
+        #! Sets the names of types whose links to the documentation of other modules are removed from signatures
+        /** @param names the names of the types without their namespaces, as returned by
+            @ref Qdx::get_doxygen_ambiguous_types() "get_doxygen_ambiguous_types()"; an empty list to keep all links
+
+            @since Qdx 1.2
+        */
+        setAmbiguousTypes(list<string> names) {
+            # the text of a link is the name as it is in the source: a name with its namespace is not ambiguous
+            ambiguousLinks = names
+                ? "<a class=\"elRef\" [^>]*>(" + (map regex_subst($1, "[^A-Za-z0-9_]", "", RE_Global), names).join("|")
+                    + ")</a>"
+                : NOTHING;
+        }
+
+        #! Removes links from type and parameter names in signatures to other symbols with the same name
+        /** Doxygen links any word in a signature that is the name of a documented symbol, so that the types \c int and
+            \c hash link to the conversion functions with these names.  The link of the name declared by the signature is
+            the first element of its table cell or is followed by its parameters and is kept.
+        */
+        private:internal string removeFunctionLinks(string line) {
+            if (line !~ /<td class="(?:memItemLeft|memItemRight|memTemplItemLeft|memTemplItemRight|memname|paramtype|paramname)"/) {
+                return line;
+            }
+            # the names of builtin types, except where a symbol with the name is declared
+            line =~ s/<td class="mem(?:Templ)?ItemRight"[^>]*><a [^>]*>(*SKIP)(*FAIL)|<a class="el(?:Ref)?" [^>]*>((?:soft)?(?:int|float|number|bool|string|date|list|binary|hash|object|code|reference|nothing|null|data|any|auto|timeout))<\/a>(?! \()/$1/g;
+            # parameter names: a name after a type; a name in a list of types or in a default value follows a bracket, a
+            # comma or an operator and keeps its link
+            line =~ s/(?:(?<=[A-Za-z0-9_>;] )|(?<=&#160;))<a class="el(?:Ref)?" [^>]*href="[^"#]*(?:group__|namespace)[^"#]*#[^"]*"[^>]*>([a-z_][A-Za-z0-9_]*)<\/a>(?=[,)]| =)/$1/g;
+            # doxygen links a name that is in several namespaces to one of them, which can be another one than Qore's
+            if (ambiguousLinks) {
+                line = regex_subst(line, ambiguousLinks, "$1", RE_Global);
+            }
+            return line;
+        }
+
         #! Returns the post-processed version of a line
         private:internal string processLine(string line) {
             if (isQore) {
@@ -2020,6 +2074,8 @@ string html = highlighter.process(File::readTextFile("index.html"));
                 line =~ s/'Qore::zzz8([a-z]+)zzz9::([^']+)\(([^\)]*)\)'/'Qore::&lt;$1&gt;::$2($3)'/g;
                 line =~ s/'zzz8([a-z]+)zzz9'/'$1'/g;
                 line =~ s/([^a-zA-Z0-9_])[Ss]truct /$1hashdecl /g;
+
+                line = removeFunctionLinks(line);
 
                 # rename "Member Functions" to "Member Methods"
                 line =~ s/Member Functions/Member Methods/g;
@@ -2125,6 +2181,155 @@ string html = highlighter.process(File::readTextFile("index.html"));
 
             return line;
         }
+    }
+
+    #! Returns the values of a list setting in a doxygen configuration file
+    /** @param config the text of the configuration file
+        @param name the name of the setting, such as \c "INPUT" or \c "TAGFILES"
+
+        @return the values assigned with \c = and added with \c +=, without quotes; continuation lines are supported,
+        included files are not read
+
+        @par Example:
+        @code
+list<string> input = get_doxygen_config_list(File::readTextFile("Doxyfile"), "INPUT");
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public list<string> sub get_doxygen_config_list(string config, string name) {
+        list<string> rv = ();
+        bool active;
+        foreach string line in (config.split("\n")) {
+            line = trim(line);
+            if (line =~ /^#/) {
+                continue;
+            }
+            if (!active) {
+                *list<*string> m = (line =~ x/^([A-Z0-9_]+)\s*(\+?=)(.*)$/);
+                if (!m || m[0] != name) {
+                    continue;
+                }
+                if (m[1] == "=") {
+                    rv = ();
+                }
+                line = trim(m[2]);
+            }
+            active = line =~ /\\$/;
+            line =~ s/\\$//;
+            foreach string token in (line =~ x/((?:"[^"]*"|[^\s"]+)+)/g) {
+                rv += replace(token, "\"", "");
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the names of the namespaces with classes, hashdecls or enums in a doxygen tag file
+    /** @param tags the text of the tag file
+
+        @return the sorted names of the namespaces, such as \c "Qore::Logger"; namespaces with only functions or
+        constants, and classes with nested types, are not returned
+
+        @par Example:
+        @code
+list<string> namespaces = get_doxygen_tag_namespaces(File::readTextFile("logger_bin.tag"));
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public list<string> sub get_doxygen_tag_namespaces(string tags) {
+        hash<string, bool> namespaces();
+        hash<string, bool> types();
+        *string kind;
+        *string compound;
+        foreach string line in (tags.split("\n")) {
+            if (*list<*string> m = (line =~ x/<compound kind="([a-z]+)"/)) {
+                kind = m[0];
+                remove compound;
+            } else if (kind && !compound && (*list<*string> n = (line =~ x/^\s*<name>([^<&]+)<\/name>/))) {
+                compound = n[0];
+                if (kind == "class" || kind == "struct") {
+                    types{compound} = True;
+                }
+            } else if (kind == "namespace" && compound && line =~ /<member kind="(?:enumeration|typedef)"/) {
+                namespaces{compound} = True;
+            }
+        }
+        foreach string type in (keys types) {
+            int pos = type.rfind("::");
+            if (pos > 0 && !types{type.substr(0, pos)}) {
+                namespaces{type.substr(0, pos)} = True;
+            }
+        }
+        return sort(keys namespaces);
+    }
+
+    #! Returns the names of the classes, hashdecls and enums that more than one namespace in doxygen tag files has
+    /** Doxygen links such a name, given without its namespace, to a type that it selects itself, while %Qore selects the
+        one in the namespace closest to the root namespace, and with the same distance the one that was loaded first.
+
+        @param tags the texts of the tag files
+
+        @return the sorted names without their namespaces; a type in more than one tag file counts once
+
+        @par Example:
+        @code
+list<string> names = get_doxygen_ambiguous_types((File::readTextFile("a.tag"), File::readTextFile("b.tag")));
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public list<string> sub get_doxygen_ambiguous_types(list<string> tags) {
+        # the namespaces of each name
+        hash<string, hash<string, bool>> names();
+        foreach string text in (tags) {
+            hash<string, bool> namespaces = map {$1: True}, get_doxygen_tag_namespaces(text);
+            *string kind;
+            *string compound;
+            *string member_kind;
+            foreach string line in (text.split("\n")) {
+                if (*list<*string> m = (line =~ x/<compound kind="([a-z]+)"/)) {
+                    kind = m[0];
+                    remove compound;
+                    remove member_kind;
+                } else if (*list<*string> mm = (line =~ x/<member kind="([a-z]+)"/)) {
+                    member_kind = mm[0];
+                } else if (*list<*string> n = (line =~ x/^\s*<name>([^<&]+)<\/name>/)) {
+                    if (!compound) {
+                        compound = n[0];
+                        int pos = compound.rfind("::");
+                        if ((kind == "class" || kind == "struct") && pos > 0 && namespaces{compound.substr(0, pos)}) {
+                            names{compound.substr(pos + 2)}{compound.substr(0, pos)} = True;
+                        }
+                    } else if (kind == "namespace" && (member_kind == "enumeration" || member_kind == "typedef")) {
+                        names{n[0]}{compound} = True;
+                    }
+                }
+            }
+        }
+        return sort(map $1.key, names.pairIterator(), $1.value.size() > 1);
+    }
+
+    #! Adds namespaces to doxygen input generated from %Qore code so that doxygen resolves names in them
+    /** %Qore finds a symbol of the language or of an imported module without its namespace, while doxygen needs a
+        <tt>using namespace</tt> directive.  The directives are added to the first line of the input, so the line
+        numbers in doxygen's warnings do not change.
+
+        @param code the doxygen input
+        @param namespaces the names of the namespaces
+
+        @return the doxygen input with a directive for each namespace; directives added by an earlier call are replaced
+
+        @par Example:
+        @code
+code = add_doxygen_namespaces(code, ("Qore", "Qore::Logger"));
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public string sub add_doxygen_namespaces(string code, list<string> namespaces) {
+        code =~ s/^(?:using namespace [A-Za-z0-9_:]+; )+//;
+        return (map sprintf("using namespace %s; ", $1), namespaces).join("") + code;
     }
 
     #! Strips conditional compilation directives from source code
@@ -2888,51 +3093,36 @@ string doxygen_output = proc.process();
                 return "";
             }
 
-            list<string> paramStrs = ();
+            return getParams(params).join(", ");
+        }
 
-            list<hash<auto>> stack = ();
-            push stack, params;
-            while (stack) {
-                hash<auto> node = shift stack;
-                if (!node) {
-                    continue;
-                }
-
-                if (node.declaration || node.typeName || node.name) {
-                    string val = formatParam(node);
-                    if (val != "") {
-                        paramStrs += val;
-                    }
-                    continue;
-                }
-
-                if (node.left) {
-                    push stack, node.left;
-                }
-
-                if (node.right && node.right.elements) {
-                    foreach auto inner in (node.right.elements) {
-                        push stack, inner;
-                    }
-                }
-
-                if (node.elements) {
-                    foreach auto inner in (node.elements) {
-                        push stack, inner;
-                    }
-                }
+        #! Returns the formatted parameters in an expression in the order of the source
+        private list<string> getParams(hash<auto> node) {
+            # a parameter with a default value is an assignment to its declaration
+            if (isParam(node) || (node.left && node.kind == QoreCodeFormat::AEK_Assignment)) {
+                string param = formatParam(node);
+                return param.val() ? (param,) : ();
             }
-            return paramStrs.join(", ");
+
+            list<string> rv = node.left ? getParams(node.left) : ();
+            map rv += getParams($1), node.right.elements;
+            map rv += getParams($1), node.elements;
+            return rv;
+        }
+
+        #! Returns True if the expression is a parameter without a default value
+        private static bool isParam(hash<auto> node) {
+            return node.declaration || node.typeName || node.name;
         }
 
         #! Formats a single parameter
         private string formatParam(hash<auto> param) {
+            if (param.kind == QoreCodeFormat::AEK_Assignment && param.left) {
+                return formatParam(param.left) + " = " + formatDefaultValue(param);
+            }
             # param could be a declaration expression or variable declaration
             if (param.declaration) {
                 return formatParam(param.declaration);
-            }
-            if (param.left && param.left.declaration) {
-                return formatParam(param.left);
             }
 
             string result = "";
@@ -2947,6 +3137,103 @@ string doxygen_output = proc.process();
             return result;
         }
 
+        #! Formats the default value of a parameter for doxygen
+        /** The value is written as it is in the source, on one line and without comments.
+
+            Doxygen reads it as C++ code and finds the end of the value, and so the following parameters, only if it
+            knows the brackets and quotes in it.  A value that it could read in another way is written as \c "...", which
+            is also used for the values of constants: regular expressions, closures, comparisons and shifts with
+            <tt>&lt;</tt> and <tt>&gt;</tt>, here documents, strings with line breaks, and single-quoted strings with
+            other characters than letters, digits, spaces, and <tt>_ . : -</tt>, as single quotes are character literals
+            in C++.
+
+            @param param the assignment of the value to the declaration of the parameter
+
+            @return the value
+        */
+        private string formatDefaultValue(hash<auto> param) {
+            const string Unknown = "...";
+
+            # the code after the declaration: "= <value>"
+            *string source = getSourceText(param.left.loc, param.loc);
+            if (!source) {
+                return Unknown;
+            }
+
+            # the value for the documentation, and the same without the contents of strings
+            string value = "";
+            string code = "";
+            QoreTokenizer tokenizer(source);
+            while (True) {
+                hash<TokenInfo> token = tokenizer.next();
+                switch (token.type) {
+                    case TOK_EOF: {
+                        value =~ s/^\s*=\s*//;
+                        # type arguments, and the type of a hash, which doxygen reads as template arguments
+                        code =~ s/<(?=[\w:*])((?:[\w:*, ]|<(?1)>)+)>(?=[({])//g;
+                        # placeholders for characters are replaced when the documentation is post-processed
+                        return trim(value).val() && code !~ /[<>;~#`]/ && value !~ /__[1-8]_/ ? trim(value) : Unknown;
+                    }
+                    case TOK_WHITESPACE:
+                    case TOK_NEWLINE:
+                    case TOK_LINE_COMMENT:
+                    case TOK_BLOCK_COMMENT:
+                        if (value !~ / $/) {
+                            value += " ";
+                            code += " ";
+                        }
+                        break;
+                    case TOK_STRING_SINGLE:
+                        if (token.value !~ /^'[\w .:-]*'$/) {
+                            return Unknown;
+                        }
+                        value += token.value;
+                        break;
+                    case TOK_STRING_DOUBLE:
+                        if (token.value =~ /\n/) {
+                            return Unknown;
+                        }
+                        value += token.value;
+                        break;
+                    case TOK_HEREDOC:
+                    case TOK_REGEX:
+                    case TOK_REGEX_MATCH:
+                    case TOK_REGEX_NOT_MATCH:
+                    case TOK_SUBSTITUTION:
+                    case TOK_TRANSLITERATION:
+                        return Unknown;
+                    default:
+                        value += token.value;
+                        code += token.value;
+                        break;
+                }
+            }
+        }
+
+        #! Returns the source between the ends of two locations
+        /** @param start the location that ends before the text
+            @param end the location that ends with the text
+
+            @return the text, or @ref nothing if the source is not known
+        */
+        private *string getSourceText(*hash<auto> start, *hash<auto> end) {
+            if (lines.empty() || !start || !end || end.end_line >= lines.size()) {
+                return NOTHING;
+            }
+            # the columns are byte offsets
+            string encoding = source_text.encoding();
+            binary last = binary(lines[end.end_line]).substr(0, end.end_column);
+            if (start.end_line == end.end_line) {
+                return binary_to_string(last.substr(start.end_column), encoding);
+            }
+            list<string> text = (binary_to_string(binary(lines[start.end_line]).substr(start.end_column), encoding),);
+            for (int i = start.end_line + 1; i < end.end_line; ++i) {
+                text += lines[i];
+            }
+            text += binary_to_string(last, encoding);
+            return text.join("\n");
+        }
+
         #! Returns a doc comment for the declaration based on source position
         private *string getDocForNode(hash<auto> node) {
             if (node.docComment && node.docComment.val()) {
@@ -2956,7 +3243,7 @@ string doxygen_output = proc.process();
                 return node.docComment;
             }
             int start_line = resolveDocStartLine(node);
-            if (start_line <= 0) {
+            if (start_line <= 0 || hasCodeBefore(node.loc)) {
                 return node.docComment;
             }
 
@@ -2965,6 +3252,14 @@ string doxygen_output = proc.process();
                 return node.docComment;
             }
             return docs.join("\n");
+        }
+
+        #! Returns True if there is other code before a declaration on its line
+        /** The comment on the lines above describes only the first declaration on the line.
+        */
+        private bool hasCodeBefore(hash<auto> loc) {
+            # the start column is a byte offset, which is the same as the character offset if there is only whitespace
+            return trim(lines[loc.start_line].substr(0, loc.start_column)).val();
         }
 
         #! Resolve the best line number to use for doc comment association
@@ -3046,8 +3341,14 @@ string doxygen_output = proc.process();
             return trimmed =~ /^(#!|\/\/!|\/\/\/)/;
         }
 
+        #! Returns True if a block comment without code after it can end on the line
         private bool isBlockCommentEnd(string line) {
-            return line =~ /\*\//;
+            string trimmed = trim(line);
+            # a line that starts with a comment must have nothing but comments
+            if (trimmed =~ /^\/\*/) {
+                return !trim(regex_subst(trimmed, "/\\*.*?\\*/", "", RE_Global));
+            }
+            return trimmed.length() > 1 && trimmed.find("*/") == trimmed.length() - 2;
         }
 
         private bool isBlockCommentStart(string line) {
@@ -3081,6 +3382,10 @@ string doxygen_output = proc.process();
             int code_depth = 0;
             while (line >= 0) {
                 string cur = lines[line];
+                # another comment ends here, so the comment on the last line started there, after code
+                if (line < end_line && cur.find("*/") >= 0) {
+                    return ();
+                }
                 result = (cur,) + result;
                 # Both command spellings are valid. Escaped command names in prose must not
                 # change nesting or make the collector discard the entire documentation block.

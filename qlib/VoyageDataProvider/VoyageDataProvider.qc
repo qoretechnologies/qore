@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore VoyageDataProvider module definition
 
-/** VoyageDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* VoyageDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

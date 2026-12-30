@@ -1447,6 +1447,30 @@
           "source": "Fires when a new contact is created in Systeme.io",
           "message": "Wird ausgelöst, wenn ein neuer Kontakt in Systeme.io erstellt wird"
         },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "Nur Ereignisse ab diesem Datum melden"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+        },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
           "message": "Neues Tag"
@@ -1456,8 +1480,20 @@
           "message": "Auslösen, wenn ein neues Tag erstellt wird"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Wird ausgelöst, wenn ein neues Tag in Systeme.io erstellt wird"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Wird ausgelöst, wenn ein neues Tag in Systeme.io erstellt wird. Tags, die bei der ersten Abfrage vorhanden sind, werden nicht gemeldet; höchstens 10.000 Tags können überwacht werden."
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
         }
       }
     }

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SwaggerRequestDataProvider module definition
 
-/** SwaggerRequestDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* SwaggerRequestDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -224,7 +224,9 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             return buildRequestType();
         });
         if (rest) {
-            rt = buildRequestType(rest);
+            rt = schema.runCallerBuild(AbstractDataProviderType sub () {
+                return buildRequestType(rest);
+            });
         }
         # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
         # that caller and is not kept in the instance for the others (qore#7104); cached types are frozen and, when
@@ -545,9 +547,9 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
         \c query_date_format never applies to path parameters.
     */
-    private string formatPathDateValue(auto v, string fmt) {
+    private string formatPathDateValue(auto v, string fmt, string delimiter) {
         if (v.typeCode() == NT_LIST) {
-            return (map formatPathDateValue($1, fmt), v).join(",");
+            return (map formatPathDateValue($1, fmt, delimiter), v).join(delimiter);
         }
         if (v.typeCode() == NT_STRING) {
             return encode_url(v, True);
@@ -577,13 +579,16 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
 
     #! Serializes a path parameter as one percent-encoded URI segment
     private string getUriPathArg(string name, auto value) {
-        *string fmt = getParamFormat(op.parameters{name} ?? pio.parameters{name}, value.typeCode() == NT_LIST);
+        *AbstractSwaggerParameterObject parameter = op.parameters{name} ?? pio.parameters{name};
+        *string fmt = getParamFormat(parameter, value.typeCode() == NT_LIST);
+        string delimiter = value.typeCode() == NT_LIST && parameter instanceof Swagger::TypedParameter
+            ? cast<Swagger::TypedParameter>(parameter).getCollectionSeparator(encode_url(name, True)) : ",";
         if (fmt == "date" || fmt == "date-time") {
-            return formatPathDateValue(value, fmt);
+            return formatPathDateValue(value, fmt, delimiter);
         }
         if (value.typeCode() == NT_LIST) {
             return (map encode_url($1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1.toString(), True),
-                value).join(",");
+                value).join(delimiter);
         }
         return encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
     }

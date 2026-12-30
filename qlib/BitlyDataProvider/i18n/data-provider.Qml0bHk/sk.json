@@ -1650,6 +1650,42 @@
         "app.Qml0bHk.action.Yml0bGluay1jbGljaw.desc": {
           "source": "Fires when a bitlink receives new click activity in a group",
           "message": "Spustí sa, keď bitlink zaznamená novú aktivitu kliknutí v skupine"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.display_name": {
+          "source": "Group GUID",
+          "message": "GUID skupiny"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.short_desc": {
+          "source": "Group to watch for new clicks",
+          "message": "Skupina, v ktorej sa sledujú nové kliknutia"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.desc": {
+          "source": "The group GUID to watch for bitlink click events. If not provided, uses the default group",
+          "message": "GUID skupiny, v ktorej sa sledujú kliknutia na bitlinky. Ak nie je zadaný, použije sa predvolená skupina"
         }
       }
     }

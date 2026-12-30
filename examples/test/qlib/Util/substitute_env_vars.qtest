@@ -28,6 +28,7 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
         addTestCase("Basic substitution", \test_basic());
         addTestCase("Multiple variables", \test_multiple());
         addTestCase("Missing variables", \test_missing());
+        addTestCase("a string without an escape keeps its dollar signs", \test_no_escape());
         addTestCase("Literal dollars in the input", \test_literal_dollars());
         addTestCase("Edge cases", \test_edge_cases());
         addTestCase("Nested references that terminate", \test_nested_ending());
@@ -42,10 +43,15 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
     }
 
     #! Runs substitute_env_vars() in a child interpreter that starts with the given environment variables
-    /** Qore populates the ENV hash at process startup, so testing arbitrary variable definitions requires a child
+    /** @param vars the variables
+        @param inputs the strings
+        @param func the function to call
+
+        Qore populates the ENV hash at process startup, so testing arbitrary variable definitions requires a child
         process started with those variables in its environment.
     */
-    private list<hash<auto>> runChild(hash<string, *string> vars, list<string> inputs) {
+    private list<hash<auto>> runChild(hash<string, *string> vars, list<string> inputs,
+            string func = "substitute_env_vars") {
         hash<string, *string> saved = {};
         foreach hash<auto> i in (vars.pairIterator()) {
             saved{i.key} = getenv(i.key);  # live-provider-optin: saved and restored
@@ -78,7 +84,7 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
 list<hash<auto>> out = ();
 foreach string s in (inputs) {
     try {
-        push out, {"ok": True, "val": substitute_env_vars(s)};
+        push out, {"ok": True, "val": call_function(ARGV[1], s)};
     } catch (hash<ExceptionInfo> ex) {
         push out, {"ok": False, "err": ex.err, "desc": ex.desc};
     }
@@ -88,8 +94,8 @@ printf("%s\n", make_json(out));';
         # shell-escape single quotes
         string sq_script = replace(script, "'", "'\\''");
         string sq_inputs = replace(inputs_json, "'", "'\\''");
-        string cmd = sprintf("'%s' --enable-debug -ne '%s' '%s'",
-            TestInterpreter::qore_interpreter(), sq_script, sq_inputs);
+        string cmd = sprintf("'%s' --enable-debug -ne '%s' '%s' %s",
+            TestInterpreter::qore_interpreter(), sq_script, sq_inputs, func);
         int rc;
         string out = backquote(cmd, \rc);
         assertEq(0, rc, sprintf("child process exited with %d: %s", rc, out));
@@ -151,17 +157,39 @@ printf("%s\n", make_json(out));';
         assertEq("/data/price.csv", substitute_env_vars("/data/price$NONEXISTENT_VAR_12345.csv"));
     }
 
+    test_no_escape() {
+        # a stored value keeps its meaning: "$$" with no name behind it is no reference and no escape
+        foreach string str in (("$", "$$", "$$$", "$$$$", "a$$!", "a$$1", "a$$_b", "/x$$/y$$.pem", "é$$$$", "$$$1$$")) {
+            assertEq(str, substitute_env_vars(str), str);
+        }
+        list<hash<auto>> res = runChild({"Q9667_V": "value", "Q9667_D": "$$"}, (
+            "a$$Q9667_V", "$${Q9667_V}", "$$(Q9667_V)", "$$$Q9667_V", "a$$Q9667_UNSET.csv", "$Q9667_D/$$",
+        ));
+        # with a name behind it the last "$" begins the reference, and the one before it can begin another one
+        assertEq(("a", "", "", "$", "a$.csv", "$$/$$"), map $1.val, res);
+        # another call changes nothing
+        foreach hash<auto> h in (res) {
+            assertEq(h.val, substitute_env_vars(h.val));
+        }
+    }
+
     test_literal_dollars() {
-        list<hash<auto>> res = runChild({"Q9667_V": "value", "Q9667_N": "$Q9667_V"}, (
+        assertEq("price$usd.csv", substitute_env_vars_with_escape("price$$usd.csv"));
+        assertEq("no reference", substitute_env_vars_with_escape("no reference"));
+        assertEq("", substitute_env_vars_with_escape(""));
+        assertEq(("$", "$$", "$$", "a$", "a$1"),
+            map substitute_env_vars_with_escape($1), ("$$", "$$$", "$$$$", "a$", "a$1"));
+        list<hash<auto>> res = runChild({"Q9667_V": "value", "Q9667_N": "$Q9667_V", "Q9667_D": "$$"}, (
             "/data/price$$Q9667_V.csv",
             "$${Q9667_V}/$$(Q9667_V)/$$Q9667_V",
             "$Q9667_N/$$Q9667_V/$Q9667_V",
             "$$$Q9667_V",
             "é$$$$",
             "$$",
-        ));
+            "$Q9667_D$Q9667_N",
+        ), "substitute_env_vars_with_escape");
         assertEq(("/data/price$Q9667_V.csv", "${Q9667_V}/$(Q9667_V)/$Q9667_V", "value/$Q9667_V/value",
-            "$value", "é$$", "$"), map $1.val, res);
+            "$value", "é$$", "$", "$"), map $1.val, res);
     }
 
     test_edge_cases() {
@@ -285,13 +313,17 @@ printf("%s\n", make_json(out));';
 
         # a few steps that each add much text: 32 values of 128,000 bytes are within the limit, and 33 are not
         res = runChild({"Q9667_BIG": strmul("SECRET_SIZE_9667", 8000)},
-            (strmul("$Q9667_BIG", 32), strmul("$Q9667_BIG", 33),
-                strmul("$Q9667_BIG", 32) + "$$$Q9667_BIG"));
-        assertRegex(GrowthLimit, res[2].desc, "an escape does not reset the growth limit");
+            (strmul("$Q9667_BIG", 32), strmul("$Q9667_BIG", 33)));
         assertTrue(res[0].ok);
         assertEq(32 * 128000, res[0].val.size());
         assertEq("ENV-SUBSTITUTION-ERROR", res[1].err);
         assertRegex(GrowthLimit + "; variables replaced last: Q9667_BIG$", res[1].desc);
+
+        res = runChild({"Q9667_BIG": strmul("SECRET_SIZE_9667", 8000)},
+            (strmul("$Q9667_BIG", 32) + "$$", strmul("$Q9667_BIG", 32) + "$$$Q9667_BIG"),
+            "substitute_env_vars_with_escape");
+        assertTrue(res[0].ok);
+        assertRegex(GrowthLimit, res[1].desc, "an escape does not reset the growth limit");
 
         # the limit applies to the text that is added: 4096 KiB are allowed, and one byte more is not
         string kib64 = strmul("x", 64 * 1024);
@@ -323,11 +355,14 @@ printf("%s\n", make_json(out));';
     test_step_limit() {
         # the inputs start in the chain, so that they take 4096 and 4097 steps
         list<hash<auto>> res = runChild(getChain(4097),
-            ("$Q9667_S_1", "$Q9667_S_0", "$Q9667_S_1$$$Q9667_S_4096"));
-        assertRegex(StepLimit, res[2].desc, "an escape does not reset the step limit");
+            ("$Q9667_S_1", "$Q9667_S_0"));
         assertEq({"ok": True, "val": "end"}, res[0], "4096 steps");
         assertEq("ENV-SUBSTITUTION-ERROR", res[1].err, "4097 steps");
         assertRegex(StepLimit + "; variables replaced last: Q9667_S_", res[1].desc);
+
+        res = runChild(getChain(4097), ("$Q9667_S_1$$", "$Q9667_S_1$$$Q9667_S_4096"), "substitute_env_vars_with_escape");
+        assertEq({"ok": True, "val": "end$"}, res[0], "4096 steps and an escape");
+        assertRegex(StepLimit, res[1].desc, "an escape does not reset the step limit");
 
         # one step replaces all references to a variable
         res = runChild({"Q9667_S": "x"}, (strmul("$Q9667_S ", 5000),));
@@ -518,7 +553,7 @@ printf("%s\n", make_json(res));';
             "$", "$Q9667_FA", "$Q9667_FAB", "$Q9667_FB",
             "${Q9667_FA}", "${Q9667_FB}", "${Q9667_FAB}",
             "$(Q9667_FA)", "$(Q9667_FB)",
-            "${", "}", "$(", ")", "A", "B", "AB", " ", "/", "é", "0", "x",
+            "${", "}", "$(", ")", "A", "B", "AB", " ", "/", "é", "0", "x", "$", "$$",
         );
         srand(9667);
         code<string(int)> gen = string sub (int n) {
@@ -544,34 +579,40 @@ printf("%s\n", make_json(res));';
             for (int i = 0; i < 100; ++i) {
                 push inputs, gen(1 + rand() % 5);
             }
-            list<hash<auto>> actual = runChild(env, inputs);
-            for (int i = 0; i < inputs.size(); ++i) {
-                string s = inputs[i];
-                bool legacy_endless = False;
-                string expected;
-                try {
-                    # Compare each span between literal dollars with the legacy expansion.
-                    list<string> parts = map legacyExactSub($1, env), s.split("$$", False, True);
-                    expected = parts.join("$");
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "ENDLESS") {
-                        legacy_endless = True;
-                    } else {
-                        rethrow;
+            foreach string func in (("substitute_env_vars", "substitute_env_vars_with_escape")) {
+                list<hash<auto>> actual = runChild(env, inputs, func);
+                for (int i = 0; i < inputs.size(); ++i) {
+                    string s = inputs[i];
+                    bool legacy_endless = False;
+                    string expected;
+                    try {
+                        if (func == "substitute_env_vars") {
+                            expected = legacyExactSub(s, env);
+                        } else {
+                            # each span between literal dollars has the legacy expansion
+                            list<string> parts = map legacyExactSub($1, env), s.split("$$", False, True);
+                            expected = parts.join("$");
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "ENDLESS") {
+                            legacy_endless = True;
+                        } else {
+                            rethrow;
+                        }
                     }
+                    if (legacy_endless) {
+                        assertFalse(actual[i].ok, sprintf("endless case must throw: %y env=%y got=%y", s, env, actual[i]));
+                        assertEq("ENV-SUBSTITUTION-ERROR", actual[i].err, sprintf("case %y env=%y", s, env));
+                        ++endless_caught;
+                    } else {
+                        assertTrue(actual[i].ok, sprintf("terminating case must succeed: %y env=%y got=%y", s, env, actual[i]));
+                        assertEq(expected, actual[i].val, sprintf("mismatch on %y env=%y", s, env));
+                    }
+                    ++compared;
                 }
-                if (legacy_endless) {
-                    assertFalse(actual[i].ok, sprintf("endless case must throw: %y env=%y got=%y", s, env, actual[i]));
-                    assertEq("ENV-SUBSTITUTION-ERROR", actual[i].err, sprintf("case %y env=%y", s, env));
-                    ++endless_caught;
-                } else {
-                    assertTrue(actual[i].ok, sprintf("terminating case must succeed: %y env=%y got=%y", s, env, actual[i]));
-                    assertEq(expected, actual[i].val, sprintf("mismatch on %y env=%y", s, env));
-                }
-                ++compared;
             }
         }
-        assertEq(2000, compared);
+        assertEq(4000, compared);
         assertGt(0, endless_caught, "comparison must exercise endless inputs");
     }
 }

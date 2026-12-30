@@ -41,11 +41,12 @@
 # request bodies via NdjsonStringWriter (O(n) streaming buffer) instead of
 # hand-rolled O(n²) string concatenation
 %requires NdjsonDataProvider
+%requires SearchIndexDataProvider >= 1.4
 
 module ElasticSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.11";
     desc = "user module providing a data provider API for ElasticSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -188,6 +189,18 @@ module ElasticSearchDataProvider {
 
     The name of the ElasticSearch data provider factory is <b><tt>elasticsearch</tt></b>.
 
+    @subsection elasticsearchdataprovider_paging Reading search results
+
+    Ordinary index searches now use a scroll and read all matching hits by default. The first request
+    asks for an exact hit count, which can increase search cost. Each fetch requests up to 1000 hits.
+    Further pages require additional requests and the server keeps a search context open between them.
+    Set \c limit to cap the result count. A limit of zero sends no search request.
+
+    Consume each page within the default one-minute scroll keep-alive. A delay can cause the next
+    request to fail if the context expires. Release the iterator promptly if stopping early.
+    On completion, failure or destruction the iterator attempts to clear the latest scroll ID.
+    It compares index and document IDs with the preceding page to detect a stalled scroll.
+
     @section elasticsearchdataprovider_examples ElasticSearch Data Provider Examples
 
     These examples are with \c qdp, the command-line interface to the Data Provider API.
@@ -249,6 +262,17 @@ module ElasticSearchDataProvider {
     @endverbatim
 
     @section elasticsearchdataprovider_relnotes Release Notes
+
+    @subsection elasticsearchdataprovider_v1_11 ElasticSearchDataProvider v1.11
+    - the record iterators of a scrolling search cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
+    - record searches scroll through the results and detect repeated pages
+      (see @ref elasticsearchdataprovider_paging)
+
+    @subsection elasticsearchdataprovider_v1_10 ElasticSearchDataProvider v1.10
+    - supports direct bulk creation and single and bulk index upserts and discards failed write buffers
+      (see @ref SearchIndexDataProvider::SearchIndexBulkOperation "SearchIndexBulkOperation",
+      <a href="https://github.com/qoretechnologies/qore/issues/10430">issue 10430</a>)
 
     @subsection elasticsearchdataprovider_v1_9 ElasticSearchDataProvider v1.9
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via

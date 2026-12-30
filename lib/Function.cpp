@@ -1806,8 +1806,9 @@ int64 qore_get_flag_violations() {
     frame regardless of what the called code does, which is exactly why the flag is defined as
     "cannot raise a *domain* exception" rather than as a blanket nothrow guarantee.
 
-    Out-of-memory needs no entry here: it surfaces as a C++ std::bad_alloc and never reaches an
-    ExceptionSink, so it cannot reach this check in the first place.
+    Out-of-memory conditions surface on the ExceptionSink as MEMORY-ALLOCATION-ERROR (when a
+    C++ std::bad_alloc is caught at a builtin boundary, qore#7466) or OUT-OF-MEMORY (when a
+    builtin checks an allocation failure directly).
  */
 static bool qore_exception_is_exempt_from_flags(ExceptionSink* xsink) {
     const QoreValue err = xsink->getExceptionErr();
@@ -1816,7 +1817,8 @@ static bool qore_exception_is_exempt_from_flags(ExceptionSink* xsink) {
     }
     // note: the error code can be held in inline short string storage, which has no QoreStringNode
     QoreStringDataHelper e(err);
-    return e == "STACK-LIMIT-EXCEEDED" || e == "THREAD-CANCELLED";
+    return e == "STACK-LIMIT-EXCEEDED" || e == "THREAD-CANCELLED"
+        || e == "MEMORY-ALLOCATION-ERROR" || e == "OUT-OF-MEMORY";
 }
 
 //! reports a variant that raised an exception after declaring QCF_NO_DOMAIN_THROW
@@ -4281,10 +4283,9 @@ void UserSignature::setupFromAOTMetadata(
 
     // Set flags
     varargs = hasVarargs;
-    // NOTE: Don't set resolved = true here. The signature will be marked as resolved
-    // when parseCommit() is called on the function (which calls resolve() on each variant).
-    // Setting it to true here would cause parseCheckDuplicateSignature() to fail when
-    // adding multiple variants, as it expects all pending variants to be unresolved.
+    // NOTE: Don't set resolved = true here: the loader resolves the signature once the declarations that it can name
+    // are committed (QoreFunction::resolveLoadedSignatures() for a plain function, resolvePendingSignatures() for a
+    // method), and parseCheckDuplicateSignature() expects all pending variants to be unresolved when they are added.
 
     // Count param types — must match the same logic used by BuiltinSignature
     // (BuiltinFunction.h:49) and the source parser (Function.cpp:709):
@@ -4301,9 +4302,8 @@ void UserSignature::setupFromAOTMetadata(
         }
     }
 
-    // Intentionally skip the eager signature-string build here: at ~656 k
-    // variants in qwf that's one std::string construction per variant and
-    // most are never queried.  `getSignatureText()` lazy-builds on demand.
+    // the text of the signature is made by resolve(), which the loader of the AOT binary calls for the signatures of
+    // its functions and methods; the reader of a closure makes it when it reads the closure
     assert(str.empty());
 }
 
@@ -4362,6 +4362,10 @@ int UserSignature::resolveTypes() {
     if (types_resolved) {
         return types_err;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary resolves its signatures, which the importers of the module share
+    assert(!aot_load_resolve || QoreAOTLoadSignatureResolveHelper::active());
+#endif
     types_resolved = true;
     // a closure names the type parameters of the code that it is in (qore#5733)
     if (closure && type_params.empty() && !enclosing_signature) {
@@ -4372,8 +4376,8 @@ int UserSignature::resolveTypes() {
     int err = 0;
 
     if (!type_params.empty()) {
-        // a method signature loaded from an AOT binary is resolved when it is first used, outside of the parse
-        // context of its class: the type parameters of the class are made visible to the defaults and bounds of the
+        // a method signature loaded from an AOT binary is resolved by the loader, outside of the parse context of
+        // its class: the type parameters of the class are made visible to the defaults and bounds of the
         // signature's type parameters (m<X: T>() in a class Box<T>, issue #6155)
         std::unique_ptr<QoreParseClassHelper> class_helper;
         if (selfid && !parse_get_class_priv()) {
@@ -4465,6 +4469,10 @@ int UserSignature::resolve() {
     if (resolved) {
         return 0;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary resolves its signatures, which the importers of the module share
+    assert(!aot_load_resolve || QoreAOTLoadSignatureResolveHelper::active());
+#endif
 
     resolved = true;
     int err = resolveTypes();
@@ -10173,6 +10181,33 @@ QoreValue QoreFunction::evalDynamicTmpArgs(QoreListNode* args, QoreProgram* pgm,
     return evalDynamicTmpArgsImpl<true>(args, pgm, rc, xsink, explicit_type_param_instantiation, invocation_policy);
 }
 
+void QoreFunction::refImportedDecls() {
+    std::shared_ptr<QoreTypeDeclRefs> refs;
+    for (const AbstractQoreFunctionVariant* v : vlist) {
+        const UserVariantBase* uvb = v->getUserVariantBase();
+        if (!uvb) {
+            continue;
+        }
+        if (!refs) {
+            refs = std::make_shared<QoreTypeDeclRefs>();
+        }
+        const UserSignature* sig = uvb->getUserSignature();
+        refs->addMortalParts(sig->getReturnTypeInfo());
+        for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
+            refs->addMortalParts(sig->getParamTypeInfo(i));
+        }
+        // the type of a type parameter does not lead to its default type and its bound
+        for (size_t i = 0, e = sig->getTypeParameterCount(); i < e; ++i) {
+            refs->addMortalParts(sig->getTypeParameterDefaultTypeInfo(i));
+            refs->addMortalParts(sig->getTypeParameterBoundTypeInfo(i));
+        }
+    }
+    if (refs && refs->empty()) {
+        refs.reset();
+    }
+    imported_decl_refs = std::move(refs);
+}
+
 void QoreFunction::addBuiltinVariant(AbstractQoreFunctionVariant* variant) {
     assert(variant->getCallType() == CT_BUILTIN);
     // Check for duplicate parameter signatures — can happen when a binary module's init()
@@ -10897,6 +10932,10 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
             }
         }
         ir->setCachedPreInstantiated(cached_pre_inst);
+
+        // the calls of the variant read the answer, not the body (see qore_ir_fast_entry_refuses_given_args())
+        ir->take_over_params_state.store(qore_ir_collect_take_over_params(*ir, nullptr) ? 2 : 1,
+            std::memory_order_release);
     }
     // Publish only fully initialized IR, and publish it exactly once.  The release
     // store in the CAS is what orders every mutation above against the acquire load in
@@ -11604,7 +11643,10 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         lowering.startStackStats();
     }
     std::string error;
-    if (!lowering.lowerStatementBlock(statements, error)) {
+    const bool lowered = lowering.lowerStatementBlock(statements, error);
+    if (lowered) {
+        qore_ir_classify_local_stores(*func);
+    } else {
         delete func;
         // a request pending for the thread that stopped the lowering makes no failure (qore#8321)
         if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
@@ -14791,6 +14833,51 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the number of QoreAOTLoadSignatureResolveHelper objects of the thread
+static thread_local unsigned qore_aot_load_signature_resolve_count = 0;
+
+QoreAOTLoadSignatureResolveHelper::QoreAOTLoadSignatureResolveHelper() {
+    ++qore_aot_load_signature_resolve_count;
+}
+
+QoreAOTLoadSignatureResolveHelper::~QoreAOTLoadSignatureResolveHelper() {
+    assert(qore_aot_load_signature_resolve_count);
+    --qore_aot_load_signature_resolve_count;
+}
+
+bool QoreAOTLoadSignatureResolveHelper::active() {
+    return qore_aot_load_signature_resolve_count;
+}
+#endif
+
+int QoreFunction::resolveLoadedTypes(qore_ns_private* ns) {
+    assert(!getClass());
+    QorePlainFunctionParseContextHelper pch(ns);
+    int err = 0;
+    for (auto* v : vlist) {
+        UserVariantBase* uvb = v->getUserVariantBase();
+        if (uvb && uvb->getUserSignature()->resolveTypes()) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int QoreFunction::resolveLoadedSignatures(qore_ns_private* ns) {
+    assert(!getClass());
+    QorePlainFunctionParseContextHelper pch(ns);
+    int err = 0;
+    for (auto* v : vlist) {
+        UserVariantBase* uvb = v->getUserVariantBase();
+        // the result of the types is kept: it is that of an earlier resolution too
+        if (uvb && (uvb->getUserSignature()->resolve() || uvb->getUserSignature()->resolveTypes())) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
 void QoreFunction::resolvePendingSignatures(qore_ns_private* ns) {
     if (!check_parse) {
         return;
@@ -14919,6 +15006,19 @@ void QoreFunction::parseCommit() {
 
     parse_rt_done = true;
     parse_init_done = true;
+}
+
+void QoreFunction::parseCommitLoaded() {
+    // parseCommit() resolves no signature (parseCheckReturnType())
+    parse_rt_done = true;
+    for (vlist_t::iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+        if (i != vlist.begin()
+            && !QoreTypeInfo::isOutputIdentical((*i)->getReturnTypeInfo(), first()->getReturnTypeInfo())) {
+            same_return_type = false;
+            break;
+        }
+    }
+    parseCommit();
 }
 
 void QoreFunction::parseRollback() {

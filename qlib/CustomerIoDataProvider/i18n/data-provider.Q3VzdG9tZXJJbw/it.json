@@ -2452,8 +2452,8 @@
           "message": "Monitora eventi di email inviata"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc2VudA.desc": {
-          "source": "Receive a notification when an email is sent via Customer.io.",
-          "message": "Ricevi una notifica quando un'email viene inviata tramite Customer.io."
+          "source": "Receive a notification when an email is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un'email viene inviata tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.display_name": {
           "source": "Watch email delivered",
@@ -2464,8 +2464,8 @@
           "message": "Monitora eventi di email recapitata"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.desc": {
-          "source": "Receive a notification when an email is delivered via Customer.io.",
-          "message": "Ricevi una notifica quando un'email viene recapitata tramite Customer.io."
+          "source": "Receive a notification when an email is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un'email viene recapitata tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.display_name": {
           "source": "Watch email opened",
@@ -2476,8 +2476,8 @@
           "message": "Monitora eventi di apertura email"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.desc": {
-          "source": "Receive a notification when an email is opened via Customer.io.",
-          "message": "Ricevi una notifica quando un'email viene aperta tramite Customer.io."
+          "source": "Receive a notification when an email is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un'email viene aperta tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.display_name": {
           "source": "Watch email clicked",
@@ -2488,8 +2488,8 @@
           "message": "Monitora eventi di clic su email"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in an email is clicked via Customer.io.",
-          "message": "Ricevi una notifica quando viene fatto clic su un link in un'email tramite Customer.io."
+          "source": "Receive a notification when a link in an email is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando viene fatto clic su un link in un'email tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.display_name": {
           "source": "Watch email bounced",
@@ -2500,8 +2500,8 @@
           "message": "Monitora eventi di rimbalzo email"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.desc": {
-          "source": "Receive a notification when an email bounces via Customer.io.",
-          "message": "Ricevi una notifica quando un'email rimbalza tramite Customer.io."
+          "source": "Receive a notification when an email bounces via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un'email rimbalza tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.display_name": {
           "source": "Watch email dropped",
@@ -2512,8 +2512,8 @@
           "message": "Monitora eventi di email scartata"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.desc": {
-          "source": "Receive a notification when an email is dropped by Customer.io.",
-          "message": "Ricevi una notifica quando un'email viene scartata da Customer.io."
+          "source": "Receive a notification when an email is dropped by Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un'email viene scartata da Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.display_name": {
           "source": "Watch email spammed",
@@ -2524,8 +2524,8 @@
           "message": "Monitora eventi di email contrassegnata come spam"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.desc": {
-          "source": "Receive a notification when an email is marked as spam via Customer.io.",
-          "message": "Ricevi una notifica quando un'email viene contrassegnata come spam tramite Customer.io."
+          "source": "Receive a notification when an email is marked as spam via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un'email viene contrassegnata come spam tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch email unsubscribed",
@@ -2536,8 +2536,8 @@
           "message": "Monitora eventi di annullamento iscrizione da email"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io.",
-          "message": "Ricevi una notifica quando un destinatario annulla l'iscrizione tramite un'email da Customer.io."
+          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un destinatario annulla l'iscrizione tramite un'email da Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.display_name": {
           "source": "Watch SMS sent",
@@ -2548,8 +2548,8 @@
           "message": "Monitora eventi di SMS inviati"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.desc": {
-          "source": "Receive a notification when an SMS message is sent via Customer.io.",
-          "message": "Ricevi una notifica quando un messaggio SMS viene inviato tramite Customer.io."
+          "source": "Receive a notification when an SMS message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un messaggio SMS viene inviato tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.display_name": {
           "source": "Watch SMS delivered",
@@ -2560,8 +2560,8 @@
           "message": "Monitora eventi di SMS recapitato"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.desc": {
-          "source": "Receive a notification when an SMS message is delivered via Customer.io.",
-          "message": "Ricevi una notifica quando un messaggio SMS viene recapitato tramite Customer.io."
+          "source": "Receive a notification when an SMS message is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un messaggio SMS viene recapitato tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.display_name": {
           "source": "Watch SMS failed",
@@ -2572,8 +2572,8 @@
           "message": "Monitora eventi di SMS fallito"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.desc": {
-          "source": "Receive a notification when an SMS message fails to send via Customer.io.",
-          "message": "Ricevi una notifica quando l'invio di un messaggio SMS fallisce tramite Customer.io."
+          "source": "Receive a notification when an SMS message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando l'invio di un messaggio SMS fallisce tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.display_name": {
           "source": "Watch SMS clicked",
@@ -2584,8 +2584,8 @@
           "message": "Monitora eventi di clic su SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.desc": {
-          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io.",
-          "message": "Ricevi una notifica quando viene fatto clic su un link in un messaggio SMS tramite Customer.io."
+          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando viene fatto clic su un link in un messaggio SMS tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.display_name": {
           "source": "Watch push sent",
@@ -2596,8 +2596,8 @@
           "message": "Monitora eventi di notifiche push inviate"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.desc": {
-          "source": "Receive a notification when a push notification is sent via Customer.io.",
-          "message": "Ricevi una notifica quando una notifica push viene inviata tramite Customer.io."
+          "source": "Receive a notification when a push notification is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando una notifica push viene inviata tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.display_name": {
           "source": "Watch push delivered",
@@ -2608,8 +2608,8 @@
           "message": "Monitora eventi di notifiche push recapitate"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.desc": {
-          "source": "Receive a notification when a push notification is delivered via Customer.io.",
-          "message": "Ricevi una notifica quando una notifica push viene recapitata tramite Customer.io."
+          "source": "Receive a notification when a push notification is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando una notifica push viene recapitata tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.display_name": {
           "source": "Watch push opened",
@@ -2620,8 +2620,8 @@
           "message": "Monitora eventi di notifiche push aperte"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.desc": {
-          "source": "Receive a notification when a push notification is opened via Customer.io.",
-          "message": "Ricevi una notifica quando una notifica push viene aperta tramite Customer.io."
+          "source": "Receive a notification when a push notification is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando una notifica push viene aperta tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.display_name": {
           "source": "Watch push failed",
@@ -2632,8 +2632,8 @@
           "message": "Monitora eventi di invio push non riuscito"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.desc": {
-          "source": "Receive a notification when a push notification fails to send via Customer.io.",
-          "message": "Ricevi una notifica quando l'invio di una notifica push non riesce tramite Customer.io."
+          "source": "Receive a notification when a push notification fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando l'invio di una notifica push non riesce tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.display_name": {
           "source": "Watch Slack sent",
@@ -2644,8 +2644,8 @@
           "message": "Monitora eventi di messaggi Slack inviati"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.desc": {
-          "source": "Receive a notification when a Slack message is sent via Customer.io.",
-          "message": "Ricevi una notifica quando viene inviato un messaggio Slack tramite Customer.io."
+          "source": "Receive a notification when a Slack message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando viene inviato un messaggio Slack tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.display_name": {
           "source": "Watch Slack clicked",
@@ -2656,8 +2656,8 @@
           "message": "Monitora eventi di clic su Slack"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io.",
-          "message": "Ricevi una notifica quando si fa clic su un link in un messaggio Slack tramite Customer.io."
+          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando si fa clic su un link in un messaggio Slack tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.display_name": {
           "source": "Watch Slack failed",
@@ -2668,8 +2668,8 @@
           "message": "Monitora eventi di invio non riuscito Slack"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.desc": {
-          "source": "Receive a notification when a Slack message fails to send via Customer.io.",
-          "message": "Ricevi una notifica quando l'invio di un messaggio Slack non riesce tramite Customer.io."
+          "source": "Receive a notification when a Slack message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando l'invio di un messaggio Slack non riesce tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.display_name": {
           "source": "Watch subscribed",
@@ -2680,8 +2680,8 @@
           "message": "Monitora eventi di iscrizione cliente"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.desc": {
-          "source": "Receive a notification when a customer subscribes via Customer.io.",
-          "message": "Ricevi una notifica quando un cliente si iscrive tramite Customer.io."
+          "source": "Receive a notification when a customer subscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un cliente si iscrive tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch unsubscribed",
@@ -2692,8 +2692,8 @@
           "message": "Monitora eventi di disiscrizione cliente"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a customer unsubscribes via Customer.io.",
-          "message": "Ricevi una notifica quando un cliente annulla l'iscrizione tramite Customer.io."
+          "source": "Receive a notification when a customer unsubscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Ricevi una notifica quando un cliente annulla l'iscrizione tramite Customer.io. Customer.io mostra la chiave con cui firma le proprie consegne solo sulle proprie pagine, quindi la firma non viene verificata; l'indirizzo che riceve le consegne è casuale e nuovo a ogni avvio."
         }
       }
     }

@@ -8,6 +8,19 @@
 
     The types in the following table can be used as well as any class name or \c '*classname' (i.e. an asterix followed by the class name), meaning either the given class or @ref nothing (no value).
 
+    Inside the angle brackets of a built-in complex type, line breaks and comments can separate the parts of
+    the declaration. This also applies to a user-defined type nested inside it. When a user-defined generic
+    class, function or method is the outermost name, keep its type arguments on one line so that the parser
+    can distinguish them from comparisons. The same restriction applies to typed hash literals such as
+    @c hash<ExceptionInfo>{} and to static calls such as @c sized on @c buffer<int32>.
+    @code{.py}
+class Box<T> {}
+list<
+    Box<int>  # the outer type is list
+> boxes;
+Box<list<int>> box;
+    @endcode
+
     Type arguments can be nested in at most 128 levels, and the name of a type can have at most 16384 characters; types
     that are written in code or named by a string have further limits; see @ref type_limits.
 
@@ -1986,9 +1999,11 @@ printf("%s\n", l.fullType());
 
     The \c auto! syntax can be used to disable parse-time type narrowing for variables.
 
-    When using \c hash<auto> or \c list<auto>, the compiler infers a more specific element type from the
-    initial assignment and enforces it at parse time. This can cause \c PARSE-TYPE-ERROR when later
-    assigning values of a different type.
+    When using \c hash<auto> or \c list<auto> for an uncaptured, unreferenced function- or method-local
+    variable, the compiler infers a more specific element type from the initial assignment and enforces it
+    at parse time. This can cause \c PARSE-TYPE-ERROR when later assigning values of a different type.
+    Global, \c thread_local, top-level, closure-captured, and reference-bound variables are not narrowed at
+    parse time; their container values still keep their runtime types unless \c auto! is used.
 
     The \c auto! syntax prevents this parse-time type narrowing:
 
@@ -2003,19 +2018,25 @@ printf("%s\n", l.fullType());
 
     @par Basic Example
     @code{.py}
-# Without auto! - gives PARSE-TYPE-ERROR
-hash<auto> h1 = {"x": 1};
-h1.y = "string";  # PARSE-TYPE-ERROR: type narrowed to hash<string, int>
+sub example() {
+    # Without auto! - gives PARSE-TYPE-ERROR inside a function or method
+    hash<auto> h1 = {"x": 1};
+    h1.y = "string";  # PARSE-TYPE-ERROR: type narrowed to hash<string, int>
 
-# With auto! - parsing succeeds
-hash<auto!> h2 = {"x": 1};
-h2.y = "string";  # succeeds: h2 does not keep the hash<string, int> type of the literal
-h2 = {"z": "text"};  # whole hash reassignment works
+    # With auto! - parsing and runtime assignment both succeed
+    hash<auto!> h2 = {"x": 1};
+    h2.y = "string";  # succeeds: h2 does not keep the hash<string, int> type of the literal
+    h2 = {"z": "text"};  # whole hash reassignment works
 
-# list<auto!> works similarly
-list<auto!> l = (1, 2, 3);
-l = ("a", "b");  # parsing succeeds
+    # list<auto!> works similarly
+    list<auto!> l = (1, 2, 3);
+    l = ("a", "b");  # parsing and runtime assignment succeed
+}
     @endcode
+    At top level or on a global, \c thread_local, closure-captured, or reference-bound variable,
+    \c h1.y = "string" parses and instead raises \c RUNTIME-TYPE-ERROR at run time because the hash value
+    keeps its runtime type \c hash<string, int>; declaring it \c hash<auto!> drops that runtime type so the
+    assignment succeeds.
 
     @par Function Parameters and Return Types
     The \c auto! syntax can be used in function signatures:
@@ -2053,7 +2074,9 @@ class FlexibleContainer {
     @par Global Variables
     @code{.py}
 our hash<auto!> global_config = {"setting": 1};
-# Later assignments with different value types are allowed at parse time
+# Global variables are not narrowed at parse time, so whole-variable reassignment parses even with
+# hash<auto>; auto! drops the runtime container type so writing keys of other types also succeeds
+global_config.other = "value";
 global_config = {"setting": "value"};
     @endcode
 

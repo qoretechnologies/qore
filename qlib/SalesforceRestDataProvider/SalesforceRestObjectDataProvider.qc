@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SalesforceRestDataProvider module definition
 
-/** SalesforceRestObjectDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* SalesforceRestObjectDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -229,17 +229,26 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @return a search expression corresponding to \a where_cond
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            # once for the whole condition: the method below calls itself for the conditions of "or"
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
+        }
+        return getSearchExpressionIntern(where_cond, search_options);
+    }
+
+    #! Returns the expression for a where hash whose levels and places have been checked
+    private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options) {
         if (where_cond instanceof hash<DataProviderExpression>) {
-            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+            return SalesforceRestDataProviderBase::getSearchExpressionIntern(where_cond, search_options);
         }
         list<string> or_keys = map $1.key, where_cond.pairIterator(),
             AbstractDataProvider::isOperatorHash($1.value) && $1.value.op == SOQL_OP_OR;
         if (!or_keys) {
-            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+            return SalesforceRestDataProviderBase::getSearchExpressionIntern(where_cond, search_options);
         }
         list<auto> args = ();
         if (*hash<auto> other = where_cond - or_keys) {
-            push args, SalesforceRestDataProviderBase::getSearchExpression(other, search_options);
+            push args, SalesforceRestDataProviderBase::getSearchExpressionIntern(other, search_options);
         }
         map (push args, getOrExpression(where_cond{$1}.arg)), or_keys;
         return args.size() == 1 ? args[0] : <DataProviderExpression>{
@@ -270,7 +279,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                 throw "WHERE-ERROR", sprintf("condition %d of %d of \"or\" is empty or is not a hash (type %y)",
                     $# + 1, conds.size(), cond.type());
             }
-            push args, getSearchExpression(cond);
+            push args, getSearchExpressionIntern(cond);
         }
         return <DataProviderExpression>{
             "exp": DP_OP_OR,

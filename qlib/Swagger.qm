@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.20
+%requires(reexport) RestSchemaValidator >= 2.24
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.25";
+    version = "2.30";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -144,10 +144,47 @@ SwaggerSchema swagger = SwaggerLoader::fromFile(ENV.SCHEMA_DIR + DirSep + "MySch
 RestHandler handler(NOTHING, swagger);
     @endcode
 
+    The body of a response is checked against the schema of its status code, or of the \c default response if the status
+    code has none.  A response with a status code that the document does not describe, without a \c default response, is
+    not checked.
+
     See @subpage swagger_relnotes "Swagger Module Release Notes" for the changes in each version.
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_30 Swagger v2.30
+    - more forms of a published schema give their types to every user of the schema
+
+    @section swagger_2_29 Swagger v2.29
+    - an escaped comma in a query array belongs to its item, except in arrays of numbers, booleans and dates; a scalar
+      value beside a query array is kept in a request, and an empty array adds no query parameter
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
+
+    @section swagger_2_28 Swagger v2.28
+    - the error for a query parameter that is not declared names the declared query parameters only, not those in the
+      path or header
+    - header parameters are found without regard to the case of their names, and a server converts their text to the
+      declared type, in the \c collectionFormat of an array, before the check: a required \c X-Limit was always taken as
+      missing by a server, and a number, boolean, or array was refused.  A value that does not fit the declaration is
+      now refused, also if it was not checked because of the case of the name.  A field in several lines has the
+      elements of one array, or is one text joined with a comma and a space.  A client can give the value or its
+      text, which is checked and sent as it is.  If the schema validator of a REST handler belongs to a restricted
+      %Program, the value is checked and the handler gets the text of the field
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the types of
+      published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every caller
+
+    @section swagger_2_27 Swagger v2.27
+    - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
+      with a \c maximum of 1234567890
+    - a date given as text is sent as a date, not as a time in the local time zone, and is checked against the
+      \c enum, \c pattern and length limits of the schema; a value that breaks them is refused instead of being sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10257">issue 10257</a>)
+
+    @section swagger_2_26 Swagger v2.26
+    - if sandboxed code is the first to ask for a response type of a published document (one that every %Program in the
+      process shares), it gets a type of its own, which the document no longer keeps: the document could not publish
+      its types any more then (\c DATA-PROVIDER-REGISTRATION-DENIED)
 
     @section swagger_2_25 Swagger v2.25
     - a message body of binary data, or a string for a \c text type, is sent as it is, with the type that the operation
@@ -773,6 +810,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
         if (oh."enum".typeCode() == NT_LIST && (select oh."enum", inlist($1.typeCode(), (NT_LIST, NT_HASH)))) {
             enumValueList = oh."enum";
         }
+        setEnumDates(oh.format, oh."enum");
         optional_field(objType, oh, "multipleOf", (NT_FLOAT: True, NT_INT: True), \multipleOf);
     }
 
@@ -781,7 +819,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
         self += map {$1: other.$1}, (
             "maximum", "minimum", "exclusiveMax", "exclusiveMin",
             "maxLength", "minLength", "pattern", "maxItems", "minItems",
-            "uniqueItems", "enumValues", "enumValueList", "multipleOf"), exists other.$1;
+            "uniqueItems", "enumValues", "enumValueList", "enumDates", "multipleOf"), exists other.$1;
 
         # the copy compiles its pattern into its own cache (qore#6947)
         checkPattern();
@@ -1038,6 +1076,23 @@ public class ParameterGroup inherits ObjectBase {
     the calling code gives; resolve such a reference with a schema built from its document
 */
 public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator {
+    #! An empty separator means one value per occurrence of the name.
+    private static hash<string, string> querySeparators(PathItemObject pio, OperationObject op, hash<UriQueryInfo> h,
+            bool writing = False) {
+        hash<string, string> rv = {};
+        foreach string name in (keys h.params) {
+            *AbstractSwaggerParameterObject p = op.parameters{name} ?? pio.parameters{name};
+            if (p instanceof TypedParameter && p.inLoc == "query" && cast<TypedParameter>(p).type == "array") {
+                TypedParameter param = cast<TypedParameter>(p);
+                string sep = form_separator(param.collectionFormat) ?? "";
+                if (writing || sep != "," || !acceptsEncodedComma(param.items)) {
+                    rv{name} = sep;
+                }
+            }
+        }
+        return rv;
+    }
+
     private:internal {
         #! The external references that the document itself names, also in the files of its external references,
         #! and whether the code that created the schema may read local files (qore#6980): only they are read, and
@@ -1732,7 +1787,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = runNonTenantBuild(build);
+                rv = runNonTenantBuild(build, self);
                 # a value of a per-Program cache can be given to other code of the Program, also to trusted code
                 # that sandboxed code calls, so it cannot be changed (qore#6843)
                 rv.freeze();
@@ -1745,6 +1800,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (needsTypeBuild()) {
             return runTypeBuild(AbstractDataProviderType sub () {
                 return getType(path, typestr, format, arrayItems, required);
+            });
+        }
+        if (needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return SwaggerSchema::getType(path, typestr, format, arrayItems, required);
             });
         }
         if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id)) {
@@ -1781,19 +1841,21 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! Returns the code that commits a deferred record of getType(); it binds no variable of a caller
     private:internal code getTypeApply() {
-        return sub (hash<auto> record) { applyCachedType(record); };
+        return bool sub (hash<auto> record) { return applyCachedType(record); };
     }
 
     #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
-    private:internal applyCachedType(hash<auto> record) {
+    private:internal bool applyCachedType(hash<auto> record) {
         if (!isCommittingTypeBuild(record.build) || !exists record.val
                 || !SandboxManager::isRegisteredObject(record.val)) {
-            return;
+            return False;
         }
-        update_shared_cache(self, sub () {
+        return update_shared_cache(self, bool sub () {
             if (!typemap{record.id}{record.key}) {
                 typemap{record.id}{record.key} = record.val;
+                return True;
             }
+            return False;
         });
     }
 
@@ -2043,7 +2105,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = runNonTenantBuild(make);
+                rv = runNonTenantBuild(make, self);
                 # a value of a per-Program cache cannot be changed (see getType())
                 rv.freeze();
             }
@@ -2053,6 +2115,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # made in a type build, as the types of the document are (see getType())
             return runTypeBuild(AbstractDataProviderType sub () {
                 return getResponseDataType(type);
+            });
+        } else if (!shared && needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return SwaggerSchema::getResponseDataType(type);
             });
         }
         # the response copies are a cache of the document, built from its types, and shared as the document is; in
@@ -2070,19 +2136,75 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             });
         }
         return update_shared_cache(self, AbstractDataProviderType sub () {
-            # the copies are made in a copy of the cache, which replaces it only when they are complete: a copy is
-            # added to the hash that it is given before its fields are, so a copy whose making fails, such as one
-            # that a tenant's code is refused to complete, would otherwise stay in the document's copies, incomplete
-            # and not frozen, and be returned to every later caller (qore#8966)
+            # the copies are made in a copy of the cache, and are added to the cache only when they are complete: a
+            # copy is added to the hash that it is given before its fields are, so a copy whose making fails, such as
+            # one that a tenant's code is refused to complete, would otherwise stay in the document's copies,
+            # incomplete and not frozen, and be returned to every later caller (qore#8966)
             hash<string, AbstractDataProviderType> copies = response_types;
-            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies);
+            int known = copies.size();
+            # with the copies that an earlier action of the publication batch in progress made (see
+            # getBuiltCachedType())
+            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies, self);
             if (SandboxManager::isSharedObject(self)) {
                 # a type of the tenant of an isolation domain cannot be frozen (qore#8966)
                 rv.freeze();
             }
-            response_types = copies;
+            # each copy is a write of the type build, as the types of the document are: a build whose types the
+            # document must not keep, such as one of sandboxed code in a published document, takes back its own
+            # copies and no others, and the copies of any other build are published with its types.  A hash keeps the
+            # order in which its keys were added, so the new copies are the last ones
+            code restore = getResponseUndoRestore();
+            code apply = getResponseApply();
+            foreach string key in ((keys copies)[known..]) {
+                if (response_types.hasKey(key)) {
+                    continue;
+                }
+                AbstractDataProviderType copy = copies{key};
+                recordTypeBuildCache(copy);
+                recordTypeBuildUndo({
+                    "restore": restore,
+                    "apply": apply,
+                    "val": copy,
+                    "stage_kind": "response",
+                    "stage_key": key,
+                    "key": key,
+                });
+                response_types{key} = copy;
+            }
             return rv;
         });
+    }
+
+    #! Returns the code that restores a record of getResponseDataType(); it binds no variable of a caller
+    private:internal code getResponseUndoRestore() {
+        return sub (hash<auto> record) { undoResponseType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of getResponseDataType(); it binds no variable of a caller
+    private:internal code getResponseApply() {
+        return bool sub (hash<auto> record) { return applyResponseType(record); };
+    }
+
+    #! Commits a response copy after the enclosing publication batch succeeded; see applyCachedType()
+    private:internal bool applyResponseType(hash<auto> record) {
+        if (!isCommittingTypeBuild(record.build) || !SandboxManager::isRegisteredObject(record.val)) {
+            return False;
+        }
+        return update_shared_cache(self, bool sub () {
+            if (!response_types.hasKey(record.key)) {
+                response_types{record.key} = record.val;
+                return True;
+            }
+            return False;
+        });
+    }
+
+    #! Removes a response copy that the type build made, when the writes of the build are undone
+    private:internal undoResponseType(hash<auto> record) {
+        if (!isUndoingTypeBuild(record.build)) {
+            return;
+        }
+        update_shared_cache(self, sub () { remove response_types{record.key}; });
     }
 
     #! Returns the response copy of a type for the tenant of an isolation domain in a document that it owns
@@ -2408,6 +2530,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         if (multipart) {
             if (op.formData && (select op.formData.pairIterator(), cast<TypedParameter>($1.value).type == "array")) {
@@ -2811,6 +2934,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         # perform validation
         hash<string, bool> mime_types = {};
@@ -2835,7 +2959,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # rebuild URI query after processing
         if (h.params) {
             string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
-            rv.uri_path = make_uri_query(cast<hash<UriQueryInfo>>(h), query_arg_separator);
+            rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
         }
 
         if (!body && !(exists body && mime_types && !(select keys mime_types, MimeDataTypes{$1})
@@ -4308,7 +4432,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                     h.params{op}{key} = remove h.params{key};
                 } else {
                     error("SCHEMA-VALIDATION-ERROR", "No query parameter named %y defined for %s %s; known query "
-                        "parameters: %y", key, method, path, keys (parameters + pio.parameters));
+                        "parameters: %y", key, method, path, (map $1.key,
+                        (pio.parameters + parameters).pairIterator(), $1.value.inLoc == "query"));
                 }
             }
             if (po.inLoc != "query") {
@@ -4327,11 +4452,11 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
         # check header parameters; the fields of a request received are under its "headers" key, and also at its
         # top level if they are given there (deprecated; qore#6851)
         bool msg_fields = headers.headers.typeCode() == NT_HASH;
+        hash<string, AbstractSwaggerParameterObject> header_params = getHeaderParams(pio);
         foreach string key in (keys (msg_fields ? headers.headers : headers)) {
-            # find URI parameter object
-            *AbstractSwaggerParameterObject po = parameters{key} ?? pio.parameters{key};
+            *AbstractSwaggerParameterObject po = header_params{key.lwr()};
             # extra headers are OK
-            if (!po || po.inLoc != "header") {
+            if (!po) {
                 continue;
             }
 
@@ -4395,6 +4520,31 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
 
         if (consumes) {
             mime_types = consumes;
+        }
+    }
+
+    #! Returns the header parameters of the operation and of its path by their names in lower case
+    private hash<string, AbstractSwaggerParameterObject> getHeaderParams(PathItemObject pio) {
+        hash<string, AbstractSwaggerParameterObject> rv = {};
+        # a parameter of the operation replaces that of the path with its name
+        map rv{$1.key.lwr()} = $1.value, pio.parameters.pairIterator(),
+            $1.value.inLoc == "header" && !parameters{$1.key};
+        map rv{$1.key.lwr()} = $1.value, parameters.pairIterator(),
+            $1.value.inLoc == "header";
+        return rv;
+    }
+
+    #! Returns the value of a header field; its name is compared without regard to case
+    private static auto getHeaderField(*hash<auto> headers, string name) {
+        auto rv = http_get_field(headers, name);
+        if (exists rv) {
+            return rv;
+        }
+        name = name.lwr();
+        foreach hash<auto> i in (http_get_fields(headers).pairIterator()) {
+            if (exists i.value && i.key.lwr() == name) {
+                return i.value;
+            }
         }
     }
 
@@ -4619,7 +4769,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                         break;
                     case "header":
                         # the fields of a request received are under its "headers" key (qore#6851)
-                        if (!exists http_get_field(headers, ph.key))
+                        if (!exists OperationObject::getHeaderField(headers, ph.key))
                             http_set_field(\headers, ph.key, val);
                         break;
                     case "formData":
@@ -4647,7 +4797,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                                 ph.key);
                         break;
                     case "header":
-                        if (!exists http_get_field(headers, ph.key))
+                        if (!exists OperationObject::getHeaderField(headers, ph.key))
                             error("SCHEMA-VALIDATION-ERROR", "request is missing required header parameter %y",
                                 ph.key);
                         break;
@@ -4988,6 +5138,21 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         if (inLoc == "query") {
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, items, path,
                 method, name, value, allowEmptyValue);
+        } else if (inLoc == "header" && exists value) {
+            if (!serialize && type != "array" && value.typeCode() == NT_LIST && value
+                && !(map True, value, $1.typeCode() != NT_STRING)) {
+                # the lines of a field have the parts of one value (RFC 9110, section 5.3)
+                value = foldl $1 + ", " + $2, value;
+            }
+            auto arg = convertHeaderArg(path, method, value);
+            if (serialize && value.typeCode() == NT_STRING && arg.typeCode() != NT_STRING) {
+                # a client can give the text of the field instead of the value: it is checked, and sent as it is
+                SchemaBase::check(False, request, type, format, items, path, method, name, \arg);
+                return;
+            }
+            if (!serialize) {
+                value = arg;
+            }
         } else if (inLoc == "path" && !exists value && path) {
             # if we have a path and a missing value then ignore the missing value
             return;
@@ -5037,6 +5202,51 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
             ? (map decode_url($1), raw.split(separator, False, True))
             : decode_url(raw).split(separator, False, True);
         return map convertPathScalar(items.type, items.format, path, method, $1), parts;
+    }
+
+    #! Converts the value of a header field to the type its schema declares for it
+    /** Unlike the text of a path parameter (see convertPathArg()), it is not percent-decoded; the whitespace around
+        each element of an array is ignored
+
+        @param path the URI path, for error messages
+        @param method the HTTP method, for error messages
+        @param value the value of the field; for a field with several lines a list, whose lines have the elements of
+        one array
+
+        @return the value to validate against the parameter's schema; a value that is not a text is returned as it is
+
+        @throw SCHEMA-VALIDATION-ERROR the text cannot be read as the type declared for it
+
+        @since Swagger 2.28
+    */
+    auto convertHeaderArg(string path, string method, auto value) {
+        if (type != "array") {
+            return value.typeCode() == NT_STRING
+                ? convertPathScalar(type, format, path, method, value)
+                : value;
+        }
+        string separator = form_separator(collectionFormat) ?? ",";
+        if (value.typeCode() == NT_LIST && value && !(map True, value, $1.typeCode() != NT_STRING)) {
+            # the lines of a field have the parts of one value (RFC 9110, section 5.3)
+            value = foldl $1 + separator + $2, value;
+        }
+        if (value.typeCode() != NT_STRING) {
+            return value;
+        }
+        return convertHeaderParts(items, separator, path, method, value);
+    }
+
+    #! Converts the elements of an array in a header field; an array in it has the \c collectionFormat of its items
+    /** The elements of an array that is declared without \c items are strings
+    */
+    private list<auto> convertHeaderParts(*SchemaObject element, string separator, string path, string method,
+            string value) {
+        list<string> parts = trim(value) == "" ? () : (map trim($1), value.split(separator, False, True));
+        if (element.type == "array") {
+            string inner = form_array_separator(element) ?? ",";
+            return map convertHeaderParts(element.items, inner, path, method, $1), parts;
+        }
+        return map convertPathScalar(element.type, element.format, path, method, $1), parts;
     }
 
     #! Converts one decoded integer, number or boolean of a path parameter; any other value is returned as it is
@@ -5482,6 +5692,13 @@ public class SwaggerHashDataType inherits HashDataType {
     #! Syncs read-only response_fields onto a copy derived while this type was still building (qore#9671)
     private syncBuiltFieldsTo(HashDataType target) {
         HashDataType::syncBuiltFieldsTo(target);
+        syncBuiltDataTo(target);
+    }
+
+    #! Copies the read-only response_fields onto a type that got the fields of this one
+    syncBuiltDataTo(HashDataType target) {
+        # checked as in addResponseField(), before the target is changed
+        target.checkChange("fields");
         if (target instanceof SwaggerHashDataType) {
             SwaggerHashDataType st = cast<SwaggerHashDataType>(target);
             if (response_fields) {
@@ -5499,29 +5716,35 @@ public class SwaggerHashDataType inherits HashDataType {
 
         @param type a type that a schema built; it is never modified
         @param copies the copies already made, by the unique hash of the type they copy; updated
+        @param doc the document whose type build makes the copies, if any: the copies that it made earlier in the
+        publication batch in progress are used, too
 
         @return the type of a response value
     */
     static AbstractDataProviderType forResponse(AbstractDataProviderType type,
-            reference<hash<string, AbstractDataProviderType>> copies) {
-        return SwaggerHashDataType::copyResponse(type, \copies);
+            reference<hash<string, AbstractDataProviderType>> copies, *SwaggerSchema doc) {
+        return SwaggerHashDataType::copyResponse(type, \copies, doc);
     }
 
     private static AbstractDataProviderType copyResponse(AbstractDataProviderType type,
-            reference<hash<string, AbstractDataProviderType>> copies) {
+            reference<hash<string, AbstractDataProviderType>> copies, *SwaggerSchema doc) {
         string id = get_object_unique_hash(type);
         if (copies{id}) {
             return copies{id};
         }
+        if (doc && (*AbstractDataProviderType staged = doc.getStagedBatchValue("response", id))) {
+            copies{id} = staged;
+            return staged;
+        }
         AbstractDataProviderType result = type;
         if (type instanceof QoreUnionDataType) {
             result = cast<QoreUnionDataType>(type).copyWithUnionTypes(
-                map SwaggerHashDataType::copyResponse($1, \copies), cast<QoreUnionDataType>(type).getUnionTypes());
+                map SwaggerHashDataType::copyResponse($1, \copies, doc), cast<QoreUnionDataType>(type).getUnionTypes());
         } else if (type instanceof ListDataType) {
             if (*AbstractDataProviderType element = type.getElementType()) {
                 result = type.copy();
                 copies{id} = result;
-                cast<ListDataType>(result).updateElementType(SwaggerHashDataType::copyResponse(element, \copies));
+                cast<ListDataType>(result).updateElementType(SwaggerHashDataType::copyResponse(element, \copies, doc));
             }
         } else if (type instanceof HashDataType) {
             result = type.copy();
@@ -5535,13 +5758,13 @@ public class SwaggerHashDataType inherits HashDataType {
             foreach AbstractDataField original in (RestSchemaValidator::AbstractRestSchemaObject::getResponseFieldList(
                     type.getFields(), response_fields)) {
                 QoreDataField field = cast<QoreDataField>(original.copy());
-                field.updateFieldType(SwaggerHashDataType::copyResponse(original.getType(), \copies));
+                field.updateFieldType(SwaggerHashDataType::copyResponse(original.getType(), \copies, doc));
                 fields += field;
             }
             HashDataType object_type = cast<HashDataType>(result);
             object_type.setFieldList(fields);
             if (*AbstractDataProviderType additional = object_type.getDefaultOtherFieldType()) {
-                object_type.setDefaultOtherFieldType(SwaggerHashDataType::copyResponse(additional, \copies));
+                object_type.setDefaultOtherFieldType(SwaggerHashDataType::copyResponse(additional, \copies, doc));
             }
         }
         copies{id} = result;

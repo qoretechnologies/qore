@@ -4347,126 +4347,6 @@
           "source": "The unique identifier of a given tag",
           "message": "Unikatowy identyfikator danego tagu"
         },
-        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
-          "source": "Search records",
-          "message": "Wyszukaj rekordy"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
-          "source": "Search for matching records in the given table",
-          "message": "Wyszukaj pasujące rekordy w danej tabeli"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
-          "source": "Returns every record in the given table matching the search criteria",
-          "message": "Zwraca każdy rekord w danej tabeli spełniający kryteria wyszukiwania"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabela"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Nazwa tabeli do pracy"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
-          "source": "Find a single record",
-          "message": "Znajdź pojedynczy rekord"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
-          "source": "Search for a single matching record in the given table",
-          "message": "Wyszukaj pojedynczy pasujący rekord w danej tabeli"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
-          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
-          "message": "Zwraca jeden rekord w danej tabeli spełniający kryteria wyszukiwania; dopasowanie więcej niż jednego rekordu stanowi błąd"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabela"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Nazwa tabeli do pracy"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
-          "source": "Create records",
-          "message": "Utwórz rekordy"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
-          "source": "Create new records in the given table",
-          "message": "Utwórz nowe rekordy w podanej tabeli"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
-          "source": "Creates new records in the given table",
-          "message": "Tworzy nowe rekordy w podanej tabeli"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabela"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Nazwa tabeli do pracy"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
-          "source": "Update records",
-          "message": "Zaktualizuj rekordy"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
-          "source": "Update the records matching the search criteria",
-          "message": "Zaktualizuj rekordy spełniające kryteria wyszukiwania"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
-          "source": "Updates every record in the given table matching the search criteria",
-          "message": "Aktualizuje każdy rekord w danej tabeli spełniający kryteria wyszukiwania"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabela"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Nazwa tabeli do pracy"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
-          "source": "Delete records",
-          "message": "Usuń rekordy"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
-          "source": "Delete the records matching the search criteria",
-          "message": "Usuń rekordy spełniające kryteria wyszukiwania"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
-          "source": "Deletes every record in the given table matching the search criteria",
-          "message": "Usuwa wszystkie rekordy w podanej tabeli spełniające kryteria wyszukiwania"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabela"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Nazwa tabeli do pracy"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
-        },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.display_name": {
           "source": "Reply to conversation",
           "message": "Odpowiedz na konwersację"
@@ -4587,6 +4467,58 @@
           "source": "Fires for each contact created in the workspace.\n\n`role` narrows the feed to users (a contact who has signed up) or to leads (one who has not); left unset, both are reported. The event carries the contact record Intercom returns.\n\nA contact that is edited later does **not** fire this again: the feed is positioned by `created_at`.",
           "message": "Uruchamia się dla każdego kontaktu utworzonego w obszarze roboczym.\n\n`role` zawęża strumień do użytkowników (kontakt, który się zarejestrował) lub leadów (kontakt, który tego nie zrobił); jeśli pole pozostanie puste, zgłaszane są oba typy. Zdarzenie przekazuje rekord kontaktu zwracany przez Intercom.\n\nKontakt edytowany później **nie** uruchamia tego zdarzenia ponownie: strumień jest pozycjonowany według `created_at`."
         },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Jak często odpytywać Intercom, w sekundach (minimum 60).\n\nIntercom ogranicza liczbę żądań na obszar roboczy, a ten limit jest współdzielony ze wszystkim innym, do czego używane są te dane logowania; dlatego istnieje minimum."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później.\n\nBez tej wartości pozycja zaczyna się w chwili uruchomienia subskrypcji, więc nic, co już jest w obszarze roboczym, nie zostanie dostarczone"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.display_name": {
+          "source": "Role",
+          "message": "Rola"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.short_desc": {
+          "source": "Report only contacts with this role",
+          "message": "Zgłaszaj tylko kontakty z tą rolą"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.desc": {
+          "source": "Report only contacts with this role.\n\nA `user` has signed up and a `lead` has not. Leave this unset to report both.",
+          "message": "Zgłaszaj tylko kontakty z tą rolą.\n\n`user` się zarejestrował, a `lead` nie. Aby zgłaszać oba rodzaje, pozostaw bez wartości."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
+          "source": "User",
+          "message": "Użytkownik"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.desc": {
+          "source": "A contact who has signed up",
+          "message": "Kontakt, który się zarejestrował"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.display_name": {
+          "source": "Lead",
+          "message": "Lead"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.desc": {
+          "source": "A contact who has not signed up",
+          "message": "Kontakt, który się nie zarejestrował"
+        },
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.display_name": {
           "source": "New conversation",
           "message": "Nowa konwersacja"
@@ -4598,6 +4530,150 @@
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.desc": {
           "source": "Fires for each conversation created in the workspace.\n\nThe event carries the conversation record Intercom returns, which includes its source - who started it and what they said.\n\nA reply to an existing conversation does **not** fire this: the feed is positioned by `created_at`, so a conversation is reported once, when it starts.",
           "message": "Uruchamia się dla każdej konwersacji utworzonej w obszarze roboczym.\n\nZdarzenie przekazuje rekord konwersacji zwracany przez Intercom, który zawiera jej źródło — kto ją rozpoczął i co powiedział.\n\nOdpowiedź na istniejącą konwersację **nie** uruchamia tego zdarzenia: strumień jest pozycjonowany według `created_at`, więc konwersacja jest zgłaszana raz, gdy się rozpoczyna."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Jak często odpytywać Intercom, w sekundach (minimum 60).\n\nIntercom ogranicza liczbę żądań na obszar roboczy, a ten limit jest współdzielony ze wszystkim innym, do czego używane są te dane logowania; dlatego istnieje minimum."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później.\n\nBez tej wartości pozycja zaczyna się w chwili uruchomienia subskrypcji, więc nic, co już jest w obszarze roboczym, nie zostanie dostarczone"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
+          "source": "Search records",
+          "message": "Wyszukaj rekordy"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
+          "source": "Search for matching records in the given table",
+          "message": "Wyszukaj pasujące rekordy w danej tabeli"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
+          "source": "Returns every record in the given table matching the search criteria",
+          "message": "Zwraca każdy rekord w danej tabeli spełniający kryteria wyszukiwania"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabela"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Nazwa tabeli do pracy"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
+          "source": "Find a single record",
+          "message": "Znajdź pojedynczy rekord"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
+          "source": "Search for a single matching record in the given table",
+          "message": "Wyszukaj pojedynczy pasujący rekord w danej tabeli"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
+          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
+          "message": "Zwraca jeden rekord w danej tabeli spełniający kryteria wyszukiwania; dopasowanie więcej niż jednego rekordu stanowi błąd"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabela"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Nazwa tabeli do pracy"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
+          "source": "Create records",
+          "message": "Utwórz rekordy"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
+          "source": "Create new records in the given table",
+          "message": "Utwórz nowe rekordy w podanej tabeli"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
+          "source": "Creates new records in the given table",
+          "message": "Tworzy nowe rekordy w podanej tabeli"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabela"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Nazwa tabeli do pracy"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
+          "source": "Update records",
+          "message": "Zaktualizuj rekordy"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
+          "source": "Update the records matching the search criteria",
+          "message": "Zaktualizuj rekordy spełniające kryteria wyszukiwania"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
+          "source": "Updates every record in the given table matching the search criteria",
+          "message": "Aktualizuje każdy rekord w danej tabeli spełniający kryteria wyszukiwania"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabela"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Nazwa tabeli do pracy"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
+          "source": "Delete records",
+          "message": "Usuń rekordy"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
+          "source": "Delete the records matching the search criteria",
+          "message": "Usuń rekordy spełniające kryteria wyszukiwania"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
+          "source": "Deletes every record in the given table matching the search criteria",
+          "message": "Usuwa wszystkie rekordy w podanej tabeli spełniające kryteria wyszukiwania"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabela"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Nazwa tabeli do pracy"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabela do pracy: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` lub `teammates`"
         }
       }
     }

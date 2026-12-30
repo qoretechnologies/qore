@@ -92,7 +92,7 @@ case "$PM" in
         ;;
 esac
 
-# With no argument, keep the current build-and-test job as the control.
+# With no argument, build and test in the same checkout for local runs.
 BUILD_DIR="${QORE_SRC_DIR}/build"
 if [ "${1:-}" = --test ]; then
     bash test/docker_test/macos-build-artifact.sh unpack
@@ -199,7 +199,7 @@ cmake_module_dirs=$(printf '%s' "${EXTRA_MODULE_DIRS%:}" | tr : ';')
 # Apple make 3.81 cannot group parallel compiler diagnostics. Configure CMake and its recursive builds
 # with the same GNU make 4 that honors the logged build's MAKEFLAGS, or use Ninja's grouped output.
 if [ "${1:-}" = --build ]; then
-    # The trial configures a clean tree once. With CONFIGURE_DEPENDS, Ninja -n cannot
+    # The build job configures a clean tree once. With CONFIGURE_DEPENDS, Ninja -n cannot
     # run VerifyGlobs and plans regeneration even before we move the build.
     generator=(-G Ninja -DCMAKE_SUPPRESS_REGENERATION=ON)
 elif command -v gmake >/dev/null && gmake --output-sync=target --version >/dev/null 2>&1; then
@@ -233,6 +233,7 @@ qore_qmod_cache_finish "${QORE_SRC_DIR}" "${BUILD_DIR}"
 
 if [ "${1:-}" = --build ]; then
     cd "${QORE_SRC_DIR}"
+    echo "=== Packing macOS build ==="
     exec bash test/docker_test/macos-build-artifact.sh pack
 fi
 fi  # build phase

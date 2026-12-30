@@ -58,42 +58,52 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
 
     #! Fetches new shipment records by checking recently modified orders
     /** Gets orders modified since the last check, then fetches shipments for each
-        order and filters to only those created after the since date.
+        order and filters to only those created at or after the since date.
+
+        The orders are read by page number with the newest change first.  An order on a later page that changes
+        meanwhile moves to the first page, so the orders that changed since the start are asked for once more.
     */
     private list<hash<auto>> fetchRecords(date since) {
+        date look = now_us();
         # First get recently modified orders (which may have new shipments)
         hash<auto> params = {
             "sort": "date_modified:desc",
             "min_date_modified": formatDateTimeV2(since),
-            "limit": string(DefaultPageSize),
         };
-        auto orders_response = doGetV2("orders", params);
+        list<hash<auto>> orders = fetchAllPagesV2("orders", params);
+        # one page is read at once
+        if (orders.size() >= MaxPageSize && !isExampleRequest()) {
+            hash<string, bool> ids = map {string($1.id): True}, orders;
+            orders += select fetchAllPagesV2("orders", params + {
+                "min_date_modified": formatDateTimeV2(look - LookMargin),
+            }), !ids{$1.id};
+        }
 
         list<hash<auto>> results = ();
-        list<auto> orders;
-        if (orders_response.typeCode() == NT_LIST) {
-            orders = orders_response;
-        } else {
-            return ();
-        }
 
         foreach hash<auto> order in (orders) {
             try {
                 auto shipments = doGetV2(sprintf("orders/%d/shipments", order.id));
                 if (shipments.typeCode() == NT_LIST) {
                     foreach hash<auto> shipment in (shipments) {
-                        # Filter shipments by date_created > since
+                        # Leave out shipments created before the given time
                         *string ts = shipment.date_created;
                         if (ts) {
                             date shipment_date = date(ts);
-                            if (shipment_date > since) {
+                            # a newer one waits for the next look: an order that was read before it can have
+                            # got a shipment with an earlier time meanwhile
+                            if (shipment_date >= since && isOlderThanLook(shipment, look)) {
                                 results += shipment;
                             }
                         }
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # Skip orders where shipment fetch fails (e.g., 404)
+                # only an order that does not exist any more is left out; with any other error, the whole poll is
+                # repeated, as the later records would move the position of the event beyond this order's shipments
+                if (get_exception_arg_hash(ex.arg).status_code != 404) {
+                    rethrow;
+                }
                 log(LoggerLevel::DEBUG, "Error fetching shipments for order %d: %s",
                     order.id, log_get_masked_exception_summary(ex));
             }

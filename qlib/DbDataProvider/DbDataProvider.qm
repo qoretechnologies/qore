@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.68
+%requires(reexport) DataProvider >= 3.71
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -44,9 +44,11 @@
 %requires Logger >= 1.12
 
 module DbDataProvider {
-    # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
-    domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.22";
+    # the module registers process-wide functionality (data provider factories, types, apps or callbacks); THREAD_CONTROL
+    # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
+    # search is ended also in a cancelled thread
+    domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
+    version = "2.25";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -548,7 +550,93 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewDataProvider "DbViewDataProvider"
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
+    @section dbdataprovider_search_transactions Searches and Transactions
+
+    A search reads its records in a transaction.  If the thread is in a transaction already, the search uses it and
+    never ends it.  Otherwise the search begins one with its first read and ends it with its last record, with an
+    error, or when the object of the search is deleted, whichever comes first.
+
+    <b>Changes while a search is open</b>
+
+    An operation that changes records (create, update, upsert, delete, or a statement of \c exec-sql) commits its
+    changes itself, unless a transaction is in progress.  In the transaction that an open search began, the changes are
+    committed when the search ends, because a commit would close the search:
+    - the changes are stored, and visible to other connections, only when the search ends; the rows that were changed
+      stay locked until then
+    - changes that the caller makes directly in the same transaction, such as with
+      @ref Qore::SQL::AbstractDatasource::exec() "AbstractDatasource::exec()", are committed with them; with no
+      change by a data provider, the search ends its transaction with a rollback
+    - an error of the commit is raised by the read that ends the search, or by the deletion of its object; if another
+      exception is active, it follows that exception in the \c next key of the exception hash
+    - if the time limit of sandboxed code ends the search, \c SANDBOX-TIMEOUT is raised once, and the changes are stored
+      only if the driver can still commit them: the SQLite driver can, but the PostgreSQL driver cannot
+    - if an operation fails, the transaction is rolled back at the end of the search, and if there were changes before
+      it, the end of the search raises \c SEARCH-CHANGES-LOST; an operation that a savepoint undid, such as an update of
+      a single record that matched more than one, does not affect the earlier changes.  An error of the database while
+      the records are read has the same effect
+    - if the thread that began to read ends before the search, its transaction is rolled back and the error
+      \c DATASOURCE-TRANSACTION-EXCEPTION of the thread's end is the only report
+
+    @code{.py}
+AbstractDataProviderBulkRecordInterface search = orders.searchRecordsBulk(1000, {"state": "NEW"});
+while (*hash<auto> block = search.getValue()) {
+    map orders.updateRecords({"state": process($1)}, {"id": $1}), block.id;
+}
+# all changes are stored here
+    @endcode
+
+    To decide yourself when changes are stored, begin the transaction before the search, or use another datasource for
+    the changes.  After a call to \c keepTransactionLock() on the object of a search, the transaction is the caller's,
+    also with the changes made before.
+
+    <b>A commit or a rollback while a search is open</b>
+
+    It closes the search: the next read raises \c SEARCH-TRANSACTION-ENDED.
+
+    @note Changes are committed with the end of a search for datasource classes with transaction numbers (see
+    @ref Qore::SQL::AbstractDatasource::currentThreadTransactionId()
+    "AbstractDatasource::currentThreadTransactionId()"), such as @ref Qore::SQL::Datasource "Datasource" and
+    @ref Qore::SQL::DatasourcePool "DatasourcePool"; with another class, the caller must begin and commit the
+    transaction.
+
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_25 DbDataProvider v2.25
+    - the record iterators and bulk record interfaces of a search cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
+
+    @subsection dbdataprovider_v2_24 DbDataProvider v2.24
+    - fixed lost changes: an operation that changed records while a search with an implicit transaction was open
+      reported success, but the end of the search rolled the change back; the search now commits it, and an error of the
+      commit reaches the caller (see @ref dbdataprovider_search_transactions;
+      <a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - the next read of a search whose transaction was ended with a commit or a rollback raises
+      \c SEARCH-TRANSACTION-ENDED; it executed the query again and returned the records from the first one
+    - the end of a search does not end a transaction that the caller began after the search's own was ended, or before
+      its first read
+    - an error of the database while a search reads records ends the search and releases its transaction
+    - an operation that succeeds in code that runs while an exception is active (such as in an \c on_error statement) is
+      committed; it was rolled back
+    - subclasses of @ref DbDataProvider::AbstractDbRecordIterator "AbstractDbRecordIterator" call
+      \c releasesTransaction() instead of reading the member \c release_transaction, which was removed, and give the
+      constructor the datasource, so that such changes are committed
+    - a SqlUtil where clause of a search, an update or a delete has the limits of an expression for levels and places
+      (see @ref dpql_levels and @ref dpql_places)
+    - declares the \c THREAD_CONTROL domain in its module header, so that the transaction of a search is ended also in a
+      cancelled thread for a caller restricted with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"
+
+    @subsection dbdataprovider_v2_23 DbDataProvider v2.23
+    - fixed lost changes after a search: a search with an implicit transaction now releases it with the last record
+      that its \c limit allows, or when it raises \c NO-DATA or \c MAX-RECORDS-EXCEEDED.  If the
+      object of the search was kept, the transaction stayed open, so that a following update with the same datasource
+      was not committed, and the end of the object rolled it back.  A search with more records to read still holds its
+      transaction, also one that has returned exactly \c max_records records, until the next read finds no more
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - reading the record type of a search with SQL text after its end no longer starts a new transaction
+    - @ref DbDataProvider::AbstractDbRecordIterator::getBulkApi() "AbstractDbRecordIterator::getBulkApi()" called
+      after records were read returns only the records that are left of \c limit, and none of the records again
+    - @ref DbDataProvider::AbstractDbRecordIterator::getValue() "AbstractDbRecordIterator::getValue()" raises
+      \c INVALID-ITERATOR after the end of the records, as documented, instead of an error of the driver
 
     @subsection dbdataprovider_v2_22 DbDataProvider v2.22
     - malformed condition operators are refused with \c WHERE-ERROR in searches, updates and deletes, also in the

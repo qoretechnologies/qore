@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file ConnectionOptionInfo.qc connection option type definition
 
-/** ConnectionOptionInfo.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* ConnectionOptionInfo.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -53,7 +53,7 @@ public hashdecl ConnectionOptionInfo inherits DataProvider::BaseOptionInfo {
     #! Do environment variable substitution on the value via @ref Util::substitute_env_vars()?
     /** When @ref True, @ref ConnectionProvider::ConnectionSchemeCache "ConnectionSchemeCache" expands \c $VAR,
         \c ${VAR}, and <tt>\$(VAR)</tt> references in the option value; an undefined variable becomes an empty string,
-        and <tt>$$</tt> gives a literal dollar sign
+        and \c $ has no escape syntax
     */
     bool subst_env_vars = False;
 

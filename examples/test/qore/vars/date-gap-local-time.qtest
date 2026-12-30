@@ -1,0 +1,108 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - system zoneinfo regions and the resolution of their local times at UTC offset changes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class DateGapLocalTimeTest
+
+#! qore#10348: a local time that is skipped when the clock is set forward is moved forward by the length of the gap
+/** In a time zone whose clock is set forward at midnight, a date without a time became the day before.  The script next
+    to the test (date-gap-local-time/gap.q) converts a local time in a gap in every way that the language has, in every
+    execution mode, on the IR tier and as AOT executables (qcc -O0 and -O3); each way must give the same instant.
+*/
+class DateGapLocalTimeTest inherits QUnit::Test {
+    public {
+        #! the local times: the time zone, the local time in the gap and the result
+        const Cases = {
+            # the clock is set forward from 00:00 to 01:00
+            "santiago": ("America/Santiago", "2024-09-08T00:00:00", "2024-09-08T01:00:00.000000-03:00"),
+            "beirut": ("Asia/Beirut", "2024-03-31T00:00:00", "2024-03-31T01:00:00.000000+03:00"),
+            "havana": ("America/Havana", "2024-03-10T00:00:00", "2024-03-10T01:00:00.000000-04:00"),
+            "cairo": ("Africa/Cairo", "2024-04-26T00:00:00", "2024-04-26T01:00:00.000000+03:00"),
+            # after the last transition of the zoneinfo file, by the time zone rule at its end
+            "santiago-rule": ("America/Santiago", "2050-09-04T00:00:00", "2050-09-04T01:00:00.000000-03:00"),
+            # the ordinary change at 02:00
+            "prague": ("Europe/Prague", "2026-03-29T02:30:00", "2026-03-29T03:30:00.000000+02:00"),
+            # a gap of 30 minutes
+            "lord-howe": ("Australia/Lord_Howe", "2024-10-06T02:15:00", "2024-10-06T02:45:00.000000+11:00"),
+            # winter time is a negative daylight saving time (in most forms of the zone data)
+            "dublin": ("Europe/Dublin", "2026-03-29T01:30:00", "2026-03-29T02:30:00.000000+01:00"),
+            # a whole day is skipped by the change of the date line
+            "apia": ("Pacific/Apia", "2011-12-30T00:00:00", "2011-12-31T00:00:00.000000+14:00"),
+            "kwajalein": ("Pacific/Kwajalein", "1993-08-21T12:00:00", "1993-08-22T12:00:00.000000+12:00"),
+        };
+
+        #! the ways of converting a local time in the script
+        const Ways = 13;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("date gap local time", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! checks that every way of converting the local time gives the result
+    private check(string name, string output, string msg) {
+        list<string> lines = trim(output).split("\n");
+        assertEq(Ways, lines.size(), name + " " + msg + ": " + output);
+        assertEq((), (select lines, $1 !~ /: /) ?? (), name + " " + msg);
+        string result = Cases{name}[2];
+        assertEq((), (select lines, (($1 =~ x/: (.*)$/)[0] ?? "") != result) ?? (),
+            name + " " + msg + ": each way gives " + result);
+    }
+
+    private modesTest() {
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            string args = scriptPath() + " " + i.key + " " + i.value[1];
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                check(i.key, ExecModeHarness::run(sprintf("TZ=%s %s %s --exec-mode=%s %s", i.value[0], env, qore_bin,
+                    mode, args)), mode);
+            }
+            check(i.key, ExecModeHarness::run_ir_tier(sprintf("TZ=%s %s %s --exec-mode=tiered %s", i.value[0], env,
+                qore_bin, args)), ExecModeHarness::IRTierName);
+        }
+    }
+
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("date-gap-local-time-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/gap%s", dir.path, opt);
+            # compiled in UTC, where the local times exist: the result must not depend on the zone of the compilation
+            string out = ExecModeHarness::run_any(sprintf("TZ=UTC %s %s %s -o %s %s", env, qcc_bin, opt, exe,
+                scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            foreach hash<auto> i in (Cases.pairIterator()) {
+                check(i.key, ExecModeHarness::run_any(sprintf("TZ=%s %s %s %s %s", i.value[0], env, exe, i.key,
+                    i.value[1])), "AOT " + opt);
+            }
+        }
+    }
+
+    private string scriptPath() {
+        return get_script_dir() + "/date-gap-local-time/gap.q";
+    }
+}

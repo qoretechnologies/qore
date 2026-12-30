@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbTableReadHelper class definition
 
-/** DbTableReadHelper.qc Copyright 2026 Qore Technologies, s.r.o.
+/* DbTableReadHelper.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -83,6 +83,15 @@ class DbTableReadHelper {
             ds.rollback();
         } catch (hash<ExceptionInfo> ex) {
             # the error of the failed operation is the error to report
+        }
+    }
+
+    #! Returns the description of the columns of a statement, or @ref nothing if the driver cannot give it
+    static *hash<auto> getDescription(AbstractSQLStatement stmt) {
+        try {
+            return stmt.describe();
+        } catch (hash<ExceptionInfo> ex) {
+            # only a later request for the record type needs it, which then gives the error
         }
     }
 
@@ -781,8 +790,8 @@ class DbTableReadHelper {
         if (public_options.columns == ("*",)) {
             remove public_options.columns;
         }
-        return new DefaultRecordIterator<hash<auto>>(native_iter, sqlite ? NOTHING : split.client, public_options,
-            DbTableReadHelper::getSearchRecordType(table, public_options), NOTHING, NOTHING);
+        return new DbFilteredRecordIterator(native_iter, sqlite ? NOTHING : split.client, public_options,
+            DbTableReadHelper::getSearchRecordType(table, public_options));
     }
 
     private {

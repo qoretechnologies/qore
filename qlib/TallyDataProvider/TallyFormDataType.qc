@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore TallyDataProvider module definition
 
-/** TallyFormDataType.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TallyFormDataType.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -101,7 +101,7 @@ public class TallyFormDataType inherits HashDataType {
                 "short_desc": "Form blocks",
                 "desc": "List of form content blocks (questions, text, images, etc.); "
                     "only included when fetching a single form",
-                "type": new ListDataType(new TallyBlockDataType(), True),
+                "type": new ListDataType(new TallyFormBlockDataType(), True),
             },
         };
     }

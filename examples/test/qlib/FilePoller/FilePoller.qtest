@@ -200,12 +200,26 @@ public class FilePollerTest inherits QUnit::Test {
         TmpDir dir("file-poller-lifetime-");
         Queue events();
         PollerHolder holder();
-        holder.poller = new LifetimePoller(dir.path, events, holder);
+        holder.poller = new LifetimePoller(dir.path, events, holder, {
+            "start_thread": int sub (code<nothing()> work) {
+                return background FilePollerTest::runWorker(work, events);
+            },
+        });
         int tid = holder.poller.start();
         writeLifetimeFile(dir.path, "1");
         assertEq({"event": tid}, events.get(60s), "the polling thread polls");
         assertEq({"destructor": tid}, events.get(60s), "the poller is destroyed in the polling thread");
         assertEq(NOTHING, holder.poller, "the holder's reference was dropped");
+        assertEq("finished", events.get(60s), "the worker returns normally after the weak reference expires");
+    }
+
+    private static runWorker(code<nothing()> work, Queue events) {
+        try {
+            work();
+            events.push("finished");
+        } catch (hash<ExceptionInfo> ex) {
+            events.push(ex.err);
+        }
     }
 
     private static writeLifetimeFile(string dir, string name) {

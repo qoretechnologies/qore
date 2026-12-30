@@ -192,6 +192,9 @@ enum QoreForkLockRank : int {
     //! the registry of the sandbox managers that untrusted code created: taken when a manager is destroyed, which can
     //! be under any lock above; its holders take no other lock
     QFLR_SANDBOX_CREATORS = 1080,
+    //! the registry of the cancel callbacks registered at the sandboxes that enclose the governing one: taken when a
+    //! driver starts or ends an operation that an interrupt cancels; its holders take no other lock
+    QFLR_SANDBOX_ENCLOSING_CANCEL = 1085,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,

@@ -26,7 +26,7 @@ our hash<auto> q_maps = {
     "appinfomap": {"Q7611Child": {"name": "Q7611Child", "desc": "q7611 child app"}},
 };
 
-our hash<auto> q_opts = <ProviderIndex::ProviderIndexCreateOptions>{
+our hash<ProviderIndex::ProviderIndexCreateOptions> q_opts = <ProviderIndex::ProviderIndexCreateOptions>{
     "load_known_factories": False,
     "load_environment": False,
     "load_typescript_actions": False,

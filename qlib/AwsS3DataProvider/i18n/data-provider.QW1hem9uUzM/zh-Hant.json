@@ -2076,8 +2076,8 @@
           "message": "不要回報早於此時間的任何內容"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "不要回報早於此日期的任何內容。\n\n若未設定，監控將僅回報啟動後出現的內容，因此現有儲存貯體在首次執行時不會產生大量事件"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "不要回報早於此日期的任何內容。\n\n若未設定，監控將僅回報啟動後出現的內容，因此現有儲存貯體在首次執行時不會產生大量事件。\n\n觸發器傳送過資料後，會從該處繼續：較晚的日期不會略過任何項目；較早的日期或首次指定的日期會使其回到該日期一次。"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.display_name": {
           "source": "New or updated file",
@@ -2124,8 +2124,8 @@
           "message": "不要回報早於此時間的任何內容"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "不要回報早於此日期的任何內容。\n\n若未設定，監控將僅回報啟動後出現的內容，因此現有儲存貯體在首次執行時不會產生大量事件"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "不要回報早於此日期的任何內容。\n\n若未設定，監控將僅回報啟動後出現的內容，因此現有儲存貯體在首次執行時不會產生大量事件。\n\n觸發器傳送過資料後，會從該處繼續：較晚的日期不會略過任何項目；較早的日期或首次指定的日期會使其回到該日期一次。"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cHJlZml4.display_name": {
           "source": "Prefix",

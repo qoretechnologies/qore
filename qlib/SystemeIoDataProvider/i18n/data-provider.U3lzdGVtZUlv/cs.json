@@ -1447,6 +1447,30 @@
           "source": "Fires when a new contact is created in Systeme.io",
           "message": "Spustí se při vytvoření nového kontaktu v Systeme.io"
         },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dotazování v sekundách (minimálně 60)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "Hlásit pouze události od tohoto data"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Hlásit pouze události od tohoto data/času. Není-li zadáno, začíná se od aktuálního okamžiku."
+        },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
           "message": "Nový štítek"
@@ -1456,8 +1480,20 @@
           "message": "Spustit při vytvoření nového štítku"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Spustí se při vytvoření nového štítku v Systeme.io"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Spustí se při vytvoření nového štítku v Systeme.io. Štítky, které existují při prvním dotazu, se nehlásí; lze sledovat nejvýše 10 000 štítků."
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dotazování v sekundách (minimálně 60)"
         }
       }
     }

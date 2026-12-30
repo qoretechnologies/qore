@@ -220,7 +220,8 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     bool started_by_same_app = !cur.override.app_pgm_id && c.runtime_po.override.app_pgm_id
         && started_by_app_pgm && started_by_app_pgm_id == c.runtime_po.override.app_pgm_id;
     if (cur_restricted) {
-        if (!cur_sandbox.sameSandbox(c.sandbox)) {
+        // the sandboxes that enclose either one do not count: both sets can interrupt the work (QoreCallBoundary)
+        if (!qore_sandbox_context_same_governing(*cur_sandbox.ctx, *c.sandbox.ctx)) {
             xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox than the "
                 "one that governs the running code, which cannot run work in it");
             return -1;
@@ -270,6 +271,7 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     // the captured context is applied as a thread pool task applies the context of its submission (ThreadTask::run()):
     // the run-time parse options, then the Program (EnterProgram), then the sandbox, then the caller Program; they are
     // restored in the reverse order by the destructor
+    boundary.emplace(nullptr);
     po_helper.emplace(&c.runtime_po);
     if (enter) {
         // an internal entry: a C++ exception of the entry is raised in xsink; decided by the entry, not by the sink,
@@ -468,14 +470,16 @@ bool CallContext::restricted() [flags=CONSTANT] {
 
 //! Returns the remaining time in microseconds of the tightest wall-time or CPU-time limit captured by this context, or @ref nothing if the context has no time limit
 /** Returns @c 0 if any captured time limit has expired, is used up, or could not be enforced.
-    Memory-only and stack-only limits are not time limits and do not contribute.
+    Memory-only and stack-only limits are not time limits and do not contribute, nor does a
+    @ref sandbox_cpu_period_limit "CPU time limit for each period", which starts again with each period.
 
     @par Example:
     @code{.py}
 *int rem_us = ctx.timeLimitRemainingUs();
     @endcode
 
-    @return remaining microseconds (@c >= 0), or @ref nothing if no wall-time or CPU-time limit applies
+    @return remaining microseconds (@c >= 0), or @ref nothing if no wall-time limit or CPU-time limit of the whole call
+    applies
 
     @since %Qore 3.0
  */

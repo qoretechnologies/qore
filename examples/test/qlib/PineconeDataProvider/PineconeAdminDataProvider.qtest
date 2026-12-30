@@ -87,7 +87,7 @@ class PineconeAdminProviderTest inherits QUnit::Test {
         RestSchemaActionSet aset = PineconeSchema::getAdminActionSet();
         assertEq("Resource type", aset.getActionInfo("PineconeAdmin", "list-role-bindings").options.resource_type.short_desc);
         assertEq(32, aset.getActionNames().size());
-        assertEq(32, PineconeSchema::AdminProvenance.source_operations);
+        assertEq(35, PineconeSchema::AdminProvenance.source_operations);
         assertEq((), RestSchemaDrift::compare(aset, PineconeSchema::getAdminSchema()));
         PineconeAdminDataProvider p = root(());
         foreach hash<DataProviderActionInfo> a in (aset.getActionInfoList("PineconeAdmin")) {

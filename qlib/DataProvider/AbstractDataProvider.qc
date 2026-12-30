@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProvider class definition
 
-/** AbstractDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -5642,17 +5642,26 @@ if (provider.supportsRequestObservation()) {
         if (!client || client === fallback_client) {
             return;
         }
-        *LoggerInterface l = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
+        # what decides about another turn are the loggers that the provider and the fallback client hold, and never what
+        # getLogger() returns, which can be a new object with every call (such as a RestrictedLogger); a fallback
+        # client whose logger is not known (see LoggerOwnerDelegation::loggerStateOf()) is read once for each change
+        # of the provider's own logger
+        *LoggerInterface own = logger;
+        *LoggerInterface held = fallback_client ? loggerStateOf(fallback_client).logger : NOTHING;
+        *LoggerInterface l = own ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
         if (l !== client.getLogger()
                 && (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self))) {
             Logger::LoggerWrapper::setLoggerOf(client, l, self);
         }
         while (True) {
-            *LoggerInterface l2 = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
-            if (l2 === l) {
+            *LoggerInterface own2 = logger;
+            *LoggerInterface held2 = fallback_client ? loggerStateOf(fallback_client).logger : NOTHING;
+            if (own2 === own && (own2 || held2 === held)) {
                 break;
             }
-            l = l2;
+            own = own2;
+            held = held2;
+            l = own ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
             if (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self)) {
                 Logger::LoggerWrapper::setLoggerOf(client, l, self);
             }
@@ -6170,9 +6179,36 @@ if (provider.supportsRequestObservation()) {
 
         @return a search expression corresponding to \a where_cond
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places); a hash condition is checked as well since %DataProvider 3.71
+
+        @note a data provider that overrides this method and does not call it for the whole condition must call
+        @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()" first, as the size of the condition
+        is not checked otherwise
+
         @since DataProvider 2.3
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        # processSearchParameters() checks an expression
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            # once here: the condition can be read for each record later
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
+        }
+        return getSearchExpressionIntern(where_cond, search_options);
+    }
+
+    #! Returns a search expression for a standard search hash whose levels and places have been checked
+    /** For a data provider that overrides getSearchExpression() and calls it for the parts of a condition: it can check
+        the whole condition once and then call this method for each part
+
+        @param where_cond the search criteria (see getSearchExpression())
+        @param search_options the search options
+
+        @return a search expression corresponding to \a where_cond
+
+        @since %DataProvider 3.71
+    */
+    private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options) {
         if (where_cond instanceof hash<DataProviderExpression>) {
             return processSearchParameters(where_cond, search_options);
         }
@@ -9307,11 +9343,21 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         module does not know
 
         @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more levels or places than allowed (@ref dpql_levels,
+        @ref dpql_places) (since %DataProvider 3.71)
 
         @since DataProvider 3.46
     */
     static checkMutationExpressionValues(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
             *code check_exp) {
+        # the methods below call themselves for each level
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
+        AbstractDataProvider::checkMutationExpressionValuesIntern(rec, exp, check_exp);
+    }
+
+    #! Checks the comparisons in an expression whose levels have been checked, and in its arguments
+    private static checkMutationExpressionValuesIntern(hash<string, AbstractDataField> rec,
+            hash<DataProviderExpression> exp, *code check_exp) {
         exp.exp = AbstractDataProvider::getOperatorName(exp.exp);
         list<auto> args = (map AbstractDataProvider::getConditionArg($1), exp.args) ?? ();
         # the first argument that is evaluated on the record is the source of the items
@@ -9408,8 +9454,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
             case NT_HASH:
                 if (arg instanceof hash<DataProviderExpression>) {
-                    AbstractDataProvider::checkMutationExpressionValues(rec, cast<hash<DataProviderExpression>>(arg),
-                        check_exp);
+                    AbstractDataProvider::checkMutationExpressionValuesIntern(rec,
+                        cast<hash<DataProviderExpression>>(arg), check_exp);
                 } else if (arg.hasKey("op") && AbstractDataProvider::isOperatorHash(arg)) {
                     # an "or" operator of a provider can have a list of hash conditions, as soql_wop_or() returns
                     if (AbstractDataProvider::getOperatorName(arg.op) == DP_OP_OR && arg."arg".typeCode() == NT_LIST) {
@@ -9465,8 +9511,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param search_options the search options after processing by validateSearchOptions()
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places) (since %DataProvider 3.71)
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        # the methods below call themselves for each level
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
         # Read the record type unconditionally (even if has_record is False, a provider may describe its fields),
         # and still run operator and empty-regex checks when no record type is described (qore#10161)
         *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);

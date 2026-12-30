@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore RestSchemaRequestDataProvider module definition
 
-/** RestSchemaRequestDataProvider.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
+/* RestSchemaRequestDataProvider.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -274,7 +274,9 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             return isSwagger() ? getSwaggerRequestType() : getOpenApi3RequestType();
         });
         if (rest) {
-            rt = isSwagger() ? getSwaggerRequestType(rest) : getOpenApi3RequestType(rest);
+            rt = schema.runCallerBuild(AbstractDataProviderType sub () {
+                return isSwagger() ? getSwaggerRequestType(rest) : getOpenApi3RequestType(rest);
+            });
         }
         # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
         # that caller and is not kept in the instance for the others (qore#7104); cached types are frozen and, when

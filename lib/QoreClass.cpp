@@ -4467,6 +4467,9 @@ int qore_class_private::enterSourceProgramForInitSlow(QoreDeclaringProgramHelper
             return 0;
         }
     }
+    if (qore_refuse_deleted_module_program(qore_class_source_program_id(this), xsink)) {
+        return -1;
+    }
     xsink->raiseException("PROGRAM-ERROR", "cannot initialize the members of class '%s'; the Program object that "
         "owns class '%s' has already been deleted and therefore cannot be accessed at runtime", cls->getName(),
         name.c_str());
@@ -5169,6 +5172,12 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
         xsink->raiseException("ILLEGAL-CLASS-INSTANTIATION", new QoreStringNodeMaker("cannot instantiate '%s' class "
             "for assignment in a constant expression in the parse initialization phase when the class has "
             "uncommitted changes", name.c_str()));
+        return nullptr;
+    }
+
+    // Rule 3 (qore#9788): check cheap thread-over flag before walking class hierarchy
+    if (qore_sandbox_seen() && qore_sandbox_has_over_on_thread() && hasGovernedHierarchyDestructor()
+            && checkPostExpiryConstruction(xsink, "object construction")) {
         return nullptr;
     }
 
@@ -13605,6 +13614,9 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
 }
 
 void qore_class_private::raiseDeletedOwnerMethodCall(const char* nme, ExceptionSink* xsink) const {
+    if (qore_refuse_deleted_module_program(qore_class_source_program_id(this), xsink)) {
+        return;
+    }
     xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object that owns class '%s' "
         "has already been deleted and therefore cannot be accessed at runtime", name.c_str(), nme, name.c_str());
 }
@@ -15275,6 +15287,79 @@ bool qore_class_private::isSandboxedCode() const {
     return p ? qore_program_is_sandboxed(p) : released_sandboxed.load();
 }
 
+bool qore_class_private::hasGovernedHierarchyDestructor() const {
+    bool has_dtor = hasDestructorPart();
+    bool has_governed = isGovernedCode();
+    if (has_dtor && has_governed) {
+        return true;
+    }
+    if (scl) {
+        BCSMList::View v = scl->sml.view();
+        for (const auto& entry : v) {
+            if (entry.second) {
+                continue;
+            }
+            const qore_class_private* base = entry.first->priv;
+            if (!has_dtor && base->hasDestructorPart()) {
+                has_dtor = true;
+            }
+            if (!has_governed && base->isGovernedCode()) {
+                has_governed = true;
+            }
+            if (has_dtor && has_governed) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool qore_class_private::checkPostExpiryConstruction(ExceptionSink* xsink, const char* operation) const {
+    auto check_cls = [xsink, operation](const qore_class_private* c) -> bool {
+        if (c->sys) {
+            return false;
+        }
+        const QoreProgram* p = c->spgm.load();
+        if (!p) {
+            // fail closed as isGovernedCode() does when the source Program cannot be read
+            return qore_sandbox_check_post_expiry_any(xsink, operation);
+        }
+        // Check a Program currently being deleted by this thread (to which no reference can be taken)
+        int del_rc = qore_sandbox_check_post_expiry_for_deleted_program(p, xsink, operation);
+        if (del_rc >= 0) {
+            return del_rc != 0;
+        }
+        // Another Program: read its sandboxes with a reference so it cannot be deleted concurrently
+        QoreProgram* ref = c->getReferencedSourceProgram();
+        if (!ref) {
+            // fail closed as isGovernedCode() does when the source Program is being deleted elsewhere
+            return qore_sandbox_check_post_expiry_any(xsink, operation);
+        }
+        QoreSandboxManager* own_ptr = nullptr;
+        QoreSandboxManager* creator_ptr = nullptr;
+        qore_program_private::get(*ref)->getSandboxManagerRefs(own_ptr, creator_ptr);
+        ref->deref();
+        ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+        if (!own && !creator) {
+            return false;
+        }
+        return qore_sandbox_check_post_expiry_for_manager(*own, *creator, xsink, operation);
+    };
+    if (check_cls(this)) {
+        return true;
+    }
+    if (scl) {
+        BCSMList::View v = scl->sml.view();
+        for (const auto& entry : v) {
+            if (!entry.second && check_cls(entry.first->priv)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool qore_class_private::isRestrictedDestructorCode() const {
     // builtin classes are trusted, also when a module created them while a sandboxed Program was current; the code of a
     // class of a trusted (governed) sandbox runs its destructor with the deferral of trusted code (qore#7737)
@@ -15668,9 +15753,9 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         QoreObjectDestructorBudgets budgets(provenance);
         if (hasDestructorPart()) {
             budgets.enterPart(*this);
-            // see above; the destructor of a class of a sandbox can be skipped in a deletion whose time is over, the
-            // native destructor of a builtin class never (qore#9751)
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
+            // see above; the destructor of a class of a sandbox can be skipped in a deletion/release whose time is
+            // over, the native destructor of a builtin class never (qore#9751, qore#9788)
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this, &de);
             if (!dch.skip()) {
                 budgets.destructorRuns();
                 if (destructor) {
@@ -15688,6 +15773,9 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
 
     assert(xsink || !de);
     if (xsink) {
+        if (de) {
+            qore_sandbox_suppress_duplicate_timeout(&de, xsink);
+        }
         xsink->assimilate(de);
     }
 }
@@ -15702,7 +15790,7 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this, &de);
         if (!dch.skip()) {
             if (budgets) {
                 budgets->destructorRuns();
@@ -15717,6 +15805,9 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
 
     assert(xsink || !de);
     if (xsink) {
+        if (de) {
+            qore_sandbox_suppress_duplicate_timeout(&de, xsink);
+        }
         xsink->assimilate(de);
     }
 }
@@ -15807,6 +15898,11 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     // (qore#8108); the common case is one pointer test, or three
     const qore_class_private* old_cls = qore_class_private::get(*old_priv->theclass);
     if (!old_cls->runtimeObjectCallOwnerLive() && old_cls->runtimeCheckObjectCallOwner("copy", xsink)) {
+        return nullptr;
+    }
+    // Rule 3 (qore#9788): check cheap thread-over flag before walking class hierarchy
+    if (qore_sandbox_seen() && qore_sandbox_has_over_on_thread() && old_cls->hasGovernedHierarchyDestructor()
+            && old_cls->checkPostExpiryConstruction(xsink, "object copy")) {
         return nullptr;
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -19532,6 +19628,8 @@ QoreValue UserMethodVariant::evalCheckedMethod(QoreObject* self, CodeEvaluationH
 QoreValue UserMethodVariant::evalSynchronizedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
         ExceptionSink* xsink) const {
     assert(synchronized);
+    // the object is kept until its gate has been left
+    QoreObjectWeakRefHolder self_hold(self);
     VRMutexOptionalLockHelper vrmolh(self
         ? qore_object_private::get(*self)->getGate()
         : ceh.getClass()->getGate(), xsink);
@@ -22338,7 +22436,7 @@ int QoreVarInfo::checkOwnerReleased(const char* name, ExceptionSink* xsink) cons
     if (!isOwnerReleasedForCaller()) {
         return 0;
     }
-    if (xsink) {
+    if (xsink && !qore_refuse_deleted_module_program(released_by_owner_id.load(std::memory_order_acquire), xsink)) {
         xsink->raiseException("PROGRAM-ERROR", "cannot access static variable '%s::%s'; the Program object that owns "
             "class '%s' has already been deleted and therefore cannot be accessed at runtime", owner_class_name, name,
             owner_class_name);

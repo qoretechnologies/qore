@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataField class definition
 
-/** AbstractDataField.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataField.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -321,6 +321,12 @@ public class AbstractDataField inherits Qore::Serializable {
             DataProviderSandboxState::takeForCallerTenant()
         */
         transient bool tenant_owned = False;
+
+        #! The build that created the field, if only that build changes it
+        /** Set by the constructor and by copy(); see checkChange() and
+            DataProviderSandboxState::runImmutableTypeBuild()
+        */
+        transient *int immutable_build;
     }
 
     private {
@@ -540,6 +546,7 @@ public class AbstractDataField inherits Qore::Serializable {
         shared_object = SandboxManager::createsSharedObjects();
         frozen = False;
         tenant_owned = False;
+        remove immutable_build;
         initTenantOwnership();
     }
 
@@ -549,9 +556,14 @@ public class AbstractDataField inherits Qore::Serializable {
     */
     private:internal initTenantOwnership() {
         # no call where no tenant build scope is open on the current thread (the cost of the common path)
-        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
-            tenant_owned = True;
-            shared_object = False;
+        if (Priv::_tenant_build_scope) {
+            if (DataProviderSandboxState::takeForCallerTenant(self)) {
+                tenant_owned = True;
+                shared_object = False;
+            } else if (*int id = DataProviderSandboxState::getImmutableBuildId()) {
+                immutable_build = id;
+                shared_object = False;
+            }
         }
     }
 
@@ -560,11 +572,14 @@ public class AbstractDataField inherits Qore::Serializable {
 
         @throw SANDBOX-REGISTRATION-ERROR the field is shared, and the caller is restricted or acts for restricted
         code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
-        field
+        field; or only the build that created the field changes it
         @throw SANDBOX-OBJECT-ACCESS-ERROR the tenant of an isolation domain owns the field, and the caller's sandbox
         does not own it
     */
     private checkChange() {
+        if (immutable_build && !DataProviderSandboxState::isInImmutableBuild(immutable_build)) {
+            DataProviderSandboxState::refuseImmutableChange(sprintf("change data field %y", getName()));
+        }
         if (shared_object || SandboxManager::isSharedObject(self)) {
             if (!DataProviderSandboxState::mayChangeShared(self)) {
                 DataProviderSandboxState::refuseSharedChange(sprintf("change data field %y", getName()));

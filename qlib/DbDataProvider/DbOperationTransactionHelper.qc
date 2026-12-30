@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbOperationTransactionHelper class definition
 
-/** DbOperationTransactionHelper.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* DbOperationTransactionHelper.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -24,26 +24,53 @@
 
 # private namespace
 namespace Priv {
-# private class; commits or rolls back only transactions started by the current operation
+# private class; commits or rolls back only transactions started by the current operation; a change in the transaction
+# of an open search is committed with the end of the search
 class DbOperationTransactionHelper {
     private {
         AbstractDatasource ds;
         bool in_trans;
+
+        # the number of the transaction in progress, or 0
+        int id;
+
+        # the exceptions that were active already are not errors of this operation
+        int exceptions = active_exception_count();
+
+        # was the failed operation undone with a savepoint?
+        bool undone = False;
     }
 
     constructor(AbstractTable table) {
-        ds = table.getDatasource();
-        in_trans = ds.currentThreadInTransaction();
+        init(table.getDatasource());
     }
 
     constructor(AbstractDatasource ds) {
+        init(ds);
+    }
+
+    private init(AbstractDatasource ds) {
         self.ds = ds;
         in_trans = ds.currentThreadInTransaction();
+        id = in_trans ? ds.currentThreadTransactionId() : 0;
+    }
+
+    # to be called when the failed operation was undone with a savepoint: earlier changes are not affected
+    setUndone() {
+        undone = True;
     }
 
     destructor() {
-        if (!in_trans && ds.currentThreadInTransaction()) {
-            if (active_exception()) {
+        bool failed = active_exception_count() > exceptions;
+        if (in_trans) {
+            # the transaction of an open search is committed with the end of the search (qore#10446)
+            if (!failed || !undone) {
+                DbSearchTransaction::setWrite(ds, id, failed);
+            }
+            return;
+        }
+        if (ds.currentThreadInTransaction()) {
+            if (failed) {
                 ds.rollback();
             } else {
                 ds.commit();

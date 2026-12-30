@@ -415,12 +415,12 @@
           "message": "Поля"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.short_desc": {
-          "source": "A map of field names to their configurations",
+          "source": "A map of field names to field configurations",
           "message": "Мапа імен полів та їхніх конфігурацій"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of field names to their configurations. Field names must be unique, non-empty strings of at most 64 bytes and must not start with `$`, which introduces a filter operator.\nNames starting with `_` are reserved: this covers `_id`, `_values`, `_sparse_values`, and every other underscore-prefixed name. Two reserved names are accepted, and only as the whole schema: `_values` (type `dense_vector`) and/or `_sparse_values` (type `sparse_vector`) with no other fields. Such a schema creates a classic vector index, which is read and written through the vectors API rather than the documents API — the same index that earlier API versions created from `dimension`, `metric`, and `vector_type`. Reserved fields do not accept a `description`. Any other field named with a leading `_`, or a reserved field combined with other fields, is rejected.\nThe map may not be empty: a schema with no fields is rejected with `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`.",
-          "message": "Мапа імен полів та їхніх конфігурацій. Імена полів мають бути унікальними, непорожніми рядками довжиною не більше 64 байтів і не повинні починатися з `$`, що вводить оператор фільтра.\nІмена, що починаються з `_`, зарезервовані: це покриває `_id`, `_values`, `_sparse_values` та кожне інше ім’я з підкресленням. Приймаються лише два зарезервовані імена, і лише як ціла схема: `_values` (тип `dense_vector`) і/або `_sparse_values` (тип `sparse_vector`) без інших полів. Така схема створює класичний векторний індекс, який читається та записується через API векторів, а не API документів — той самий індекс, який раніш створювалися з `dimension`, `metric` та `vector_type`. Зарезервовані поля не приймають `description`. Будь-яке інше поле з префіксом `_` або комбінація зарезервованого поля з іншими полями відхиляється.\nМапа не може бути порожньою: схема без полів відхиляється з `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`."
+          "source": "A map of field names to field configurations. Names are at most 64 bytes and can't start with `$`. Names starting with `_` are reserved; to create a vector index with the reserved `_values` and `_sparse_values` fields, see [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code).",
+          "message": "Мапа імен полів та їхніх конфігурацій. Довжина назви не може перевищувати 64 байти. Назва не може починатися з `$`. Назви, що починаються з `_`, зарезервовано. Як створити векторний індекс із зарезервованими полями `_values` і `_sparse_values`, описано в посібнику [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.display_name": {
           "source": "Deployment",
@@ -443,8 +443,8 @@
           "message": "Публічна хмара, у якій розміщується індекс"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.desc": {
-          "source": "The public cloud where the index is hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "Публічне хмарне середовище, де розміщено індекс.\nМожливі значення: `gcp`, `aws` або `azure`."
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Публічне хмарне середовище, де розміщено індекс.\n\nМожливі значення: `gcp`, `aws` або `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -663,8 +663,8 @@
           "message": "Читання по вимозі або спеціалізовані вузли читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type` та `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type`, `dedicated.scaling` та `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -691,7 +691,7 @@
           "message": "Конфігурація для виділеної пропускної здатності читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Конфігурація для виділеної пропускної здатності читання. Див. [цей довідник](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) для отримання додаткової інформації про налаштування виділеної пропускної здатності."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6UmVhZENhcGFjaXR5RGVkaWNhdGVkQ29uZmlnIzNlNzVkODkxZjE5NTA5NTFkNTdmYTFkNTIwZWFlOGEyOWEzZGM0ZjhlNDQ1NWExMWY5NTllNDJjYzQzMGE4MWQ.field.bWFudWFs.display_name": {
@@ -763,8 +763,8 @@
           "message": "Читання по вимозі або спеціалізовані вузли читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type` та `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type`, `dedicated.scaling` та `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -815,8 +815,8 @@
           "message": "Публічна хмара, у якій розміщується індекс"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.desc": {
-          "source": "The public cloud where you would like your index hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "Публічна хмара, у якій ви хочете розмістити індекс.\nМожливі значення: `gcp`, `aws` або `azure`."
+          "source": "The public cloud where you would like your index hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Публічна хмара, у якій ви хочете розмістити індекс.\n\nМожливі значення: `gcp`, `aws` або `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -1039,8 +1039,8 @@
           "message": "Мапа імен полів метаданих та їхніх конфігурацій"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
-          "message": "Мапа імен полів метаданих та їхніх конфігурацій. Ім’я поля має бути дійсним іменем метаданих. Ім’я поля має бути унікальним. Максимальна кількість оголошених полів — 50.\nІмена полів не можуть починатися з `$`, що вводить оператор фільтра. При створенні індексу імена, що починаються з `_`, також відхиляються (зарезервовані для внутрішнього використання)."
+          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
+          "message": "Мапа імен полів метаданих та їхніх конфігурацій. Ім’я поля має бути дійсним іменем метаданих. Ім’я поля має бути унікальним. Максимальна кількість оголошених полів — 50.\n\nІмена полів не можуть починатися з `$`, що вводить оператор фільтра. При створенні індексу імена, що починаються з `_`, також відхиляються (зарезервовані для внутрішнього використання)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
           "source": "Read capacity",
@@ -1063,8 +1063,8 @@
           "message": "Читання по вимозі або спеціалізовані вузли читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type` та `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type`, `dedicated.scaling` та `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1091,7 +1091,7 @@
           "message": "Конфігурація для виділеної пропускної здатності читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Конфігурація для виділеної пропускної здатності читання. Див. [цей довідник](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) для отримання додаткової інформації про налаштування виділеної пропускної здатності."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTpSZWFkQ2FwYWNpdHlEZWRpY2F0ZWRDb25maWcjM2U3NWQ4OTFmMTk1MDk1MWQ1N2ZhMWQ1MjBlYWU4YTI5YTNkYzRmOGU0NDU1YTExZjk1OWU0MmNjNDMwYTgxZA.field.bWFudWFs.display_name": {
@@ -1163,8 +1163,8 @@
           "message": "Читання по вимозі або спеціалізовані вузли читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type` та `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type`, `dedicated.scaling` та `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1363,8 +1363,8 @@
           "message": "Читання по вимозі або спеціалізовані вузли читання"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type` та `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type`, `dedicated.scaling` та `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1731,8 +1731,8 @@
           "message": "Назва відновленого індексу"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.desc": {
-          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "Назва індексу. Назва ресурсу має містити від 1 до 45 символів, починатися й закінчуватися буквено-цифровим символом і складатися лише з малих буквено-цифрових символів або «-».\n"
+          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "Назва індексу. Назва ресурсу має містити від 1 до 45 символів, починатися й закінчуватися буквено-цифровим символом і складатися лише з малих буквено-цифрових символів або «-»."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
           "source": "Deletion protection",
@@ -1795,8 +1795,8 @@
           "message": "Читання по вимозі або спеціалізовані вузли читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type` та `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type`, `dedicated.scaling` та `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1823,7 +1823,7 @@
           "message": "Конфігурація для виділеної пропускної здатності читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Конфігурація для виділеної пропускної здатності читання. Див. [цей довідник](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) для отримання додаткової інформації про налаштування виділеної пропускної здатності."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p5YjIwdFltRmphM1Z3OlJlYWRDYXBhY2l0eURlZGljYXRlZENvbmZpZyMzZTc1ZDg5MWYxOTUwOTUxZDU3ZmExZDUyMGVhZThhMjlhM2RjNGY4ZTQ0NTVhMTFmOTU5ZTQyY2M0MzBhODFk.field.bWFudWFs.display_name": {
@@ -1895,8 +1895,8 @@
           "message": "Читання по вимозі або спеціалізовані вузли читання"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type` та `dedicated.scaling`."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "Режим індексу. Можливі значення: `OnDemand` або `Dedicated`. За замовчуванням — `OnDemand`. Якщо встановлено `Dedicated`, необхідно вказати `dedicated.node_type`, `dedicated.scaling` та `dedicated.manual`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1913,6 +1913,86 @@
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOkRlZGljYXRlZA.desc": {
           "source": "Reads are served by dedicated nodes, for a predictable workload.  Requires `node_type` and `scaling` beside it.",
           "message": "Читання обслуговується окремими вузлами, для передбачуваного навантаження. Вимагає `node_type` та `scaling` поряд із ним."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.display_name": {
+          "source": "Deployment",
+          "message": "Розгортання"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.short_desc": {
+          "source": "Where to create the index",
+          "message": "Де створити індекс"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.desc": {
+          "source": "Where to create the index. Defaults to the cloud and region, or the BYOC environment, the backup was taken in.\n\n- `managed`: A serverless index in the given cloud and region. The cloud must match the backup's cloud.\n- `byoc`: A BYOC index. The environment must be the one the backup was taken in.",
+          "message": "Де створити індекс. За замовчуванням використовуються хмара й регіон або середовище BYOC, де створено резервну копію.\n\n- `managed`: Безсерверний індекс у вказаній хмарі та регіоні. Хмара має бути тією самою, що й для резервної копії.\n- `byoc`: Індекс BYOC. Середовище має бути тим самим, у якому створено резервну копію."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.display_name": {
+          "source": "Cloud",
+          "message": "Хмара"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.short_desc": {
+          "source": "The public cloud where the index is hosted",
+          "message": "Публічне хмарне середовище, де розміщено індекс"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.desc": {
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Публічне хмарне середовище, де розміщено індекс.\n\nМожливі значення: `gcp`, `aws` або `azure`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "Тип розгортання"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a managed (serverless) deployment",
+          "message": "Вказує, що це кероване (serverless) розгортання"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a managed (serverless) deployment. Must be `managed`.",
+          "message": "Вказує, що це кероване (serverless) розгортання. Має бути `managed`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOm1hbmFnZWQ.display_name": {
+          "source": "managed",
+          "message": "управління"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.display_name": {
+          "source": "Region",
+          "message": "Регіон"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.short_desc": {
+          "source": "The region where the index is hosted",
+          "message": "Регіон, у якому розміщено індекс"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.desc": {
+          "source": "The region where the index is hosted.",
+          "message": "Регіон, у якому розміщено індекс."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "Тип розгортання"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a BYOC deployment",
+          "message": "Вказує, що це розгортання BYOC"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a BYOC deployment. Must be `byoc`.",
+          "message": "Вказує, що це розгортання BYOC. Має бути `byoc`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOmJ5b2M.display_name": {
+          "source": "byoc",
+          "message": "byoc"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.display_name": {
+          "source": "Environment",
+          "message": "Середовище"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.short_desc": {
+          "source": "The BYOC environment where the index is hosted",
+          "message": "Середовище BYOC, де розміщено індекс"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.desc": {
+          "source": "The BYOC environment where the index is hosted.",
+          "message": "Середовище BYOC, де розміщено індекс."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.display_name": {
           "source": "List backup schedules",
@@ -2375,8 +2455,8 @@
           "message": "Назва нової колекції"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.desc": {
-          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "Назва колекції, яку слід створити. Назва ресурсу має містити від 1 до 45 символів, починатися й закінчуватися буквено-цифровим символом і складатися лише з малих буквено-цифрових символів або «-».\n"
+          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "Назва колекції, яку слід створити. Назва ресурсу має містити від 1 до 45 символів, починатися й закінчуватися буквено-цифровим символом і складатися лише з малих буквено-цифрових символів або «-»."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
           "source": "Source index",

@@ -38,10 +38,17 @@ public namespace ArgFrameMod {
     }
 
     #! takes the argument and returns a value that depends on it, so that its call is not dropped
-    /** an \c object parameter, which a compiled module calls natively through the fast entry of this module (a
-        parameter of a class is bound by the runtime path)
+    /** The parameter has the type \c auto, which takes every value as it is, so that a compiled module gives it a
+        temporary natively, through the fast entry of this module.  A parameter with another type takes the native call
+        only for an argument whose value is known to have the type (a literal, a constant, a checked local variable);
+        a new object is not one of these, and its call is made by the runtime path (see take_object())
     */
-    public int sub take(object r) {
+    public int sub take(auto r) {
+        return r.n.size();
+    }
+
+    #! as take(), with an \c object parameter, for which the runtime path binds a new object
+    public int sub take_object(object r) {
         return r.n.size();
     }
 }

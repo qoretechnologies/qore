@@ -31,7 +31,7 @@
 module FilePoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.4";
+    version = "2.6";
     desc = "Filesystem polling solution";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -191,6 +191,18 @@ module FilePoller {
     created, so they keep the contract of the host in which they are created.
 
     @section file_poller_relnotes FilePoller Release Notes
+
+    @subsection file_poller_2_6 FilePoller v2.6
+    - the file poller data providers cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
+
+    @subsection file_poller_2_5 FilePoller v2.5
+    - the polling thread ends without a type error when its weak reference to the poller has expired
+    - trusted code can change the directory of a data provider that was created in a sandbox:
+      @ref FilePoller::FilePollerDataProviderBase::updateConnectionObjects()
+      "FilePollerDataProviderBase::updateConnectionObjects()" raised \c PERMISSION-DENIED; it still does for some
+      providers, such as one that sandboxed code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS"
+      created itself
 
     @subsection file_poller_2_4 FilePoller v2.4
     - the internal cleanup that takes a lock also completes in a thread that is canceled
@@ -1146,7 +1158,10 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
             int interval;
             *code<nothing(int)> sleep_code;
             {
-                FilePoller p = ref.poller;
+                *FilePoller p = ref.poller;
+                if (!exists p) {
+                    break;
+                }
                 # the poller has been destroyed: the thread ends; only this check tells it from an error of the
                 # poll's own code
                 try {
@@ -1172,14 +1187,20 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
                 FilePoller::threadSleep(ref, interval, sleep_code);
             } catch (hash<ExceptionInfo> ex) {
                 FilePoller::clearRun(ref);
-                FilePoller p = ref.poller;
+                *FilePoller p = ref.poller;
+                if (!exists p) {
+                    break;
+                }
                 FilePoller::logPollError(p, ex);
                 break;
             }
         }
 
         try {
-            FilePoller p = ref.poller;
+            *FilePoller p = ref.poller;
+            if (!exists p) {
+                return;
+            }
             p.logInfo("polling finished");
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "OBJECT-ALREADY-DELETED") {
@@ -1452,8 +1473,22 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         EmbeddedFilePoller poller;
     }
 
+    private:internal {
+        #! If the provider was created under the policy of a sandbox, so that its handlers have no more access than that
+        bool created_in_policy = FilePollerDataProviderBase::isPolicyApplied();
+    }
+
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         string path = remove copts.path;
         string mask = remove copts.mask ?? ConstructorOptions.mask.default_value;
@@ -1497,7 +1532,19 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         poller = new EmbeddedFilePoller(self, path, mask, copts);
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the poller with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         delete poller;
     }
 
@@ -1522,7 +1569,20 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see
         @ref Util::check_caller_file_access() "check_caller_file_access()")
         @throw PERMISSION-DENIED the calling code is sandboxed (including through a policy barrier or system-policy
-        capability): the handlers of the files found act with the access of the poller's creator
+        capability): the handlers of the files found act with the access of the poller's creator; see below for a
+        provider that was created in a sandbox
+
+        @note Trusted code can change the directory of a provider that was created in a sandbox under the policy of
+        that sandbox, as its handlers then have only the access of that sandbox.  The call must come from trusted
+        code itself, not through a module.  It is refused with \c PERMISSION-DENIED:
+        - if the code of another sandbox called the trusted code; also if the code of the same sandbox did, when
+          trusted code created the provider for it
+        - for a provider of a class of sandboxed code
+        - for a provider that a system-policy capability created, which can have more access than the sandbox; one that
+          a trusted build created counts as a provider of trusted code
+        - for a provider that sandboxed code created in a %Program that is also restricted from the network, from
+          external information or from uncontrolled APIs (@ref Qore::PO_NO_UNCONTROLLED_APIS
+          "PO_NO_UNCONTROLLED_APIS"); the last does not matter if trusted code created the provider for it
     */
     updateConnectionObjects(object conn, object connobj) {
         if (!(connobj instanceof Dir)) {
@@ -1537,11 +1597,41 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         # the handlers of the files that the poller finds in the new directory move or delete them with the access
         # of the poller's creator, not of the caller: sandboxed code cannot change the directory
         # (isSandboxed() also sees a sandbox through a policy barrier and needs no UNCONTROLLED_API)
-        if (SandboxManager::isSandboxed()) {
+        if (SandboxManager::isSandboxed() && !isOwnSandboxOnly()) {
             throw "PERMISSION-DENIED", "the directory of a file poller connection update cannot be used: the calling "
                 "code is sandboxed";
         }
         poller.setPath(new_path);
+    }
+
+    #! Returns @ref True if the policy of a sandbox applies to the running code
+    /** @ref False under a policy barrier, in a trusted build, and if it cannot be found out.  The call is made at run
+        time, as code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" could not load the module
+        otherwise; the options of the running code count then, so the answer to such code is @ref False
+    */
+    private:internal static bool isPolicyApplied() {
+        try {
+            return call_static_method("SandboxManager", "isGoverned");
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    #! Returns @ref True if the running call is sandboxed only as this provider was created for sandboxed code
+    /** That is, trusted code made the call: @ref False if the caller is not known or is sandboxed, or if it made the
+        call with a call reference or a closure of sandboxed code, and for a provider of a class of sandboxed code,
+        which can make the call itself in its methods.  Also @ref False if trusted code makes the call for the code of
+        another sandbox, and for a provider that can have more access than the sandbox that it was created for.
+    */
+    private:internal bool isOwnSandboxOnly() {
+        if (!created_in_policy || !SandboxManager::isGovernedObject(self)
+            || SandboxManager::isFromSandboxedProgram(self) || SandboxManager::isCallingCodeSandboxed()
+            || !SandboxManager::isObjectOwnedByCaller(self)) {
+            return False;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        # the frames of a module that is not library code are not restricted, also if a sandbox loaded it by its path
+        return caller && !caller.restricted && !caller.library && !exists caller."module";
     }
 
     #! Calls the given code with its file-system access confined to the polled directory

@@ -251,6 +251,12 @@ class GateTarget inherits HttpAsyncTarget {
         *code session_register;
         #! gets an entry when a persistent session has registered its queue
         Queue registered();
+        #! the queue of the persistent session; the entry {"type": "end"} ends the session
+        *Queue session_queue;
+        #! True if the persistent session waits for its gate again before it returns
+        bool hold_session = False;
+        #! gets an entry when a persistent session has removed its queue
+        Queue deregistered();
         #! gets an entry for each request whose collected body was discarded
         Queue aborted();
         #! gets an entry when the body of a request for /late/collect is going to be collected before its dispatch
@@ -487,9 +493,13 @@ class GateTarget inherits HttpAsyncTarget {
         }
         # canceledSessionTest() cancels the thread in the registration
         clear_thread_cancel();
+        session_queue = q;
         registered.push(True);
         for (int i = 0; i < session_requests; ++i) {
             hash<auto> msg = q.get(HangGuard);
+            if (msg.type == "end") {
+                break;
+            }
             hash<auto> rh = msg.conn_info.header_info;
             if (h.http3) {
                 info.sock.submitQuicResponse(rh.session_id, rh.stream_id, 200, {"content-type": "text/plain"}, "s");
@@ -501,6 +511,11 @@ class GateTarget inherits HttpAsyncTarget {
             h.io_wake();
         }
         h.deregister_persistent_queue(key);
+        deregistered.push(True);
+        if (hold_session) {
+            # keeps its place until the test has seen the request wait
+            getGate("/session").get(HangGuard);
+        }
         return <HttpRequestResultInfo>{"code": 200, "hdr": {"content-type": "text/plain"}, "body": "end"};
     }
 
@@ -776,6 +791,8 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
                 (p, o, \stopCollectedTest()));
             addTestCase(p + ": the filter of a persistent session", \runDbg(),
                 (p, {"max_connection_handler_threads": 1}, \sessionFilterTest()));
+            addTestCase(p + ": a persistent session that ends while a request is offered to it", \runDbg(),
+                (p, o, \sessionEndsTest()));
             addTestCase(p + ": a target deleted while a request waits", \runDbg(), (p, o, \deletedWaitingTest()));
             addTestCase(p + ": a stop serves the requests that wait", \runDbg(), (p, o, \stopTest()));
             addTestCase(p + ": a stop refuses the requests that wait at its deadline", \runDbg(),
@@ -2297,6 +2314,43 @@ sub start(object producer, *code at_end) {
         foreach HttpClientIo::HttpClientStreamHandle i in (others) {
             # the handler of /gate/throw raises an exception itself
             assertEq(($# == 2 || $# == 4) ? 500 : 200, readStatus(i), "a request is answered");
+        }
+        checkServed();
+    }
+
+    #! A session that ends after a request was found to be for it does not get the request
+    /** The request is served as others are
+    */
+    private sessionEndsTest() {
+        # with a free handler thread, and with none, so that the request waits then
+        foreach int others in ((1, Limit - 1)) {
+            hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(others);
+            gate.hold_session = True;
+            int asked;
+            gate.session_filter = bool sub (hash<auto> hdr) {
+                # the session takes no request after this, but this one was found for it already
+                if (!asked++) {
+                    gate.session_queue.push({"type": "end"});
+                    gate.deregistered.get(HangGuard);
+                }
+                return True;
+            };
+            HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+            assertEq("/session", gate.entered.get(HangGuard));
+            gate.getGate("/session").push(True);
+            gate.registered.get(HangGuard);
+            HttpClientIo::HttpClientStreamHandle ok = start("GET", "/ok");
+            if (others == Limit - 1) {
+                expect("wait");
+            }
+            gate.getGate("/session").push(True);
+            assertEq(200, readStatus(ok), "the request is served");
+            assertEq("/ok", gate.entered.get(HangGuard), "the request has a handler of its own");
+            assertEq(1, asked, "the request was offered to the session once");
+            assertEq(200, readStatus(s), "the session ends");
+            finish(h);
+            expect("release", others + 2);
+            checkPlaces(0, 0);
         }
         checkServed();
     }

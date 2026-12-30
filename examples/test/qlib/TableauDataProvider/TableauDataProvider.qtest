@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../TestCertificates.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -35,6 +36,7 @@
 %requires RestClient
 
 %requires json
+%requires reflection
 
 %requires TableauRestClient
 %requires TableauDataProvider
@@ -56,6 +58,38 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         int expire_session;
         #! the number of requests still to be answered with 429 Too Many Requests
         int rate_limited;
+        #! with @ref True, a sign-in ends the session before it, as with an access token of Tableau
+        bool one_session;
+        #! with @ref True, sign-ins are refused
+        bool refuse_sign_in;
+        #! how long a sign-in takes
+        date sign_in_time = 0s;
+        #! sign-ins wait until this counter is zero
+        *Counter hold_sign_in;
+        #! the answer to a request for a new webhook, if it is not a new webhook
+        *hash<HttpResponseInfo> webhook_response;
+        #! the names of the webhooks that exist by their ID
+        hash<string, string> webhooks = {};
+        #! the number of new webhooks whose answer is lost: it arrives when @ref hold_answers is zero
+        int lost_answers = 0;
+        #! holds the lost answers
+        *Counter hold_answers;
+        #! the status of an answer that a gateway sends for a new webhook
+        *int gateway_status;
+        #! with @ref True, the answer for a new webhook has no ID
+        bool leave_out_id;
+        #! with @ref True, the list of the webhooks is refused
+        bool refuse_list;
+        #! the webhooks that Tableau refuses to delete
+        list<string> keep_webhooks = ();
+        #! with @ref True, this refusal has no error of Tableau in its body
+        bool plain_refusals;
+        #! the number of webhooks created
+        int webhook_count;
+        #! the projects and data sources of the site, the oldest first; without any, there is one project
+        list<hash<auto>> records = ();
+        #! the page of the records that is refused
+        *int refused_page;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -69,15 +103,30 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
         if (hdr.path =~ /auth\/signin$/) {
-            ++sign_ins;
+            usleep(sign_in_time);
+            if (hold_sign_in) {
+                hold_sign_in.waitForZero(20s);
+            }
+            int session = ++sign_ins;
+            if (refuse_sign_in) {
+                return <HttpResponseInfo>{
+                    "code": 401,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"error": {"summary": "Signin Error", "code": "401001"}}),
+                };
+            }
             return <HttpResponseInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeJson},
-                "body": make_json({"credentials": {"token": "session-" + sign_ins, "site": {"id": "site-1"}}}),
+                "body": make_json({"credentials": {"token": "session-" + session, "site": {"id": "site-1"}}}),
             };
         }
+        bool ended = one_session && hdr."x-tableau-auth" != "session-" + sign_ins;
         if (expire_session > 0) {
             --expire_session;
+            ended = True;
+        }
+        if (ended) {
             return <HttpResponseInfo>{
                 "code": 401,
                 "hdr": {"Content-Type": MimeTypeJson},
@@ -99,12 +148,67 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"error": {"summary": "Resource Not Found", "code": "404002"}}),
             };
         }
+        if (hdr.path =~ /\/webhooks$/ && hdr.method == "POST") {
+            if (webhook_response) {
+                return webhook_response;
+            }
+            string id = "webhook-" + ++webhook_count;
+            webhooks{id} = requests.last().body.webhook.name;
+            if (lost_answers > 0) {
+                --lost_answers;
+                hold_answers.waitForZero(20s);
+            }
+            if (gateway_status) {
+                return <HttpResponseInfo>{"code": gateway_status, "body": "no answer"};
+            }
+            return <HttpResponseInfo>{
+                "code": 201,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"webhook": requests.last().body.webhook + (leave_out_id ? {} : {"id": id})}),
+            };
+        }
+        if (hdr.path =~ /\/webhooks$/) {
+            return <HttpResponseInfo>{
+                "code": refuse_list ? 403 : 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"webhooks": {
+                    "webhook": (map (
+                        "id": $1.key,
+                        "name": $1.value,
+                        "event": "webhook-source-event-datasource-created",
+                    ), webhooks.pairIterator()),
+                }}),
+            };
+        }
+        if (*string id = (hdr.path =~ x/\/webhooks\/([^\/]+)$/)[0]) {
+            if (inlist(id, keep_webhooks)) {
+                if (plain_refusals) {
+                    return <HttpResponseInfo>{"code": 403, "hdr": {"Content-Type": "text/plain"}, "body": "no access"};
+                }
+                return <HttpResponseInfo>{
+                    "code": 403,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"error": {"summary": "Forbidden", "code": "403004"}}),
+                };
+            }
+            if (hdr.method != "DELETE" || !remove webhooks{id}) {
+                return <HttpResponseInfo>{
+                    "code": 404,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"error": {"summary": "Resource Not Found", "code": "404038"}}),
+                };
+            }
+            return <HttpResponseInfo>{"code": 204};
+        }
         if (hdr.method == "POST") {
             return <HttpResponseInfo>{
                 "code": 201,
                 "hdr": {"Content-Type": MimeTypeJson},
                 "body": make_json({"project": {"id": "p2", "name": "New"}}),
             };
+        }
+        if (records) {
+            return getRecordPage(decode_url(hdr.path));
         }
         return <HttpResponseInfo>{
             "code": 200,
@@ -114,6 +218,111 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
                 "projects": {"project": ({"id": "p1", "name": "Default"},)},
             }),
         };
+    }
+
+    #! Returns a page of the records that the filter selects, in the order of the request, as Tableau does
+    private hash<HttpResponseInfo> getRecordPage(string path) {
+        int page = int((path =~ x/pageNumber=([0-9]+)/)[0]);
+        if (page == refused_page) {
+            return <HttpResponseInfo>{
+                "code": 400,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"error": {"summary": "Bad Request", "code": "400006"}}),
+            };
+        }
+        list<hash<auto>> all = records;
+        if (*string since = (path =~ x/filter=createdAt:gte:([^&]+)/)[0]) {
+            all = select all, $1.createdAt >= since;
+        }
+        if (path =~ /sort=createdAt:desc/) {
+            all = reverse(all);
+        }
+        int first = (page - 1) * 100;
+        string type = path =~ /\/projects\?/ ? "project" : "datasource";
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({
+                "pagination": {
+                    "pageNumber": string(page),
+                    "pageSize": "100",
+                    "totalAvailable": string(all.size()),
+                },
+                type + "s": {type: first < all.size() ? all[first..first + 99] : ()},
+            }),
+        };
+    }
+}
+
+#! An observer that keeps the events of a trigger
+class EventObserver inherits DataProvider::Observer {
+    public {
+        #! the events received
+        list<hash<auto>> events = ();
+        #! how many of the next events cannot be handled
+        int failures = 0;
+        #! the number of times that the observer was called
+        int calls = 0;
+        #! how long the observer needs for an event
+        date duration = 0s;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        ++calls;
+        usleep(duration);
+        if (failures > 0) {
+            --failures;
+            throw "TEST-ERROR", "the event cannot be handled";
+        }
+        events += {"id": event_id, "data": data_};
+    }
+}
+
+#! A Tableau REST client that records its waits for a new session instead of waiting
+class RecordingTableauRestClientIo inherits TableauRestClient::TableauRestClientIo {
+    public {
+        #! the waits before a request is repeated
+        list<date> waits = ();
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient::TableauRestClientIo(opts) {
+    }
+
+    private waitForSession(date delay) {
+        waits += delay;
+    }
+}
+
+#! A synchronous Tableau REST client that records its waits for a new session instead of waiting
+class RecordingTableauRestClient inherits TableauRestClient::TableauRestClient {
+    public {
+        #! the waits before a request is repeated
+        list<date> waits = ();
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient::TableauRestClient(opts, True) {
+    }
+
+    private waitForSession(date delay) {
+        waits += delay;
+    }
+}
+
+#! A log appender that keeps the messages, each with its level
+class MessageAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        #! the messages, in order
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("messages", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            messages += params.toString();
+        }
     }
 }
 
@@ -133,6 +342,24 @@ class CountingTableauRestClientIo inherits TableauRestClient::TableauRestClientI
     }
 }
 
+#! A Tableau REST client whose next request ends with an error before it is sent
+class UnsentTableauRestClientIo inherits TableauRestClient::TableauRestClientIo {
+    public {
+        #! the code of the error
+        *string error;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient::TableauRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (*string err = remove error) {
+            throw err, "the request is not sent";
+        }
+        return TableauRestClient::TableauRestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
 #! A Tableau data provider that records its waits for the rate limit instead of waiting
 class RecordingTableauDataProvider inherits TableauDataProvider::TableauDataProvider {
     public {
@@ -148,13 +375,34 @@ class RecordingTableauDataProvider inherits TableauDataProvider::TableauDataProv
     }
 }
 
+#! A Tableau data provider that checks a given response
+class CheckingTableauDataProvider inherits TableauDataProvider::TableauDataProvider {
+    constructor(TableauRestClient::TableauRestClientIo rest) : TableauDataProvider(rest) {
+    }
+
+    check(hash<auto> response) {
+        checkResponse(response);
+    }
+}
+
 public class TableauDataProviderTest inherits QUnit::Test {
+    public {
+        #! The start of the polling triggers, 10:00 UTC, in another time zone than that of the requests
+        const WatchStart = 2026-11-02T12:00:00+02:00;
+    }
+
     private {
         #! Tableau REST client for integration tests
         *TableauRestClient::TableauRestClientIo client;
 
         #! Logger for verbose output
         Logger logger;
+
+        #! What a trigger asked for when it got an address for its events
+        *hash<auto> endpoint;
+
+        #! The addresses for events that were removed
+        list<string> removed_endpoints = ();
 
         #! Custom command-line options
         const MyOpts = Opts + {
@@ -183,12 +431,23 @@ public class TableauDataProviderTest inherits QUnit::Test {
         addTestCase("child provider tests", \childProviderTests());
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("trigger example data tests", \triggerExampleDataTests());
+        addTestCase("webhook trigger tests", \webhookTriggerTests());
+        addTestCase("refused webhook tests", \refusedWebhookTests());
+        addTestCase("webhooks whose answer is lost", \lostWebhookTests());
+        addTestCase("failed delivery tests", \failedDeliveryTests());
+        addTestCase("session tests", \sessionTests());
+        addTestCase("session owner tests", \ownerTests());
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("new projects", \newRecordTests(), ("projects",));
+        addTestCase("new data sources", \newRecordTests(), ("datasources",));
+        addTestCase("more new projects than one look reads", \manyRecordsTest());
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("transport retry tests", \transportRetryTests());
+        addTestCase("a request that waits for another sign-in", \waitRetryTests());
+        addTestCase("which responses are errors", \errorResponseTests());
         addTestCase("example data request tests", \exampleDataRequestTests());
         addTestCase("name resolution tests", \nameResolutionTests());
 
@@ -803,6 +1062,766 @@ public class TableauDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! Starts a local Tableau server and returns its handler, a data provider for it, its options, and the server
+    private hash<auto> startTableau() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeTableauHandler handler();
+        server.setHandler("tableau", "", NOTHING, handler);
+        server.setDefaultHandler("tableau", handler);
+        hash<auto> opts = {
+            "url": "http://127.0.0.1:" + port + "/api/3.27",
+            "token_name": "pat-name",
+            "token_secret": "pat-secret",
+        };
+        return {
+            "server": server,
+            "handler": handler,
+            "opts": opts,
+            "provider": new TableauDataProvider::TableauDataProvider(new TableauRestClient::TableauRestClientIo(opts)),
+        };
+    }
+
+    #! Registers the functions that give a trigger an address for its events
+    /** They can be registered only once, so the state is kept in the object
+    */
+    private registerWebhookFunctions() {
+        remove endpoint;
+        removed_endpoints = ();
+        if (!DataProviderWebhook::hasWebhookSupport()) {
+            DataProviderWebhook::registerWebhookApis(
+                hash<auto> sub (hash<auto> config) {
+                    endpoint = config;
+                    return {"url": "https://qore.example.com/hooks/1", "ctx": "ctx-1"};
+                },
+                sub (hash<auto> info) {
+                    removed_endpoints += info.url;
+                }
+            );
+        }
+    }
+
+    #! The triggers create a webhook, report its events, and delete it again
+    webhookTriggerTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+
+        foreach hash<auto> i in (EventNameToTableauType.pairIterator()) {
+            tableau.handler.requests = ();
+            removed_endpoints = ();
+            object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx(i.key);
+            EventObserver observer();
+            trigger.registerObserver(observer);
+            assertEq(0, tableau.handler.webhooks.size(), i.key + ": no webhook before the start");
+            trigger.observersReady();
+
+            # the request is as in the documentation of Tableau's REST API ("Notifications Methods")
+            hash<auto> request = tableau.handler.requests.last();
+            assertEq("POST", request.method, i.key);
+            assertEq("api/3.27/sites/site-1/webhooks", request.path, i.key);
+            assertEq(("webhook",), keys request.body, i.key);
+            hash<auto> webhook = request.body.webhook;
+            assertEq(("event", "name", "webhook-destination"), sort(keys webhook), i.key);
+            assertEq(i.value, webhook.event, i.key);
+            assertRegex("^Qore " + i.key + " [a-zA-Z0-9]{12}$", webhook.name, i.key);
+            assertEq({"webhook-destination-http": {"method": "POST", "url": "https://qore.example.com/hooks/1"}},
+                webhook."webhook-destination", i.key);
+            assertEq(1, tableau.handler.webhooks.size(), i.key + ": one webhook");
+            assertEq("POST", endpoint.method, i.key);
+
+            # an event as in the documentation of Tableau's webhooks ("Trigger Events and Payload")
+            hash<auto> payload = parse_json(make_json({
+                "resource": i.key =~ /refresh/ ? "EXTRACTS" : "DATASOURCE",
+                "event_type": i.value,
+                "resource_name": "Sales",
+                "site_luid": "site-1",
+                "resource_luid": "ds-1",
+                "created_at": "2018-11-15T17:14:45Z",
+            }));
+            endpoint.callback(payload);
+            assertEq(1, observer.events.size(), i.key + ": the event is reported");
+            assertEq(i.key, observer.events[0].id);
+            assertEq(payload + {"created_at": 2018-11-15T17:14:45Z}, observer.events[0].data, i.key);
+            AbstractDataProviderType type = trigger.getEventTypes(){i.key}.type;
+            assertEq(observer.events[0].data, type.acceptsValue(observer.events[0].data), i.key + ": as declared");
+
+            # the example of the trigger looks like an event
+            assertEq(payload.resource, trigger.getExampleEventData(i.key).resource, i.key);
+            assertEq(sort(keys payload), sort(keys trigger.getExampleEventData(i.key)), i.key);
+
+            # Tableau can send an event again; for updates it does not say if the time is the one of the update
+            endpoint.callback(payload);
+            assertEq(i.key == "datasource-updated" ? 2 : 1, observer.events.size(), i.key + ": the event sent again");
+            int count = observer.events.size();
+            endpoint.callback(payload + {"created_at": "2018-11-15T17:14:46Z"});
+            assertEq(++count, observer.events.size(), i.key + ": another event of the same datasource");
+            endpoint.callback(payload + {"resource_luid": "ds-2"});
+            assertEq(++count, observer.events.size(), i.key + ": an event of another datasource");
+
+            # nothing else is reported
+            endpoint.callback(payload + {"event_type": "WorkbookCreated", "resource_luid": "ds-3"});
+            endpoint.callback(payload + {"site_luid": "site-2", "resource_luid": "ds-3"});
+            endpoint.callback(payload - "site_luid" + {"resource_luid": "ds-3"});
+            endpoint.callback({});
+            assertEq(count, observer.events.size(), i.key + ": other events are ignored");
+
+            # a time that cannot be read does not lose the event
+            endpoint.callback(payload + {"created_at": "?", "resource_luid": "ds-4"});
+            assertEq(++count, observer.events.size(), i.key + ": an event without a readable time");
+            assertFalse(observer.events.last().data.hasKey("created_at"), i.key);
+
+            trigger.stopEvents();
+            request = tableau.handler.requests.last();
+            assertEq("DELETE", request.method, i.key);
+            assertRegex("^api/3.27/sites/site-1/webhooks/webhook-[0-9]+$", request.path, i.key);
+            assertEq(0, tableau.handler.webhooks.size(), i.key + ": the webhook is deleted");
+            assertEq(("https://qore.example.com/hooks/1",), removed_endpoints, i.key);
+
+            # stopping again does nothing
+            count = tableau.handler.requests.size();
+            trigger.stopEvents();
+            assertEq(count, tableau.handler.requests.size(), i.key);
+            assertEq(1, removed_endpoints.size(), i.key);
+
+            # the trigger can be started again, and deletes its webhook with the object
+            trigger.observersReady();
+            assertEq(1, tableau.handler.webhooks.size(), i.key + ": started again");
+            delete trigger;
+            assertEq(0, tableau.handler.webhooks.size(), i.key + ": deleted with the trigger");
+            assertEq(2, removed_endpoints.size(), i.key);
+        }
+
+        # a webhook that somebody deleted in Tableau does not keep the trigger from stopping
+        object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx("datasource-created");
+        trigger.observersReady();
+        tableau.handler.webhooks = {};
+        removed_endpoints = ();
+        trigger.stopEvents();
+        assertEq(("https://qore.example.com/hooks/1",), removed_endpoints);
+
+        # only the events that were reported last are remembered
+        EventObserver observer();
+        trigger.registerObserver(observer);
+        trigger.observersReady();
+        hash<auto> payload = {"event_type": "DatasourceCreated", "site_luid": "site-1"};
+        int max = TableauWebhookEventDataProviderBase::MaxSeenEvents;
+        map endpoint.callback(payload + {"resource_luid": "ds-" + $1}), xrange(0, max + 1);
+        int reported = observer.events.size();
+        assertGt(max - 1, reported);
+        endpoint.callback(payload + {"resource_luid": "ds-" + max});
+        assertEq(reported, observer.events.size(), "the last event is remembered");
+        endpoint.callback(payload + {"resource_luid": "ds-0"});
+        assertEq(reported + 1, observer.events.size(), "the first event is not remembered anymore");
+        trigger.stopEvents();
+
+        # the forms have no option that has no effect
+        hash<string, hash<DataProviderActionInfo>> actions = map {$1.action: $1},
+            DataProviderActionCatalog::getActions(TableauDataProvider::AppName);
+        map assertFalse((actions{$1}.options ?? {}).hasKey("poll_interval"), $1), keys EventNameToTableauType;
+        assertTrue(actions."watch-projects".options.hasKey("poll_interval"));
+    }
+
+    #! A trigger whose webhook is refused does not start, and says why
+    refusedWebhookTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx("datasource-created");
+
+        tableau.handler.webhook_response = <HttpResponseInfo>{
+            "code": 403,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"error": {
+                "summary": "Forbidden",
+                "detail": "The user is not an administrator",
+                "code": "403157",
+            }}),
+        };
+        assertThrows("REST-RESPONSE-ERROR", "DatasourceCreated events: The user is not an administrator "
+            "\\(code: 403157\\).*administrator.*HTTPS", \trigger.observersReady());
+        assertEq(("https://qore.example.com/hooks/1",), removed_endpoints, "the address is removed");
+        assertEq("POST", tableau.handler.requests.last().method, "a refused webhook is not looked for");
+
+        # only a summary
+        tableau.handler.webhook_response.body = make_json({"error": {"summary": "Bad Request"}});
+        assertThrows("REST-RESPONSE-ERROR", "DatasourceCreated events: Bad Request;", \trigger.observersReady());
+
+        # no reason
+        tableau.handler.webhook_response.body = make_json({});
+        assertThrows("REST-RESPONSE-ERROR", "DatasourceCreated events: .*403", \trigger.observersReady());
+
+        # an answer without the ID of the webhook, which could not be deleted later
+        tableau.handler.webhook_response.code = 201;
+        assertThrows("TABLEAU-WEBHOOK-ERROR", "no ID", \trigger.observersReady());
+        assertEq(4, removed_endpoints.size(), "the address is removed each time");
+
+        # nothing is left to delete
+        int count = tableau.handler.requests.size();
+        trigger.stopEvents();
+        assertEq(count, tableau.handler.requests.size());
+        assertEq(4, removed_endpoints.size());
+
+        # it can be started when the reason is gone
+        remove tableau.handler.webhook_response;
+        trigger.observersReady();
+        assertEq(1, tableau.handler.webhooks.size());
+        trigger.stopEvents();
+        assertEq(0, tableau.handler.webhooks.size());
+    }
+
+    #! A webhook that Tableau made without an answer is deleted
+    lostWebhookTests() {
+        checkJson();
+        registerWebhookFunctions();
+        date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
+        on_exit DataProviderRetryUtil::setTransportRetryDelayUnit(orig_unit);
+        DataProviderRetryUtil::setTransportRetryDelayUnit(0s);
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        handler.hold_answers = new Counter(1);
+        on_exit handler.hold_answers.dec();
+        # the webhook of another trigger for the same events
+        const auto Other = {"other": "Qore datasource-created abcdefghijkl"};
+        handler.webhooks = Other;
+        TableauRestClient::TableauRestClientIo rest(tableau.opts);
+        # signs in without a limit for the answer
+        rest.restGet("projects");
+        rest.setTimeout(1s);
+        object trigger = (new TableauDataProvider::TableauDataProvider(rest)).getChildProviderEx("events")
+            .getChildProviderEx("datasource-created");
+        EventObserver observer();
+        trigger.registerObserver(observer);
+
+        # the request is made again, and the first webhook is deleted at once
+        handler.lost_answers = 1;
+        handler.requests = ();
+        trigger.observersReady();
+        assertEq(("POST webhooks", "POST webhooks", "GET webhooks", "DELETE webhooks/webhook-1"), getLines(handler));
+        assertEq(("other", "webhook-2"), sort(keys handler.webhooks));
+        assertEq(handler.requests[0].body, handler.requests[1].body, "the same name");
+        # the first request can arrive in Tableau later than the list
+        handler.webhooks.late = handler.webhooks."webhook-2";
+        handler.requests = ();
+        trigger.stopEvents();
+        assertEq(("DELETE webhooks/webhook-2", "GET webhooks", "DELETE webhooks/late"), getLines(handler));
+        assertEq(Other, handler.webhooks);
+
+        # if the list is refused, the trigger works, and the webhook is deleted when the trigger stops
+        handler.lost_answers = 1;
+        handler.refuse_list = True;
+        trigger.observersReady();
+        assertEq(3, handler.webhooks.size(), "the list is refused");
+        handler.refuse_list = False;
+        trigger.stopEvents();
+        assertEq(Other, handler.webhooks, "deleted at the stop");
+
+        # a webhook that Tableau does not delete is not logged as deleted, also if the client passes error responses on
+        foreach int variant in (xrange(0, 4)) {
+            bool passthru = (variant & 1) == 1;
+            handler.plain_refusals = (variant & 2) == 2;
+            string label = sprintf("error_passthru: %y, plain refusals: %y", passthru, handler.plain_refusals);
+            TableauRestClient::TableauRestClientIo other_rest(tableau.opts + {"error_passthru": passthru});
+            other_rest.restGet("projects");
+            other_rest.setTimeout(1s);
+            object other_trigger = (new TableauDataProvider::TableauDataProvider(other_rest))
+                .getChildProviderEx("events").getChildProviderEx("datasource-created");
+            MessageAppender appender();
+            Logger log("tableau", LoggerLevel::getLevelInfo());
+            log.addAppender(appender);
+            other_trigger.setLogger(log);
+            other_trigger.registerObserver(observer);
+            handler.lost_answers = 1;
+            string lost = "webhook-" + (handler.webhook_count + 1);
+            handler.keep_webhooks = (lost,);
+            other_trigger.observersReady();
+            assertEq((), (map $1, appender.messages, $1 =~ /Deleted the webhook/), label);
+            assertRegex("^WARN .*Cannot find or delete a webhook with the name .* that is not used: .*"
+                "(HTTP 403|HTTP status 403|Forbidden)", appender.messages.last(), label);
+            # it is deleted when the trigger stops
+            handler.keep_webhooks = ();
+            other_trigger.stopEvents();
+            assertRegex("Deleted the webhook \"" + lost, appender.messages.last(), label);
+            assertEq(Other, handler.webhooks, label);
+
+            # the log also has a list that Tableau refuses
+            handler.lost_answers = 1;
+            handler.refuse_list = True;
+            other_trigger.observersReady();
+            assertRegex("^WARN .*Cannot find or delete a webhook with the name .* that is not used: .*403",
+                appender.messages.last(), label);
+            handler.refuse_list = False;
+            other_trigger.stopEvents();
+            assertEq(Other, handler.webhooks, label);
+        }
+
+        # the trigger does not start
+        foreach string reason in ("no answer at all", "gateway", "no ID") {
+            handler.lost_answers = reason == "no answer at all" ? TableauDataProvider::MaxRetries + 1 : 0;
+            handler.gateway_status = reason == "gateway" ? 504 : NOTHING;
+            handler.leave_out_id = reason == "no ID";
+            handler.requests = ();
+            *hash<ExceptionInfo> error;
+            try {
+                trigger.observersReady();
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertRegex("cannot create a Tableau webhook", error.desc, reason);
+            assertEq(reason == "no answer at all" ? TableauDataProvider::MaxRetries + 1 : 1,
+                (map $1, getLines(handler), $1 == "POST webhooks").size(), reason);
+            assertEq(Other, handler.webhooks, reason + ": no webhook stays");
+        }
+
+        # a webhook with an answer is not looked for
+        remove handler.gateway_status;
+        handler.leave_out_id = False;
+        handler.requests = ();
+        trigger.observersReady();
+        trigger.stopEvents();
+        assertRegex("^POST webhooks,DELETE webhooks/webhook-[0-9]+$", getLines(handler).join(","));
+        assertEq(Other, handler.webhooks);
+
+        # nor is one whose first request was not sent
+        foreach string err in (("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "TABLEAU-SESSION-TIMEOUT")) {
+            UnsentTableauRestClientIo unsent(tableau.opts);
+            trigger = (new TableauDataProvider::TableauDataProvider(unsent)).getChildProviderEx("events")
+                .getChildProviderEx("datasource-created");
+            trigger.registerObserver(observer);
+            unsent.error = err;
+            handler.requests = ();
+            trigger.observersReady();
+            assertNothing(unsent.error, err);
+            trigger.stopEvents();
+            assertRegex("^POST webhooks,DELETE webhooks/webhook-[0-9]+$", getLines(handler).join(","), err);
+        }
+    }
+
+    #! Returns the methods and paths of the requests for the site
+    private static list<string> getLines(FakeTableauHandler handler) {
+        return map $1.method + " " + regex_subst($1.path, "^api/3.27/sites/site-1/", ""), handler.requests;
+    }
+
+    #! An event whose handling fails is refused, so that Tableau sends it again
+    failedDeliveryTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        MessageAppender appender();
+        Logger log("tableau", LoggerLevel::getLevelInfo());
+        log.addAppender(appender);
+
+        foreach string name in (("datasource-created", "datasource-updated")) {
+            object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx(name);
+            trigger.setLogger(log);
+            EventObserver observer();
+            trigger.registerObserver(observer);
+            trigger.observersReady();
+            # the address is the only protection of a trigger, so the log does not have it
+            assertRegex("Created the webhook", appender.messages.last(), name);
+            assertNRegex("hooks/1", appender.messages.last(), name);
+            appender.messages = ();
+
+            hash<auto> payload = {
+                "event_type": EventNameToTableauType{name},
+                "site_luid": "site-1",
+                "created_at": "2018-11-15T17:14:45Z",
+            };
+            # Tableau sends an event up to four times
+            foreach int failures in ((1, 2, 3)) {
+                string label = sprintf("%s: %d failures", name, failures);
+                hash<auto> event = payload + {"resource_luid": "ds-" + failures};
+                observer.failures = failures;
+                observer.calls = 0;
+                observer.events = ();
+                map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback, (event,), label),
+                    xrange(0, failures);
+                endpoint.callback(event);
+                assertEq(failures + 1, observer.calls, label);
+                assertEq(("ds-" + failures,), (map $1.data.resource_luid, observer.events), label);
+                if (name == "datasource-created") {
+                    endpoint.callback(event);
+                    assertEq(failures + 1, observer.calls, label + ": the event is known now");
+                }
+            }
+            assertEq((), appender.messages, name);
+
+            # the last failure does not refuse the event, as Tableau switches a webhook off after four refused events
+            foreach int i in (xrange(0, 6)) {
+                hash<auto> event = payload + {"resource_luid": "lost-" + i};
+                observer.failures = 4;
+                observer.calls = 0;
+                appender.messages = ();
+                map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback, (event,), name), xrange(0, 3);
+                assertEq((), appender.messages, name);
+                endpoint.callback(event);
+                assertEq(4, observer.calls, name);
+                assertEq(1, appender.messages.size(), name);
+                assertRegex("^ERROR .*was not handled in 4 deliveries and is lost: .*TEST-ERROR", appender.messages[0],
+                    name);
+                assertNRegex("lost-", appender.messages[0], name);
+            }
+
+            # an event that arrives twice at the same time is handled once if the times tell events apart
+            observer.calls = 0;
+            observer.duration = 200ms;
+            code send = sub () {
+                endpoint.callback(payload + {"resource_luid": "twice"});
+            };
+            assertEq((), runAtOnce((send, send)), name);
+            assertEq(name == "datasource-created" ? 1 : 2, observer.calls, name);
+            observer.duration = 0s;
+
+            # an event whose thread is cancelled while it is handled is not known as reported
+            hash<auto> stopped = payload + {"resource_luid": "stopped"};
+            observer.calls = 0;
+            observer.events = ();
+            observer.duration = 20s;
+            Queue result();
+            int tid = background sub () {
+                try {
+                    endpoint.callback(stopped);
+                    result.push("handled");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push("refused");
+                }
+            }();
+            date end = now_us() + 20s;
+            while (!observer.calls && now_us() < end) {
+                usleep(1ms);
+            }
+            cancel_thread(tid);
+            assertEq("refused", result.get(10s), name);
+            observer.duration = 0s;
+            endpoint.callback(stopped);
+            assertEq(2, observer.calls, name + ": the next delivery is handled");
+            assertEq(("stopped",), (map $1.data.resource_luid, observer.events), name);
+
+            # an event that was handled in the end starts anew if it comes again: it is refused three times
+            if (name == "datasource-updated") {
+                hash<auto> event = payload + {"resource_luid": "anew"};
+                appender.messages = ();
+                foreach int failures in ((2, 4)) {
+                    observer.failures = failures;
+                    map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback, (event,), name),
+                        xrange(0, min(failures, 3));
+                    assertEq((), appender.messages, name);
+                    endpoint.callback(event);
+                }
+                assertEq(1, appender.messages.size(), name);
+            }
+
+            # only the last failures are remembered: the first event starts anew and is refused three times again
+            int max = TableauWebhookEventDataProviderBase::MaxSeenEvents;
+            observer.failures = max + 5;
+            int refused = 0;
+            foreach int i in (xrange(0, max + 1)) {
+                try {
+                    endpoint.callback(payload + {"resource_luid": "many-" + i});
+                } catch (hash<ExceptionInfo> ex) {
+                    ++refused;
+                }
+            }
+            assertEq(max + 1, refused, name);
+            appender.messages = ();
+            map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback,
+                (payload + {"resource_luid": "many-0"},), name), xrange(0, 3);
+            assertEq((), appender.messages, name);
+            endpoint.callback(payload + {"resource_luid": "many-0"});
+            assertEq(1, appender.messages.size(), name);
+
+            # an event that fails again is the newest one: other events do not push it out
+            code<bool(string)> refuse = bool sub (string id) {
+                try {
+                    endpoint.callback(payload + {"resource_luid": id});
+                    return False;
+                } catch (hash<ExceptionInfo> ex) {
+                    return True;
+                }
+            };
+            observer.failures = max + 10;
+            assertEq(True, refuse("again"), name);
+            map refuse("more-" + $1), xrange(1, max);
+            assertEq(True, refuse("again"), name);
+            assertEq(True, refuse("one more"), name);
+            assertEq(True, refuse("again"), name);
+            assertEq(False, refuse("again"), name + ": the fourth failure");
+            observer.failures = 0;
+
+            # the address for the events is deleted also if the thread that stops the trigger is cancelled
+            int removed = removed_endpoints.size();
+            runCancelled(\trigger.stopEvents());
+            assertEq(removed + 1, removed_endpoints.size(), name + ": stopped");
+            assertEq("THREAD-CANCELLED", runCancelled(\trigger.observersReady()), name);
+            assertEq(removed + 2, removed_endpoints.size(), name + ": not started");
+        }
+    }
+
+    #! Makes a call in a thread that is cancelled already and returns the error, if there is one
+    private *string runCancelled(code call) {
+        Counter never(1);
+        Queue result();
+        int tid = background sub () {
+            try {
+                never.waitForZero(20s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the thread stays cancelled
+            }
+            try {
+                call();
+                result.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        cancel_thread(tid);
+        return result.get(20s);
+    }
+
+    #! Tableau ends the session of an access token when the token signs in again, so clients share one
+    sessionTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        handler.one_session = True;
+        handler.sign_in_time = 100ms;
+        hash<auto> opts = tableau.opts;
+
+        # ten clients of both kinds start at the same time, and there is no session yet
+        list<object> clients = (map new RecordingTableauRestClientIo(opts), xrange(0, 5))
+            + (map new RecordingTableauRestClient(opts), xrange(0, 5));
+        assertEq((), runAtOnce(map getCall($1, "restGet", "projects"), clients));
+        assertEq(1, handler.sign_ins, "one sign-in for all clients");
+        assertEq(11, handler.requests.size(), "no request is repeated");
+
+        # ten triggers of one connection start and stop at the same time
+        list<object> triggers = map
+            new TableauDataProvider::TableauDataProvider(new TableauRestClient::TableauRestClientIo(opts))
+                .getChildProviderEx("events").getChildProviderEx("datasource-created"), xrange(0, 10);
+        assertEq((), runAtOnce(map getCall($1, "observersReady"), triggers));
+        assertEq(10, handler.webhooks.size());
+        assertEq((), runAtOnce(map getCall($1, "stopEvents"), triggers));
+        assertEq(0, handler.webhooks.size());
+        assertEq(1, handler.sign_ins);
+
+        # an event is taken while another client gets a new session
+        object trigger = triggers[0];
+        EventObserver observer();
+        trigger.registerObserver(observer);
+        trigger.observersReady();
+        handler.sign_in_time = 300ms;
+        handler.expire_session = 1;
+        Counter ready(1);
+        Counter done(1);
+        Queue errors();
+        background callWhenReady(getCall(clients[0], "restGet", "projects"), ready, done, errors);
+        for (int i = 0; i < 20; ++i) {
+            endpoint.callback({"event_type": "DatasourceCreated", "site_luid": "site-1", "resource_luid": "ds-" + i});
+            usleep(20ms);
+        }
+        done.waitForZero();
+        assertEq(0, errors.size());
+        assertEq(20, observer.events.size());
+        assertEq(2, handler.sign_ins);
+        trigger.stopEvents();
+        handler.sign_in_time = 0s;
+
+        # other credentials have a session of their own, and also other rules for the server's certificate
+        SSLTrustStore store(new SSLCertificate(TestCertificates::CertPem));
+        foreach hash<auto> other in ((
+            {"token_secret": "other"},
+            {"token_name": "other"},
+            {"content_url": "other"},
+            {"ssl_verify_cert": False},
+            {"ssl_verify_cert": True},
+            {"ssl_ca_file": "/no-such-dir/ca-1.pem"},
+            {"ssl_ca_file": "/no-such-dir/ca-2.pem"},
+            {"ssl_trust_store": store},
+            # the parts of the key cannot be mixed up
+            {"token_name": "pat-namep", "token_secret": "at-secret"},
+        )) {
+            int count = handler.sign_ins;
+            new RecordingTableauRestClientIo(opts + other).restGet("projects");
+            assertEq(count + 1, handler.sign_ins, sprintf("%y", other));
+            new RecordingTableauRestClientIo(opts + other).restGet("projects");
+            assertEq(count + 1, handler.sign_ins, sprintf("%y, the second client", other));
+        }
+        # the same value in another form; the session of the first one is still in use
+        handler.one_session = False;
+        int count = handler.sign_ins;
+        new RecordingTableauRestClientIo(opts + {"ssl_verify_cert": "true"}).restGet("projects");
+        assertEq(count, handler.sign_ins);
+
+        # a client with a new address signs in there
+        hash<auto> other_server = startTableau();
+        on_exit other_server.server.stop();
+        RecordingTableauRestClient moved(opts);
+        moved.restGet("projects");
+        moved.setURL(other_server.opts.url);
+        moved.restGet("projects");
+        assertEq(1, other_server.handler.sign_ins);
+        assertEq("session-1", other_server.handler.requests.last().auth);
+
+        # another process with the same access token ends the session again and again: the first repetition does not
+        # wait, the others wait longer and longer
+        foreach object rest in ((new RecordingTableauRestClientIo(opts), new RecordingTableauRestClient(opts))) {
+            string label = rest.className();
+            # each class has its own code for an error response
+            string err = rest instanceof RecordingTableauRestClient
+                ? "HTTP-CLIENT-RECEIVE-ERROR"
+                : "REST-RESPONSE-ERROR";
+            handler.expire_session = 1;
+            rest.restGet("projects");
+            assertEq((), rest.waits, label);
+
+            handler.expire_session = 6;
+            handler.requests = ();
+            rest.restGet("projects");
+            checkWaits(rest.waits, label);
+            assertEq(7, (select handler.requests, $1.method == "GET").size(), label);
+            assertEq(6, (select handler.requests, $1.method == "POST").size(), label);
+
+            # the longest wait doubles each time
+            list<date> longest = map 0s, xrange(0, 5);
+            foreach int i in (xrange(0, 30)) {
+                handler.expire_session = 6;
+                rest.waits = ();
+                rest.restGet("projects");
+                map longest[$#] = max(longest[$#], $1), rest.waits;
+            }
+            map assertEq(True, $1 > milliseconds((TableauRestClientBase::SessionRepeatDelay << $#) / 2),
+                sprintf("%s: wait %d: %y", label, $# + 1, $1)), longest;
+
+            # the request is refused in the end
+            handler.expire_session = 7;
+            rest.waits = ();
+            assertThrows(err, "401", \rest.restGet(), "projects", label);
+            checkWaits(rest.waits, label);
+            assertEq(0, handler.expire_session, label);
+
+            # code that only wants example data does not wait
+            handler.expire_session = 7;
+            rest.waits = ();
+            assertThrows(err, "401", sub () {
+                DataProviderRetryUtil::runWithoutRetries(sub () { rest.restGet("projects"); });
+            }, NOTHING, label);
+            assertEq((), rest.waits, label);
+            assertEq(5, handler.expire_session, label);
+            handler.expire_session = 0;
+
+            # a refused sign-in is not repeated
+            rest.restGet("projects");
+            handler.expire_session = 1;
+            handler.refuse_sign_in = True;
+            count = handler.sign_ins;
+            assertThrows(err, "401", \rest.restGet(), "projects", label);
+            assertEq(count + 1, handler.sign_ins, label);
+            assertEq((), rest.waits, label);
+            handler.refuse_sign_in = False;
+
+            # another error is not repeated either
+            handler.requests = ();
+            assertThrows(err, "404", \rest.restGet(), "users/missing", label);
+            assertEq(1, (select handler.requests, $1.method == "GET").size(), label);
+        }
+    }
+
+    #! A session does not end with the code that got it, and the session of sandboxed code is used only by such code
+    ownerTests() {
+        checkJson();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        handler.one_session = True;
+
+        # the second program of the domain runs after the first one was deleted
+        foreach int number in (1, 2) {
+            Program tenant(PO_NEW_STYLE | PO_NO_USER_API);
+            tenant.parse("auto sub go(code c) { return c(); }", "tenant");
+            SandboxManager sm();
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            sm.setIsolationDomain("tenant");
+            sm.setNetworkDefaultPolicy(True);
+            tenant.setSandboxManager(sm);
+            tenant.callFunction("go", sub () {
+                new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
+            });
+            delete tenant;
+            assertEq(1, handler.sign_ins, "program " + number);
+        }
+
+        new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
+        new TableauRestClient::TableauRestClient(tableau.opts, True).restGet("projects");
+        assertEq(2, handler.sign_ins, "other code has a session of its own, which is still used");
+        assertEq(("session-1", "session-1", "session-2", "session-2"),
+            (map $1.auth, handler.requests, $1.method == "GET"));
+
+        # a client that signs in and fails does not keep the others waiting
+        handler.expire_session = 5;
+        handler.refuse_sign_in = True;
+        handler.sign_in_time = 100ms;
+        list<string> errors = runAtOnce(map getCall(new TableauRestClient::TableauRestClientIo(tableau.opts),
+            "restGet", "projects"), xrange(0, 5));
+        assertEq(5, errors.size());
+        map assertRegex("^REST-RESPONSE-ERROR: .*401", $1), errors;
+        assertLe(7, handler.sign_ins, "each client signs in at most once");
+        handler.refuse_sign_in = False;
+        handler.expire_session = 0;
+        new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
+    }
+
+    #! Checks the waits of a request that was refused six times
+    private checkWaits(list<date> waits, string label) {
+        assertEq(5, waits.size(), label);
+        foreach date wait in (waits) {
+            int ms = get_duration_milliseconds(wait);
+            assertTrue(ms >= 1 && ms <= (500 << $#), sprintf("%s: wait %d: %d ms", label, $# + 1, ms));
+        }
+    }
+
+    #! Returns a function that calls a method of an object
+    private code getCall(object obj, string method, *softlist<auto> args) {
+        return sub () {
+            callObjectMethodArgs(obj, method, args);
+        };
+    }
+
+    #! Calls all functions at the same time and returns the errors
+    private list<string> runAtOnce(list<code> calls) {
+        Counter ready(calls.size());
+        Counter done(calls.size());
+        Queue errors();
+        foreach code call in (calls) {
+            background callWhenReady(call, ready, done, errors);
+        }
+        done.waitForZero();
+        list<string> rv = ();
+        while (errors.size()) {
+            rv += errors.get();
+        }
+        return rv;
+    }
+
+    #! Calls a function when all threads are ready
+    private callWhenReady(code call, Counter ready, Counter done, Queue errors) {
+        on_exit done.dec();
+        ready.dec();
+        ready.waitForZero();
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            errors.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+
     #! An explicit url option is honored, and copyWithUrl() keeps the credentials
     urlOptionTests() {
         HttpServer server(<HttpServerOptionInfo>{
@@ -833,7 +1852,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(url, io.getUrl());
         handler.requests = ();
         io.restGet("projects");
-        checkSignIn(handler);
+        checkSharedSession(handler);
 
         # the processed options are processed again without change
         hash<auto> processed = TableauRestClient::TableauRestClientBase::getOptions(opts);
@@ -852,7 +1871,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(default_url, orig.getUrl());
         handler.requests = ();
         copy.restGet("projects");
-        checkSignIn(handler);
+        checkSharedSession(handler);
 
         # a copy of the async client keeps the credentials and uses the new URL
         TableauRestClient::TableauRestClientIo orig_io(opts);
@@ -862,7 +1881,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(url, copy_io.getUrl());
         handler.requests = ();
         copy_io.restGet("projects");
-        checkSignIn(handler);
+        checkSharedSession(handler);
 
         # the subdomain is not required with an explicit URL
         rest = new TableauRestClient::TableauRestClient(opts - "subdomain" + {"url": url}, True);
@@ -888,6 +1907,13 @@ public class TableauDataProviderTest inherits QUnit::Test {
             "site": {"contentUrl": "my-site"},
         }, handler.requests[0].body.credentials);
         assertEq("session-" + handler.sign_ins, handler.requests[1].auth);
+    }
+
+    #! Checks that a client with the same credentials used the session of the clients before it
+    private checkSharedSession(FakeTableauHandler handler) {
+        assertEq(("api/3.27/sites/site-1/projects",), (map $1.path, handler.requests));
+        assertEq("session-1", handler.requests[0].auth);
+        assertEq(1, handler.sign_ins);
     }
 
     #! Connections produce the URL that the client would derive from the options
@@ -945,6 +1971,108 @@ public class TableauDataProviderTest inherits QUnit::Test {
             assertFalse(DataProviderRetryUtil::isNameResolutionError(ex));
         }
         assertEq(TableauDataProvider::MaxRetries + 1, rest.requests);
+    }
+
+    #! Which HTTP statuses the data providers take as errors
+    errorResponseTests() {
+        CheckingTableauDataProvider tableau(new TableauRestClient::TableauRestClientIo({
+            "url": "http://127.0.0.1:1/api/3.27",
+            "token_name": "name",
+            "token_secret": "made-up-secret",
+        }));
+        foreach *int status in ((NOTHING, 200, 201, 204, 304, 399)) {
+            foreach auto body in ((NOTHING, "text", {"webhooks": {}})) {
+                tableau.check({"status_code": status, "body": body});
+            }
+        }
+        foreach int status in (400, 403, 404, 409, 500, 503) {
+            foreach auto body in ((NOTHING, "text", {"webhooks": {}})) {
+                assertThrows("TABLEAU-API-ERROR", sprintf("HTTP status %d", status), \tableau.check(),
+                    {"status_code": status, "body": body});
+            }
+        }
+        # Tableau's own error text is the one that is reported, whatever the status is
+        foreach *int status in ((NOTHING, 200, 403)) {
+            assertThrows("TABLEAU-API-ERROR", "no access \\(code: 403004\\)", \tableau.check(), {
+                "status_code": status,
+                "body": {"error": {"summary": "Forbidden", "detail": "no access", "code": "403004"}},
+            });
+        }
+    }
+
+    #! A request that waited too long for the sign-in of another client is tried again
+    waitRetryTests() {
+        checkJson();
+        date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
+        on_exit DataProviderRetryUtil::setTransportRetryDelayUnit(orig_unit);
+        DataProviderRetryUtil::setTransportRetryDelayUnit(0s);
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        Counter hold(1);
+        handler.hold_sign_in = hold;
+
+        # the first client signs in, and Tableau does not answer
+        Queue first();
+        background callAndPut(getCall(new TableauRestClient::TableauRestClientIo(tableau.opts), "restGet", "projects"),
+            first);
+        waitForRequests(handler, 1);
+
+        # the second one waits for it, but only for a short time: its request is tried again
+        CountingTableauRestClientIo rest(tableau.opts);
+        rest.setConnectTimeout(500ms);
+        rest.setTimeout(1s);
+        Queue second();
+        background callAndPut(getCall(new TableauDataProvider::TableauDataProvider({"tableaurestclient": rest})
+            .getChildProviderEx("projects"), "searchRecords"), second);
+        date end = now_us() + 20s;
+        while (rest.requests < 2 && !second.size() && now_us() < end) {
+            usleep(10ms);
+        }
+        hold.dec();
+        assertEq("ok", second.get(20s), "the second client gets the session after all");
+        assertEq(2, rest.requests, "its request is made twice");
+        assertEq("ok", first.get(20s), "the first client");
+        assertEq(1, handler.sign_ins, "one sign-in for both");
+        assertEq(("session-1", "session-1"), (map $1.auth, handler.requests, $1.method == "GET"));
+
+        # if Tableau does not answer in the end, the error says why
+        Counter silent(1);
+        handler.hold_sign_in = silent;
+        hash<auto> opts = tableau.opts + {"token_name": "silent"};
+        int count = handler.requests.size();
+        background callAndPut(getCall(new TableauRestClient::TableauRestClientIo(opts), "restGet", "projects"), first);
+        waitForRequests(handler, count + 1);
+        CountingTableauRestClientIo last(opts);
+        last.setConnectTimeout(50ms);
+        last.setTimeout(50ms);
+        AbstractDataProvider projects = new TableauDataProvider::TableauDataProvider({"tableaurestclient": last})
+            .getChildProviderEx("projects");
+        assertThrows("TABLEAU-SESSION-TIMEOUT", sub () {
+            projects.searchRecords();
+        });
+        assertEq(TableauDataProvider::MaxRetries + 1, last.requests);
+        silent.dec();
+        assertEq("ok", first.get(20s), "the client that signs in");
+    }
+
+    #! Waits until the server has the given number of requests
+    private waitForRequests(FakeTableauHandler handler, int count) {
+        date end = now_us() + 20s;
+        while (handler.requests.size() < count && now_us() < end) {
+            usleep(10ms);
+        }
+        assertEq(count, handler.requests.size(), "requests at the server");
+    }
+
+    #! Makes the call and puts "ok" or the code of the error in the queue
+    private callAndPut(code call, Queue result) {
+        try {
+            call();
+            result.push("ok");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
     }
 
     #! Example data is requested once, and the fake data is returned when the request fails
@@ -1032,6 +2160,99 @@ public class TableauDataProviderTest inherits QUnit::Test {
         });
     }
 
+    #! Returns a record of the local server, created the given number of seconds after the start of the triggers
+    private static hash<auto> getSiteRecord(int id, int secs) {
+        return {"id": string(id)} + {
+            "name": "Record " + id,
+            "createdAt": gmtime(WatchStart + seconds(secs)).format("YYYY-MM-DDTHH:mm:SS") + "Z",
+        };
+    }
+
+    #! Returns a polling trigger that starts at @ref WatchStart
+    private static AbstractDataProvider getPollTrigger(TableauRestClient::TableauRestClientIo rest, string type,
+            EventObserver observer) {
+        DataProviderDataContextHelper dch({"start_date": WatchStart});
+        AbstractDataProvider rv = new TableauDataProvider::TableauDataProvider({"tableaurestclient": rest})
+            .getChildProviderPath("events/watch-" + type);
+        cast<Observable>(rv).registerObserver(observer);
+        return rv;
+    }
+
+    #! Lets a trigger look once, and returns the IDs of the records that it reports
+    private static list<string> look(AbstractDataProvider trigger, EventObserver observer) {
+        observer.events = ();
+        cast<NormalMethod>(Class::getClass(trigger).findMethod("pollOnce").method).call(trigger);
+        return map $1.data.id, observer.events;
+    }
+
+    #! The triggers for new projects and data sources read all pages and go by the time of creation
+    newRecordTests(string type) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeTableauHandler handler();
+        server.setDefaultHandler("tableau", handler);
+        TableauRestClient::TableauRestClientIo rest({
+            "token_name": "pat-name",
+            "token_secret": "pat-secret",
+            "url": "http://127.0.0.1:" + port + "/api/3.27",
+        });
+
+        # one record before the start, one at the start, and more than two pages in all
+        handler.records = map getSiteRecord($1, $1 - 1), xrange(0, 251);
+        # changes later than all the records: they are not new
+        handler.records[0].updatedAt = handler.records[5].updatedAt = "2026-11-03T10:00:00Z";
+        EventObserver observer();
+        AbstractDataProvider trigger = getPollTrigger(rest, type, observer);
+        *hash<auto> store;
+        code save = sub (hash<auto> checkpoint) { store = checkpoint; };
+        cast<AbstractWatchDataProviderBase>(trigger).setCheckpointPersistence(NOTHING, save);
+
+        # nothing is reported from an incomplete list
+        handler.refused_page = 2;
+        assertThrows("REST-RESPONSE-ERROR", \look(), (trigger, observer));
+        assertEq((), observer.events);
+        handler.refused_page = NOTHING;
+
+        # the time of the start is in the request, in UTC
+        handler.requests = ();
+        assertEq((map string($1), xrange(1, 251)), look(trigger, observer));
+        assertEq((map sprintf("api/3.27/sites/site-1/%s?filter=createdAt:gte:2026-11-02T10:00:00Z&sort=createdAt:asc"
+            "&pageSize=100&pageNumber=%d", type, $1), (1, 2, 3)), (map decode_url($1.path), handler.requests));
+
+        # one more record of the last second, and nothing twice
+        push handler.records, getSiteRecord(251, 249);
+        assertEq(("251",), look(trigger, observer));
+        assertEq((), look(trigger, observer));
+
+        # the same after a restart
+        push handler.records, getSiteRecord(252, 249);
+        trigger = getPollTrigger(rest, type, observer);
+        cast<AbstractWatchDataProviderBase>(trigger).setCheckpointPersistence(store, save);
+        assertEq(("252",), look(trigger, observer));
+        assertEq((), look(trigger, observer));
+    }
+
+    #! One look reads a limited number of records, and the next one goes on with the rest
+    manyRecordsTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeTableauHandler handler();
+        server.setDefaultHandler("tableau", handler);
+        TableauRestClient::TableauRestClientIo rest({
+            "token_name": "pat-name",
+            "token_secret": "pat-secret",
+            "url": "http://127.0.0.1:" + port + "/api/3.27",
+        });
+        handler.records = map getSiteRecord($1, $1), xrange(1, 10051);
+        EventObserver observer();
+        AbstractDataProvider trigger = getPollTrigger(rest, "projects", observer);
+        assertEq(10000, look(trigger, observer).size());
+        assertEq("10000", observer.events.last().data.id);
+        assertEq((map string($1), xrange(10001, 10051)), look(trigger, observer));
+    }
+
     #! Requests against a local server
     localServerTests() {
         HttpServer server(<HttpServerOptionInfo>{
@@ -1079,7 +2300,16 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq("session-1", handler.requests[0].auth);
         assertEq({"project": {"name": "New"}}, handler.requests[0].body);
 
-        # an expired session is renewed and the request is retried once
+        # the polling triggers ask for the newest records first
+        foreach string type in ("projects", "datasources") {
+            handler.requests = ();
+            string event = "watch-" + type;
+            provider.getChildProviderPath("events/" + event).getExampleEventData(event);
+            assertEq(("api/3.27/sites/site-1/" + type + "?sort=createdAt:desc&pageSize=100&pageNumber=1",),
+                (map decode_url($1.path), handler.requests), event);
+        }
+
+        # an expired session is renewed and the request is repeated
         handler.requests = ();
         handler.expire_session = 1;
         recs = map $1, projects.searchRecords();
@@ -1109,16 +2339,18 @@ public class TableauDataProviderTest inherits QUnit::Test {
             assertEq("404002", ex.arg.body.error.code);
         }
 
-        # a session that cannot be renewed raises the authentication error
+        # a sign-in that is refused raises the authentication error at once
         handler.requests = ();
-        handler.expire_session = 2;
+        handler.expire_session = 1;
+        handler.refuse_sign_in = True;
         try {
             projects.searchRecords();
             assertTrue(False, "no exception");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("REST-RESPONSE-ERROR", ex.err);
             assertEq(401, ex.arg.status_code);
+            assertEq("401001", ex.arg.body.error.code);
         }
-        assertEq(("GET", "POST", "GET"), (map $1.method, handler.requests));
+        assertEq(("GET", "POST"), (map $1.method, handler.requests));
     }
 }

@@ -612,8 +612,8 @@
           "message": "Spustiť, keď formulár prijme nové odoslanie"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.desc": {
-          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation.",
-          "message": "Spustí sa pri prijatí nového odoslania formulára cez používateľské rozhranie JotForm.\n\n**Poznámka:** Tento spúšťač funguje iba pre odoslania vykonané cez používateľské rozhranie formulára, nie pre odoslania vytvorené cez API. Ide o obmedzenie platformy JotForm."
+          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Spustí sa pri prijatí nového odoslania formulára cez používateľské rozhranie JotForm.\n\n**Poznámka:** Tento spúšťač funguje iba pre odoslania vykonané cez používateľské rozhranie formulára, nie pre odoslania vytvorené cez API. Ide o obmedzenie platformy JotForm. Služba svoje doručenia nepodpisuje; adresa, ktorá ich prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.option.Zm9ybUlE.display_name": {
           "source": "Form",
@@ -632,12 +632,12 @@
           "message": "Nová platba"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.short_desc": {
-          "source": "Trigger when a payment is received",
-          "message": "Spustiť pri prijatí platby"
+          "source": "Trigger when a form is submitted with a payment",
+          "message": "Spustí sa, keď je odoslaný formulár s platbou"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.desc": {
-          "source": "Fires when a payment is completed on a form with payment integration.\n\n**Note:** This trigger only works for payments made through the form UI.",
-          "message": "Spustí sa pri dokončení platby na formulári s integráciou platieb.\n\n**Poznámka:** Tento spúšťač funguje iba pre platby vykonané cez používateľské rozhranie formulára."
+          "source": "Fires when a form with payment integration is submitted with a payment.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Spustí sa pri odoslaní formulára s integráciou platieb, ktoré obsahuje platbu.\n\n**Poznámka:** Tento spúšťač funguje iba pre platby vykonané cez používateľské rozhranie formulára. Služba svoje doručenia nepodpisuje; adresa, ktorá ich prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.option.Zm9ybUlE.display_name": {
           "source": "Form",

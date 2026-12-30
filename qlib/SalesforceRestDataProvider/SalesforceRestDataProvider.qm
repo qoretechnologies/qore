@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.11";
+    version = "2.13";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -269,6 +269,13 @@ module SalesforceRestDataProvider {
     because dynamic children are exposed only when this provider was constructed from a connection.
 
     @section salesforcerestdataprovider_relnotes Release Notes
+
+    @subsection salesforcerestdataprovider_v2_13 SalesforceRestDataProvider v2.13
+    - SOQL queries with \c orderby_desc sort every field in descending order
+
+    @subsection salesforcerestdataprovider_v2_12 SalesforceRestDataProvider v2.12
+    - a condition with \c "or" is checked once as a whole for the limits of an expression for levels and places (see
+      @ref dpql_levels and @ref dpql_places)
 
     @subsection salesforcerestdataprovider_v2_11 SalesforceRestDataProvider v2.11
     - conditions of updates and deletes with many nested parts are checked faster

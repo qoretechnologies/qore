@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbSelectRecordIterator class definition
 
-/** DbSelectRecordIterator.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DbSelectRecordIterator.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -40,7 +40,7 @@ public class DbSelectRecordIterator inherits AbstractDbRecordIterator {
             : AbstractDbRecordIterator(
                 !ds.currentThreadInTransaction() && !select_options.forupdate,
                 DbSelectRecordIterator::prepareStatement(ds, where_cond, select_options),
-                select_options
+                select_options, ds
             ) {
     }
 

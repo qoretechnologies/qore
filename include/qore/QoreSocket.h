@@ -1962,11 +1962,14 @@ public:
         disallowed until the socket is reopened.  An active TLS connection sends its close_notify alert first, as
         with close().
 
-        @note QoreSocket::shutdown() should normally be called before calling this function.
+        The call is made in the calling thread and does not wait: it can be called while another thread is in a call on
+        the socket, in a cancelled thread, and on an async I/O thread.  A send or receive in progress in another thread
+        ends; an attempt to connect can go on, with another address of the host, and only close() ends it for certain.
+        The descriptor is not released: the socket must still be closed.
 
-        @return 0 if OK, not 0 on error
+        @return 0 if OK or if the socket is not open, not 0 on error
 
-        @see QoreSocket::shutdown()
+        @see QoreSocket::close()
     */
     DLLEXPORT int shutdown();
 

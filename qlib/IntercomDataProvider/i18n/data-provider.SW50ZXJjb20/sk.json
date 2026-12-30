@@ -4347,126 +4347,6 @@
           "source": "The unique identifier of a given tag",
           "message": "Jedinečný identifikátor daného tagu"
         },
-        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
-          "source": "Search records",
-          "message": "Vyhľadať záznamy"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
-          "source": "Search for matching records in the given table",
-          "message": "Vyhľadať zodpovedajúce záznamy v danej tabuľke"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
-          "source": "Returns every record in the given table matching the search criteria",
-          "message": "Vráti všetky záznamy v danej tabuľke, ktoré zodpovedajú kritériám vyhľadávania"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabuľka"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Názov tabuľky, s ktorou sa má pracovať"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
-          "source": "Find a single record",
-          "message": "Nájsť jeden záznam"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
-          "source": "Search for a single matching record in the given table",
-          "message": "Vyhľadať jeden zodpovedajúci záznam v danej tabuľke"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
-          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
-          "message": "Vráti jeden záznam v danej tabuľke, ktorý zodpovedá kritériám vyhľadávania; ak ich zodpovedá viac, ide o chybu"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabuľka"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Názov tabuľky, s ktorou sa má pracovať"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
-          "source": "Create records",
-          "message": "Vytvoriť záznamy"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
-          "source": "Create new records in the given table",
-          "message": "Vytvoriť nové záznamy v danej tabuľke"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
-          "source": "Creates new records in the given table",
-          "message": "Vytvorí nové záznamy v danej tabuľke"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabuľka"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Názov tabuľky, s ktorou sa má pracovať"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
-          "source": "Update records",
-          "message": "Aktualizovať záznamy"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
-          "source": "Update the records matching the search criteria",
-          "message": "Aktualizovať záznamy zodpovedajúce vyhľadávacím kritériám"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
-          "source": "Updates every record in the given table matching the search criteria",
-          "message": "Aktualizuje každý záznam v danej tabuľke zodpovedajúci vyhľadávacím kritériám"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabuľka"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Názov tabuľky, s ktorou sa má pracovať"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
-          "source": "Delete records",
-          "message": "Odstrániť záznamy"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
-          "source": "Delete the records matching the search criteria",
-          "message": "Odstrániť záznamy zodpovedajúce vyhľadávacím kritériám"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
-          "source": "Deletes every record in the given table matching the search criteria",
-          "message": "Odstráni každý záznam v danej tabuľke zodpovedajúci vyhľadávacím kritériám"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "Tabuľka"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "Názov tabuľky, s ktorou sa má pracovať"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
-        },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.display_name": {
           "source": "Reply to conversation",
           "message": "Odpovedať na konverzáciu"
@@ -4587,6 +4467,58 @@
           "source": "Fires for each contact created in the workspace.\n\n`role` narrows the feed to users (a contact who has signed up) or to leads (one who has not); left unset, both are reported. The event carries the contact record Intercom returns.\n\nA contact that is edited later does **not** fire this again: the feed is positioned by `created_at`.",
           "message": "Spustí sa pre každý kontakt vytvorený v pracovnom priestore.\n\n`role` zužuje kanál na používateľov (kontakt, ktorý sa zaregistroval) alebo na potenciálnych zákazníkov (kontakt, ktorý sa nezaregistroval); ak nie je nastavené, hlásia sa obaja. Udalosť nesie záznam kontaktu, ktorý Intercom vráti.\n\nKontakt, ktorý sa neskôr upraví, túto udalosť znova **nespustí**: kanál je pozicovaný podľa `created_at`."
         },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Ako často sa dopytovať Intercomu, v sekundách (minimálne 60).\n\nIntercom obmedzuje počet požiadaviek na pracovný priestor a tento limit sa zdieľa so všetkým ostatným, na čo sa prihlasovacie údaje používajú; preto existuje minimum."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "Doručiť záznamy vytvorené v tomto čase alebo neskôr.\n\nBez zadania sa pozícia začína okamihom spustenia odberu, takže sa nedoručí nič, čo už v pracovnom priestore je"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.display_name": {
+          "source": "Role",
+          "message": "Rola"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.short_desc": {
+          "source": "Report only contacts with this role",
+          "message": "Hlásiť iba kontakty s touto rolou"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.desc": {
+          "source": "Report only contacts with this role.\n\nA `user` has signed up and a `lead` has not. Leave this unset to report both.",
+          "message": "Hlásiť iba kontakty s touto rolou.\n\n`user` sa zaregistroval, `lead` nie. Ak chcete hlásiť oboje, nechajte nenastavené."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
+          "source": "User",
+          "message": "Používateľ"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.desc": {
+          "source": "A contact who has signed up",
+          "message": "Kontakt, ktorý sa zaregistroval"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.display_name": {
+          "source": "Lead",
+          "message": "Záujemca"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.desc": {
+          "source": "A contact who has not signed up",
+          "message": "Kontakt, ktorý sa nezaregistroval"
+        },
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.display_name": {
           "source": "New conversation",
           "message": "Nová konverzácia"
@@ -4598,6 +4530,150 @@
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.desc": {
           "source": "Fires for each conversation created in the workspace.\n\nThe event carries the conversation record Intercom returns, which includes its source - who started it and what they said.\n\nA reply to an existing conversation does **not** fire this: the feed is positioned by `created_at`, so a conversation is reported once, when it starts.",
           "message": "Spustí sa pre každú konverzáciu vytvorenú v pracovnom priestore.\n\nUdalosť nesie záznam konverzácie, ktorý Intercom vráti vrátane jej zdroja – kto ju začal a čo povedal.\n\nOdpoveď na existujúcu konverzáciu túto udalosť **nespustí**: kanál je pozicovaný podľa `created_at`, takže konverzácia sa nahlási raz pri svojom začiatku."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Ako často sa dopytovať Intercomu, v sekundách (minimálne 60).\n\nIntercom obmedzuje počet požiadaviek na pracovný priestor a tento limit sa zdieľa so všetkým ostatným, na čo sa prihlasovacie údaje používajú; preto existuje minimum."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "Doručiť záznamy vytvorené v tomto čase alebo neskôr.\n\nBez zadania sa pozícia začína okamihom spustenia odberu, takže sa nedoručí nič, čo už v pracovnom priestore je"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
+          "source": "Search records",
+          "message": "Vyhľadať záznamy"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
+          "source": "Search for matching records in the given table",
+          "message": "Vyhľadať zodpovedajúce záznamy v danej tabuľke"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
+          "source": "Returns every record in the given table matching the search criteria",
+          "message": "Vráti všetky záznamy v danej tabuľke, ktoré zodpovedajú kritériám vyhľadávania"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabuľka"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Názov tabuľky, s ktorou sa má pracovať"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
+          "source": "Find a single record",
+          "message": "Nájsť jeden záznam"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
+          "source": "Search for a single matching record in the given table",
+          "message": "Vyhľadať jeden zodpovedajúci záznam v danej tabuľke"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
+          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
+          "message": "Vráti jeden záznam v danej tabuľke, ktorý zodpovedá kritériám vyhľadávania; ak ich zodpovedá viac, ide o chybu"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabuľka"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Názov tabuľky, s ktorou sa má pracovať"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
+          "source": "Create records",
+          "message": "Vytvoriť záznamy"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
+          "source": "Create new records in the given table",
+          "message": "Vytvoriť nové záznamy v danej tabuľke"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
+          "source": "Creates new records in the given table",
+          "message": "Vytvorí nové záznamy v danej tabuľke"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabuľka"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Názov tabuľky, s ktorou sa má pracovať"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
+          "source": "Update records",
+          "message": "Aktualizovať záznamy"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
+          "source": "Update the records matching the search criteria",
+          "message": "Aktualizovať záznamy zodpovedajúce vyhľadávacím kritériám"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
+          "source": "Updates every record in the given table matching the search criteria",
+          "message": "Aktualizuje každý záznam v danej tabuľke zodpovedajúci vyhľadávacím kritériám"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabuľka"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Názov tabuľky, s ktorou sa má pracovať"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
+          "source": "Delete records",
+          "message": "Odstrániť záznamy"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
+          "source": "Delete the records matching the search criteria",
+          "message": "Odstrániť záznamy zodpovedajúce vyhľadávacím kritériám"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
+          "source": "Deletes every record in the given table matching the search criteria",
+          "message": "Odstráni každý záznam v danej tabuľke zodpovedajúci vyhľadávacím kritériám"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "Tabuľka"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "Názov tabuľky, s ktorou sa má pracovať"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "Tabuľka, s ktorou sa má pracovať: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` alebo `teammates`"
         }
       }
     }

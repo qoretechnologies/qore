@@ -359,13 +359,27 @@ public:
     DLLLOCAL ~ObjectIndexMap();
 
     //! called before an object of the index is filled or a static variable of a class is set
-    /** From then on, code can hold lists and hashes of the index
+    /** From then on, code can hold lists and hashes of the index, so the weak references to them are counted
     */
     DLLLOCAL void setReachable() {
+        startCounts();
         reachable = true;
     }
 
+    //! returns a weak reference to \a v, a list or a hash of the index
+    /** A list or hash that a weak reference designates gives a new holder a copy (qore#7342).  The holders that are read
+        from the data are not new ones: while only the deserialization can hold the lists and hashes of the index, its
+        weak references are not counted yet, so that a holder that is read after a weak reference gets the list or hash
+        itself (qore#10042).
+    */
+    DLLLOCAL QoreValue makeWeakReference(const QoreValue& v);
+
 protected:
+    //! counts the weak references that are not counted yet
+    DLLLOCAL void startCounts();
+
+    //! the weak references that are not counted yet, each with a reference of its own
+    std::vector<AbstractQoreNode*> uncounted_refs;
     ExceptionSink* xs;
     //! the C++ exceptions that were in flight when the map was made: with one more (std::bad_alloc), the
     //! deserialization failed without an exception in \a xs

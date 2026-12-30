@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AnthropicDataProvider module definition
 
-/** AnthropicCountTokensDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AnthropicCountTokensDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -77,17 +77,7 @@ public class AnthropicCountTokensDataProvider inherits AnthropicDataProviderComm
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        # transform flattened thinking options into nested API format
-        *string thinking_mode = remove req.thinking_mode;
-        *int thinking_budget = remove req.thinking_budget_tokens;
-        if (thinking_mode) {
-            req.thinking = {
-                "type": thinking_mode,
-            };
-            if (thinking_budget) {
-                req.thinking.budget_tokens = thinking_budget;
-            }
-        }
+        req = AnthropicMessageCreateDataProvider::convertThinking(req);
         req.messages = AnthropicMessageCreateDataProvider::convertMessages(req.messages);
         return doRestCommand("POST", "messages/count_tokens", req).body;
     }

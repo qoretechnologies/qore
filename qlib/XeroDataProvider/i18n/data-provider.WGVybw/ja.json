@@ -50955,6 +50955,30 @@
           "source": "Fires for each contact created or changed in the organisation.\n\nXero positions a contact by `UpdatedDateUTC` and offers no \"created since\" filter, so a contact edited later fires this again. The event carries the contact record Xero returns.",
           "message": "組織内で作成または変更された各連絡先に対してトリガーされます。\n\nXeroは`UpdatedDateUTC`によって連絡先を特定し、「指定日時以降に作成」フィルターを提供しないため、後から編集された連絡先でも再度トリガーされます。イベントにはXeroが返す連絡先レコードが含まれます。"
         },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero をポーリングする間隔(秒、最小 60)。\n\nXero は組織ごとに 1 分あたり 60 回、1 日あたり 5000 回の呼び出しを許可しており、最小値はこの制限を守るためのものです。"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "この日時以降に変更されたレコードを配信します"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "この日時以降に変更されたレコードを配信します。\n\n指定しない場合は、イベントの開始後に変更されたレコードのみが配信されます。"
+        },
         "app.WGVybw.action.bmV3X2JpbGw.display_name": {
           "source": "New bill",
           "message": "新規仕入請求書"
@@ -50966,6 +50990,30 @@
         "app.WGVybw.action.bmV3X2JpbGw.desc": {
           "source": "Fires for each bill created or changed.\n\nA bill is an invoice of type `ACCPAY`, which is the filter this event applies; a sales invoice (`ACCREC`) does not fire it. The event carries the invoice record Xero returns.",
           "message": "作成または変更された各仕入請求書に対してトリガーされます。\n\n仕入請求書はタイプ`ACCPAY`の請求書であり、このイベントが適用するフィルターです。売上請求書（`ACCREC`）ではトリガーされません。イベントにはXeroが返す請求書レコードが含まれます。"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero をポーリングする間隔(秒、最小 60)。\n\nXero は組織ごとに 1 分あたり 60 回、1 日あたり 5000 回の呼び出しを許可しており、最小値はこの制限を守るためのものです。"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "この日時以降に変更されたレコードを配信します"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "この日時以降に変更されたレコードを配信します。\n\n指定しない場合は、イベントの開始後に変更されたレコードのみが配信されます。"
         },
         "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.display_name": {
           "source": "New credit note",
@@ -50979,6 +51027,30 @@
           "source": "Fires for each credit note created or changed.\n\nThe event carries the credit note record Xero returns. The application this module replaces polled credit notes without exporting any way to list or read one; **Find Credit Notes** exists so that this event has a counterpart.",
           "message": "作成または変更された各クレジットノートに対してトリガーされます。\n\nイベントにはXeroが返すクレジットノートレコードが含まれます。このモジュールが置き換えるアプリケーションは、クレジットノートの一覧取得や読み取り方法をエクスポートせずにポーリングしていました。このイベントに対応するものとして**クレジットノートの検索**が存在します。"
         },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero をポーリングする間隔(秒、最小 60)。\n\nXero は組織ごとに 1 分あたり 60 回、1 日あたり 5000 回の呼び出しを許可しており、最小値はこの制限を守るためのものです。"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "この日時以降に変更されたレコードを配信します"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "この日時以降に変更されたレコードを配信します。\n\n指定しない場合は、イベントの開始後に変更されたレコードのみが配信されます。"
+        },
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.display_name": {
           "source": "New bank transaction",
           "message": "新規銀行取引"
@@ -50990,6 +51062,30 @@
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.desc": {
           "source": "Fires for each bank transaction created or changed - money spent or received against a bank account.\n\nThe event carries the bank transaction record Xero returns.",
           "message": "銀行口座に対して作成または変更された各銀行取引（支出または受取）に対してトリガーされます。\n\nイベントにはXeroが返す銀行取引レコードが含まれます。"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero をポーリングする間隔(秒、最小 60)。\n\nXero は組織ごとに 1 分あたり 60 回、1 日あたり 5000 回の呼び出しを許可しており、最小値はこの制限を守るためのものです。"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "この日時以降に変更されたレコードを配信します"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "この日時以降に変更されたレコードを配信します。\n\n指定しない場合は、イベントの開始後に変更されたレコードのみが配信されます。"
         },
         "app.WGVybw.action.bmV3X3BheW1lbnQ.display_name": {
           "source": "New payment",
@@ -51003,6 +51099,30 @@
           "source": "Fires for each payment created or changed against an invoice or a credit note.\n\nThe event carries the payment record Xero returns.",
           "message": "請求書またはクレジットノートに対して作成または変更された各支払いに対してトリガーされます。\n\nイベントにはXeroが返す支払いレコードが含まれます。"
         },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero をポーリングする間隔(秒、最小 60)。\n\nXero は組織ごとに 1 分あたり 60 回、1 日あたり 5000 回の呼び出しを許可しており、最小値はこの制限を守るためのものです。"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "この日時以降に変更されたレコードを配信します"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "この日時以降に変更されたレコードを配信します。\n\n指定しない場合は、イベントの開始後に変更されたレコードのみが配信されます。"
+        },
         "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.display_name": {
           "source": "New purchase order",
           "message": "新規発注書"
@@ -51015,6 +51135,30 @@
           "source": "Fires for each purchase order created or changed.\n\nThe event carries the purchase order record Xero returns.",
           "message": "作成または変更された各発注書に対してトリガーされます。\n\nイベントにはXeroが返す発注書レコードが含まれます。"
         },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero をポーリングする間隔(秒、最小 60)。\n\nXero は組織ごとに 1 分あたり 60 回、1 日あたり 5000 回の呼び出しを許可しており、最小値はこの制限を守るためのものです。"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "この日時以降に変更されたレコードを配信します"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "この日時以降に変更されたレコードを配信します。\n\n指定しない場合は、イベントの開始後に変更されたレコードのみが配信されます。"
+        },
         "app.WGVybw.action.bmV3X2VtcGxveWVl.display_name": {
           "source": "New employee",
           "message": "新規従業員"
@@ -51026,6 +51170,30 @@
         "app.WGVybw.action.bmV3X2VtcGxveWVl.desc": {
           "source": "Fires for each employee added to the organisation's payroll or changed.\n\n**Which payroll API is polled comes from the connection's `payroll_region`**: Australia is served at `payroll.xro/1.0` and New Zealand and the United Kingdom at `payroll.xro/2.0`. A connection with no region set reports that rather than guessing one.\n\nThe application this module replaces polled employees through the **accounting** API, where they do not exist, so this event never fired at all.",
           "message": "組織の給与計算に追加または変更された各従業員に対してトリガーされます。\n\n**どの給与APIがポーリングされるかは接続の`payroll_region`に基づきます**。オーストラリアは`payroll.xro/1.0`、ニュージーランドおよび英国は`payroll.xro/2.0`で提供されます。地域が設定されていない接続は、推測するのではなくその旨を報告します。\n\nこのモジュールが置き換えるアプリケーションは、従業員が存在しない**会計**APIを介して従業員をポーリングしていたため、このイベントはまったくトリガーされませんでした。"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero をポーリングする間隔(秒、最小 60)。\n\nXero は組織ごとに 1 分あたり 60 回、1 日あたり 5000 回の呼び出しを許可しており、最小値はこの制限を守るためのものです。"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "この日時以降に変更されたレコードを配信します"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "この日時以降に変更されたレコードを配信します。\n\n指定しない場合は、イベントの開始後に変更されたレコードのみが配信されます。"
         }
       }
     }

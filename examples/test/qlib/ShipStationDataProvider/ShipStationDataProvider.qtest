@@ -159,7 +159,7 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "body": make_json(Label),
             };
         }
-        if (hdr.path == "orders?importBatch=batch1") {
+        if (hdr.path == "orders?importBatch=batch1&page=1&pageSize=500") {
             return <HttpResponseInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeJson},
@@ -246,7 +246,7 @@ class TestItemOrderNotifyEventDataProvider
     }
 
     receive(hash<auto> payload) {
-        handleWebhookEvent(payload);
+        handleWebhookEvent(payload, state.start() ?? 1);
     }
 }
 
@@ -2272,7 +2272,7 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         string resource_url = url + "/orders?importBatch=batch1";
         watch.receive({"resource_url": resource_url, "resource_type": "ITEM_ORDER_NOTIFY"});
 
-        assertEq(("orders?importBatch=batch1",), (map $1.path, handler.requests));
+        assertEq(("orders?importBatch=batch1&page=1&pageSize=500",), (map $1.path, handler.requests));
         assertEq(1, observer.events.size());
         assertEq("item-order-notify", observer.events[0].event_id);
         hash<auto> data = observer.events[0].data;
@@ -2328,6 +2328,24 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
                 assertEq(429, ex.arg.status_code);
             }
             assertEq(1, handler.requests.size(), passthru.toString());
+
+            # the asynchronous client does the same, and it sends the request again otherwise
+            ShipStationRestClient::ShipStationRestClientIo rest_io(opts + {"error_passthru": passthru});
+            handler.requests = ();
+            handler.rate_limited = ({"Retry-After": "1"},);
+            int status = DataProviderRetryUtil::runWithoutRetries(int sub () {
+                try {
+                    return rest_io.restGet("carriers").status_code;
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.arg.status_code;
+                }
+            });
+            assertEq(429, status);
+            assertEq(1, handler.requests.size());
+            handler.rate_limited = ({"Retry-After": "1"},);
+            assertNeq(429, rest_io.restDoRequestWithOptions("GET", "carriers", NOTHING, NOTHING,
+                {"error_passthru": True}).status_code);
+            assertEq(3, handler.requests.size());
         }
     }
 

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore OpenApi3RequestDataProvider module definition
 
-/** OpenApi3RequestDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* OpenApi3RequestDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -253,7 +253,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             return buildRequestType();
         });
         if (rest) {
-            rt = buildRequestType(rest);
+            rt = schema.runCallerBuild(AbstractDataProviderType sub () {
+                return buildRequestType(rest);
+            });
         }
         # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
         # that caller and is not kept in the instance for the others (qore#7104); cached types are frozen and, when
@@ -678,9 +680,6 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         \c query_date_format never applies to path parameters.
     */
     private string formatPathDateValue(auto v, string fmt) {
-        if (v.typeCode() == NT_LIST) {
-            return (map formatPathDateValue($1, fmt), v).join(",");
-        }
         if (v.typeCode() == NT_STRING) {
             return encode_url(v, True);
         }
@@ -707,10 +706,17 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
     }
 
-    #! Returns the value of a path parameter in the URI path, serialized in the parameter's style
-    /** A parameter with \c content is serialized in its media type; otherwise the value is serialized in the
-        \c simple style, the default style of path parameters: a list as its elements separated by commas.  Every
-        reserved character of a value or of an element is escaped, so that the value is one segment.
+    #! Escapes a single path value, including any dot that could separate label items
+    private string pathItem(auto value, auto raw_value, *string fmt, bool label) {
+        string part = fmt == "date" || fmt == "date-time"
+            ? formatPathDateValue(preserveRawParamValue(value, raw_value), fmt)
+            : encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
+        return label ? replace(part, ".", "%2E") : part;
+    }
+
+    #! Returns a path parameter in its declared style
+    /** A parameter with \c content is serialized in its media type. For \c simple, \c label and \c matrix,
+        each value and property name is escaped before the style's delimiters are inserted.
 
         Parameters declared with \c format: \c "date" serialize Qore date values as \c "YYYY-MM-DD" and parameters
         with \c format: \c "date-time" serialize Qore date values as ISO 8601, both in one escaped segment without
@@ -718,36 +724,45 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         is converted to UTC first. A date given as a string is sent unchanged regardless of the process time zone and
         \c utc_dates.
 
-        The \c label and \c matrix styles and object values are not supported in the \c path field; for \c label and
-        \c matrix parameters, give the already-serialized form in the \c path_vars request option, which is inserted
-        verbatim without additional encoding.
-
-        @throw INVALID-REQUEST the parameter has a style other than \c simple, or the value is a hash
+        A string in the \c path_vars request option is already serialized and is inserted verbatim.
     */
     private string getUriPathArg(string name, auto value, auto raw_value) {
         *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
         if (param.content) {
             return encode_url(param.serializeContent(value), True);
         }
-        if (param.style && param.style != "simple") {
-            throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has style %y; the \"path\" field of a request "
-                "supports the \"simple\" style only; give the serialized value in the \"path_vars\" request option",
-                op.method.upr(), self.uri_path, name, param.style);
+        bool label = param.style == "label";
+        bool matrix = param.style == "matrix";
+        bool obj = value.typeCode() == NT_HASH;
+        string prefix = label ? "." : matrix ? ";" : "";
+        if (matrix && !(obj && param.explode)) {
+            prefix += encode_url(name, True) + "=";
         }
-        if (value.typeCode() == NT_HASH) {
-            throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has an object value, which the \"path\" field "
-                "of a request does not support", op.method.upr(), self.uri_path, name);
+        string sep = param.explode ? (label ? "." : matrix ? (obj ? ";" : prefix) : ",") : ",";
+        list<string> parts = ();
+        if (obj) {
+            foreach hash<auto> i in (value.pairIterator()) {
+                if (!exists i.value || i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y requires a non-null scalar for property %y",
+                        name, i.key);
+                }
+                string key = pathItem(i.key, NOTHING, NOTHING, label);
+                *string fmt = getSchemaFormat(param.schema.properties{i.key});
+                string part = pathItem(i.value, raw_value{i.key}, fmt, label);
+                parts += key + (param.explode ? "=" : ",") + part;
+            }
+        } else if (value.typeCode() == NT_LIST) {
+            *string fmt = getParamFormat(param, True);
+            foreach auto item in (value) {
+                parts += pathItem(item, raw_value[$#], fmt, label);
+            }
+        } else {
+            return prefix + pathItem(value, raw_value, getParamFormat(param), False);
         }
-        *string fmt = getParamFormat(param, value.typeCode() == NT_LIST);
-        if (fmt == "date" || fmt == "date-time") {
-            auto ser_val = preserveRawParamValue(value, raw_value);
-            return formatPathDateValue(ser_val, fmt);
+        if (!prefix && !parts) {
+            throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
         }
-        if (value.typeCode() == NT_LIST) {
-            return (map encode_url($1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1.toString(), True),
-                value).join(",");
-        }
-        return encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
+        return prefix + parts.join(sep);
     }
 
     #! Serializes a query parameter using the content, allowReserved, or array style declared by its schema

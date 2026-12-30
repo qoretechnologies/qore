@@ -137,33 +137,6 @@ Http1ClientConnection::Http1ClientConnection(QoreObject* adopted_sock_obj,
     }
 }
 
-void Http1ClientConnection::configureSsl(int verify_mode, bool accept_all,
-        QoreSSLCertificate* cert, QoreSSLPrivateKey* key) {
-    ssl_verify_mode = verify_mode;
-    accept_all_certs = accept_all;
-    client_cert = cert;
-    client_key = key;
-    // Apply to the socket immediately — safe to call while the TCP connect
-    // is in progress because SSL settings only take effect during the
-    // handshake (which starts after TCP connect completes).  The poll op's
-    // continuePoll on the I/O thread reads these from the socket under its
-    // own state lock, so there's no data race.
-    if (sock_priv) {
-        // before the handshake only: on a live session these calls re-apply the verification, and an error would be
-        // lost here (no ExceptionSink)
-        sock_priv->setSslVerifyMode(verify_mode);
-        sock_priv->acceptAllCertificates(accept_all);
-        if (cert) {
-            cert->ref();
-            sock_priv->setCertificate(cert);
-        }
-        if (key) {
-            key->ref();
-            sock_priv->setPrivateKey(key);
-        }
-    }
-}
-
 void Http1ClientConnection::moveTransportToMembers(QoreObject* owner, ExceptionSink* xsink) {
     assert(sock_obj && poll_op_obj);
     // Keep native calls and closeConnection() safe regardless of wrapper destruction order. Each slot
@@ -195,6 +168,13 @@ Http1ClientConnection::~Http1ClientConnection() {
     xsink.clear();
 }
 
+QoreSocketObject* Http1ClientConnection::getReferencedSocket() const {
+    if (sock_priv) {
+        sock_priv->ref();
+    }
+    return sock_priv;
+}
+
 int Http1ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     QoreProgram* pgm = getProgram();
 
@@ -213,10 +193,11 @@ int Http1ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     // 1b. Apply SSL configuration to the socket before connect.
     //     These settings take effect when the poll op starts the SSL handshake
     //     (after TCP connect or after CONNECT tunnel for proxied HTTPS).
-    //     The fields are set either by direct member init (standalone use) or
-    //     by configureSsl() called from the manager after construction.
-    sock_priv_raw->setSslVerifyMode(ssl_verify_mode);
-    sock_priv_raw->acceptAllCertificates(accept_all_certs);
+    //     The fields are set from the configuration given to the constructor.
+    if (qore_socket_object_private(sock_priv_raw).setSslVerificationForAsyncPoll(&ssl_verify_mode, accept_all_certs,
+            xsink)) {
+        return -1;
+    }
     if (ssl_trust_store) {
         // an in-memory trust store, which takes precedence over the CA locations (qoretechnologies/qore#7248)
         qore_socket_object_private(sock_priv_raw).setSslTrustStoreForAsyncPoll(ssl_trust_store, xsink);

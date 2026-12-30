@@ -85,6 +85,7 @@ public class CookieJarTest inherits QUnit::Test {
         addTestCase("CookieJar domain matching", \testDomainMatching());
         addTestCase("CookieJar path matching", \testPathMatching());
         addTestCase("CookieJar expiry", \testExpiry());
+        addTestCase("CookieJar leaves Secure cookies alone", \testSecureCookiesLeftAlone());
         addTestCase("CookieJar integration with HttpClientConnectionManager", \testIntegration());
 
         logger = new Logger("test", LoggerLevel::getLevelInfo());
@@ -266,6 +267,76 @@ public class CookieJarTest inherits QUnit::Test {
         });
         assertRegex("temp=val", jar.getCookieHeader("example.com", "/", True),
             "session cookie should persist");
+    }
+
+    #! An answer over http cannot replace, delete or overlay a Secure cookie (RFC 6265bis section 5.7 step 16)
+    testSecureCookiesLeftAlone() {
+        # the Secure cookie first: the answer over http changes nothing
+        foreach string attack in ("sid=evil; Path=/", "sid=; Path=/; Max-Age=0", "sid=evil; Path=/login",
+                "sid=evil; Domain=example.com; Path=/") {
+            HttpClientIo::CookieJar jar = getSecureJar("www.example.com", "sid=good; Path=/; Secure");
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": attack});
+            assertEq(1, jar.size(), attack + ": nothing is stored");
+            assertEq("sid=good", jar.getCookieHeader("www.example.com", "/login", True), attack + ": https");
+            assertNothing(jar.getCookieHeader("www.example.com", "/login", False), attack + ": http");
+        }
+
+        # a Secure cookie of the parent domain is left alone by a host below it
+        {
+            HttpClientIo::CookieJar jar = getSecureJar("www.example.com",
+                "sid=good; Domain=example.com; Path=/; Secure");
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": "sid=evil; Path=/"});
+            assertEq("sid=good", jar.getCookieHeader("www.example.com", "/", True), "the domain above");
+        }
+
+        # the other order: a cookie from http is replaced by the Secure one from https, and stays replaced
+        {
+            HttpClientIo::CookieJar jar();
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": "sid=plain; Path=/"});
+            assertEq("sid=plain", jar.getCookieHeader("www.example.com", "/", False), "stored from http");
+            jar.processResponseHeaders("www.example.com", "/", True, {"set-cookie": "sid=good; Path=/; Secure"});
+            assertEq(1, jar.size(), "the Secure cookie replaces the other one");
+            assertEq("sid=good", jar.getCookieHeader("www.example.com", "/", True));
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": "sid=plain; Path=/"});
+            assertEq("sid=good", jar.getCookieHeader("www.example.com", "/", True), "not replaced again");
+        }
+
+        # over https, a cookie with or without Secure replaces the Secure one
+        foreach string answer in ("sid=new; Path=/", "sid=new; Path=/; Secure") {
+            HttpClientIo::CookieJar jar = getSecureJar("www.example.com", "sid=good; Path=/; Secure");
+            jar.processResponseHeaders("www.example.com", "/", True, {"set-cookie": answer});
+            assertEq(1, jar.size(), answer + ": replaced over https");
+            assertEq("sid=new", jar.getCookieHeader("www.example.com", "/", True), answer + ": replaced over https");
+        }
+
+        # cookies over http that overlay no Secure cookie are stored as before
+        foreach string answer in ("other=1; Path=/", "sid=1; Path=/", "sid=1; Path=/foo") {
+            HttpClientIo::CookieJar jar = getSecureJar("www.example.com", "sid=good; Path=/login; Secure");
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": answer});
+            assertEq(2, jar.size(), answer + ": stored");
+        }
+        {
+            HttpClientIo::CookieJar jar = getSecureJar("www.example.com", "sid=good; Path=/; Secure");
+            jar.processResponseHeaders("other.example.com", "/", False, {"set-cookie": "sid=1; Path=/"});
+            assertEq("sid=1", jar.getCookieHeader("other.example.com", "/", False), "another host");
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": "other=1; Path=/"});
+            assertEq("other=1", jar.getCookieHeader("www.example.com", "/", False), "another name, the same path");
+            jar = getSecureJar("www.example.com", "sid=good; Path=/");
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": "sid=1; Path=/"});
+            assertEq("sid=1", jar.getCookieHeader("www.example.com", "/", False), "the stored cookie is not Secure");
+            # an expired Secure cookie is no longer there
+            jar = getSecureJar("www.example.com", "sid=good; Path=/; Secure; Max-Age=0");
+            jar.processResponseHeaders("www.example.com", "/", False, {"set-cookie": "sid=1; Path=/"});
+            assertEq("sid=1", jar.getCookieHeader("www.example.com", "/", False), "an expired Secure cookie");
+        }
+    }
+
+    #! Returns a jar with one cookie that an answer over https set
+    private HttpClientIo::CookieJar getSecureJar(string host, string set_cookie) {
+        HttpClientIo::CookieJar jar();
+        jar.processResponseHeaders(host, "/", True, {"set-cookie": set_cookie});
+        assertEq(1, jar.size(), "premise: " + set_cookie);
+        return jar;
     }
 
     testIntegration() {

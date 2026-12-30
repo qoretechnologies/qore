@@ -670,6 +670,8 @@ drops the rest.
 breaks a tie between records sharing a timestamp with `getIdField()`, whose default is `"id"`. Xero names
 every identity after its type - `ContactID`, `InvoiceID` - so without the override **nothing was ever
 delivered**, and the symptom was an empty feed rather than an error.
+Since DataProvider 3.62 a look in which no record has a usable ID or timestamp logs one error. Records that have no
+date at all are reported by their ID if the provider overrides `getUndatedRecords()`.
 
 **When three schemas describe one action differently, hand-write it.** This is the `variant_of` problem one
 level up. Xero publishes a payroll description per region, and Australia's is a different API version from

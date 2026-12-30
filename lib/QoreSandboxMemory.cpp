@@ -216,6 +216,19 @@ size_t qore_sb_available() {
     return rv;
 }
 
+int64_t qore_sb_memory_limit() {
+    int64_t rv = 0;
+    if (const QoreSandboxCharge* charge = qore_sb_mem.charge) {
+        for (const QoreSandboxMemoryAccount* account : charge->accounts) {
+            int64_t limit = account->limit.load(std::memory_order_relaxed);
+            if (limit > 0 && (!rv || limit < rv)) {
+                rv = limit;
+            }
+        }
+    }
+    return rv;
+}
+
 int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
     QoreSandboxMemTls& t = qore_sb_mem;
     if (!t.charge) {

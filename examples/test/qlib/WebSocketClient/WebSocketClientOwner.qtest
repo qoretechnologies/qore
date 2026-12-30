@@ -1,0 +1,668 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The owner of a WebSocketClient can connect it again after other code that connected it was stopped
+# (qoretechnologies/qore#10065)
+# test-platform: macos - HTTP/2, HTTP/3 and WebSocket connections whose I/O thread outlives the code that connected
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientOwnerTest
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    connectionClosed() {
+        cast<EchoHandler>(handler).closed.push(True);
+    }
+
+    gotMessage(string msg) {
+        if (msg == "hold") {
+            # no close frame is read, and so none is answered, until the test says so
+            EchoHandler h = cast<EchoHandler>(handler);
+            h.held.push(True);
+            h.release.get(60s);
+            return;
+        }
+        send("echo " + msg);
+    }
+
+    gotMessage(binary msg) {
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    public {
+        Queue held();
+        Queue release();
+        Queue closed();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+#! Keeps the warnings and errors
+class WarningAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("warnings", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+#! Ends its connections and refuses new ones as the test asks for
+class RefusingHandler inherits EchoHandler {
+    public {
+        bool refuse = False;
+        Queue opened();
+        Queue refused();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        if (refuse) {
+            refused.push(True);
+            throw "TEST-ERROR", "no connection now";
+        }
+        WebSocketConnection rv = EchoHandler::getConnectionImpl(cx, hdr, cid);
+        opened.push(rv);
+        return rv;
+    }
+}
+
+#! Fails to make what a connection needs
+class FailingClient inherits WebSocketClient {
+    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+    }
+
+    private nothing makeOwned(string what) {
+        throw "TEST-ERROR", "invented text of the owner", "invented argument of the owner";
+    }
+}
+
+#! Gives the operation that reads the connection
+class OperationClient inherits WebSocketClient {
+    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+    }
+
+    *object getOperation() {
+        return poll_op;
+    }
+}
+
+#! Registers the close requests of the producers, as a host does
+class TestHost {
+    public {
+        list<code> requests = ();
+        Queue completed();
+    }
+
+    code<nothing()> register(code<nothing()> request) {
+        push requests, request;
+        int id = requests.size();
+        Queue q = completed;
+        return sub () { q.push(id); };
+    }
+}
+
+#! Runs code of a borrower in its stop, and keeps its warnings
+class StoppedClient inherits WebSocketClientWithSerialization {
+    public {
+        *hash<ExceptionInfo> refused;
+        list<string> warnings();
+    }
+
+    private {
+        Program p;
+    }
+
+    constructor(hash<auto> opts, Program p) : WebSocketClientWithSerialization(opts) {
+        self.p = p;
+    }
+
+    stopEvents() {
+        WebSocketClientWithSerialization::stopEvents();
+        try {
+            p.callFunction("disconnect", self);
+        } catch (hash<ExceptionInfo> ex) {
+            refused = ex;
+        }
+    }
+
+    private logWarn(string fmt, ...) {
+        warnings += vsprintf(fmt, argv);
+    }
+}
+
+#! Tells when it sends its close frame, with its lock held
+class ClosingClient inherits WebSocketClientWithSerialization {
+    public {
+        Queue closing();
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    private sendClose(int code, *string txtmsg) {
+        closing.push(True);
+        WebSocketClientWithSerialization::sendClose(code, txtmsg);
+    }
+}
+
+class WebSocketClientOwnerTest inherits QUnit::Test {
+    private {
+        const Code = "%modern
+nothing sub connect(object client) { client.connect(); }
+nothing sub disconnect(object client) { client.disconnect(); }
+nothing sub call(code f) { f(); }
+auto sub get_stop_call(object client) { return client.getStopCall(); }
+nothing sub send_close(object client, int op) { client.send(binary('\\x03\\xe8'), op, True); }
+nothing sub start_close(object client, int op) { client.startPollSend(binary('\\x03\\xe8'), op, True); }
+auto sub get_operation(object client) { return client.getPollOperation(); }
+nothing sub send(object client, string msg) { client.send(msg, 1, True); }
+object sub create(object cls_code, string url) { return cls_code.create(url); }
+list<auto> sub use(object client) {
+    client.connect();
+    bool open = client.isOpen();
+    client.disconnect();
+    return (open, client.isOpen());
+}
+list<auto> sub use_own(object conn) { return use(conn.get(False)); }
+";
+        #! the connections: with TLS, "auto" gets HTTP/2 or HTTP/3, as the network allows
+        const Connections = {
+            "HTTP/1.1": {"tls": False},
+            "HTTP/1.1 with TLS": {"tls": True, "http_version": "1.1"},
+            "HTTP/2": {"tls": True, "http_version": "2.0"},
+            "auto with TLS": {"tls": True, "http_version": "auto"},
+        };
+
+        HttpServer server;
+        EchoHandler echo();
+        RefusingHandler refusing();
+        string url;
+        string tls_url;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientOwner", "1.0") {
+        foreach string name in (keys Connections) {
+            foreach bool host in ((False, True)) {
+                string text = name + (host ? " with a host" : "");
+                addTestCase(text + ": the first caller may not disconnect, the owner does before the interrupt",
+                    \endedTest(), (name, host));
+                addTestCase(text + ": the first caller is interrupted and its Program deleted, the owner connects",
+                    \interruptTest(), (name, host, False));
+                addTestCase(text + ": the first caller is interrupted, the owner disconnects and connects",
+                    \interruptTest(), (name, host, True));
+            }
+            addTestCase(name + ": the host closes the connection that the owner made after the interrupt",
+                \hostTest(), (name, True));
+            addTestCase(name + ": the host closes after the interrupt, the owner disconnects", \hostTest(),
+                (name, False));
+        }
+        foreach string name in (keys Connections) {
+            foreach bool interrupt in ((False, True)) {
+                addTestCase(name + ": the first caller may not connect to the server"
+                    + (interrupt ? " and is interrupted" : ""), \policyTest(), (name, interrupt));
+            }
+        }
+        foreach string name in (("HTTP/2", "auto with TLS")) {
+            addTestCase(name + ": the close of a connection whose code was stopped waits for nothing",
+                \stoppedStreamTest(), (name, False));
+            addTestCase(name + ": the heartbeat ends a connection whose code was stopped", \stoppedStreamTest(),
+                (name, True));
+        }
+        foreach string name in (keys Connections) {
+            addTestCase(name + ": the owner's call that stops the events", \stopCallTest(), name);
+            foreach string end in (("answer", "limit", "cancel", "interrupt")) {
+                addTestCase(sprintf("%s: the owner's call closes the connection manager; end of the wait: %s", name,
+                    end),
+                    \stoppedStopCallTest(), (name, end));
+            }
+        }
+        foreach string name in (keys Connections) {
+            addTestCase(name + ": the first caller may not close the connection in another way", \closeFrameTest(),
+                name);
+            addTestCase(name + ": another program of the owner's sandbox disconnects the client", \sameSandboxTest(),
+                name);
+        }
+        addTestCase("a borrower can't end the automatic reconnects of the owner", \reconnectTest());
+        addTestCase("a restricted caller gets no text of the owner's options", \errorTest());
+        addTestCase("code that gets or makes a client for itself disconnects it", \ownClientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("echo", echo);
+        server.setHandler("refusing", "/refusing", MimeTypeHtml, refusing);
+        url = sprintf("ws://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
+        tls_url = sprintf("wss://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    interruptTest(string name, bool host, bool disconnect) {
+        Queue messages();
+        WebSocketClient client = getConnectionClient(messages, name, host ? new TestHost() : NOTHING);
+        SandboxManager sm = getSandbox("127.0.0.1/32");
+        *Program p = getProgram(sm);
+        p.callFunction("connect", client);
+        checkEcho(client, messages, "the lent client connects");
+        checkRefusedDisconnect(p, client);
+        checkEcho(client, messages, "the connection stays");
+        client.disconnect();
+        # also with a client that connected before
+        p.callFunction("connect", client);
+        checkProtocol(name, client);
+        sm.requestInterrupt();
+        assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("connect", client));
+        # the connection that the other code made ends with it; for HTTP/1.1, the I/O controller reports that on stderr
+        if (disconnect) {
+            client.disconnect();
+        } else {
+            remove p;
+        }
+        client.connect();
+        checkProtocol(name, client);
+        checkEcho(client, messages, "the owner connects");
+        client.disconnect();
+        client.connect();
+        checkEcho(client, messages, "the owner connects again");
+        client.disconnect();
+    }
+
+    hostTest(string name, bool reconnect) {
+        Queue messages();
+        TestHost host();
+        WebSocketClient client = getConnectionClient(messages, name, host);
+        SandboxManager sm = getSandbox("127.0.0.1/32");
+        *Program p = getProgram(sm);
+        p.callFunction("connect", client);
+        assertEq(1, host.requests.size());
+        sm.requestInterrupt();
+        remove p;
+        if (reconnect) {
+            client.connect();
+            checkEcho(client, messages, "the owner connects");
+        }
+        # the request is the client's: it works also when the code that opened the run was stopped
+        code request = host.requests.last();
+        request();
+        if (!reconnect) {
+            client.disconnect();
+        }
+        assertEq(host.requests.size(), host.completed.get(30s), "the host's completion");
+        assertFalse(client.isOpen());
+        # a new run
+        client.connect();
+        checkEcho(client, messages, "the owner connects again");
+        client.disconnect();
+        assertEq(host.requests.size(), host.completed.get(30s), "the completion of the new run");
+    }
+
+    stoppedStreamTest(string name, bool heartbeat) {
+        Queue messages();
+        hash<auto> opts = {"url": tls_url, "ssl_verify_cert": False, "timeout": 5m,
+            "http_version": Connections{name}.http_version};
+        if (heartbeat) {
+            # late enough that no PING is under way when the code is stopped, whose answer would end the connection
+            opts.heartbeat = 500;
+        }
+        OperationClient client(sub (*data msg) { messages.push(msg); }, opts);
+        SandboxManager sm = getSandbox("127.0.0.1/32");
+        Program p = getProgram(sm);
+        p.callFunction("connect", client);
+        checkProtocol(name, client);
+        WebSocketClientHcioPollOp op = client.getOperation();
+        sm.requestInterrupt();
+        if (heartbeat) {
+            op.waitClosed();
+        }
+        client.disconnect();
+        # not the close timeout, which has another reason
+        assertEq("the code that made the connection was stopped", op.getCloseReason());
+        client.connect();
+        checkEcho(client, messages, "the owner connects");
+        client.disconnect();
+    }
+
+    endedTest(string name, bool host) {
+        Queue messages();
+        WebSocketClient client = getConnectionClient(messages, name, host ? new TestHost() : NOTHING);
+        SandboxManager sm = getSandbox("127.0.0.1/32");
+        Program p = getProgram(sm);
+        p.callFunction("connect", client);
+        checkRefusedDisconnect(p, client);
+        checkEcho(client, messages, "the connection stays");
+        client.disconnect();
+        assertFalse(client.isOpen());
+        sm.requestInterrupt();
+        client.connect();
+        checkEcho(client, messages, "the owner connects");
+        client.disconnect();
+    }
+
+    policyTest(string name, bool interrupt) {
+        # the client keeps what it made for the connection that was refused
+        Queue messages();
+        WebSocketClient client = getConnectionClient(messages, name);
+        SandboxManager sm = getSandbox("127.0.0.2/32");
+        Program p = getProgram(sm);
+        hash<ExceptionInfo> ex = getError(\p.callFunction(), ("connect", client));
+        assertEq("NETWORK-ACCESS-DENIED", ex.err, ex.desc);
+        if (interrupt) {
+            sm.requestInterrupt();
+        }
+        client.connect();
+        checkProtocol(name, client);
+        checkEcho(client, messages, "the owner connects");
+        client.disconnect();
+    }
+
+    errorTest() {
+        Queue messages();
+        FailingClient client(sub (*data msg) { messages.push(msg); }, {"url": url});
+        Program p = getProgram(getSandbox("127.0.0.1/32"));
+        hash<ExceptionInfo> ex = getError(\p.callFunction(), ("connect", client));
+        assertEq("TEST-ERROR", ex.err);
+        assertNRegex("invented", sprintf("%y %y", ex.desc, ex.arg));
+        ex = getError(\client.connect());
+        assertEq("TEST-ERROR", ex.err);
+        assertEq("invented text of the owner", ex.desc, "the owner gets the reason");
+    }
+
+    #! Code that gets or makes a client for itself owns it: it disconnects it as before
+    ownClientTest() {
+        WebSocketConnectionObject conn({"name": "own", "desc": "own", "url": url, "opts": {}});
+        Program p = getProgram(getSandbox("127.0.0.1/32"));
+        assertEq((True, False), p.callFunction("use_own", conn), "a client of a lent connection object");
+        p = getProgram(getSandbox("127.0.0.1/32"), "WebSocketClient", Code + "
+list<auto> sub use_new(hash<auto> opts) {
+    return use(new WebSocketClient(sub (*data msg) {}, opts));
+}
+");
+        assertEq((True, False), p.callFunction("use_new", {"url": url}), "a client that the code makes");
+    }
+
+    closeFrameTest(string name) {
+        Queue messages();
+        WebSocketClient client = getConnectionClient(messages, name);
+        Program p = getProgram(getSandbox("127.0.0.1/32"));
+        p.callFunction("connect", client);
+        checkProtocol(name, client);
+        # the encoder uses the low bits of the opcode
+        foreach int op in ((WSOP_Close, WSOP_Close | 0x80, WSOP_Close | 0x100)) {
+            foreach string func in (("send_close", "start_close")) {
+                hash<ExceptionInfo> ex = getError(\p.callFunction(), (func, client, op));
+                assertEq("only the owner of the client can close its connection", ex.desc,
+                    sprintf("%s %d: %s", func, op, ex.err));
+            }
+        }
+        hash<ExceptionInfo> ex = getError(\p.callFunction(), ("get_operation", client));
+        assertEq("only the owner of the client can get its poll operation", ex.desc, ex.err);
+        p.callFunction("send", client, "of the borrower");
+        *data answer;
+        while (!exists (answer = messages.get(30s))) {
+        }
+        assertEq("echo of the borrower", answer, "the borrower sends messages");
+        checkEcho(client, messages, "the connection stays");
+        assertTrue(exists client.getPollOperation(), "the owner gets the operation");
+        client.disconnect();
+    }
+
+    #! All code of the sandbox that created the client owns it
+    sameSandboxTest(string name) {
+        hash<auto> info = Connections{name};
+        hash<auto> opts = {"url": info.tls ? tls_url : url, "ssl_verify_cert": False};
+        if (info.http_version) {
+            opts.http_version = info.http_version;
+        }
+        SandboxManager sm = getSandbox("127.0.0.1/32");
+        Program maker = getProgram(sm, "WebSocketClient", Code + "
+object sub make(hash<auto> opts) { return new WebSocketClientWithSerialization(opts); }
+");
+        WebSocketClientWithSerialization client = maker.callFunction("make", opts);
+        WarningAppender warnings();
+        Logger logger("warnings", LoggerLevel::getLevelWarn());
+        logger.addAppender(warnings);
+        client.setLogger(logger);
+        Program p = getProgram(sm);
+        maker.callFunction("connect", client);
+        checkProtocol(name, client);
+        p.callFunction("disconnect", client);
+        assertFalse(client.isOpen());
+        maker.callFunction("connect", client);
+        p.callFunction("call", p.callFunction("get_stop_call", client));
+        assertFalse(client.isOpen());
+        maker.callFunction("connect", client);
+        checkRefusedDisconnect(getProgram(getSandbox("127.0.0.1/32")), client);
+        maker.callFunction("disconnect", client);
+        assertFalse(client.isOpen());
+        assertEq((), warnings.getMessages(), "each connection is released completely");
+    }
+
+    reconnectTest() {
+        Queue messages();
+        WebSocketClient client = getClient(messages, {"url": url + "/refusing", "reconnect": True});
+        client.connect();
+        WebSocketConnection conn = refusing.opened.get(30s);
+        refusing.refuse = True;
+        on_exit refusing.refuse = False;
+        conn.stop();
+        assertTrue(refusing.refused.get(30s), "the client tries to connect again");
+        Program p = getProgram(getSandbox("127.0.0.1/32"));
+        hash<ExceptionInfo> ex = getError(\p.callFunction(), ("disconnect", client));
+        assertEq("only the owner of the client can disconnect it", ex.desc, ex.err);
+        refusing.refuse = False;
+        assertTrue(refusing.opened.get(60s) instanceof WebSocketConnection, "the client connects again");
+        client.disconnect();
+        assertFalse(client.isOpen());
+    }
+
+    #! An object that the owner lends stops the client for it; no other code can use this permission
+    stopCallTest(string name) {
+        hash<auto> info = Connections{name};
+        Program p = getProgram(getSandbox("127.0.0.1/32"));
+        hash<auto> opts = {"url": info.tls ? tls_url : url, "ssl_verify_cert": False};
+        if (info.http_version) {
+            opts.http_version = info.http_version;
+        }
+        StoppedClient client(opts, p);
+        hash<ExceptionInfo> ex = getError(\p.callFunction(), ("get_stop_call", client));
+        assertEq("PERMISSION-DENIED", ex.err, ex.desc);
+        code<nothing()> stop = client.getStopCall();
+        # also a call that ends no connection leaves no permission
+        p.callFunction("call", stop);
+        assertEq("PERMISSION-DENIED", client.refused.err);
+        p.callFunction("connect", client);
+        checkRefusedDisconnect(p, client);
+        client.refused = NOTHING;
+        p.callFunction("call", stop);
+        assertFalse(client.isOpen());
+        # the code that the call runs has no permission: not after the client's disconnect(), nor for another client
+        assertEq("PERMISSION-DENIED", client.refused.err);
+        assertEq((), client.warnings, "the connection manager is closed at once");
+        # the borrower calls code of the owner that uses the client
+        p.callFunction("call", sub () { client.connect(); });
+        assertTrue(client.isOpen());
+        p.callFunction("call", sub () { client.disconnect(); });
+        assertFalse(client.isOpen());
+        # the owner uses the client again, and the call works again
+        client.connect();
+        assertTrue(client.isOpen(), "the owner connects");
+        p.callFunction("call", stop);
+        assertFalse(client.isOpen());
+        assertEq((), client.warnings);
+    }
+
+    #! The connection is closed with the owner's permission also when the calling code ends before the server answers
+    stoppedStopCallTest(string name, string end) {
+        hash<auto> info = Connections{name};
+        SandboxManager sm = getSandbox("127.0.0.1/32");
+        Program p = getProgram(sm);
+        hash<auto> opts = {"url": info.tls ? tls_url : url, "ssl_verify_cert": False, "timeout": 60s};
+        if (info.http_version) {
+            opts.http_version = info.http_version;
+        }
+        ClosingClient client(opts);
+        WarningAppender appender();
+        Logger logger("warnings", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        client.setLogger(logger);
+        code<nothing()> stop = client.getStopCall();
+        # the closer of the connection manager is refused to code that isn't the owner
+        p.callFunction("connect", client);
+        checkProtocol(name, client);
+        echo.closed.clear();
+        # the row before can have left one
+        echo.release.clear();
+        if (end != "answer") {
+            client.send("hold");
+            assertTrue(echo.held.get(30s));
+        }
+        on_exit echo.release.push(True);
+        if (end == "answer") {
+            p.callFunction("call", stop);
+        } else if (end == "limit") {
+            # the limit holds for the call that stops the events alone
+            sm.setWallTimeLimit(1000);
+            assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("call", stop));
+        } else {
+            Queue result();
+            int tid = background sub () {
+                try {
+                    p.callFunction("call", stop);
+                    result.push("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancelled thread can't push: the error is given by the queue of another thread
+                    background result.push(ex.err);
+                }
+            }();
+            # disconnect() waits for the answer of the server once it has taken the connection
+            client.closing.get(30s);
+            assertFalse(client.isOpen());
+            if (end == "cancel") {
+                cancel_thread(tid);
+            } else {
+                sm.requestInterrupt();
+            }
+            assertEq(end == "cancel" ? "THREAD-CANCELLED" : "PROGRAM-INTERRUPTED", result.get(30s));
+        }
+        assertFalse(client.isOpen());
+        # not only when it is deleted
+        assertEq((), (select appender.getMessages(), $1 =~ /connection manager/), "the connection manager is closed");
+        echo.release.push(True);
+        assertTrue(echo.closed.get(30s), "the server's connection ends");
+        client.connect();
+        assertTrue(client.isOpen(), "the owner connects");
+        client.disconnect();
+    }
+
+    #! Only the owner of the client disconnects it
+    private checkRefusedDisconnect(Program p, WebSocketClient client) {
+        hash<ExceptionInfo> ex = getError(\p.callFunction(), ("disconnect", client));
+        assertEq("PERMISSION-DENIED", ex.err, ex.desc);
+        assertEq("only the owner of the client can disconnect it", ex.desc);
+        assertTrue(client.isOpen());
+    }
+
+    private hash<ExceptionInfo> getError(code func, *softlist<auto> args) {
+        try {
+            call_function_args(func, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("no exception");
+    }
+
+    #! Returns a client for the given connection, made by code that offers the registration of the host, if given
+    private WebSocketClient getConnectionClient(Queue messages, string name, *TestHost host) {
+        hash<auto> info = Connections{name};
+        hash<auto> opts = {"url": info.tls ? tls_url : url};
+        if (info.http_version) {
+            opts.http_version = info.http_version;
+        }
+        hash<string, code> capabilities = {};
+        if (host) {
+            capabilities.register_producer_close = code<nothing()> sub (code<nothing()> request) {
+                return host.register(request);
+            };
+        }
+        ThreadCapabilityScope scope(capabilities);
+        return getClient(messages, opts);
+    }
+
+    private checkProtocol(string name, WebSocketClient client) {
+        bool multiplexed = client.isHttp2() || client.isHttp3();
+        assertEq(name == "HTTP/2" || name == "auto with TLS", multiplexed, name);
+    }
+
+    #! the reports of ended connections are left out
+    private checkEcho(WebSocketClient client, Queue messages, string text) {
+        string msg = get_random_string(8);
+        client.send(msg);
+        *data answer;
+        while (!exists (answer = messages.get(30s))) {
+        }
+        assertEq("echo " + msg, answer, text);
+    }
+
+    private WebSocketClient getClient(Queue messages, *hash<auto> opts) {
+        return new WebSocketClient(sub (*data msg) { messages.push(msg); },
+            {"url": url, "ssl_verify_cert": False} + opts);
+    }
+
+    private SandboxManager getSandbox(string network) {
+        SandboxManager sm();
+        sm.addNetworkAllowedIPRange(network);
+        return sm;
+    }
+
+    private Program getProgram(SandboxManager sm, *string mod, string code_str = Code) {
+        Program p(PO_NEW_STYLE);
+        if (mod) {
+            p.loadModule(mod);
+        }
+        p.setSandboxManager(sm);
+        p.parse(code_str, "borrower");
+        return p;
+    }
+}

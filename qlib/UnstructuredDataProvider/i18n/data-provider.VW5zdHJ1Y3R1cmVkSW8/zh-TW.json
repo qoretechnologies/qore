@@ -7608,8 +7608,8 @@
           "message": "僅針對此日期之後建立的作業觸發"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only fire for jobs created on or after this date.  Without it, the first cycle fires for every finished job in the account.",
-          "message": "僅針對此日期當日或之後建立的作業觸發。若未指定，第一個週期會針對帳戶中所有已完成的作業觸發。"
+          "source": "Only fire for jobs created on or after this date.  Without it, the trigger starts at the current time.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "僅針對此日期當日或之後建立的作業觸發。若未指定，觸發器會從目前時間開始。\n\n觸發器傳送過資料後，會從該處繼續：較晚的日期不會略過任何項目；較早的日期或首次指定的日期會使其回到該日期一次。"
         }
       }
     }

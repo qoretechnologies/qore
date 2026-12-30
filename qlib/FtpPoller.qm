@@ -39,7 +39,7 @@
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.12";
+    version = "2.14";
     desc = "user module providing FTP polling functionality";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -202,6 +202,10 @@ poller.waitStop();
       login directory with a relative path, leaving the remote file on the server for redelivery after the next
       @ref FtpPoller::FtpPoller::start() "start()"
 
+    After reporting a fatal post-transfer error, the default background thread ends. A custom
+    \c start_thread handler still receives the exception from the worker it runs.
+    Direct calls to @ref FtpPoller::FtpPoller::runOnce() "runOnce()" still raise the exception.
+
     Each of these errors is given:
     - to the \c "log_error" callback of an @ref FtpPoller::FtpPoller "FtpPoller", or to its \c "log_info" callback if
       \c "log_error" is not set; a data provider logs it at error level with its logger
@@ -275,6 +279,14 @@ poller.waitStop();
     created, so they keep the contract of the host in which they are created.
 
     @section ftppollerrelnotes FtpPoller Module Release Notes
+
+    @section ftppollerv2_14 Version 2.14
+    - the FTP poller data providers cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
+
+    @section ftppollerv2_13 Version 2.13
+    - the polling thread checks for an expired weak reference and the default background thread ends after
+      reporting a fatal post-transfer error through @ref ftppollererrors
 
     @section ftppollerv2_12 Version 2.12
     - the new \c max_response_body_size option of
@@ -2323,7 +2335,10 @@ public class FtpPoller {
             int interval;
             *code<nothing(int)> sleep_code;
             {
-                FtpPoller p = ref.poller;
+                *FtpPoller p = ref.poller;
+                if (!exists p) {
+                    break;
+                }
                 # the poller has been destroyed: the thread ends; only this check tells it from an error of the
                 # poll's own code
                 try {
@@ -2335,7 +2350,11 @@ public class FtpPoller {
                     rethrow;
                 }
                 try {
-                    interval = p.pollOnce();
+                    *int delay = p.pollOnce();
+                    if (!exists delay) {
+                        break;
+                    }
+                    interval = delay;
                 } catch (hash<ExceptionInfo> ex) {
                     # the poller was deleted while it polled; an error of another deleted object (in the post-transfer
                     # code) stops polling as any error of that code does
@@ -2364,9 +2383,15 @@ public class FtpPoller {
                 # error waits for the error delay, an error in the post-transfer code stops polling
                 *int delay;
                 {
-                    FtpPoller p = ref.poller;
+                    *FtpPoller p = ref.poller;
+                    if (!exists p) {
+                        break;
+                    }
                     try {
                         delay = p.sleepError(ex);
+                        if (!exists delay && !p.start_thread) {
+                            break;
+                        }
                     } catch (hash<ExceptionInfo> ex1) {
                         # the poller has been destroyed
                         if (ex1.err == "OBJECT-ALREADY-DELETED") {
@@ -2384,7 +2409,10 @@ public class FtpPoller {
         }
 
         try {
-            FtpPoller p = ref.poller;
+            *FtpPoller p = ref.poller;
+            if (!exists p) {
+                return;
+            }
             p.logInfo("polling finished");
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "OBJECT-ALREADY-DELETED") {
@@ -2395,9 +2423,9 @@ public class FtpPoller {
 
     #! runs one poll of the polling thread; returns the number of seconds to sleep before the next one
     /** An FTP error is logged and the next poll is made after the error delay; an error in the post-transfer code
-        stops polling
+        stops polling and returns NOTHING for the default background thread or is raised to a host starter
     */
-    private int pollOnce() {
+    private *int pollOnce() {
         try {
             # an error before the files are polled (ex: setting up a new FTP connection) is an FTP error
             get_files = True;
@@ -2422,7 +2450,11 @@ public class FtpPoller {
             }
             # error thrown in "post transfer" code
             fatalError(ex);
-            rethrow;
+            # A host starter can handle the exception. A bare background thread has no caller.
+            if (start_thread) {
+                rethrow;
+            }
+            return;
         }
     }
 
@@ -2866,12 +2898,21 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         bool binary = True;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object from constructor options
     /** @param options the options in @ref ConstructorOptions, and \c ssl_trust_store: an
         @ref Qore::SSLTrustStore "SSLTrustStore" object as for @ref FtpPoller::constructor(hash<auto>); it is not in
         @ref ConstructorOptions, as only code can give an object
     */
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         # an FTP connection gives the CA certificates that it read itself (qore#10227)
         auto ssl_trust_store = options.ssl_trust_store;
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options - "ssl_trust_store");
@@ -2944,7 +2985,19 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         poller = new EmbeddedFtpPoller(self, copts);
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the poller with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         delete poller;
     }
 

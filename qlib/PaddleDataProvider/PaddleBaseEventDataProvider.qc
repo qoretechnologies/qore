@@ -301,8 +301,9 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
             SignatureSeparator);
         *string timestamp = parts{SignatureTimestampKey}[0];
         *list<string> signatures = parts{SignatureSchemeKey};
-        if (!timestamp.val() || !signatures) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values",
+        # the time is a count of seconds; a number that is too long for one is no time
+        if (!timestamp.val() || timestamp !~ /^[0-9]{1,11}$/ || !signatures) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no valid %y and %y values",
                 self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey);
             return;
         }

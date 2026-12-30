@@ -67,6 +67,8 @@ public class ConnectDatagramStream {
         int m_seq = 0;
         #! Optional compression encoding for outgoing messages
         *string m_send_encoding;
+        #! The asynchronous response to the request that anchors this channel
+        *Future m_response;
         #! Whether the channel is open
         bool m_open = True;
         #! Cached max payload size (negotiated at connection setup, doesn't change)
@@ -78,9 +80,12 @@ public class ConnectDatagramStream {
         @param codec the codec for serialization
         @param max_message_size maximum datagram payload size in bytes
         @param send_encoding optional compression encoding for outgoing messages
+        @param response the future of the anchor request, if submitted asynchronously. Without it,
+        this stream cannot detect an HTTP refusal.
     */
     constructor(HttpClientIo::HttpClientStreamHandle stream, AbstractConnectCodec codec,
-            int max_message_size, *string send_encoding) {
+            int max_message_size, *string send_encoding, *Future response) {
+        m_response = response;
         m_stream = stream;
         m_codec = codec;
         m_max_message_size = max_message_size;
@@ -90,10 +95,24 @@ public class ConnectDatagramStream {
             ? m_stream.getMaxDatagramSize() : 0;
     }
 
+    #! A rejected future is a transport close, not an HTTP refusal
+    private *hash<ConnectErrorInfo> refusal() {
+        if (m_response && m_response.isDone() && !m_response.isError()) {
+            return connect_response_error(m_response.get());
+        }
+    }
+
+    private checkResponse() {
+        *hash<ConnectErrorInfo> err = refusal();
+        if (err && m_open) {
+            throw "CONNECT-DATAGRAM-ERROR", err.message ?? err.code, err;
+        }
+    }
+
     #! Send an unreliable datagram message
     /** @param message the message data to send
 
-        @throw CONNECT-DATAGRAM-ERROR if the channel is closed
+        @throw CONNECT-DATAGRAM-ERROR if the channel is closed or the server refused the call
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the serialized message exceeds
         the maximum datagram payload size
     */
@@ -101,6 +120,7 @@ public class ConnectDatagramStream {
         if (!m_open) {
             throw "CONNECT-DATAGRAM-ERROR", "datagram channel is closed";
         }
+        checkResponse();
         binary encoded = m_codec.serialize(message);
         int flags = 0;
         if (m_send_encoding) {
@@ -129,7 +149,7 @@ public class ConnectDatagramStream {
         nullable variable such as `*hash<auto> msg = stream.read(30s)` (which converts @ref NULL to @ref nothing and
         stops at an empty message)
 
-        @throw CONNECT-DATAGRAM-ERROR if the remote side sent an error datagram
+        @throw CONNECT-DATAGRAM-ERROR if the server refused the call or sent an error datagram
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the received payload exceeds the
         maximum message size
     */
@@ -141,8 +161,15 @@ public class ConnectDatagramStream {
             timeout_ms = 30s;
         }
 
-        *binary raw = m_stream.readDatagram(timeout_ms);
+        # The response watch wakes the queue on refusal. Drain datagrams queued before the end
+        # first. After the wake has been consumed a later read must not wait for a second wake.
+        bool ended = m_response && m_response.isDone() && (m_response.isError() || refusal());
+        *binary raw = m_stream.readDatagram(ended ? -1 : timeout_ms);
         if (!exists raw) {
+            checkResponse();
+            if (m_response && m_response.isError()) {
+                m_open = False;
+            }
             return NOTHING;
         }
 
@@ -193,10 +220,12 @@ public class ConnectDatagramStream {
     }
 
     #! Check if the datagram channel is still open
-    /** @return True if the channel is open
+    /** @return True if the channel is open and the server has not refused the call.
+        After a connection loss, the channel stays open until @ref read() has drained the queued datagrams
+        and returned @ref nothing.
     */
     bool isOpen() {
-        return m_open;
+        return m_open && !refusal();
     }
 
     #! Close the datagram channel

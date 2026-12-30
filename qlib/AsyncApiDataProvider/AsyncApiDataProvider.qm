@@ -35,7 +35,7 @@
 %requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.7
 %requires RestSchemaValidator >= 2.14
-%requires(reexport) AsyncApi
+%requires(reexport) AsyncApi >= 1.9
 %requires WebSocketClient >= 2.6
 
 # optional module for JSON serialization
@@ -44,7 +44,7 @@
 module AsyncApiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for AsyncAPI schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -156,6 +156,17 @@ AsyncApiDataProvider provider({
     - @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" - Operation provider
 
     @section asyncapidataprovider_relnotes Release Notes
+
+    @subsection asyncapidataprovider_v1_8 AsyncApiDataProvider v1.8
+    - @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" honors the AsyncAPI
+      document's \c x-qore-perspective mark, mapping \c receive operations to client sends and \c send operations to
+      client observations when the document is marked <tt>"server"</tt> (see @ref asyncapi_perspective;
+      <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - component schemas that refer to themselves or to each other through \c properties, \c items, or
+      \c additionalProperties are supported when building operation data provider types, properties referencing a
+      component schema use the component's own name (instead of the property name), and schema \c additionalProperties
+      constraints (\c false or a schema) are reflected on the resulting hash data type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @subsection asyncapidataprovider_v1_6 AsyncApiDataProvider v1.6
     - the \c schema option takes a string with a line break or a byte order mark at its start as the text of a schema,

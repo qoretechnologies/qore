@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+
+%exec-class KeptCallerTypesRestrictedLoadTest
+
+#! Restricted code loads the REST schema modules before any other code of the process and builds types with them
+/** The modules are parsed with the restrictions of the code that loads them first, so this test does not load them
+    itself.
+*/
+class KeptCallerTypesRestrictedLoadTest inherits QUnit::Test {
+    constructor() : Test("kept caller types, modules loaded by restricted code", "1.0", \ARGV) {
+        addTestCase("restricted code loads the modules", \loadTest());
+        set_return_value(main());
+    }
+
+    loadTest() {
+        assertFalse(exists get_module_hash().RestSchemaValidator, "the module is not loaded yet");
+        Program p(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_NO_EXTERNAL_INFO);
+        p.loadModule("OpenApi3");
+        assertTrue(exists get_module_hash().RestSchemaValidator);
+        p.parse("
+object sub make(string str, hash<auto> doc) {
+    return new OpenApi3Schema(str, doc);
+}
+
+auto sub schema_type(object doc) {
+    return doc.getTypeForReference('Pair');
+}
+", "restricted");
+        hash<auto> h = {
+            "openapi": "3.0.0",
+            "info": {"title": "Test", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {"Pair": {"type": "object", "properties": {"a": {"type": "string"}}}}},
+        };
+        object doc = p.callFunction("make", make_json(h), h);
+        # the host publishes the schema: the types that the restricted code builds are kept for it alone
+        load_module("DataProvider");
+        call_static_method("DataProvider", "freezePublishedObjects", doc);
+        object type = p.callFunction("schema_type", doc);
+        assertEq("Pair", type.getName());
+        assertFalse(SandboxManager::isRegisteredObject(type), "not published");
+        assertTrue(p.callFunction("schema_type", doc) === type, "kept");
+        assertFalse(doc.getTypeForReference("Pair") === type, "for the restricted code alone");
+    }
+}

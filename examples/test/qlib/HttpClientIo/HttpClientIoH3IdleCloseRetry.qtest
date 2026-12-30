@@ -1,0 +1,525 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 over QUIC idle close and request retry on reused connections
+
+/*  HttpClientIoH3IdleCloseRetry.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Verifies that HTTP3-IDLE-CLOSE on a reused HTTP/3 connection follows RFC 9110 section 9.2.2:
+    - a non-idempotent request (POST) that was written and acknowledged by the server, and then never answered
+      before the local QUIC idle timer expires, is NOT retried (server sees POST once; caller gets HTTP3-IDLE-CLOSE)
+    - an idempotent request (GET) in the same situation IS retried once on a fresh connection
+    - a non-idempotent request (POST) that was provably never written (request_sent === False) IS still retried
+      on a fresh connection
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientIoH3IdleCloseRetryTest
+
+#! UDP relay between an HTTP/3 client and server that can blackhole a specific client UDP port
+class UdpBlackholeRelay {
+    private {
+        Socket client_sock();
+        int server_port;
+        int relay_port;
+        Mutex m();
+        Condition cond();
+        bool stopped = False;
+        Counter done(1);
+        #! client_port (string) -> Socket (upstream socket to server)
+        hash<string, Socket> upstreams();
+        #! client_port (string) -> True if dropped
+        hash<string, bool> blackholed();
+        #! client_port (string) -> number of server->client datagrams forwarded
+        hash<string, int> s2c_count();
+        #! most recently seen client UDP port
+        *int last_client_port;
+    }
+
+    constructor(int server_port) {
+        self.server_port = server_port;
+        client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        relay_port = client_sock.getSocketInfo().port;
+        background run();
+    }
+
+    int getPort() {
+        return relay_port;
+    }
+
+    *int getLastClientPort() {
+        AutoLock al(m);
+        return last_client_port;
+    }
+
+    int getServerToClientCount(int client_port) {
+        AutoLock al(m);
+        return s2c_count{string(client_port)} ?? 0;
+    }
+
+    bool waitForServerToClientCount(int client_port, int target, timeout max_wait) {
+        int deadline = clock_get_monotonic_us() + max_wait * 1000;
+        AutoLock al(m);
+        string key = string(client_port);
+        while ((s2c_count{key} ?? 0) < target) {
+            int rem_ms = (deadline - clock_get_monotonic_us()) / 1000;
+            if (rem_ms <= 0) {
+                return False;
+            }
+            cond.wait(m, rem_ms);
+        }
+        return True;
+    }
+
+    blackholePort(int client_port) {
+        AutoLock al(m);
+        blackholed{string(client_port)} = True;
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            if (stopped) {
+                return;
+            }
+            stopped = True;
+            cond.broadcast();
+        }
+        done.waitForZero(10s);
+        client_sock.close();
+        foreach Socket s in (upstreams.iterator()) {
+            s.close();
+        }
+    }
+
+    private static drive(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 5s);
+        }
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (True) {
+            list<hash<SocketPollInfo>> poll_list = (
+                <SocketPollInfo>{"events": SOCK_POLLIN, "socket": client_sock},
+            );
+            hash<string, Socket> snap;
+            {
+                AutoLock al(m);
+                if (stopped) {
+                    return;
+                }
+                snap = upstreams;
+            }
+            foreach Socket up in (snap.iterator()) {
+                poll_list += <SocketPollInfo>{"events": SOCK_POLLIN, "socket": up};
+            }
+            string client_uid = client_sock.uniqueHash();
+            list<hash<SocketPollInfo>> ready = Socket::poll(poll_list, 25ms);
+            foreach hash<SocketPollInfo> info in (ready) {
+                if (!(info.events & SOCK_POLLIN)) {
+                    continue;
+                }
+                Socket ready_sock = cast<Socket>(info.socket);
+                if (ready_sock.uniqueHash() == client_uid) {
+                    try {
+                        AbstractPollOperation rop = client_sock.startPollRecvFrom();
+                        drive(rop);
+                        hash<auto> pkt = rop.getOutput();
+                        int cport = pkt.port;
+                        string key = string(cport);
+                        *Socket up;
+                        bool drop;
+                        {
+                            AutoLock al(m);
+                            last_client_port = cport;
+                            drop = blackholed{key} ?? False;
+                            if (!drop) {
+                                up = upstreams{key};
+                                if (!up) {
+                                    up = new Socket();
+                                    up.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+                                    upstreams{key} = up;
+                                }
+                            }
+                        }
+                        if (!drop && up) {
+                            drive(up.startPollSendTo("127.0.0.1", server_port, pkt.data));
+                        }
+                    } catch () {
+                    }
+                } else {
+                    # find matching client port by object identity
+                    string ready_uid = ready_sock.uniqueHash();
+                    *string match_key;
+                    foreach hash<auto> pair in (snap.pairIterator()) {
+                        if (pair.value.uniqueHash() == ready_uid) {
+                            match_key = pair.key;
+                            break;
+                        }
+                    }
+                    if (!match_key) {
+                        continue;
+                    }
+                    try {
+                        AbstractPollOperation rop = ready_sock.startPollRecvFrom();
+                        drive(rop);
+                        hash<auto> pkt = rop.getOutput();
+                        bool drop;
+                        {
+                            AutoLock al(m);
+                            drop = blackholed{match_key} ?? False;
+                            if (!drop) {
+                                s2c_count{match_key} = (s2c_count{match_key} ?? 0) + 1;
+                                cond.broadcast();
+                            }
+                        }
+                        if (!drop) {
+                            drive(client_sock.startPollSendTo("127.0.0.1", int(match_key), pkt.data));
+                        }
+                    } catch () {
+                    }
+                }
+            }
+        }
+    }
+}
+
+#! HTTP handler that stalls the first request to a given path so the client's QUIC idle timer fires
+class StallFirstHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        hash<string, int> counts();
+        hash<string, Counter> first_received();
+        Counter release(1);
+    }
+
+    armFirst(string path) {
+        AutoLock al(m);
+        counts{path} = 0;
+        first_received{path} = new Counter(1);
+    }
+
+    bool waitForFirst(string path, timeout max_wait = 10s) {
+        *Counter c;
+        {
+            AutoLock al(m);
+            c = first_received{path};
+        }
+        return c ? c.waitForZero(max_wait) == 0 : False;
+    }
+
+    int getCount(string path) {
+        AutoLock al(m);
+        return counts{path} ?? 0;
+    }
+
+    releaseAll() {
+        if (release.getCount() > 0) {
+            release.dec();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path =~ /^\// ? hdr.path : "/" + hdr.path;
+        if (path == "/warmup" || path == "/unsent") {
+            AutoLock al(m);
+            counts{path} = (counts{path} ?? 0) + 1;
+            return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+        }
+        int n;
+        *Counter c;
+        {
+            AutoLock al(m);
+            n = (counts{path} ?? 0) + 1;
+            counts{path} = n;
+            if (n == 1) {
+                c = first_received{path};
+            }
+        }
+        if (n == 1) {
+            if (c && c.getCount() > 0) {
+                c.dec();
+            }
+            # Hold the first request without sending any response until teardown
+            release.waitForZero(30s);
+        }
+        return makeResponse(200, sprintf("hit-%d", n), {"Content-Type": MimeTypeText});
+    }
+}
+
+class HttpClientIoH3IdleCloseRetryTest inherits QUnit::Test {
+    private {
+        const IdleTimeoutMs = 2000;
+        const HookVar = "QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT";
+        int hook_values = 0;
+        bool quic_available = True;
+    }
+
+    constructor() : Test("HttpClientIoH3IdleCloseRetryTest", "1.0") {
+        addTestCase("POST acknowledged and unanswered: HTTP3-IDLE-CLOSE does not retry",
+            \postIdleCloseNotRetriedTest());
+        addTestCase("POST acknowledged and unanswered (requestAsync): HTTP3-IDLE-CLOSE does not retry",
+            \postAsyncIdleCloseNotRetriedTest());
+        addTestCase("GET acknowledged and unanswered: HTTP3-IDLE-CLOSE retries once on fresh connection",
+            \getIdleCloseRetriedOnceTest());
+        addTestCase("POST never written (request_sent False): still retried on fresh connection",
+            \postUnsentStillRetriedTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServerAndRelay() {
+        StallFirstHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("h3-idle-retry", LoggerLevel::getLevelWarn()),
+        });
+        server.setDefaultHandler("stall", handler);
+        int port;
+        try {
+            port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            server.stop();
+            quic_available = False;
+            return {};
+        }
+        server.waitForAsyncIo();
+        UdpBlackholeRelay relay(port);
+        return {
+            "server": server,
+            "handler": handler,
+            "relay": relay,
+            "url": sprintf("https://127.0.0.1:%d", relay.getPort()),
+        };
+    }
+
+    private HttpClientIo::HttpClientConnectionManager makeManager() {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "connect_timeout": 10s,
+            "request_timeout": 15s,
+            "max_request_retries": 3,
+        });
+    }
+
+    postIdleCloseNotRetriedTest() {
+        setenv("QORE_QUIC_IDLE_TIMEOUT_MS", string(IdleTimeoutMs));
+        on_exit unsetenv("QORE_QUIC_IDLE_TIMEOUT_MS");
+
+        hash<auto> env = startServerAndRelay();
+        if (!quic_available) {
+            testSkip("QUIC is not available");
+        }
+        on_exit {
+            env.handler.releaseAll();
+            env.relay.stop();
+            env.server.stop();
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager();
+        on_exit mgr.closeAll();
+
+        # Establish a pooled HTTP/3 connection
+        hash<auto> warm = mgr.request(env.url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup GET succeeds over HTTP/3");
+        int warm_port = env.relay.getLastClientPort();
+        assertGt(0, warm_port, "relay recorded warmup client UDP port");
+
+        env.handler.armFirst("/charge");
+        int s2c_before = env.relay.getServerToClientCount(warm_port);
+
+        # Send POST on the reused HTTP/3 connection in a background thread so we can blackhole after ACK
+        Queue res();
+        background sub () {
+            try {
+                hash<auto> r = mgr.request(env.url, "POST", "/charge", {"Content-Type": MimeTypeText}, "amount=100");
+                res.push({"resp": r});
+            } catch (hash<ExceptionInfo> ex) {
+                res.push({"ex": ex});
+            }
+        }();
+
+        assertTrue(env.handler.waitForFirst("/charge", 10s), "server received the POST request");
+        int cport = env.relay.getLastClientPort();
+        assertGt(0, cport, "relay recorded request client UDP port");
+        int target_s2c = cport == warm_port ? s2c_before + 1 : 1;
+        assertTrue(env.relay.waitForServerToClientCount(cport, target_s2c, 5s),
+            "server sent QUIC ACK for the POST request");
+        # Blackhole only the request connection's UDP port; any new connection uses a different ephemeral port
+        env.relay.blackholePort(cport);
+
+        hash<auto> outcome = res.get(15s);
+        assertTrue(exists outcome.ex, "POST must fail with an error rather than retrying and succeeding");
+        assertTrue(outcome.ex.err == "HTTP3-IDLE-CLOSE" || outcome.ex.err == "HTTP3-PEER-UNRESPONSIVE",
+            sprintf("POST failed with HTTP3-IDLE-CLOSE or HTTP3-PEER-UNRESPONSIVE (got %y: %y)",
+                outcome.ex.err, outcome.ex.desc));
+        assertEq(1, env.handler.getCount("/charge"),
+            "server must see POST exactly once (no duplicate POST retry)");
+    }
+
+    postAsyncIdleCloseNotRetriedTest() {
+        setenv("QORE_QUIC_IDLE_TIMEOUT_MS", string(IdleTimeoutMs));
+        on_exit unsetenv("QORE_QUIC_IDLE_TIMEOUT_MS");
+
+        hash<auto> env = startServerAndRelay();
+        if (!quic_available) {
+            testSkip("QUIC is not available");
+        }
+        on_exit {
+            env.handler.releaseAll();
+            env.relay.stop();
+            env.server.stop();
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager();
+        on_exit mgr.closeAll();
+
+        hash<auto> warm = mgr.request(env.url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup GET succeeds over HTTP/3");
+        int warm_port = env.relay.getLastClientPort();
+        assertGt(0, warm_port, "relay recorded warmup client UDP port");
+
+        env.handler.armFirst("/charge-async");
+        int s2c_before = env.relay.getServerToClientCount(warm_port);
+
+        Future f = mgr.requestAsync(env.url, "POST", "/charge-async", {"Content-Type": MimeTypeText}, "amount=200");
+
+        assertTrue(env.handler.waitForFirst("/charge-async", 10s), "server received the async POST request");
+        int cport = env.relay.getLastClientPort();
+        assertGt(0, cport, "relay recorded request client UDP port");
+        int target_s2c = cport == warm_port ? s2c_before + 1 : 1;
+        assertTrue(env.relay.waitForServerToClientCount(cport, target_s2c, 5s),
+            "server sent QUIC ACK for the async POST request");
+        env.relay.blackholePort(cport);
+
+        *hash<ExceptionInfo> got_ex;
+        try {
+            f.get(15s);
+        } catch (hash<ExceptionInfo> ex) {
+            got_ex = ex;
+        }
+        assertTrue(exists got_ex, "async POST must fail with an error rather than retrying and succeeding");
+        assertTrue(got_ex.err == "HTTP3-IDLE-CLOSE" || got_ex.err == "HTTP3-PEER-UNRESPONSIVE",
+            sprintf("async POST failed with HTTP3-IDLE-CLOSE or HTTP3-PEER-UNRESPONSIVE (got %y: %y)",
+                got_ex.err, got_ex.desc));
+        assertEq(1, env.handler.getCount("/charge-async"),
+            "server must see async POST exactly once (no duplicate POST retry)");
+    }
+
+    getIdleCloseRetriedOnceTest() {
+        setenv("QORE_QUIC_IDLE_TIMEOUT_MS", string(IdleTimeoutMs));
+        on_exit unsetenv("QORE_QUIC_IDLE_TIMEOUT_MS");
+
+        hash<auto> env = startServerAndRelay();
+        if (!quic_available) {
+            testSkip("QUIC is not available");
+        }
+        on_exit {
+            env.handler.releaseAll();
+            env.relay.stop();
+            env.server.stop();
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager();
+        on_exit mgr.closeAll();
+
+        # Establish a pooled HTTP/3 connection
+        hash<auto> warm = mgr.request(env.url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup GET succeeds over HTTP/3");
+        int warm_port = env.relay.getLastClientPort();
+        assertGt(0, warm_port, "relay recorded warmup client UDP port");
+
+        env.handler.armFirst("/idempotent");
+        int s2c_before = env.relay.getServerToClientCount(warm_port);
+
+        Queue res();
+        background sub () {
+            try {
+                hash<auto> r = mgr.request(env.url, "GET", "/idempotent");
+                res.push({"resp": r});
+            } catch (hash<ExceptionInfo> ex) {
+                res.push({"ex": ex});
+            }
+        }();
+
+        assertTrue(env.handler.waitForFirst("/idempotent", 10s), "server received the first GET request");
+        int cport = env.relay.getLastClientPort();
+        assertGt(0, cport, "relay recorded request client UDP port");
+        int target_s2c = cport == warm_port ? s2c_before + 1 : 1;
+        assertTrue(env.relay.waitForServerToClientCount(cport, target_s2c, 5s),
+            "server sent QUIC ACK for the first GET request");
+        env.relay.blackholePort(cport);
+
+        hash<auto> outcome = res.get(15s);
+        assertFalse(exists outcome.ex,
+            sprintf("idempotent GET should succeed after one retry (got %y: %y)", outcome.ex.err, outcome.ex.desc));
+        assertEq(200, outcome.resp.status_code, "retried GET succeeds with 200");
+        assertEq("hit-2", outcome.resp.body, "retried GET received response from the second attempt");
+        assertEq(2, env.handler.getCount("/idempotent"),
+            "server saw the original GET plus one retry on a fresh connection");
+    }
+
+    postUnsentStillRetriedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip(HookVar + " is only available in a library-debug build");
+        }
+        hash<auto> env = startServerAndRelay();
+        if (!quic_available) {
+            testSkip("QUIC is not available");
+        }
+        on_exit {
+            env.handler.releaseAll();
+            env.relay.stop();
+            env.server.stop();
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager();
+        on_exit mgr.closeAll();
+
+        hash<auto> warm = mgr.request(env.url, "GET", "/warmup");
+        assertEq(200, warm.status_code, "warmup GET succeeds over HTTP/3");
+
+        # Close the pooled QUIC session right at submit so request_sent === False
+        setenv(HookVar, string(++hook_values));
+        on_exit unsetenv(HookVar);
+
+        hash<auto> resp = mgr.request(env.url, "POST", "/unsent", {"Content-Type": MimeTypeText}, "payload");
+        assertEq(200, resp.status_code, "unsent POST (request_sent === False) is retried on a fresh connection");
+        assertEq(1, env.handler.getCount("/unsent"), "server received the unsent POST exactly once");
+    }
+}

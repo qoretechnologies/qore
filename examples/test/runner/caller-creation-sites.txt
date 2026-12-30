@@ -108,6 +108,7 @@ internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperation::constructor 2 # t
 internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperationPriv::handleReceiving 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
 helper lib/QC_FutureImpl.qpp qore_new_future_impl_object 1 # creates a Future object for the code that calls it
 no-receiver lib/QC_HTTPClient.qpp HTTPClient::getCaTrustStore 1
+no-receiver lib/QC_HTTPClient.qpp HTTPClient::getOriginTlsCredentials 2
 helper lib/QC_HashIterator.qpp qore_new_hash_iterator_object 1 # creates a HashIterator for the pseudo-methods and the iterate operator
 helper lib/QC_HashIterator.qpp qore_new_hash_pair_iterator_object 1 # creates a HashPairIterator for the pseudo-methods and the iterate operator
 scoped lib/QC_HostAttestation.qpp HostAttestation::capture 1
@@ -252,6 +253,7 @@ internal lib/QoreHttp3ClientConnection.cpp Http3ClientConnection::submitRequest 
 internal lib/QoreHttp3ClientConnection.cpp Http3ClientConnection::submitRequestStreamingSend 1 # the Future of a request of the C++ connection API, which no builtin method returns
 scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::deferredAcquireErrorPollOp 2 # the operation and its EventNotifier (its sock member)
 scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::getConfig 2:1 # the trust store of the configuration of HTTPClient::getHttpConfig(); the unscoped one is a temporary of the serialization of a client, which is not returned as an object
+scoped lib/QoreHttpClientObject.cpp qore_httpclient_get_remote_certificate 1 # the certificate of the connection of a persistent client
 scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollConnectConnMgr 8 # the operations and their EventNotifiers (their sock members; the connection holds a reference to one until it is ready)
 scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollSendRecvConnMgr 3 # the operations and their EventNotifier (their sock member; the connection holds a reference to it until the response)
 no-receiver lib/QoreIRInterpreter.cpp QoreIRInterpreter::execute 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
@@ -307,13 +309,14 @@ internal lib/QoreSocketObject.cpp qore_socket_object_exec_recv_output_stream_pol
 internal lib/QoreSocketObject.cpp qore_socket_object_exec_recv_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 internal lib/QoreSocketObject.cpp qore_socket_object_exec_send_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 internal lib/QoreSocketObject.cpp qore_socket_object_exec_setup 2 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
-internal lib/QoreSocketObject.cpp qore_socket_object_exec_shutdown 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_shutdown_write 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 internal lib/QoreSocketObject.cpp qore_socket_object_exec_stream_drain 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 internal lib/QoreSocketObject.cpp qore_socket_object_exec_wait_readiness 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 internal lib/QoreSocketObject.cpp qore_socket_object_exec_write_output_stream_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 internal lib/QoreSocketObject.cpp qore_socket_object_make_poll_op 1 # the temporary operation of a blocking QoreSocketObject call
 internal lib/QoreSocketObject.cpp qore_socket_object_make_pollable_wrapper 1 # the temporary pollable of a blocking QoreSocketObject call
 internal lib/QoreSocketObject.cpp qore_socket_object_private::continuePollOnIoThread 1 # the temporary pollable wrapper of the operation that hands a step to the I/O thread; the call returns only the step's result
+internal lib/QoreSocketObject.cpp qore_socket_object_private::submitHttp2SessionFlushOnIoThread 1 # the temporary operation that writes the pending output of an HTTP/2 session on the I/O thread; only the controller gets it
 internal lib/QoreSocketObject.cpp qore_socket_object_wake_async_controller 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 no-receiver lib/VarRefNode.cpp VarRefNewObjectNode::constructValue 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
 process lib/qc_qore.qpp - 6 # the process-wide stdin, stdout and stderr File and stream constants
@@ -745,6 +748,7 @@ state lib/QC_SocketPollOperationBase.qpp SocketPollOperationBase::getOutput own
 state lib/QoreFile.cpp File::startPollRead shared-refused # the operation uses the file; its class declares no value rule, so no registration accepts it
 state lib/QoreHttpClientObject.cpp qore_httpclient_priv::deferredAcquireErrorPollOp shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732); its EventNotifier can be registered, as it holds no values (qore#9868)
 state lib/QoreHttpClientObject.cpp qore_httpclient_priv::getConfig own
+state lib/QoreHttpClientObject.cpp qore_httpclient_get_remote_certificate own
 state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollConnectConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732); its EventNotifier can be registered, as it holds no values (qore#9868)
 state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollSendRecvConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732); its EventNotifier can be registered, as it holds no values (qore#9868)
 state lib/QoreSandboxManager.cpp qore_sandbox_grant_network_lease own

@@ -157,7 +157,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     #! Returns a union over the given alternatives with this union's descriptions and constraints
     private QoreUnionDataType copyUnion(list<AbstractDataProviderType> types) {
         QoreUnionDataType rv(types, name_desc);
-        rv.constraints = constraints;
+        rv.setTypeConstraints(constraints);
         return rv;
     }
 

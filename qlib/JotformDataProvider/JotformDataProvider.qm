@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
-%requires Logger >= 1.7
+%requires(reexport) DataProvider >= 3.72
+%requires Logger >= 1.12
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +40,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.8";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -346,7 +346,9 @@ module JotformDataProvider {
             "short_desc": "Trigger when a form receives a new submission",
             "desc": "Fires when a new submission is received on a form via the JotForm UI.\n\n"
                 "**Note:** This trigger only works for submissions made through the form UI, "
-                "not for API-created submissions. This is a JotForm platform limitation.",
+                "not for API-created submissions. This is a JotForm platform limitation. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SUBMISSION,
             "data_provider_info": JotformSubmissionEventDataProvider::ProviderInfo,
@@ -371,9 +373,11 @@ module JotformDataProvider {
             "action": EVENT_NEW_PAYMENT,
             "groups": "Triggers",
             "display_name": "New payment",
-            "short_desc": "Trigger when a payment is received",
-            "desc": "Fires when a payment is completed on a form with payment integration.\n\n"
-                "**Note:** This trigger only works for payments made through the form UI.",
+            "short_desc": "Trigger when a form is submitted with a payment",
+            "desc": "Fires when a form with payment integration is submitted with a payment.\n\n"
+                "**Note:** This trigger only works for payments made through the form UI. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PAYMENT,
             "data_provider_info": JotformPaymentEventDataProvider::ProviderInfo,
@@ -431,6 +435,32 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @endcode
 
     @section jotformdataproviderrelnotes Release Notes
+
+    @subsection jotformdataproviderv1_8 JotformDataProvider v1.8
+    - with a server that has a queue for deliveries, JotForm gets its answer before the submission is read; it is read
+      again later if it cannot be read for a moment
+
+    @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
+    - the description of the trigger for a new payment says that it fires for each submission with a payment: the
+      payment does not have to be completed
+    - fixed the triggers: the webhook of a form is registered as the JotForm API expects it, and it is looked up
+      by its address when it is deleted, as its ID changes when another webhook of the form is deleted; the triggers
+      of a process delete their webhooks one after the other, and log an error if the form lost any other webhook
+    - known limit: if the connection is lost after the request to delete a webhook was sent, the client sends it once
+      more, and JotForm can then delete the next webhook of the form as well; the log has an error that names the lost
+      webhooks
+    - the triggers take only the number of the submission from a delivery, and read the submission with the JotForm API;
+      a delivery for a submission of another form is refused and logged; if the submission cannot be read for a moment,
+      or if the certificate of the API is refused, JotForm gets an error instead of a success for the delivery, each
+      time that it sends it
+    - a delivery that comes while the trigger is stopped has no event, and a trigger that is stopped during its start
+      deletes its webhook at JotForm; starting a trigger that is active does nothing
+    - \c answers and \c rawRequest of an event have the form of the API: the answers with their names and types, and the
+      whole submission; an event for a payment has no currency if JotForm does not give it (before, it was \c "USD"),
+      and no status if JotForm does not give it (before, it was \c "COMPLETED")
+    - a trigger that failed to start with an earlier version may have left a webhook in the settings of the form; delete
+      it there
+    - the address of a webhook is not logged when it is registered
 
     @subsection jotformdataproviderv1_6 JotformDataProvider v1.6
     - the action \c get-submission returns the submission with the given ID; it raised an error, as the search required

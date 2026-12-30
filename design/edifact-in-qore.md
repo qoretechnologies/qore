@@ -6,6 +6,7 @@ Related documentation:
 
 - Module docs: `qlib/EdifactUtil/EdifactUtil.qm`
 - CLI example: `examples/edifact-schema-load.qr`
+- Business example: `examples/edifact-orders.qr` (purchase orders in, order responses out)
 - Tests/fixtures: `examples/test/qlib/EdifactUtil/`
 
 ## Architecture Overview

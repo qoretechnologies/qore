@@ -297,6 +297,16 @@ DLLLOCAL void async_io_release_exception(AsyncIoExceptionRef& op_ex, ExceptionSi
 DLLLOCAL QoreHashNode* async_io_result_for_op(QoreHashNode* result, const AsyncIoExceptionRef& op_ex,
         ExceptionSink* xsink);
 
+//! How a step of an operation that ran on a callback worker ended (see enqueueContinuePollResult())
+enum class AsyncIoStepEnd : unsigned char {
+    //! The operation goes on with its next step
+    Pending,
+    //! The operation is complete
+    Completed,
+    //! The step never ran: its Program or its owner was ending; the operation is canceled
+    Discarded,
+};
+
 //! References to be released by a callback worker instead of the async I/O thread
 /** Releasing the last reference to a Qore value runs its destructors, and Qore code must not run on the I/O
     thread: a destructor that calls back into the controller and waits for the I/O thread (for example
@@ -663,10 +673,8 @@ private:
     bool old_set;
 };
 
-class QoreCallDispatcher {
-    friend class AsyncIoDispatcherCancelTest;
-    friend class AsyncIoReleaseCountedScopeTest;
-public:
+//! The types that QoreCallDispatcher and its lanes share
+struct QoreCallDispatchTypes {
     //! Dispatch type for async work items
     enum DispatchType {
         DT_ABORT,           //!< Call abort() on spop_obj
@@ -722,6 +730,9 @@ public:
         //! For DT_ON_COMPLETE: the exception of the result, converted for onComplete() where it runs (see
         //! AsyncIoHeldException), or empty
         AsyncIoExceptionRef op_ex;
+        //! For DT_CALLBACK: the place of a timer among the timers of its sandbox, kept until its callback has returned
+        //! (see QoreAsyncQueueSlot)
+        QoreAsyncQueueSlotPtr queue_slot;
         //! For DT_CONTINUE_POLL: read the operation's state after continuePoll() for its state events
         bool read_state = false;
         //! For DT_CONTINUE_POLL: call getAndClearDataReadyStreams() after a step that leaves the operation pending
@@ -744,8 +755,367 @@ public:
 #endif
     };
 
+    //! A wait of a callback outside the flushes of one thread (see beginOutsideCallback(), qore#8182)
+    struct OutsideWait {
+        //! the thread whose flushes do not wait for the callback
+        int flusher_tid;
+        //! the owner of the item whose callback waits, or an empty string
+        std::string owner;
+        //! true if the item counts in the items of its owner during the wait, false if the callback has returned and
+        //! its references are being released: only the callback counts for the owner then (see OwnerCount)
+        bool item_counted;
+        //! the number of waitForIdle() calls of the callback in progress, in which it counts in
+        //! @ref callback_idle_waiters
+        int flushing;
+    };
+    using OutsideWaitIterator = std::list<OutsideWait>::iterator;
+};
+
+class QoreCallDispatcher;
+
+//! One lane of the callback dispatcher: a queue with its own lock, workers and lock for continuePoll() calls
+/** QoreCallDispatcher has two lanes, so that work of governed code (code with a SandboxManager) takes no worker,
+    queue lock or step lock that the work of the host needs.  Only the dispatcher uses the lanes.
+*/
+class QoreCallDispatchLane : public QoreCallDispatchTypes {
+    friend class QoreCallDispatcher;
+    friend class AsyncIoDispatcherCancelTest;
+    friend class AsyncIoReleaseCountedScopeTest;
+public:
+    //! Creates the lane
+    /** @param front the dispatcher that the lane is a part of
+        @param max_workers maximum number of Qore worker threads of the lane; 0 = auto
+        @param controller the owning AsyncIoControllerPriv for logging (may be nullptr)
+        @param marked_programs the Programs that the lane is created marked for (see QoreCallDispatcher)
+    */
+    DLLLOCAL QoreCallDispatchLane(QoreCallDispatcher& front, int max_workers, AsyncIoControllerPriv* controller,
+        const std::unordered_map<QoreProgram*, int>* marked_programs);
+
+    //! Returns true if the lane is a lane of the given dispatcher, which is only compared
+    DLLLOCAL bool isLaneOf(const QoreCallDispatcher* cd) const {
+        return &front == cd;
+    }
+
+    //! Starts a callback worker if work is queued and none runs (see QoreCallDispatcher::retryWorkerStart())
+    /** @return true if a worker is still wanted, as it could not be started
+    */
+    DLLLOCAL bool retryWorkerStart();
+
+    //! Returns true if work is queued and no worker runs for it
+    DLLLOCAL bool workerWanted();
+
+    //! Starts a wait of the callback that the calling worker runs outside the flushes of another thread (qore#8182)
+    /** Until the matching endOutsideCallback(), waitForIdle() called by the thread \a flusher_tid, and
+        waitForOwnerIdle() for the callback's \a owner called by that thread, do not wait for the callback; the flushes
+        of other threads wait for it.  The threads that wait there are woken, as the callback may be the last one that
+        they wait for.  Called only by a worker of this dispatcher that runs a counted callback (see
+        AsyncIoControllerPriv::waitOutsideCallback())
+
+        @param flusher_tid the thread whose flushes do not wait for the callback
+        @param owner the owner of the item that the worker processes, or an empty string
+        @param item_counted true if the item still counts in the items of the owner (OwnerCount::items)
+
+        @return the entry of the wait, for endOutsideCallback()
+    */
+    DLLLOCAL OutsideWaitIterator beginOutsideCallback(int flusher_tid, const std::string& owner,
+        bool item_counted);
+
+    //! Ends a wait started with beginOutsideCallback(); the flushes of its thread wait for the callback again
+    DLLLOCAL void endOutsideCallback(OutsideWaitIterator i) noexcept;
+
+    //! Returns the number of callbacks that wait outside the flushes of the thread \a tid, with m held
+    /** @param tid the thread that flushes
+        @param own true if the caller is a callback of this dispatcher, which subtracts the callbacks that flush
+        already: those that flush are not counted then
+    */
+    DLLLOCAL int outsideWaitsLocked(int tid, bool own) const;
+
+    //! Returns the number of callbacks of \a owner that wait outside the flushes of the thread \a tid, with m held
+    /** @param tid the thread that flushes
+        @param owner the owner of the callbacks
+        @param items true to count only those whose items are in OwnerCount::items, for a comparison with that number;
+        false to count all, for a comparison with OwnerCount::callbacks
+    */
+    DLLLOCAL int outsideOwnerWaitsLocked(int tid, const std::string& owner, bool items) const;
+
+    //! Counts down the items of an owner (@ref active_per_owner) for an item that ended or was dropped, with m held
+    /** Wakes the threads in waitForOwnerIdle() when the count reaches zero, or when only callbacks of the owner that
+        wait outside the flushes of the callbacks are left (qore#8182)
+    */
+    DLLLOCAL void decOwnerActiveLocked(const std::string& owner);
+
+    //! Counts down the callbacks of an owner (@ref active_per_owner) for a callback whose references are released or
+    //! that was dropped, with m held; the caller wakes the threads that wait for it (@ref idle_cond)
+    DLLLOCAL void decOwnerCallbackLocked(const std::string& owner);
+
+    //! Counts an item to be queued for its owner, if it has one, with m held
+    DLLLOCAL void countOwnerItemLocked(const AsyncWorkItem& item);
+
+    //! Takes an item that no worker will process out of the counts of its owner, if it has one, with m held
+    DLLLOCAL void uncountOwnerItemLocked(const AsyncWorkItem& item);
+
+    //! Upper bound for automatic worker sizing; explicit setMaxCallbackWorkers() values may be higher
+    static constexpr int DEFAULT_WORKER_CAP = 512;
+
+    //! Idle timeout before a worker thread exits (milliseconds)
+    static constexpr int WORKER_IDLE_TIMEOUT_MS = 60000;
+
+private:
+    //! Starts a callback worker with the lock held; on failure, \a error gets the exception's text, and the exception
+    //! is not raised (qore#7834)
+    DLLLOCAL bool startWorkerLocked(std::string& error, bool retry = false);
+
+    //! Makes the lane take no more work; its workers end when its queue is empty
+    DLLLOCAL void setStopping();
+
+    //! The work that a stopped lane is left with
+    struct LeftWork {
+        std::deque<AsyncWorkItem> items;
+        //! the release items parked for Programs being destroyed, by Program
+        std::unordered_map<QoreProgram*, std::vector<AsyncWorkItem>> parked;
+    };
+
+    //! Waits for the workers to end after setStopping(), and takes the work that is left
+    DLLLOCAL void finishStop(LeftWork& left);
+
+    //! Releases the work that finishStop() took; the caller holds no lock
+    DLLLOCAL void releaseLeftWork(LeftWork& left, ExceptionSink* xsink);
+
+    //! Counts the callback that the calling worker runs as one that waits in QoreCallDispatcher::waitForIdle()
+    DLLLOCAL void beginCallbackIdleWait();
+
+    //! Ends the count of beginCallbackIdleWait()
+    DLLLOCAL void endCallbackIdleWait() noexcept;
+
+    //! Returns true if no callback is queued or being processed that waitForIdle() waits for, with m held
+    /** @param tid the calling thread
+        @param own true if the calling thread runs a callback of this lane (between beginCallbackIdleWait() and
+        endCallbackIdleWait())
+    */
+    DLLLOCAL bool idleLocked(int tid, bool own) const;
+
+    //! Returns true if no callback of an operation of the given owners is queued or being processed, with m held
+    /** As idleLocked(), it leaves out continuePoll() calls and the callbacks that wait outside the flushes of the
+        calling thread, and a callback is processed until its references have been released.  Each callback with an
+        owner counts, also one that is submitted for no application (see AsyncIoControllerPriv::callerAppId())
+
+        @param tid the calling thread
+        @param owners the owner identifiers
+    */
+    DLLLOCAL bool ownersIdleLocked(int tid, const std::unordered_set<std::string>& owners) const;
+
+    //! Returns true if no callback of the application is queued or being processed, with m held
+    DLLLOCAL bool appIdleLocked(qore_program_id_t app_id) const;
+
+    //! Waits until no worker of the lane processes an item of the Program
+    DLLLOCAL void waitForProgramIdle(QoreProgram* pgm);
+
+    //! Waits until no worker of the lane processes an item of the owner
+    DLLLOCAL void waitForOwnerIdle(const std::string& owner);
+
+    //! Waits until no worker of the lane processes a callback of the owner and the application
+    DLLLOCAL void waitForOwnerAppIdle(const std::string& owner, qore_program_id_t app_id);
+
+    //! A mark of a Program that is being made (see QoreCallDispatcher::markProgramShuttingDown())
+    struct ProgramMark {
+        //! the number of queued items to release now
+        size_t other_count = 0;
+        //! the release items parked for the Program, or nullptr if none is queued
+        std::vector<AsyncWorkItem>* parked = nullptr;
+        //! the number of queued release items, which are parked
+        size_t release_count = 0;
+        //! true if the Program was not marked yet
+        bool added = false;
+    };
+
+    //! Counts the queued items of the Program, with m held
+    DLLLOCAL void countProgramItemsLocked(const QoreProgram* pgm, ProgramMark& mark) const;
+
+    //! Reserves the memory for the release items to park and marks the Program, with m held; no item is moved
+    /** @throw std::bad_alloc undoProgramMarkLocked() then takes the mark back
+    */
+    DLLLOCAL void reserveProgramMarkLocked(QoreProgram* pgm, ProgramMark& mark);
+
+    //! Takes back the mark that reserveProgramMarkLocked() made, with m held
+    DLLLOCAL void undoProgramMarkLocked(QoreProgram* pgm, const ProgramMark& mark) noexcept;
+
+    //! Removes the queued items of the marked Program, with m held; allocates nothing
+    /** Release items are parked; the others are moved to \a drained, which has the space for them
+    */
+    DLLLOCAL void drainProgramLocked(QoreProgram* pgm, const ProgramMark& mark, std::vector<AsyncWorkItem>& drained);
+
+    //! Marks the owner and moves its queued items to \a drained
+    DLLLOCAL void markOwnerShuttingDown(const std::string& owner, const AioAppRestriction& restrict_app,
+        std::vector<AsyncWorkItem>& drained);
+
+    //! Takes one mark of the owner back
+    DLLLOCAL void clearOwnerShuttingDown(const std::string& owner, const AioAppRestriction& restrict_app);
+
+    //! Returns true if the owner of the item is marked as shutting down, for all its items or for its application's
+    /** Called with m held
+    */
+    DLLLOCAL bool ownerShuttingDownLocked(const AsyncWorkItem& item) const;
+
+    //! Releases the release items parked for a Program in that Program, as clearProgramShuttingDown() and stop() do
+    /** Each release runs in the Program (its parse options, and counted in its threads) with an empty exception sink;
+        the exceptions are given to \a xsink at the end.  The caller does not hold the lock.
+
+        @param pgm the Program whose items are released
+        @param items the items; empty on return
+        @param xsink for exceptions
+    */
+    DLLLOCAL void releaseParkedItems(QoreProgram* pgm, std::vector<AsyncWorkItem>& items, ExceptionSink* xsink);
+
+    //! Waits on idle_cond for waitForIdle(), with the dispatcher's lock held; counted for dbgWaitIdleWaiter() in a
+    //! debug build
+    DLLLOCAL void idleWait() {
+#ifdef DEBUG
+        dbgCountIdleWaiter(1);
+#endif
+        idle_cond.wait(m);
+#ifdef DEBUG
+        dbgCountIdleWaiter(-1);
+#endif
+    }
+
+    //! The dispatcher that the lane is a part of
+    QoreCallDispatcher& front;
+    //! Protects the lane's state; see QoreCallDispatcher for the order where both lanes are locked
+    QoreThreadLock m;
+    QoreCondition work_avail;               //!< Signaled when work is available
+    QoreCondition workers_done;             //!< Signaled when all workers have exited
+    QoreCondition idle_cond;                //!< Signaled when queue drains and processing completes
+    std::deque<AsyncWorkItem> async_queue;  //!< Pending async work items
+    int active_workers = 0;                 //!< Number of running worker threads
+    int active_processing = 0;             //!< Number of workers currently processing items
+    //! Number of workers currently inside a DT_CONTINUE_POLL dispatch
+    /** Subset of @ref active_processing.  waitForIdle()/flushCallbacks() must
+        NOT wait for these: a poll op's continuePoll() can legitimately block
+        (e.g. an OAuth2 token refresh / happy-eyeballs connect via
+        waitForNotifier()), its lifecycle is governed by cancel()/cancelByOwner()
+        + op completion, and flushCallbacks() is documented to drain pending
+        onComplete/abort *callbacks* only.  Counting continuePoll here let a
+        blocked ping continuePoll wedge HttpServer::stop()->flushCallbacks()
+        forever (qorus-core shutdown deadlock). */
+    int active_continue_poll = 0;
+    //! Number of workers whose callback waits in waitForIdle()
+    /** Subset of @ref active_processing less @ref active_continue_poll.  waitForIdle() does not wait for them: each
+        ends only when its own wait has returned (qore#7509) */
+    int callback_idle_waiters = 0;
+    //! The waits of callbacks outside the flushes of other threads (see beginOutsideCallback(), qore#8182)
+    /** Each callback is a subset of @ref active_processing less @ref active_continue_poll, with at most one entry per
+        flushing thread; waitForIdle() and waitForOwnerIdle() called by that thread do not wait for it */
+    std::list<OutsideWait> outside_waits;
+    int max_workers;                        //!< Maximum workers
+    bool stopping = false;                  //!< Set during shutdown
+    AsyncIoControllerPriv* ctrl = nullptr;  //!< Owning controller for logging (not ref'd — controller outlives dispatcher)
+    std::unordered_set<QoreProgram*> shutting_down_programs;  //!< Programs being destroyed — skip callbacks
+    //! Release items (DT_RELEASE) of Programs being destroyed, released by clearProgramShuttingDown()
+    /** Such an item can run the cleanup of a C++ poll operation, which must run neither in the thread that enqueues
+        it (an I/O thread, a thread in a method of an HTTP connection, a scan of the garbage collector) nor on a worker
+        that can run after the Program's threads were waited for, outside the Program
+    */
+    std::unordered_map<QoreProgram*, std::vector<AsyncWorkItem>> parked_program_releases;
+    std::unordered_map<QoreProgram*, int> active_per_program; //!< Per-program in-flight callback count
+    QoreCondition pgm_idle_cond;                //!< Signaled when a program's active count reaches zero
+    //! Owners being torn down — skip callbacks; nesting depth, not a flag
+    /** flushCallbacksByOwner() can nest for the same owner: releasing a work item's
+        references can run a destructor that flushes the same owner again.  A plain set
+        would let the inner call's clearOwnerShuttingDown() drop the mark while the outer
+        call is still draining, re-opening the barrier it holds.
+    */
+    std::unordered_map<std::string, int> shutting_down_owners;
+    //! The items of an owner that are queued or being processed
+    struct OwnerCount {
+        //! All items; a worker takes the item that it processes out of this count before it releases its references
+        int items = 0;
+        //! The callbacks (not continuePoll() calls), until their references have been released
+        int callbacks = 0;
+    };
+    typedef std::unordered_map<std::string, OwnerCount> owner_count_map_t;
+    //! The counts of each owner, from the time that an item is queued: see waitForOwnerIdle() and ownersIdleLocked()
+    /** A worker allocates nothing to count an item, so none is left out for lack of memory.  An entry stays valid as
+        long as an item is counted in it
+    */
+    owner_count_map_t active_per_owner;
+    //! Per-application count of the callbacks (not continuePoll() calls) that workers process; see waitForAppIdle()
+    std::unordered_map<qore_program_id_t, int> active_per_app;
+    //! Per-(owner, application) count of the callbacks that workers process; see waitForOwnerAppIdle()
+    typedef std::map<std::pair<std::string, qore_program_id_t>, int> owner_app_count_map_t;
+    owner_app_count_map_t active_per_owner_app;
+    QoreCondition owner_idle_cond;              //!< Signaled when an owner's active count reaches zero
+    //! Serializes the Qore-level continuePoll() calls of the lane
+    /** Steps of the host still run one at a time, as do those of governed code, but a step of governed code that
+        blocks no longer holds up the steps of the host
+    */
+    QoreThreadLock qore_continue_poll_lock;
+
+    //! Enqueue a work item, starting a worker if needed
+    DLLLOCAL void enqueue(AsyncWorkItem&& item);
+
+#ifdef DEBUG
+    //! Debug-only: counts a thread that waits in idleWait() for QoreCallDispatcher::dbgWaitIdleWaiter()
+    DLLLOCAL void dbgCountIdleWaiter(int n);
+
+    //! Debug-only: counts a thread that waits for an owner for QoreCallDispatcher::dbgWaitOwnerIdleWaiter()
+    DLLLOCAL void dbgCountOwnerIdleWaiter(int n);
+
+    //! Debug-only: holds @a item, taking it over, if the dbg_async_io_hold_module_cleanup_work() test hook holds the
+    //! onComplete() work items that the module cleanup hands over; returns true if it is held (qore#6928)
+    DLLLOCAL bool dbgHoldModuleCleanupWorkItem(AsyncWorkItem& item);
+
+    //! re-queues the items held
+    friend void qore_dbg_release_held_module_cleanup_work(const char* by, bool end_hold);
+#endif
+
+    //! Releases every reference held by a work item that will never be dispatched
+    /** Must be called with the dispatcher lock NOT held: these derefs can run Qore
+        destructors that re-enter the dispatcher (for example an
+        HttpClientConnectionManager destructor calling flushCallbacksByOwner()),
+        which would deadlock on the non-recursive dispatcher lock.
+
+        @param item the work item to release; all of its reference fields are cleared
+        @param xsink exception sink for the derefs
+
+        @note a DT_CONTINUE_POLL item's controller is told the operation completed so
+        the I/O thread drops its cache entry, mirroring what workerLoop() does when it
+        pops an item whose owner or program is shutting down
+    */
+    DLLLOCAL static void releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink,
+        AsyncIoControllerPriv* ctrl = nullptr);
+
+    //! Tells the I/O thread that a discarded step has ended; out of memory ends the process, as on a callback worker
+    /** A caller of cancelByProgram() can be waiting for this result
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static void sendDiscardedStepResult(AsyncIoControllerPriv* ctrl,
+            const std::string& key, uint64_t op_id, int thread_idx) noexcept;
+
+    //! Worker thread entry point
+    DLLLOCAL static void workerEntry(ExceptionSink* xsink, void* arg);
+
+    //! Worker thread main loop
+    DLLLOCAL void workerLoop(ExceptionSink* xsink);
+};
+
+//! Runs the callbacks and the Qore poll steps of an async I/O controller on worker threads
+/** The work is split over two lanes, each with its own queue, workers and locks: one for work of the host and one for
+    governed work, i.e. for operations and timers whose submitter had a SandboxManager (see AsyncIoSandboxContext); a
+    context with a policy manager only is that of the host's code.  Governed work that blocks or floods its queue can
+    thus not hold up the host's.
+
+    Shutdowns and flushes cover both lanes: a Program or an owner is marked in both before the items of either are
+    released, and waitForIdle() returns only when neither had work at one moment.
+
+    Lock order: the lock of the governed lane before that of the host lane, so that no thread waits for the governed
+    lane's lock while it holds the host lane's.
+*/
+class QoreCallDispatcher : public QoreCallDispatchTypes {
+    friend class QoreCallDispatchLane;
+    friend class AsyncIoDispatcherCancelTest;
+    friend class AsyncIoReleaseCountedScopeTest;
+public:
     //! Creates the dispatcher
-    /** @param max_workers maximum number of Qore worker threads; 0 = auto (min(hardware_concurrency, 32))
+    /** @param max_workers maximum number of Qore worker threads of each lane; 0 = auto (min(hardware_concurrency, 32))
         @param controller the owning AsyncIoControllerPriv for logging (may be nullptr)
         @param marked_programs the Programs whose asynchronous work is being canceled
             (AsyncIoControllerPriv::cancelByProgram()), which the dispatcher is created marked for (see
@@ -763,16 +1133,9 @@ public:
     DLLLOCAL static void dbgFailCallbackWorkerStarts(int count, bool enqueue_only = false, int after = 0);
 #endif
 
-    //! Starts a callback worker for the queued work if none runs for it; called on the controller's I/O thread when a
-    //! worker may be started again after a start failed (IoCommand::RetryWorkerStart; qore#7834)
+    //! Starts a callback worker in each lane that has queued work and no worker; called on the controller's I/O thread
+    //! when a worker may be started again after a start failed (IoCommand::RetryWorkerStart; qore#7834)
     DLLLOCAL void retryWorkerStart();
-
-private:
-    //! Starts a callback worker with the lock held; on failure, \a error gets the exception's text, and the exception
-    //! is not raised (qore#7834)
-    DLLLOCAL bool startWorkerLocked(std::string& error, bool retry = false);
-
-public:
 
     //! Dispatch an abort() call asynchronously (fire-and-forget)
     /** @param spop_obj the AbstractPollOperation object (referenced — ownership transferred)
@@ -802,11 +1165,13 @@ public:
         @param args the argument list (referenced — ownership transferred, or nullptr)
         @param owner optional owner identifier for per-owner flush tracking (empty = untracked)
         @param sandbox_ctx the sandbox of the code that added the timer, which governs the callback
+        @param queue_slot the place of a timer among the timers of its sandbox; see AsyncWorkItem::queue_slot
     */
     DLLLOCAL void dispatchAsync(ResolvedCallReferenceNode* callback, QoreListNode* args,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
         AsyncIoRuntimeOptions runtime_po = AsyncIoRuntimeOptions(), qore_program_id_t app_pgm_id = 0,
-        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext(), int64_t timer_id = 0);
+        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext(), int64_t timer_id = 0,
+        QoreAsyncQueueSlotPtr queue_slot = nullptr);
 
     //! Dispatch continuePoll() asynchronously with result delivery back to I/O thread
     /** @param spop_obj the AbstractPollOperation object (referenced — ownership transferred)
@@ -897,6 +1262,9 @@ public:
         shutdown to ensure all such callbacks are delivered before stopping
         thread pools that depend on them.
 
+        It returns when neither lane had work at one moment.  Only a callback of the governed lane waits for its
+        own lane alone, as a callback of the host that waits here waits for it.
+
         Deliberately does NOT wait for in-flight DT_CONTINUE_POLL dispatches
         (see @ref active_continue_poll): a poll op's continuePoll() may block
         indefinitely (OAuth2 refresh / happy-eyeballs via waitForNotifier())
@@ -911,67 +1279,12 @@ public:
         The calling thread does not wait for a callback that waits outside its flushes (see beginOutsideCallback(),
         qore#8182): the callback resumes once its wait has ended, which can be after this call has returned.  The
         flushes of other threads wait for it.
+
+        @param governed_owners if given, only the callbacks of operations of these owners are waited for in the
+        governed lane, and all callbacks in the host's (see AsyncIoControllerPriv::flushHostCallbacks()); not used for a
+        callback of the governed lane
     */
-    DLLLOCAL void waitForIdle();
-
-    //! A wait of a callback outside the flushes of one thread (see beginOutsideCallback(), qore#8182)
-    struct OutsideWait {
-        //! the thread whose flushes do not wait for the callback
-        int flusher_tid;
-        //! the owner of the item whose callback waits, or an empty string
-        std::string owner;
-        //! the number of waitForIdle() calls of the callback in progress, in which it counts in
-        //! @ref callback_idle_waiters
-        int flushing;
-    };
-    using OutsideWaitIterator = std::list<OutsideWait>::iterator;
-
-    //! Starts a wait of the callback that the calling worker runs outside the flushes of another thread (qore#8182)
-    /** Until the matching endOutsideCallback(), waitForIdle() called by the thread \a flusher_tid, and
-        waitForOwnerIdle() for the callback's \a owner called by that thread, do not wait for the callback; the flushes
-        of other threads wait for it.  The threads that wait there are woken, as the callback may be the last one that
-        they wait for.  Called only by a worker of this dispatcher that runs a counted callback (see
-        AsyncIoControllerPriv::waitOutsideCallback())
-
-        @param flusher_tid the thread whose flushes do not wait for the callback
-        @param owner the owner of the item that the worker processes, or an empty string
-
-        @return the entry of the wait, for endOutsideCallback()
-    */
-    DLLLOCAL OutsideWaitIterator beginOutsideCallback(int flusher_tid, const std::string& owner);
-
-    //! Ends a wait started with beginOutsideCallback(); the flushes of its thread wait for the callback again
-    DLLLOCAL void endOutsideCallback(OutsideWaitIterator i) noexcept;
-
-    //! Returns the number of callbacks that wait outside the flushes of the thread \a tid, with m held
-    /** @param tid the thread that flushes
-        @param own true if the caller is a callback of this dispatcher, which subtracts the callbacks that flush
-        already: those that flush are not counted then
-    */
-    DLLLOCAL int outsideWaitsLocked(int tid, bool own) const;
-
-    //! Returns the number of callbacks of \a owner that wait outside the flushes of the thread \a tid, with m held
-    DLLLOCAL int outsideOwnerWaitsLocked(int tid, const std::string& owner) const;
-
-    //! Counts down the in-flight count of an owner (@ref active_per_owner) for an item that ended or was dropped,
-    //! with m held
-    /** Wakes the threads in waitForOwnerIdle() when the count reaches zero, or when only callbacks of the owner that
-        wait outside the flushes of the callbacks are left (qore#8182)
-    */
-    DLLLOCAL void decOwnerActiveLocked(const std::string& owner);
-
-    //! Waits on idle_cond for waitForIdle(), with the dispatcher's lock held; counted for dbgWaitIdleWaiter() in a
-    //! debug build
-    DLLLOCAL void idleWait() {
-#ifdef DEBUG
-        ++dbg_idle_waiters;
-        dbg_idle_waiter_cond.broadcast();
-#endif
-        idle_cond.wait(m);
-#ifdef DEBUG
-        --dbg_idle_waiters;
-#endif
-    }
+    DLLLOCAL void waitForIdle(const std::unordered_set<std::string>* governed_owners = nullptr);
 
 #ifdef DEBUG
     //! Debug-only: the number of release items parked for the given Program (see parked_program_releases)
@@ -990,7 +1303,7 @@ public:
 
         @return true if a thread waits in waitForIdle(), false if none did when \a timeout_ms elapsed
     */
-    DLLLOCAL bool dbgWaitIdleWaiter(int timeout_ms);
+    DLLLOCAL bool dbgWaitIdleWaiter(int timeout_ms, int count = 1);
 
     //! Debug-only: holds the flushes in callbacks (waitForIdle() called in a callback) once they may return
     /** A held flush still counts as a callback that waits in waitForIdle() (see callback_idle_waiters), so that a
@@ -1004,8 +1317,8 @@ public:
     DLLLOCAL bool dbgWaitCallbackFlushHeld(int timeout_ms);
 
     //! Debug-only: waits until a thread waits in waitForOwnerIdle() (in flushCallbacksByOwner(), whose mark is then
-    //! set; qore#7010)
-    /** @return true if a thread waits in waitForOwnerIdle(), false if none did when \a timeout_ms elapsed
+    //! set; qore#7010) or in waitForProgramIdle() (at the end of a Program)
+    /** @return true if a thread waits there, false if none did when \a timeout_ms elapsed
     */
     DLLLOCAL bool dbgWaitOwnerIdleWaiter(int timeout_ms);
     //! Debug-only: waits until the given number of onComplete() items have been queued for the workers
@@ -1067,16 +1380,6 @@ public:
     */
     DLLLOCAL void clearProgramShuttingDown(QoreProgram* pgm, ExceptionSink* xsink);
 
-    //! Releases the release items parked for a Program in that Program, as clearProgramShuttingDown() and stop() do
-    /** Each release runs in the Program (its parse options, and counted in its threads) with an empty exception sink;
-        the exceptions are given to \a xsink at the end.  The caller does not hold the lock.
-
-        @param pgm the Program whose items are released
-        @param items the items; empty on return
-        @param xsink for exceptions
-    */
-    DLLLOCAL void releaseParkedItems(QoreProgram* pgm, std::vector<AsyncWorkItem>& items, ExceptionSink* xsink);
-
     //! Wait for in-flight callbacks belonging to a specific program to complete
     /** Unlike waitForIdle() which waits for ALL callbacks, this only waits for
         callbacks whose program matches \a pgm. This avoids deadlock when the
@@ -1122,11 +1425,6 @@ public:
     //! Returns the key of the mark of an owner: the owner itself, or for restricted code its application's mark
     DLLLOCAL static std::string ownerMarkKey(const std::string& owner, const AioAppRestriction& restrict_app);
 
-    //! Returns true if the owner of the item is marked as shutting down, for all its items or for its application's
-    /** Called with m held
-    */
-    DLLLOCAL bool ownerShuttingDownLocked(const AsyncWorkItem& item) const;
-
     //! Wait for in-flight callbacks belonging to a specific owner to complete
     /** Unlike waitForIdle() which waits for ALL callbacks, this only waits for
         callbacks tagged with \a owner.  This avoids deadlock when the caller
@@ -1166,125 +1464,93 @@ public:
     */
     DLLLOCAL void waitForOwnerAppIdle(const std::string& owner, qore_program_id_t app_id);
 
-    //! Upper bound for automatic worker sizing; explicit setMaxCallbackWorkers() values may be higher
-    static constexpr int DEFAULT_WORKER_CAP = 512;
-
-    //! Idle timeout before a worker thread exits (milliseconds)
-    static constexpr int WORKER_IDLE_TIMEOUT_MS = 60000;
-
 private:
-    QoreThreadLock m;
-    QoreCondition work_avail;               //!< Signaled when work is available
-    QoreCondition workers_done;             //!< Signaled when all workers have exited
-    QoreCondition idle_cond;                //!< Signaled when queue drains and processing completes
-    std::deque<AsyncWorkItem> async_queue;  //!< Pending async work items
-    int active_workers = 0;                 //!< Number of running worker threads
-    int active_processing = 0;             //!< Number of workers currently processing items
-    //! Number of workers currently inside a DT_CONTINUE_POLL dispatch
-    /** Subset of @ref active_processing.  waitForIdle()/flushCallbacks() must
-        NOT wait for these: a poll op's continuePoll() can legitimately block
-        (e.g. an OAuth2 token refresh / happy-eyeballs connect via
-        waitForNotifier()), its lifecycle is governed by cancel()/cancelByOwner()
-        + op completion, and flushCallbacks() is documented to drain pending
-        onComplete/abort *callbacks* only.  Counting continuePoll here let a
-        blocked ping continuePoll wedge HttpServer::stop()->flushCallbacks()
-        forever (qorus-core shutdown deadlock). */
-    int active_continue_poll = 0;
-    //! Number of workers whose callback waits in waitForIdle()
-    /** Subset of @ref active_processing less @ref active_continue_poll.  waitForIdle() does not wait for them: each
-        ends only when its own wait has returned (qore#7509) */
-    int callback_idle_waiters = 0;
-    //! The waits of callbacks outside the flushes of other threads (see beginOutsideCallback(), qore#8182)
-    /** Each callback is a subset of @ref active_processing less @ref active_continue_poll, with at most one entry per
-        flushing thread; waitForIdle() and waitForOwnerIdle() called by that thread do not wait for it */
-    std::list<OutsideWait> outside_waits;
+    //! Returns the lane that the item belongs to: the governed one if a sandbox governed its submitter, else the host's
+    /** A context with a policy manager alone does not count: it is that of host code that runs with the policy of a
+        caller (SandboxManager::createTrustedBuildCall(code, bool)), such as the connections, timers and watches of a
+        host's HttpClientConnectionManager that a request of a sandbox starts and that all of its users share
+        (qore#9806), or of host code confined with SandboxManager::callWithFilesystemRoot()
+    */
+    DLLLOCAL QoreCallDispatchLane& laneOf(const AsyncWorkItem& item) {
+        return item.sandbox_ctx && item.sandbox_ctx->manager ? governed : host;
+    }
+
+    //! Queues the item in its lane
+    DLLLOCAL void enqueue(AsyncWorkItem&& item) {
+        QoreCallDispatchLane& lane = laneOf(item);
+        lane.enqueue(std::move(item));
+    }
+
+    //! Waits until the condition is true for both lanes at one moment
+    /** @param idle called with a lane whose lock is held
+    */
+    template <typename P>
+    DLLLOCAL void waitForLanes(P idle) {
+        while (true) {
+            {
+                AutoLocker gl(governed.m);
+                while (!idle(governed)) {
+                    governed.idleWait();
+                }
+                AutoLocker hl(host.m);
+                if (idle(host)) {
+                    return;
+                }
+            }
+            // the governed lane is not locked while the host's work is waited for; it is checked again afterwards
+            AutoLocker hl(host.m);
+            while (!idle(host)) {
+                host.idleWait();
+            }
+        }
+    }
+
 #ifdef DEBUG
+    //! Debug-only: protects the state for the tests below; can be taken under a lane's lock, never the other way round
+    QoreThreadLock dbg_lock;
+    //! Debug-only: signaled when any of the state below changes
+    QoreCondition dbg_cond;
     //! Debug-only: the number of onComplete() calls dispatched so far (see dbgOnCompleteDispatched())
     std::atomic<int64_t> dbg_on_complete_dispatched{0};
     //! Debug-only: the number of threads blocked in waitForIdle() (see dbgWaitIdleWaiter())
     int dbg_idle_waiters = 0;
+    //! Debug-only: the number of threads blocked in waitForOwnerIdle(), waitForOwnerAppIdle() and waitForProgramIdle()
+    //! (see dbgWaitOwnerIdleWaiter())
+    int dbg_owner_idle_waiters = 0;
     //! Debug-only: if true, a flush in a callback is held once it may return (see dbgHoldCallbackFlush())
     bool dbg_hold_callback_flush = false;
     //! Debug-only: the number of flushes in callbacks that are held (see dbgHoldCallbackFlush())
     int dbg_callback_flushes_held = 0;
-    //! Debug-only: signaled when a flush in a callback is held, and when the hold changes
-    QoreCondition dbg_callback_flush_cond;
-    //! Debug-only: signaled when a thread blocks in waitForIdle()
-    QoreCondition dbg_idle_waiter_cond;
-    //! Debug-only: the number of threads blocked in waitForOwnerIdle() (see dbgWaitOwnerIdleWaiter())
-    int dbg_owner_idle_waiters = 0;
-    //! Debug-only: the number of onComplete() items queued (see dbgWaitOnCompleteQueued()); protected by m
+    //! Debug-only: the number of onComplete() items queued (see dbgWaitOnCompleteQueued())
     int64_t dbg_on_complete_queued = 0;
-    //! Debug-only: signaled when an onComplete() item has been queued
-    QoreCondition dbg_on_complete_queued_cond;
-#endif
-    int max_workers;                        //!< Maximum workers
-    bool stopping = false;                  //!< Set during shutdown
-    AsyncIoControllerPriv* ctrl = nullptr;  //!< Owning controller for logging (not ref'd — controller outlives dispatcher)
-    std::unordered_set<QoreProgram*> shutting_down_programs;  //!< Programs being destroyed — skip callbacks
-    //! Release items (DT_RELEASE) of Programs being destroyed, released by clearProgramShuttingDown()
-    /** Such an item can run the cleanup of a C++ poll operation, which must run neither in the thread that enqueues
-        it (an I/O thread, a thread in a method of an HTTP connection, a scan of the garbage collector) nor on a worker
-        that can run after the Program's threads were waited for, outside the Program
-    */
-    std::unordered_map<QoreProgram*, std::vector<AsyncWorkItem>> parked_program_releases;
-    std::unordered_map<QoreProgram*, int> active_per_program; //!< Per-program in-flight callback count
-    QoreCondition pgm_idle_cond;                //!< Signaled when a program's active count reaches zero
-    //! Owners being torn down — skip callbacks; nesting depth, not a flag
-    /** flushCallbacksByOwner() can nest for the same owner: releasing a work item's
-        references can run a destructor that flushes the same owner again.  A plain set
-        would let the inner call's clearOwnerShuttingDown() drop the mark while the outer
-        call is still draining, re-opening the barrier it holds.
-    */
-    std::unordered_map<std::string, int> shutting_down_owners;
-    std::unordered_map<std::string, int> active_per_owner;     //!< Per-owner in-flight callback count
-    //! Per-application count of the callbacks (not continuePoll() calls) that workers process; see waitForAppIdle()
-    std::unordered_map<qore_program_id_t, int> active_per_app;
-    //! Per-(owner, application) count of the callbacks that workers process; see waitForOwnerAppIdle()
-    typedef std::map<std::pair<std::string, qore_program_id_t>, int> owner_app_count_map_t;
-    owner_app_count_map_t active_per_owner_app;
-    QoreCondition owner_idle_cond;              //!< Signaled when an owner's active count reaches zero
-    QoreThreadLock qore_continue_poll_lock;     //!< Serializes Qore-level continuePoll() dispatch
 
-    //! Enqueue a work item, starting a worker if needed
-    DLLLOCAL void enqueue(AsyncWorkItem&& item);
+    //! Debug-only: adds to a counter above and wakes the threads that wait for it
+    template <typename T>
+    DLLLOCAL void dbgCount(T& counter, int n) {
+        AutoLocker al(dbg_lock);
+        counter += n;
+        dbg_cond.broadcast();
+    }
 
-#ifdef DEBUG
-    //! Debug-only: holds @a item, taking it over, if the dbg_async_io_hold_module_cleanup_work() test hook holds the
-    //! onComplete() work items that the module cleanup hands over; returns true if it is held (qore#6928)
-    DLLLOCAL bool dbgHoldModuleCleanupWorkItem(AsyncWorkItem& item);
-
-    //! re-queues the items held
-    friend void qore_dbg_release_held_module_cleanup_work(const char* by, bool end_hold);
+    //! Debug-only: waits until the condition is true, for at most the given time; returns the condition
+    template <typename P>
+    DLLLOCAL bool dbgWaitFor(int timeout_ms, P pred) {
+        int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000;
+        AutoLocker al(dbg_lock);
+        while (!pred()) {
+            int64 remaining_ms = (deadline_us - q_get_monotonic_us()) / 1000;
+            if (remaining_ms <= 0) {
+                return false;
+            }
+            dbg_cond.wait(dbg_lock, static_cast<int>(remaining_ms));
+        }
+        return true;
+    }
 #endif
 
-    //! Releases every reference held by a work item that will never be dispatched
-    /** Must be called with the dispatcher lock NOT held: these derefs can run Qore
-        destructors that re-enter the dispatcher (for example an
-        HttpClientConnectionManager destructor calling flushCallbacksByOwner()),
-        which would deadlock on the non-recursive dispatcher lock.
-
-        @param item the work item to release; all of its reference fields are cleared
-        @param xsink exception sink for the derefs
-
-        @note a DT_CONTINUE_POLL item's controller is told the operation completed so
-        the I/O thread drops its cache entry, mirroring what workerLoop() does when it
-        pops an item whose owner or program is shutting down
-    */
-    DLLLOCAL static void releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink,
-        AsyncIoControllerPriv* ctrl = nullptr);
-
-    //! Tells the I/O thread that a discarded step has ended; out of memory ends the process, as on a callback worker
-    /** A caller of cancelByProgram() can be waiting for this result
-    */
-    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static void sendDiscardedStepResult(AsyncIoControllerPriv* ctrl,
-            const std::string& key, uint64_t op_id, int thread_idx) noexcept;
-
-    //! Worker thread entry point
-    DLLLOCAL static void workerEntry(ExceptionSink* xsink, void* arg);
-
-    //! Worker thread main loop
-    DLLLOCAL void workerLoop(ExceptionSink* xsink);
+    AsyncIoControllerPriv* ctrl;            //!< Owning controller (not ref'd — controller outlives dispatcher)
+    QoreCallDispatchLane host;              //!< The work of the host
+    QoreCallDispatchLane governed;          //!< The work of governed code
 };
 
 // hashdecl pointers
@@ -1331,7 +1597,8 @@ class AsyncIoControllerPriv : public AbstractPrivateData {
     friend class AsyncIoPreservedSubmitTest;
     friend class AsyncIoFrameSendTest;
 #endif
-    friend class QoreCallDispatcher;  // for enqueueContinuePollResult from worker thread
+    friend class QoreCallDispatcher;
+    friend class QoreCallDispatchLane;  // for enqueueContinuePollResult from worker thread
 
 public:
     //! Makes the I/O threads of the controller external-lifecycle threads; called for the global controller
@@ -1587,8 +1854,10 @@ public:
     */
     DLLLOCAL void dbgSetOwnerShuttingDown(const std::string& owner, bool mark);
 
-    //! Debug-only: waits until a thread waits in a flush of the callbacks (see QoreCallDispatcher::dbgWaitIdleWaiter())
-    DLLLOCAL bool dbgWaitFlushBlocked(int timeout_ms);
+    //! Debug-only: waits until \a count threads wait in a flush of the callbacks
+    /** See QoreCallDispatcher::dbgWaitIdleWaiter()
+    */
+    DLLLOCAL bool dbgWaitFlushBlocked(int timeout_ms, int count = 1);
 
     //! Debug-only: holds or releases the flushes in callbacks (see QoreCallDispatcher::dbgHoldCallbackFlush())
     DLLLOCAL void dbgHoldCallbackFlush(bool hold);
@@ -1748,8 +2017,13 @@ public:
         have been delivered before stopping thread pools that depend on them.
 
         Sandboxed code waits only for the callbacks of the operations of its own application (qore#6750)
+
+        @param governed_owners see flushHostCallbacks()
     */
-    DLLLOCAL void flushCallbacks();
+    DLLLOCAL void flushCallbacks(const std::unordered_set<std::string>* governed_owners = nullptr);
+
+    //! As flushCallbacks(), but of the callbacks of sandboxed code only those of the given owners are waited for
+    DLLLOCAL void flushHostCallbacks(const QoreListNode* owners, ExceptionSink* xsink);
 
     //! Returns true if the calling thread runs a callback of this controller that flushCallbacks() waits for
     /** A callback (the completion of an operation, its cancellation, a timer) that a flush made by another thread
@@ -2303,7 +2577,8 @@ private:
         QoreHashNode* continue_poll_ex = nullptr;      //!< For ContinuePollResult: exception (or nullptr)
         //! For ContinuePollResult: the exception for the code of the operation's object (see AsyncIoHeldException)
         AsyncIoExceptionRef continue_poll_op_ex;
-        bool continue_poll_completed = false;           //!< For ContinuePollResult: true if completed
+        //! For ContinuePollResult: how the step ended
+        AsyncIoStepEnd continue_poll_end = AsyncIoStepEnd::Pending;
         //! For ContinuePollResult: true if the worker read the operation's state for its state events
         bool continue_poll_has_state = false;
         //! For ContinuePollResult: the operation's state after the step, if continue_poll_has_state
@@ -2835,6 +3110,8 @@ private:
             application; see runtime_get_module_caller_app()
         */
         qore_program_id_t app_pgm_id = 0;
+        //! The place of a timer of sandboxed code among the timers of its sandbox; see QoreAsyncQueueSlot
+        QoreAsyncQueueSlotPtr queue_slot;
     };
 
     //! Authorization metadata for a timer that has fired on the I/O thread and been dispatched to a callback worker
@@ -4162,6 +4439,13 @@ public:
     */
     DLLLOCAL static void dbgFailNextTimerDispatch(bool fail = true);
 
+    //! Debug-only: adds a timer whose command cannot be queued, as if its memory could not be allocated
+    /** Called by the dbg_async_io_add_timer_no_memory() test hook
+
+        @return true if the error left no entry of the timer behind; false if there was no error, or an exception
+    */
+    DLLLOCAL bool dbgAddTimerNoMemory(QoreValue udata, ExceptionSink* xsink);
+
     //! Debug-only: waits until at least @p count timer callbacks are held; returns false if the wait timed out
     DLLLOCAL static bool dbgWaitHeldTimerCallbacks(size_t count, int64_t timeout_ms);
 
@@ -4226,7 +4510,7 @@ private:
     /** The references of @p new_poll_info and @p ex_hash are taken over when it is held
     */
     DLLLOCAL bool dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
-            QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+            QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
             const AsyncIoExceptionRef& op_ex);
 #endif
 
@@ -4900,13 +5184,13 @@ private:
         @param thread_idx the index of the I/O thread that dispatched the continuePoll() and holds the operation
         @param new_poll_info the new poll info (referenced, ownership transferred) or nullptr
         @param ex_hash the exception hash (referenced, ownership transferred) or nullptr
-        @param completed true if the operation completed
+        @param end how the step ended
         @param state the operation's state after the step, read for its state events, or nullptr
         @param op_ex the exception of the step for the code of the operation's object and for another submitter (see
         AsyncIoHeldException), or empty
     */
     DLLLOCAL void enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state = nullptr,
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state = nullptr,
         AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Sends the result of a continuePoll() step to the I/O thread; see enqueueContinuePollResult()
@@ -4914,7 +5198,7 @@ private:
         Command::module_cleanup_delegate)
     */
     DLLLOCAL void enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
         bool module_cleanup_delegate, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Dispatch a stream-data-ready notification from a worker thread
@@ -5051,6 +5335,9 @@ DLLLOCAL QoreObject* qore_get_async_io_controller_obj(ExceptionSink* xsink);
 
 //! Returns the global async I/O controller with a reference, or nullptr if none has been created; never creates one
 DLLLOCAL AsyncIoControllerPriv* qore_get_async_io_controller_if_exists();
+
+//! Returns the AsyncIoControllerPriv driving the calling I/O thread, or nullptr when not on an I/O thread
+DLLLOCAL AsyncIoControllerPriv* qore_current_async_io_controller();
 
 //! Cleans up the global AsyncIoController singleton (called from qore_cleanup())
 DLLLOCAL void qore_async_io_controller_cleanup();

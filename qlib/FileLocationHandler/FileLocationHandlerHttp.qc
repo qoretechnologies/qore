@@ -106,6 +106,20 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                     mgr_opts.ssl_trust_store = SSLTrustStore::getEmpty();
                 }
             }
+            # TLS credentials supplied as objects at construction are omitted from getHttpConfig(); pass the
+            # objects and their permitted origins directly to the connection manager (qore#10361)
+            if (*hash<auto> tls_creds = HTTPClient::getOriginTlsCredentials(hc)) {
+                if (!tls_creds.origins) {
+                    throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
+                        "TLS client credentials are restricted to the configured origins";
+                }
+                mgr_opts.origin_tls_credentials = {
+                    "url": tls_creds.origins[0],
+                    "additional_origins": tls_creds.origins.size() > 1 ? tls_creds.origins[1..] : NOTHING,
+                    "cert": tls_creds.cert,
+                    "key": tls_creds.key,
+                };
+            }
             bound_mgr = HttpIoSupport::createManager(mgr_opts);
             bound_info = HttpIoSupport::getRequestInfo(config.url ?? hc.getURL(), <HttpIoRequestInfo>{
                 "headers": config.headers ?? {},
@@ -511,9 +525,26 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             return new StreamReader(stream, opts.encoding, opts.encoding_errors);
         }
 
-        # the encoding of the text is determined by the rules shared by all HTTP clients (see
-        # get_http_body_encoding()) from the headers and the start of the body, with the encoding option as the
-        # assumed encoding
+        return FileLocationHandlerHttp::getTextStreamReader(stream, response.headers,
+            opts.encoding ?? HttpIoSupport::DefaultAssumedEncoding, opts.encoding, opts.encoding_errors);
+    }
+
+    #! Returns a stream reader for the text of a decoded response body
+    /** The encoding of the text is determined by the rules shared by all HTTP clients (see
+        @ref Qore::get_http_body_encoding() "get_http_body_encoding()") from the headers and the start of the body
+
+        @param stream the stream of the body
+        @param headers the headers of the response with lower-case names
+        @param assumed the encoding assumed for text whose encoding is not determined otherwise
+        @param encoding the encoding of a body that is not text
+        @param encoding_errors the \c encoding_errors option
+
+        @return a stream reader for the text without its byte order mark, if any
+
+        @since FileLocationHandler 3.25
+    */
+    static Qore::StreamReader getTextStreamReader(Qore::InputStream stream, *hash<auto> headers, string assumed,
+            *string encoding, *string encoding_errors) {
         binary start;
         while (start.size() < HttpIoSupport::EncodingSniffSize) {
             *binary b = stream.read(HttpIoSupport::EncodingSniffSize - start.size());
@@ -522,11 +553,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             }
             start += b;
         }
-        auto content_type = response.headers."content-type";
-        if (content_type.typeCode() == NT_LIST) {
-            content_type = content_type[0];
-        }
-        string assumed = opts.encoding ?? HttpIoSupport::DefaultAssumedEncoding;
+        *string content_type = HttpIoSupport::getHeaderValue(headers."content-type");
         *string enc = get_http_body_encoding(content_type, start, assumed);
         if (enc && start) {
             # a byte order mark is not part of the text: the decoded start of the body is shorter by its size
@@ -542,7 +569,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             stream = new HttpIoPrefixInputStream(start, stream);
         }
         # a body that is not text is read in the encoding option, as before
-        return new StreamReader(stream, enc ?? opts.encoding, opts.encoding_errors);
+        return new StreamReader(stream, enc ?? encoding, encoding_errors);
     }
 
     #! Retrieves a binary file from the given location
@@ -985,6 +1012,9 @@ class HttpIoSupport {
         #! The connection manager options type
         const ManagerOptionsType = "HttpClientIo::HttpClientConnectionManagerOptions";
 
+        #! The origin TLS credentials type
+        const OriginTlsCredentialsType = "HttpClientIo::HttpClientOriginTlsCredentials";
+
         #! Maps \c http_version location option values to connection manager protocol values
         const ProtocolMap = {
             "auto": "auto",
@@ -1131,17 +1161,33 @@ class HttpIoSupport {
         if (opts.sensitive_headers) {
             mgr_opts.sensitive_headers = opts.sensitive_headers;
         }
-        *data cert = exists opts.ssl_cert_data
-            ? opts.ssl_cert_data
-            : (opts.ssl_cert_path.val() ? readCredentialFile(opts.ssl_cert_path, "certificate") : NOTHING);
-        if (exists cert) {
-            mgr_opts.client_cert = new SSLCertificate(cert);
-        }
-        *data key = exists opts.ssl_key_data
-            ? opts.ssl_key_data
-            : (opts.ssl_key_path.val() ? readCredentialFile(opts.ssl_key_path, "private key") : NOTHING);
-        if (exists key) {
-            mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
+        *data cert = opts.origin_tls_credentials.cert
+            ? NOTHING
+            : (exists opts.ssl_cert_data
+                ? opts.ssl_cert_data
+                : (opts.ssl_cert_path.val() ? readCredentialFile(opts.ssl_cert_path, "certificate") : NOTHING));
+        *data key = opts.origin_tls_credentials.key
+            ? NOTHING
+            : (exists opts.ssl_key_data
+                ? opts.ssl_key_data
+                : (opts.ssl_key_path.val() ? readCredentialFile(opts.ssl_key_path, "private key") : NOTHING));
+        if (opts.origin_tls_credentials) {
+            hash<auto> creds = opts.origin_tls_credentials;
+            if (!creds.cert && exists cert) {
+                creds.cert = new SSLCertificate(cert);
+            }
+            if (!creds.key && exists key) {
+                creds.key = new SSLPrivateKey(key, opts.ssl_key_password);
+            }
+            TypedHash cred_th(OriginTlsCredentialsType);
+            mgr_opts.origin_tls_credentials = cred_th.doCast(creds);
+        } else {
+            if (exists cert) {
+                mgr_opts.client_cert = new SSLCertificate(cert);
+            }
+            if (exists key) {
+                mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
+            }
         }
         TypedHash th(ManagerOptionsType);
         return create_object(ManagerClass, th.doCast(mgr_opts));
@@ -1384,6 +1430,11 @@ class HttpIoSupport {
             throw "SOCKET-TIMEOUT", ex.desc, ex.arg;
         }
         throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Returns the value of a header that has one value; the first one is used if it was sent more than once
+    static *string getHeaderValue(auto value) {
+        return value.typeCode() == NT_LIST ? value[0] : value;
     }
 
     #! Returns the body of a response as a string
@@ -1690,6 +1741,14 @@ class HttpIoInputStream inherits Qore::InputStream {
         *object mgr;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object
     /** @param stream the \c HttpClientIo::HttpClientStreamHandle
         @param initial_body data already received
@@ -1698,6 +1757,7 @@ class HttpIoInputStream inherits Qore::InputStream {
         @param mgr a connection manager owned by the stream, closed at the end of the stream
     */
     constructor(object stream, list<binary> initial_body, bool done, int timeout_ms, *object mgr) {
+        holder_id = get_object_unique_hash(self);
         self.stream = stream;
         pending = select initial_body, $1.size();
         self.done = done;
@@ -1708,8 +1768,20 @@ class HttpIoInputStream inherits Qore::InputStream {
         }
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the response with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     #! Cancels the request if the stream was not read to the end
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (!done) {
             try {
                 stream.cancel();

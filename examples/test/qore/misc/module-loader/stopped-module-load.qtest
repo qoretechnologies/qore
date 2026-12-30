@@ -33,6 +33,7 @@ class StoppedModuleLoadTest inherits StoppedModuleLoadBase {
         addTestCase("an init closure that fails", \errorTest());
         addTestCase("sandboxed code called by an init closure", \callbackTest());
         addTestCase("code of the loading sandbox called by an init closure", \sameSandboxTest());
+        addTestCase("a CPU time limit of the loader in sandboxed code called by an init closure", \loaderLimitTest());
         addTestCase("a load whose own limits cannot be enforced", \lostLimitsTest());
         addTestCase("threads and destructors of an init closure", \closureWorkTest());
         addTestCase("a module that sandboxed code chooses", \tenantTest());
@@ -75,6 +76,12 @@ class StoppedModuleLoadTest inherits StoppedModuleLoadBase {
         foreach string place in (("", " build", " nested")) {
             check("child.q", "same memory" + place, "first: loaded\ncallback: SANDBOX-MEMORY-LIMIT\n" + Usable);
             check("child.q", "same stack" + place, "first: loaded\ncallback: STACK-LIMIT-EXCEEDED\n" + Usable);
+        }
+    }
+
+    loaderLimitTest() {
+        foreach string limit in (("time", "period")) {
+            check("child.q", "loader " + limit, "first: SANDBOX-TIMEOUT\ncallback: SANDBOX-TIMEOUT\n" + Usable);
         }
     }
 

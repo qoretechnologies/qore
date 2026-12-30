@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file AbstractOwnedObjects.qc base class of classes that keep what they make for the first request
 
-/** AbstractOwnedObjects.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AbstractOwnedObjects.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -192,6 +192,15 @@ public class AbstractOwnedObjects {
             throw ex.err, "the object could not make what the request needs; the owner of the object gets the reason "
                 "with a request of its own";
         }
+    }
+
+    #! Returns @ref True if @ref makeForOwner() makes objects as code of the owner of this object
+    /** @ref False if they belong to the code that calls it: they are bound to the limits of that call then
+
+        @since HttpClientIo 1.47
+    */
+    private final bool isMadeForOwner() {
+        return owner && owner_call ? True : False;
     }
 
     #! Returns a value that this object needs for a request and that only the owner of this object may get

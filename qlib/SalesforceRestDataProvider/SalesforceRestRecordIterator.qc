@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SalesforceRestRecordIterator class definition
 
-/** SalesforceRestRecordIterator.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* SalesforceRestRecordIterator.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -170,10 +170,7 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
             soql += " having " + doWhereExpression(search_options.having);
         }
         if (search_options.orderby) {
-            soql += " order by " + getOrderBy(search_options.orderby);
-            if (search_options.orderby_desc) {
-                soql += " desc";
-            }
+            soql += " order by " + getOrderBy(search_options.orderby, search_options.orderby_desc ?? False);
         }
         if (exists search_options.limit) {
             soql += " limit " + getCount("limit", search_options.limit);
@@ -361,8 +358,8 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
         return value.toString();
     }
 
-    private string getOrderBy(softlist<string> coll) {
-        return foldl $1 + "," + $2, (map $1, coll, checkColumnName($1));
+    private string getOrderBy(softlist<string> coll, bool descending) {
+        return (map descending ? $1 + " desc" : $1, coll, checkColumnName($1)).join(",");
     }
 
     private bool checkColumnName(string col) {

@@ -17,6 +17,7 @@ class DpqlLiteralsTest inherits QUnit::Test {
         addTestCase("strict comparisons are read and round-trip", \strictComparisons());
         addTestCase("list literal strings take the escapes of DPQL strings", \listStringEscapes());
         addTestCase("quoted values of list and hash literals are delimited", \quotedBoundaries());
+        addTestCase("brackets of list and hash literals are closed", \unclosedBrackets());
         addTestCase("list literal items that are not literals are refused", \nonLiteralItems());
         set_return_value(main());
     }
@@ -148,6 +149,33 @@ class DpqlLiteralsTest inherits QUnit::Test {
             assertRegex("column \\d+: A quoted value of this list is joined to other text", ex.desc);
         }
 
+        # the same where the text reaches over a delimiter, after %STR=; a quoted value can be anywhere in it, also in a
+        # nested value
+        hash<string, string> joined = {
+            '@x == (%STR="x"=)': "list",
+            '@x == (%STR="x",)': "list",
+            '@x == (%STR= "x")': "list",
+            '@x == (%STR=,"x")': "list",
+            '@x == (%STR=%STR="x")': "list",
+            "@x == (%STR=\"x\"\n)": "list",
+            "@x == (1,(%STR=\"x\"\n))": "list",
+            '@x == (a, (%STR="x"=))': "list",
+            '@x == {%STR="k"=1}': "hash",
+            '@x == {a=1, k=(%STR="x"=)}': "hash",
+            '@x == {k=(%STR="x",)}': "hash",
+        };
+        foreach hash<auto> i in (joined.pairIterator()) {
+            try {
+                hash<DataProviderExpression> exp = DpqlLiteralsTest::parse(i.key);
+                fail(sprintf("%s: was accepted as %y", i.key, exp.args[1]));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DPQL-PARSE-ERROR", ex.err, i.key);
+                assertRegex("A quoted value of this " + i.value + " is joined to other text", ex.desc, i.key);
+            }
+        }
+        # one quoted value after %STR= is the text
+        assertEq("x", DpqlLiteralsTest::parse('@x == (%STR="x")').args[1]);
+
         # white space around the delimiters is fine, and so are quotes of the other kind inside a quoted value
         assertEq(("a", "b"), DpqlLiteralsTest::parse('@x == ( "a" , "b" )').args[1]);
         assertEq(("a", "b"), DpqlLiteralsTest::parse("@x == (\"a\",\n\t\"b\"\n)").args[1]);
@@ -171,6 +199,70 @@ class DpqlLiteralsTest inherits QUnit::Test {
             DpqlLiteralsTest::assertRoundTrip(DpqlLiteralsTest::parse(sprintf('@x == ("%s", "z")', v)), v);
             DpqlLiteralsTest::assertRoundTrip(DpqlLiteralsTest::parse(sprintf('@x == {"%s"="z"}', v)), v);
         }
+    }
+
+    #! A bracket in a list or hash literal that is not closed is an error: the literal would be read as one text
+    private unclosedBrackets() {
+        # the text -> the bracket that is reported and its column
+        hash<string, list<auto>> rows = {
+            '@x == (a, {b=1)': ("{", 11),
+            '@x == (a, {)': ("{", 11),
+            '@x == (k={b=1)': ("{", 10),
+            '@x == {a=1, b=(1, 2}': ("(", 15),
+            '@x == {a=(}': ("(", 10),
+            # the last bracket that is open is the one that misses its bracket
+            '@x == (a, (b, {c=1))': ("{", 15),
+            '@x == {a={b=(1}}': ("(", 13),
+            '@x == ((1, 2), {b=1)': ("{", 16),
+            # the same with quoted values, also where the bracket is before or after them
+            '@x == ("x",{)': ("{", 12),
+            '@x == ("x"={a)': ("{", 12),
+            '@x == (={"x")': ("{", 9),
+            '@x == ("a}", {b="}")': ("{", 14),
+            "@x == (a,\n    {b=1)": ("{", 5),
+            # the literal can't be split into its entries, so this is the first error
+            '@x == (1 2, {b=1)': ("{", 13),
+            '@x == ({id: 1}, {b=1)': ("{", 17),
+            # brackets count after %STR= too: the closing bracket of the list was read as text
+            '@x == (%STR=a{b)': ("{", 14),
+            '@x == (a, (%STR=a{b))': ("{", 18),
+            # a square bracket encloses a list too
+            '@x == (a, [b)': ("[", 11),
+            '@x == (a, [b, c)': ("[", 11),
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            try {
+                hash<DataProviderExpression> exp = DpqlLiteralsTest::parse(i.key);
+                fail(sprintf("%s: was accepted as %y", i.key, exp.args[1]));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DPQL-PARSE-ERROR", ex.err, i.key);
+                assertRegex(sprintf("column %d: This '\\%s' isn't closed: add a '\\%s' after its last value",
+                    i.value[1], i.value[0], {"(": ")", "{": "}", "[": "]"}{i.value[0]}), ex.desc, i.key);
+            }
+        }
+
+        # a quote that is not closed is reported first; a brace in parentheses is a hash of its own if it comes first
+        foreach hash<auto> i in ({
+            '@x == ("a,"b")': "has no closing quote",
+            '@x == ({a=1, b)': "have no closing '}'",
+        }.pairIterator()) {
+            try {
+                hash<DataProviderExpression> exp = DpqlLiteralsTest::parse(i.key);
+                fail(sprintf("%s: was accepted as %y", i.key, exp.args[1]));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DPQL-PARSE-ERROR", ex.err, i.key);
+                assertRegex(i.value, ex.desc, i.key);
+            }
+        }
+
+        # brackets that are closed or in quotes are as before, and so is a closing bracket alone
+        assertEq(("a", {"b": 1}), DpqlLiteralsTest::parse('@x == (a, {b=1})').args[1]);
+        assertEq(("a", "{b=1"), DpqlLiteralsTest::parse('@x == (a, "{b=1")').args[1]);
+        assertEq({"a": "(", "b": ")"}, DpqlLiteralsTest::parse('@x == {a="(", b=")"}').args[1]);
+        assertEq("a{b}", DpqlLiteralsTest::parse('@x == (%STR=a{b})').args[1]);
+        assertEq(("a", ("b", "c")), DpqlLiteralsTest::parse('@x == (a, [b, c])').args[1]);
+        assertEq(("a", "[b"), DpqlLiteralsTest::parse('@x == (a, "[b")').args[1]);
+        assertEq(("a", "b}", "c"), DpqlLiteralsTest::parse('@x == (a, b}, c)').args[1]);
     }
 
     #! An item of a list or hash that is a field reference or a function call is an error, not the text of the item

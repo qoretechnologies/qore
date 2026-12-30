@@ -101,6 +101,7 @@ class DbSqlUtilWhereOperatorsTest inherits QUnit::Test {
             addTestCase(label + ": SqlUtil operators in single and bulk searches", \singleBulkTest(), label);
             addTestCase(label + ": SqlUtil operators in table updates and deletes", \updateDeleteTest(), label);
             addTestCase(label + ": invalid SqlUtil where clauses are refused", \negativeTest(), label);
+            addTestCase(label + ": the size of a SqlUtil where clause", \sizeTest(), label);
             addTestCase(label + ": a failed search leaves no transaction", \failedSearchTest(), label);
         }
 
@@ -398,6 +399,35 @@ class DbSqlUtilWhereOperatorsTest inherits QUnit::Test {
             ds.execRaw(sprintf("drop table %s", name));
         }
         return table;
+    }
+
+    #! A SqlUtil where clause has the limits of any other condition, checked before the SQL is made
+    sizeTest(string label) {
+        string text = "at most 1000000 values, lists, hashes and expressions";
+        list<auto> half = map $1, xrange(0, 500000);
+        hash<auto> wide = {"id": op_in(half)} + wop_or({"lo": op_in(half)}, {"hi": 1});
+        hash<auto> blank = {"id": ""} + wop_or({"lo": op_in(half)}, {"hi": op_in(half)});
+        auto deep = 1;
+        for (int i = 0; i < 225; ++i) {
+            deep = (deep,);
+        }
+        foreach hash<auto> i in (getProviders(label).pairIterator()) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", text, sub () { i.value.searchRecords(wide); },
+                NOTHING, i.key);
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 224 lists, hashes and expressions",
+                sub () { i.value.searchRecords({"id": op_in(deep)}); }, NOTHING, i.key);
+            if (i.value.getInfo().supports_delete) {
+                assertThrows("DELETE-RECORDS-ERROR", "DATA-PROVIDER-EXPRESSION-ERROR.*" + text,
+                    sub () { i.value.deleteRecords(wide); },
+                    NOTHING, i.key);
+                # the size is checked before the single values, which are refused with another error
+                assertThrows("DELETE-RECORDS-ERROR", "DATA-PROVIDER-EXPRESSION-ERROR.*" + text,
+                    sub () { i.value.deleteRecords(blank); }, NOTHING, i.key);
+                assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR",
+                    sub () { i.value.deleteRecords({"id": ""} + wop_or({"lo": 1}, {"hi": 1})); }, NOTHING, i.key);
+            }
+        }
+        assertFalse(getDs(label).currentThreadInTransaction());
     }
 
     negativeTest(string label) {

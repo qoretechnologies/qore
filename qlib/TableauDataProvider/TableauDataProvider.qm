@@ -30,15 +30,16 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
-%requires(reexport) TableauRestClient
+%requires(reexport) DataProvider >= 3.70
+%requires(reexport) TableauRestClient >= 1.3
 %requires json
 %requires Logger >= 1.12
 
 module TableauDataProvider {
-    # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
-    domains = "PROCESS_CONTROL";
-    version = "1.5";
+    # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and finishes
+    # its work for an event or a webhook also in a thread that is cancelled
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    version = "1.8";
     desc = "User module providing a data provider API for Tableau analytics and content management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -492,18 +493,11 @@ module TableauDataProvider {
             "display_name": "Datasource created",
             "short_desc": "Trigger when a datasource is created",
             "desc": "Fires when a new datasource is created in Tableau. "
-                "Uses webhooks to detect events.",
+                "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new events (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
         };
 
         # Datasource Deleted (webhook)
@@ -515,18 +509,11 @@ module TableauDataProvider {
             "display_name": "Datasource deleted",
             "short_desc": "Trigger when a datasource is deleted",
             "desc": "Fires when a datasource is deleted in Tableau. "
-                "Uses webhooks to detect events.",
+                "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_DELETED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new events (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
         };
 
         # Datasource Updated (webhook)
@@ -538,18 +525,11 @@ module TableauDataProvider {
             "display_name": "Datasource updated",
             "short_desc": "Trigger when a datasource is updated",
             "desc": "Fires when a datasource is updated in Tableau. "
-                "Uses webhooks to detect events.",
+                "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new events (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
         };
 
         # Datasource Refresh Started (webhook)
@@ -561,18 +541,11 @@ module TableauDataProvider {
             "display_name": "Datasource refresh started",
             "short_desc": "Trigger when a datasource refresh starts",
             "desc": "Fires when a datasource extract refresh starts in Tableau. "
-                "Uses webhooks to detect events.",
+                "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_REFRESH_STARTED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new events (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
         };
 
         # Datasource Refresh Succeeded (webhook)
@@ -584,18 +557,11 @@ module TableauDataProvider {
             "display_name": "Datasource refresh succeeded",
             "short_desc": "Trigger when a datasource refresh succeeds",
             "desc": "Fires when a datasource extract refresh succeeds in Tableau. "
-                "Uses webhooks to detect events.",
+                "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_REFRESH_SUCCEEDED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new events (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
         };
 
         # Datasource Refresh Failed (webhook)
@@ -607,18 +573,11 @@ module TableauDataProvider {
             "display_name": "Datasource refresh failed",
             "short_desc": "Trigger when a datasource refresh fails",
             "desc": "Fires when a datasource extract refresh fails in Tableau. "
-                "Uses webhooks to detect events.",
+                "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_REFRESH_FAILED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new events (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
         };
 
         # Watch Datasources (polling)
@@ -689,6 +648,43 @@ module TableauDataProvider {
     All the public symbols in the module are defined in the TableauDataProvider namespace.
 
     @section tableaudataproviderrelnotes Release Notes
+
+    @subsection tableaudataproviderv1_8 TableauDataProvider v1.8
+    - the triggers for new data sources and new projects ask Tableau for the ones created at or after the last one
+      reported, and read all pages; before, they read only 100 at each look, so new ones could be missed. The start
+      date includes that very time
+    - these two triggers go by the time of creation; before, a change of a data source or a project could be reported
+      as a new one
+
+    @subsection tableaudataproviderv1_7 TableauDataProvider v1.7
+    - the triggers for datasources and extract refreshes work: they create a webhook in Tableau when they start and
+      delete it when they stop; before, no webhook was created, and they never reported an event. The user of the
+      connection must be a site or server administrator, and Tableau sends events only to an address with HTTPS and a
+      valid certificate; if Tableau refuses the webhook, the trigger does not start, and the error has Tableau's reason
+    - this also holds for automations that have such a trigger already: they could be started before and never got an
+      event; now their trigger does not start if one of these conditions is missing.  The reason is in the log of the
+      service, not in the alert
+    - if Tableau's answer to the request for the webhook is lost, for example with a timeout, the request is made again,
+      and Tableau can have made two webhooks; the trigger deletes the one that it does not use, as its events would
+      arrive twice
+    - an event whose handling fails is refused, and Tableau sends it again, up to four times in all; so an automation
+      that fails in the middle can be started up to four times for one event
+    - Tableau ends an access token that is not used for 15 days, and these triggers use it only when they start and
+      stop; a token that nothing else uses must be renewed before the trigger is started again
+    - all steps and triggers of a process with the same connection use one session (see
+      @ref tableaurestclientsessions); before, steps that ran at the same time ended the sessions of each other and
+      failed with the HTTP status 401
+    - a request that waited too long for the sign-in of another step is tried again, as after a transport error
+    - with a connection that returns error responses, a response with an error status is an error also if its body has no
+      error of Tableau, for example if it comes from a proxy
+    - these triggers have no poll interval anymore, as it had no effect
+    - the trigger for new projects asks for the newest projects first; before, new projects could be missed on a site
+      with more than 100 projects
+    - the example data of the triggers for extract refreshes has the resource type that Tableau sends
+
+    @subsection tableaudataproviderv1_6 TableauDataProvider v1.6
+    - the triggers for new data sources and new projects, which ask Tableau at intervals, use the poll interval of
+      their form; before, they always used the default interval
 
     @subsection tableaudataproviderv1_4 TableauDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

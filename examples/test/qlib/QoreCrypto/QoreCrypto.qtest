@@ -11,8 +11,15 @@
 %requires FsUtil
 %requires Util
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class QoreCryptoTest
+
+class IntLikeObject {
+    int typeCode() {
+        return NT_INT;
+    }
+}
 
 public class QoreCryptoTest inherits QUnit::Test {
     private {
@@ -24,6 +31,12 @@ public class QoreCryptoTest inherits QUnit::Test {
         addTestCase("round trip string", \roundTripStringTest());
         addTestCase("round trip binary", \roundTripBinaryTest());
         addTestCase("canonical AAD is hash-order stable", \canonicalAadHashOrderTest());
+        addTestCase("the canonical text of each value is fixed", \canonicalTextTest());
+        addTestCase("different values have different canonical texts", \canonicalDifferentTest());
+        addTestCase("the same value always has the same canonical text", \canonicalSameTest());
+        addTestCase("the canonical text does not depend on the default encoding", \canonicalEncodingTest());
+        addTestCase("values that have no canonical text are refused", \canonicalRefusedTest());
+        addTestCase("envelopes and blind indexes tell values apart", \valuesInAadTest());
         addTestCase("wrong AAD fails before decrypt", \wrongAadTest());
         addTestCase("tampered ciphertext fails closed", \tamperedCiphertextTest());
         addTestCase("provider mismatch fails closed", \providerMismatchTest());
@@ -115,6 +128,217 @@ public class QoreCryptoTest inherits QUnit::Test {
         string a = EnvelopeCipher::canonicalizeAad({"b": 2, "a": {"z": 1, "y": (3, 4)}});
         string b = EnvelopeCipher::canonicalizeAad({"a": {"y": (3, 4), "z": 1}, "b": 2});
         assertEq(a, b);
+    }
+
+    # the texts are in the digests of stored envelopes and in stored blind indexes: a change of one of them makes stored
+    # data unreadable
+    canonicalTextTest() {
+        list<list<auto>> values = (
+            ("", "s:0:"),
+            ("abc", "s:3:abc"),
+            ("Zoë", "s:4:Zoë"),
+            (<00ff>, "b:AP8="),
+            (True, "t"),
+            (False, "f"),
+            (0, "i:0"),
+            (-17, "i:-17"),
+            (1.0, "f:1.0"),
+            (0.1, "f:0.1"),
+            (-19.99, "f:-19.99"),
+            (1e22, "f:1e+22"),
+            (0.1 + 0.2, "f:0.30000000000000004"),
+            (123456789.12, "f:123456789.12"),
+            (9007199254740994.0, "f:9007199254740994"),
+            (@inf@, "f:.inf"),
+            (-@inf@, "f:-.inf"),
+            (@nan@, "f:.nan"),
+            (1n, "n:1"),
+            (19.99n, "n:19.99"),
+            (-0.5n, "n:-0.5"),
+            (@inf@n, "n:.inf"),
+            (-@inf@n, "n:-.inf"),
+            (@nan@n, "n:.nan"),
+            (0n * -1n, "n:0"),
+            (100000000000000000000000000000n, "n:100000000000000000000000000000"),
+            # all digits of the binary value, as the display form is 1
+            (1n + 1n / 1099511627776n / 1099511627776n / 1099511627776n / 1099511627776n,
+                "n:" + (1n + 1n / 1099511627776n / 1099511627776n / 1099511627776n / 1099511627776n)
+                    .toStringRoundTrip()),
+            (2026-12-29T14:05:06.123456Z, "d:2026-12-29T14:05:06.123456Z"),
+            (2026-12-29T14:05:06.123456+01:00, "d:2026-12-29T13:05:06.123456Z"),
+            (1969-12-31T23:59:59.999999Z, "d:1969-12-31T23:59:59.999999Z"),
+            (0001-01-01T00:00:00Z, "d:0001-01-01T00:00:00.000000Z"),
+            (0001-01-01T00:00:00Z - 1D, "d:0000-12-31T00:00:00.000000Z"),
+            (9999-12-31T23:59:59.999999-01:00, "d:10000-01-01T00:59:59.999999Z"),
+            (0s, "d:P0:0:0"),
+            (1Y + 2M + 3D + 4h + 5m + 6s + 7us, "d:P14:273906:7"),
+            (-1500ms, "d:P0:-1:-500000"),
+            (NULL, "null"),
+            ((1, "a"), "l:2:3:i:15:s:1:a"),
+            ({"b": 1, "a": 2026-01-01Z}, "h:2:5:s:1:a29:d:2026-01-01T00:00:00.000000Z5:s:1:b3:i:1"),
+        );
+        foreach list<auto> i in (values) {
+            assertEq(i[1], EnvelopeCipher::canonicalizeAad(i[0]), i[1]);
+        }
+        assertEq("l:1:7:nothing", EnvelopeCipher::canonicalizeAad((NOTHING,)));
+        assertThrows("QORE-CRYPTO-AAD-ERROR", "AAD is required", \EnvelopeCipher::canonicalizeAad());
+        assertThrows("QORE-CRYPTO-AAD-ERROR", "unsupported AAD value type", \EnvelopeCipher::canonicalizeAad(),
+            {"o": self});
+    }
+
+    #! values that are different from each other: no two of them may have the same text
+    private list<auto> getDifferentValues() {
+        return (
+            # dates that differ in one component
+            2026-12-29T14:05:06.123456Z,
+            2025-12-29T14:05:06.123456Z,
+            2026-11-29T14:05:06.123456Z,
+            2026-12-28T14:05:06.123456Z,
+            2026-12-29T13:05:06.123456Z,
+            2026-12-29T14:06:06.123456Z,
+            2026-12-29T14:05:07.123456Z,
+            2026-12-29T14:05:06.123457Z,
+            2026-12-29T14:05:06.124456Z,
+            # the same local time in another zone
+            2026-12-29T14:05:06.123456+02:00,
+            # relative dates
+            0s, 1Y, 1M, 1D, 1h, 1m, 1s, 1ms, 1us, -1Y, -1M, -1D, -1h, -1m, -1s, -1ms, -1us, 2D, 25h, 1M + 1D, 1M - 1D,
+            30D, 31D, 365D, 1s + 1us, 1s - 1us,
+            # floats with the same first nine digits
+            0.3, 0.1 + 0.2, 123456789.12, 123456789.13, 9007199254740992.0, 9007199254740994.0, 1.0, 0.0,
+            1.7976931348623157e308, 1.7976931348623155e308, @inf@, -@inf@, @nan@,
+            # numbers that are displayed in the same way, and with many digits
+            1n, 1.00000000000000000000000000000000001n, 1.00000000000000000000000000000000002n, 0n,
+            123456789012345678901234567890.123n, 123456789012345678901234567890.124n, @inf@n, -@inf@n, @nan@n,
+            # a calculated number is not the number that it is displayed as
+            1.1n * 3n, 3.3n, 1n / 3n, number((1n / 3n).toStringRoundTrip()),
+            # the type is a part of the value
+            1, 0, True, False, "1", "1.0", "t", "", NULL, "null", <31>, "2026-12-29T14:05:06.123456Z", "P0:0:0",
+            # the same characters in another structure, a missing key, a list with one element
+            ("a", "b"), ("ab",), (("a",), "b"), {"a": "b"}, ("a", {"b": "c"}), (), {}, (NOTHING,), (NULL,),
+            {"a": NOTHING}, {"a": NULL}, {"a": ""}, {"b": NOTHING}, ("a",), "a", (1,), ((1,),),
+        );
+    }
+
+    canonicalDifferentTest() {
+        hash<string, string> texts;
+        foreach auto val in (getDifferentValues()) {
+            string text = EnvelopeCipher::canonicalizeAad(val);
+            assertNothing(texts{text}, sprintf("%y has the text %y of", val, text));
+            texts{text} = sprintf("%y", val);
+        }
+    }
+
+    canonicalSameTest() {
+        string text = "Zoë";
+        list<list<auto>> values = (
+            # the same instant in another zone, as a database can return it
+            (2026-12-29T14:05:06.123456Z, 2026-12-29T15:05:06.123456+01:00),
+            (2026-01-01T00:30:00Z, 2025-12-31T19:30:00-05:00),
+            (2026-07-01T12:00:00Z, new TimeZone("Europe/Prague").date(2026-07-01T12:00:00Z)),
+            # the same duration
+            (12M, 1Y),
+            (24h, 1D),
+            (90m, 1h + 30m),
+            (1D - 1h, 23h),
+            (1h - 500ms, 59m + 59s + 500ms),
+            (-1500ms, -2s + 500ms),
+            (1D - 500ms, 23h + 59m + 59s + 500ms),
+            (-1D + 500ms, -23h - 59m - 59s - 500ms),
+            # a duration in the ISO 8601 form keeps its components as they are
+            (date("PT1500000u"), 1500ms),
+            (date("PT5S-3500000u"), 1500ms),
+            (date("PT-3S3500000u"), 500ms),
+            (date("PT-1500000u"), -1500ms),
+            (date("PT90M"), 1h + 30m),
+            (date("P14M"), 1Y + 2M),
+            # the same text in another encoding, also in a key
+            (text, convert_encoding(text, "ISO-8859-1")),
+            (text, convert_encoding(text, "UTF-16LE")),
+            ((text,), (convert_encoding(text, "ISO-8859-1"),)),
+            ({text: 1, "a": 2}, {"a": 2, convert_encoding(text, "ISO-8859-1"): 1}),
+            # zero
+            (0.0, -0.0),
+            (0n, -0n),
+            # equal numbers with different precisions
+            (0.1n, number("0.1" + strmul("0", 80))),
+            (1n / 3n, 1n / 3n + 0n),
+            (1n / 3n, (1n / 3n) * 1n),
+            (19.99n * 3n, 59.97n),
+            (0.1n + 0.2n, 0.3n),
+            # numbers whose short text depends on the precision
+            (1.00000000000001n, 1.00000000000001n * 1n),
+            (24.00000000000007n, 24.00000000000007n * 1n),
+        );
+        foreach list<auto> i in (values) {
+            assertEq(EnvelopeCipher::canonicalizeAad(i[0]), EnvelopeCipher::canonicalizeAad(i[1]),
+                sprintf("%y", i[1]));
+        }
+    }
+
+    canonicalEncodingTest() {
+        # the order of the keys in ISO-8859-15 is the opposite of the one in UTF-8
+        string code = sprintf("%%modern\n%%prepend-module-path %y\n%%requires QoreCrypto\n",
+            normalize_dir(get_script_dir() + "/../../../../qlib")) +
+            "hash<auto> h = {binary_to_string(<e282ac>, 'UTF-8'): 1, binary_to_string(<c3a4>, 'UTF-8'): 2};\n"
+            "printf('%s %s', get_default_encoding(), EnvelopeCipher::canonicalizeAad(h).toBinary().toHex());\n";
+        TmpDir dir();
+        string script = dir.path + DirSep + "keys.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_EXCL, 0600);
+        f.write(code);
+        f.close();
+        foreach string enc in ("UTF-8", "ISO-8859-15") {
+            assertEq(enc + " " + "h:2:6:s:2:ä3:i:27:s:3:€3:i:1".toBinary().toHex(),
+                backquote(sprintf("%s %s --charset=%s %s", qore_interpreter(),
+                    quoted_child_interpreter_options(get_script_path()), enc, script)), enc);
+        }
+    }
+
+    canonicalRefusedTest() {
+        # an object is refused also if its class says that it is of another type
+        assertThrows("QORE-CRYPTO-AAD-ERROR", "object", \EnvelopeCipher::canonicalizeAad(), new IntLikeObject());
+        assertThrows("QORE-CRYPTO-AAD-ERROR", "object", \EnvelopeCipher::canonicalizeAad(),
+            {"a": (1, new IntLikeObject())});
+        # text that is not valid in its encoding
+        assertThrows("QORE-CRYPTO-AAD-ERROR", "UTF-8", \EnvelopeCipher::canonicalizeAad(),
+            binary_to_string(<ff41>, "UTF-8"));
+        assertThrows("QORE-CRYPTO-AAD-ERROR", "UTF-16", \EnvelopeCipher::canonicalizeAad(),
+            {"a": binary_to_string(<00d8>, "UTF-16LE")});
+    }
+
+    valuesInAadTest() {
+        EnvelopeCipher cipher = makeCipher();
+        BlindIndex index(TestKey, "tbl.value");
+        # pairs of a value and the values that are not the same
+        list<list<auto>> values = (
+            (2026-12-29T14:05:06.123456Z, 2025-12-29T14:05:06.123456Z),
+            (2026-12-29T14:05:06.123456Z, 2026-12-28T14:05:06.123456Z),
+            (2026-12-29T14:05:06.123456Z, 2026-12-29T14:06:06.123456Z),
+            (2026-12-29T14:05:06.123456Z, 2026-12-29T14:05:06.123457Z),
+            (2026-12-29T14:05:06.123456Z, 2026-12-29T14:05:06.123456+01:00),
+            (1D, 1M),
+            (123456789.12, 123456789.13),
+            (1n, 1.00000000000000000000000000000000001n),
+        );
+        foreach list<auto> i in (values) {
+            string what = sprintf("%y and %y", i[0], i[1]);
+            hash<CiphertextEnvelope> env = cipher.encrypt("secret text", {"id": 1, "value": i[0]});
+            assertEq("secret text", cipher.decryptToString(env, {"value": i[0], "id": 1}), what);
+            assertThrows("QORE-CRYPTO-AAD-ERROR", "AAD does not match", \cipher.decrypt(),
+                (env, {"id": 1, "value": i[1]}));
+            assertNeq(index.index(i[0]), index.index(i[1]), what);
+        }
+        # the same instant in another zone opens the envelope and finds the record
+        date d1 = 2026-12-29T14:05:06.123456Z;
+        date d2 = 2026-12-29T19:35:06.123456+05:30;
+        hash<CiphertextEnvelope> env = cipher.encrypt("secret text", {"created": d1});
+        assertEq("secret text", cipher.decryptToString(env, {"created": d2}));
+        assertEq(index.index(d1), index.index(d2));
+        # the stored forms for a known key
+        assertEq(digest("sha256", "h:1:11:s:7:created29:d:2026-12-29T14:05:06.123456Z").toHex(), env.aad_digest);
+        assertEq("1:current:" + SHA256_hmac("QoreCrypto:blind-index:v1:tbl.value:d:2026-12-29T14:05:06.123456Z",
+            TestKey), index.index(d1));
     }
 
     wrongAadTest() {

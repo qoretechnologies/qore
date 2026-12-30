@@ -2876,8 +2876,32 @@
           "message": "Spustit při vytvoření nového balíku"
         },
         "app.U2hpcHBv.action.bmV3LXBhcmNlbA.desc": {
-          "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight.",
-          "message": "Spustí se při zjištění nového balíku ve službě Shippo pomocí dotazování. Poskytuje podrobnosti o balíku včetně rozměrů a hmotnosti."
+          "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight. At most 10,000 parcels can be watched.",
+          "message": "Spustí se při zjištění nového balíku ve službě Shippo pomocí dotazování. Poskytuje podrobnosti o balíku včetně rozměrů a hmotnosti. Lze sledovat nejvýše 10 000 balíků."
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data a času"
         },
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.display_name": {
           "source": "New shipment",
@@ -2891,6 +2915,30 @@
           "source": "Fires when a new shipment is detected in Shippo via polling. Provides shipment details including addresses, parcels, and available rates.",
           "message": "Spustí se při zjištění nové zásilky ve službě Shippo pomocí dotazování. Poskytuje podrobnosti o zásilce včetně adres, balíků a dostupných sazeb."
         },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data a času"
+        },
         "app.U2hpcHBv.action.bmV3LWxhYmVs.display_name": {
           "source": "New shipping label",
           "message": "Nový přepravní štítek"
@@ -2903,6 +2951,30 @@
           "source": "Fires when a new shipping label (transaction) is detected in Shippo via polling. Provides label details including tracking number and label URL.",
           "message": "Spustí se při zjištění nového přepravního štítku (transakce) ve službě Shippo pomocí dotazování. Poskytuje podrobnosti o štítku včetně sledovacího čísla a adresy URL štítku."
         },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data a času"
+        },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.display_name": {
           "source": "New order",
           "message": "Nová objednávka"
@@ -2912,8 +2984,32 @@
           "message": "Spustit při vytvoření nové objednávky"
         },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.desc": {
-          "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status.",
-          "message": "Spustí se při zjištění nové objednávky ve službě Shippo pomocí dotazování. Poskytuje podrobnosti o objednávce včetně doručovací adresy, položek a stavu objednávky."
+          "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status. Orders are found by the time when they were placed; an order that is added later with an earlier time is not reported.",
+          "message": "Spustí se při zjištění nové objednávky ve službě Shippo pomocí dotazování. Poskytuje podrobnosti o objednávce včetně doručovací adresy, položek a stavu objednávky. Objednávky se vyhledávají podle času, kdy byly zadány; objednávka přidaná později s dřívějším časem se nehlásí."
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené od tohoto data a času"
         }
       }
     }

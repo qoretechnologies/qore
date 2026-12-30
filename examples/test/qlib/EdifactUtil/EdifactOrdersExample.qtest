@@ -1,0 +1,218 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires EdifactUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class EdifactOrdersExampleTest
+
+#! Runs the example program examples/edifact-orders.qr
+class EdifactOrdersExampleTest inherits QUnit::Test {
+    private {
+        const Header = "UNB+UNOC:3+9520001000010:14+9520002000019:14+270104:0815+4711'\n";
+        const Order1 = "UNH+1+ORDERS:D:01B:UN'\nBGM+220+PO-1+9'\nDTM+2:20270111:102'\nNAD+BY+9520001000010::9'\n";
+
+        string root = realpath(get_script_dir() + "/../../../..");
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("EdifactOrdersExampleTest", "1.0", \ARGV) {
+        addTestCase("the orders in the program", \testSample());
+        addTestCase("the answer file", \testAnswerFile());
+        addTestCase("one stock for all orders", \testStock());
+        addTestCase("other separators and a decimal comma", \testSeparators());
+        addTestCase("answers to a whole order", \testWholeOrder());
+        addTestCase("damaged files", \testDamaged());
+        set_return_value(main());
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! Runs the example; returns \c rc: the exit code, and the text of \c out and \c err
+    private hash<auto> run(softlist<string> args = ()) {
+        # the example uses the modules of this source tree, and the binary modules that the test run was given
+        string module_dir = root + "/qlib";
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        int rc = system(sprintf("QORE_MODULE_DIR=%s %s %s %s > %s 2> %s", quote(module_dir),
+            quote(realpath(TestInterpreter::qore_interpreter())),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            (map quote($1), (root + "/examples/edifact-orders.qr",) + args).join(" "),
+            quote(tmp.path + "/out"), quote(tmp.path + "/err")));
+        return {
+            "rc": rc,
+            "out": File::readTextFile(tmp.path + "/out"),
+            "err": File::readTextFile(tmp.path + "/err"),
+        };
+    }
+
+    #! Writes orders to a file, runs the example with it, and returns the result with the answer
+    private hash<auto> answer(string orders) {
+        string input = tmp.path + "/orders.edi";
+        string output = tmp.path + "/answer.edi";
+        File f();
+        f.open2(input, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(orders);
+        f.close();
+        if (is_file(output)) {
+            unlink(output);
+        }
+        hash<auto> h = run((input, output));
+        h.written = is_file(output);
+        if (h.written) {
+            h.text = File::readTextFile(output);
+        }
+        return h;
+    }
+
+    private string getSample() {
+        string program = File::readTextFile(root + "/examples/edifact-orders.qr");
+        *string sample = (program =~ x/const SampleOrders = "([^"]+)"/)[0];
+        assertNeq(NOTHING, sample);
+        return sample ?? "";
+    }
+
+    testSample() {
+        hash<auto> h = run();
+        assertEq(0, h.rc, h.err);
+        assertEq("", h.err);
+        assertRegex("Order PO-7001 from 9520001000010, delivery on 2027-01-11\n", h.out);
+        assertRegex("1  Coffee, 1 kg +120 x +11\\.90 = +1428\\.00  accepted", h.out);
+        assertRegex("2  Green tea, 250 g +80 x +4\\.35 = +348\\.00  changed +the price is 4\\.35, not 4\\.10; "
+            "80 of 100 are in stock\n", h.out);
+        assertRegex("3  9520001010095 .* refused +we do not sell this article\n", h.out);
+        assertRegex("total EUR 1776\\.00\n", h.out);
+        assertRegex("total EUR 1550\\.00\n", h.out);
+    }
+
+    testAnswerFile() {
+        hash<auto> h = answer(getSample());
+        assertEq(0, h.rc, h.err);
+        assertTrue(h.written);
+        # the answer is in the file only
+        assertFalse(regex(h.out, "ORDRSP"), h.out);
+
+        EdifactDataIterator i(h.text);
+        list<string> types = ();
+        list<string> functions = ();
+        list<string> actions = ();
+        hash<string, list<string>> quantities = {};
+        int segments = 0;
+        while (i.next()) {
+            list<auto> e = i.getElements();
+            ++segments;
+            switch (i.getTag()) {
+                case "UNH":
+                    types += e[1][0];
+                    segments = 1;
+                    break;
+                case "BGM":
+                    assertEq("231", e[0][0]);
+                    functions += e[2][0];
+                    break;
+                case "LIN":
+                    actions += e[1][0];
+                    break;
+                case "QTY":
+                    if (!quantities{e[0][0]}) {
+                        quantities{e[0][0]} = ();
+                    }
+                    quantities{e[0][0]} += e[0][1];
+                    break;
+                case "UNT":
+                    assertEq(string(segments), e[0][0]);
+                    break;
+                case "UNZ":
+                    assertEq("2", e[0][0]);
+                    break;
+            }
+        }
+        # the answer goes back to the sender of the orders
+        hash<auto> to = i.getInterchange();
+        assertEq("9520002000019", to.sender_id);
+        assertEq("9520001000010", to.recipient_id);
+        assertEq("R4711", to.control_reference);
+        assertEq(("ORDRSP", "ORDRSP"), types);
+        # 4: with changes, 29: accepted
+        assertEq(("4", "29"), functions);
+        assertEq(("5", "3", "7", "5"), actions);
+        assertEq({
+            "21": ("120", "100", "12", "250"),
+            "113": ("120", "80", "250"),
+            "83": ("20",),
+        }, quantities);
+    }
+
+    testStock() {
+        # both orders want 50 of the 80 packs of tea
+        string lines = "LIN+1++9520001010026:SRV'\nQTY+21:50'\nPRI+AAA:4.35'\nUNS+S'\nCNT+2:1'\n";
+        hash<auto> h = answer(Header + Order1 + lines + "UNT+10+1'\n" + replace(Order1, "UNH+1", "UNH+2") + lines
+            + "UNT+10+2'\nUNZ+2+4711'\n");
+        assertEq(0, h.rc, h.err);
+        assertRegex("50 x +4\\.35 = +217\\.50  accepted", h.out);
+        assertRegex("30 x +4\\.35 = +130\\.50  changed +30 of 50 are in stock\n", h.out);
+    }
+
+    testSeparators() {
+        string orders = "UNA|*,? ~\n" + "UNB*UNOC|3*9520001000010|14*9520002000019|14*270104|0815*4711~\n"
+            "UNH*1*ORDERS|D|01B|UN~\nBGM*220*PO-1*9~\nDTM*2|20270111|102~\nNAD*BY*9520001000010||9~\n"
+            "LIN*1**9520001010019|SRV~\nQTY*21|10~\nPRI*AAA|11,90~\nUNS*S~\nCNT*2|1~\nUNT*10*1~\nUNZ*1*4711~\n";
+        hash<auto> h = answer(orders);
+        assertEq(0, h.rc, h.err);
+        assertRegex("10 x +11\\.90 = +119\\.00  accepted", h.out);
+    }
+
+    testWholeOrder() {
+        # no price: the order is accepted at the price of the supplier
+        hash<auto> h = answer(Header + Order1 + "LIN+1++9520001010033:SRV'\nQTY+21:3'\nUNS+S'\nCNT+2:1'\nUNT+9+1'\n"
+            "UNZ+1+4711'\n");
+        assertEq(0, h.rc, h.err);
+        assertRegex("BGM\\+231\\+R-PO-1\\+29'", h.text);
+        assertRegex("PRI\\+AAA:6\\.20'", h.text);
+
+        # no line can be delivered: the order is not accepted
+        h = answer(Header + Order1 + "LIN+1++9520001010095:SRV'\nQTY+21:3'\nUNS+S'\nCNT+2:1'\nUNT+9+1'\n"
+            "UNZ+1+4711'\n");
+        assertEq(0, h.rc, h.err);
+        assertRegex("BGM\\+231\\+R-PO-1\\+27'", h.text);
+        assertRegex("MOA\\+79:0\\.00'", h.text);
+    }
+
+    testDamaged() {
+        string sample = getSample();
+        hash<string, string> cases = {
+            "order PO-7001 has 17 segments, not 18": replace(sample, "PRI+AAA:4.10'\n", ""),
+            "order PO-7001 has 3 lines, not 4": replace(sample, "CNT+2:3'", "CNT+2:4'"),
+            "the interchange ends early: 2 orders read": replace(sample, "UNZ+2+4711'\n", ""),
+            "the interchange ends early: 1 orders read": sample.substr(0, sample.find("UNH+2")),
+            "message 1 is INVOIC, not ORDERS": replace(sample, "UNH+1+ORDERS", "UNH+1+INVOIC"),
+            "order PO-7001: the quantity 0 is not a number of pieces": replace(sample, "QTY+21:12'", "QTY+21:0'"),
+            "order PO-7001: the quantity -12 is not a number of pieces": replace(sample, "QTY+21:12'", "QTY+21:-12'"),
+            "order PO-7001: the quantity 1.5 is not a number of pieces": replace(sample, "QTY+21:12'", "QTY+21:1.5'"),
+            # another kind of quantity, so that the number of segments is right
+            "order PO-7001 has no delivery date, or a line without a quantity":
+                replace(sample, "QTY+21:12'", "QTY+59:12'"),
+            "order PO-7002 has no delivery date, or a line without a quantity":
+                replace(sample, "DTM+2:20270118:102'", "DTM+63:20270118:102'"),
+            "order PO-7001 has a quantity before its first line": replace(sample, "LIN+1++9520001010019:SRV'\n", ""),
+            "order PO-7001 has a price before its first line":
+                replace(sample, "LIN+1++9520001010019:SRV'\nQTY+21:120'\n", ""),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            assertNeq(sample, i.value, i.key);
+            hash<auto> h = answer(i.value);
+            assertNeq(0, h.rc, i.key);
+            assertRegex("ORDER-ERROR: " + i.key, h.err);
+            # nothing is decided or written
+            assertEq("", h.out, i.key);
+            assertFalse(h.written, i.key);
+        }
+    }
+}

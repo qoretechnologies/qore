@@ -27,7 +27,7 @@
 %modern
 
 module QoreCrypto {
-    version = "1.1.1";
+    version = "1.2";
     desc = "user module providing generic envelope encryption helpers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -88,6 +88,36 @@ string plaintext = cipher.decryptToString(
     AAD is canonicalized deterministically - hash keys are sorted recursively
     and every value is length-prefixed - so the same logical AAD always
     produces the same bytes regardless of hash insertion order.
+
+    @subsection qorecrypto_aad_values Values in AAD and in Blind Indexes
+
+    Different values never canonicalize to the same bytes, and the type of a
+    value is a part of it: the integer \c 1, the float \c 1.0, the number
+    \c 1n, and the string \c "1" are four different values.  Use the type that
+    the value has when it is read back, for example from a database.
+
+    |!Type|!Compared as
+    |@ref string "string"|the text in UTF-8, whatever the encoding of the string is
+    |@ref float "float"|the exact value; \c -0.0 is the same as \c 0.0, and every \c NaN is the same
+    |@ref number "number"|the exact value, whatever the precision is; \c -0 is the same as \c 0, and every \c NaN is \
+        the same
+    |absolute @ref date "date"|the instant in UTC with microseconds; the time zone of the date has no effect
+    |relative @ref date "date"|the months, with 12 months in a year, and the time, with 24 hours in a day; a month is \
+        never the same as a number of days
+
+    The result of a calculation with floats or numbers can differ in its last
+    digits from the value that is displayed or stored: <tt>0.1 + 0.2</tt> is not
+    \c 0.3, <tt>1.1n * 3n</tt> is not \c 3.3n, and an amount made from cents by a
+    division, such as <tt>7 / 100n</tt>, is not \c 0.07n.  An envelope that was
+    made with <tt>cents / 100n</tt> can therefore not be decrypted with the amount
+    that is read from the database.  Use a value that is stored in a database
+    column in the form that the column has, as it is read back: round a
+    calculated amount to the digits of the column, for example
+    <tt>round(cents / 100n, 2)</tt>, and a date to its fraction of a second.
+
+    A date from a column without a time zone is read in the time zone of the
+    process: the same row that is read in another time zone gives another instant,
+    and therefore another value.
 
     @subsection qorecrypto_aad_stability AAD Field Stability
 
@@ -195,6 +225,15 @@ string plaintext = cipher.decryptToString(
     management systems must be assessed individually.
 
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
+
+    @subsection qorecrypto_1_2 QoreCrypto Module Version 1.2
+    - envelopes and blind indexes made with an earlier version no longer match if their AAD or value has a date, a float
+      \c -0.0, a float or number with more digits than its short text shows, or a string in another encoding whose size
+      in UTF-8 differs.  Decrypt such an envelope with the earlier version and encrypt it again
+      (@ref QoreCrypto::EnvelopeCipher::rewrap() "rewrap()" is not enough), and calculate such a blind index again
+    - values in AAD and in blind indexes are compared by their exact value (see @ref qorecrypto_aad_values); round a
+      calculated amount to the digits that are stored, as in <tt>round(cents / 100n, 2)</tt>
+    - a string that is not valid in its encoding is refused with \c QORE-CRYPTO-AAD-ERROR
 
     @subsection qorecrypto_1_1_1 QoreCrypto Module Version 1.1.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled

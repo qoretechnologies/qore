@@ -38,10 +38,12 @@
 %requires(reexport) RestClient >= 2.36
 %requires(reexport) RestClientIo >= 1.23
 %requires(reexport) ConnectionProvider >= 3.1
-%requires Swagger
+%requires DataProvider >= 3.11
+# with a shared schema (see MewsRestClientBase::getOptions())
+%requires Swagger >= 2.26
 
 module MewsRestClient {
-    version = "1.1.2";
+    version = "1.2";
     desc = "User module for calling Mews REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -88,6 +90,14 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section Mewsrestclientrelnotes Release Notes
+
+    @subsection Mewsrestclientv1_2 MewsRestClient v1.2
+    - the schema document is read once, when a client first needs it, and all clients share the schema, so that code
+      without access to the file system can create a client and use the data provider of a connection; before, that
+      failed with a \c PERMISSION-DENIED exception
+    - the shared schema that \c getValidator() returns cannot be changed, for example with \c setBasePath() or
+      \c setTimeZoneLocale(); the \c swagger_base_path option still sets the base path of one client
+    - @ref MewsRestClient::MewsRestClientIo "MewsRestClientIo" accepts a schema given with the \c openapi3 option
 
     @subsection Mewsrestclientv1_1_2 MewsRestClient v1.1.2
     - a value given for the \c swagger_lax_parsing option is used; without one, only properties given by a reference
@@ -140,6 +150,17 @@ public class MewsRestClientBase {
 
         #! Default client value
         const DefaultClient = sprintf("Qore %s", Qore::VersionString);
+
+        #! The errors in the schema document and in the data that are accepted, unless the options have a value for it
+        /** The Mews Swagger file has been heavily corrected and updated but still needs compat flags to be usable:
+            - \c LM_OPTIONAL_REF_PROPERTIES: many properties set by references are missing in the data and must be
+              treated as optional
+            - \c LM_ACCEPT_ALL_PROPERTIES: the API is often updated with new properties that are not in the schema;
+              this is to ensure that API calls will still work when the server returns unexpected data
+
+            @since MewsRestClient 1.2
+        */
+        const DefaultLaxParsing = LM_OPTIONAL_REF_PROPERTIES | LM_ACCEPT_ALL_PROPERTIES;
     }
 
     private {
@@ -151,6 +172,12 @@ public class MewsRestClientBase {
 
         #! Mews client value
         string client = DefaultClient;
+    }
+
+    private:internal {
+        #! The ID of the lazy value of the schema that all clients share
+        static int schema_value_id = DataProvider::DataProviderActionCatalog::registerLazyValue(
+            \MewsRestClientBase::buildSchemaValue());
     }
 
     #! Validates and stores Mews-specific auth state from the option hash
@@ -176,37 +203,55 @@ public class MewsRestClientBase {
     }
 
     #! returns options for @ref MewsRestClient::MewsRestClient::constructor()
-    /** @param given_opts the options given; without \c swagger and \c validator, the schema document of the
-        \c MewsRestDataProvider module is added, and \c swagger_lax_parsing is set, unless the options have a value for
-        it, so that properties given by a reference can be missing and properties that the schema does not have are
-        accepted
+    /** @param given_opts the options given; without \c swagger, \c openapi3 and \c validator, the
+        schema of the \c MewsRestDataProvider module is added, and \c swagger_lax_parsing is set, unless the options
+        have a value for it, so that properties given by a reference can be missing and properties that the schema does
+        not have are accepted
 
         @return the options for the client; the hash given is not changed
 
-        @note with \c swagger_lax_parsing set to @ref False "False", a response with a property that the schema does not
-        have is refused with \c SCHEMA-VALIDATION-ERROR; Mews adds properties to its API, so leave the option out
+        @note
+        - all clients share one schema; only with another value for \c swagger_lax_parsing than
+          @ref MewsRestClient::MewsRestClientBase::DefaultLaxParsing "DefaultLaxParsing", the client reads the
+          document itself, which the calling code must be allowed to do
+        - with \c swagger_lax_parsing set to @ref False "False", a response with a property that the schema does not
+          have is refused with \c SCHEMA-VALIDATION-ERROR; Mews adds properties to its API, so leave the option out
     */
     static hash<auto> getOptions(hash<auto> given_opts) {
         # a copy that holds any values: the options given can be a hash of strings only, which the flags below,
         # integers, cannot be added to
         hash<auto> opts = {} + given_opts;
-        if (!opts.swagger && !opts.validator) {
-            string path = dirname(get_module_hash().MewsRestClient.filename)
-                + "/MewsRestDataProvider/mews-swagger-2.0.yaml";
-            if (is_file(path)) {
-                opts.swagger = path;
-                # the Mews Swagger file has been heavily corrected and updated but still needs compat flags to be
-                # usable
-                # - LM_OPTIONAL_REF_PROPERTIES: many properties set by references are missing in the data and must be
-                #   treated as optional
-                # - LM_ACCEPT_ALL_PROPERTIES: the API is often updated with new properties that are not in the schema;
-                #   this is to ensure that API calls will still work when the server returns unexpected data
-                if (!exists opts.swagger_lax_parsing) {
-                    opts.swagger_lax_parsing = LM_OPTIONAL_REF_PROPERTIES | LM_ACCEPT_ALL_PROPERTIES;
+        if (!opts.swagger && !opts.openapi3 && !opts.validator) {
+            if (!exists opts.swagger_lax_parsing || opts.swagger_lax_parsing === DefaultLaxParsing) {
+                if (*SwaggerSchema schema = DataProvider::DataProviderActionCatalog::getLazyValue(schema_value_id)) {
+                    opts.validator = schema;
+                    opts.swagger_lax_parsing = DefaultLaxParsing;
                 }
+            } else if (*string path = MewsRestClientBase::getSchemaPath()) {
+                opts.swagger = path;
             }
         }
         return opts + {"data": "json"};
+    }
+
+    #! Returns the path of the schema document, or @ref nothing if it is not installed
+    private static *string getSchemaPath() {
+        string path = dirname(get_module_hash().MewsRestClient.filename)
+            + "/MewsRestDataProvider/mews-swagger-2.0.yaml";
+        return is_file(path) ? path : NOTHING;
+    }
+
+    #! Builds the schema that all clients share from the module's own document only, with no input from the caller
+    /** Built as a lazy value, so that the document is read with the rights of the module and not with those of the
+        code that needs the schema first (see
+        @ref DataProvider::DataProviderActionCatalog::registerLazyValue() "registerLazyValue()")
+
+        @return the schema, or @ref nothing if the document is not installed
+    */
+    private static *SwaggerSchema buildSchemaValue() {
+        if (*string path = MewsRestClientBase::getSchemaPath()) {
+            return SwaggerLoader::fromUrl(path, NOTHING, rest_schema_loader_options(DefaultLaxParsing));
+        }
     }
 }
 

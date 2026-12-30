@@ -2076,8 +2076,8 @@
           "message": "Non segnalare nulla di antecedente a questa data"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Non segnalare nulla di antecedente a questa data.\n\nSe non impostato, il monitoraggio segnala solo ciò che appare dopo il suo avvio, in modo che un bucket esistente non generi una valanga di eventi alla prima esecuzione"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Non segnalare nulla di antecedente a questa data.\n\nSe non impostato, il monitoraggio segnala solo ciò che appare dopo il suo avvio, in modo che un bucket esistente non generi una valanga di eventi alla prima esecuzione.\n\nDopo la prima consegna, il trigger riprende da lì: una data successiva non salta nulla; una data precedente, o indicata per la prima volta, lo riporta una volta a quella data."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.display_name": {
           "source": "New or updated file",
@@ -2124,8 +2124,8 @@
           "message": "Non segnalare nulla di antecedente a questa data"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Non segnalare nulla di antecedente a questa data.\n\nSe non impostato, il monitoraggio segnala solo ciò che appare dopo il suo avvio, in modo che un bucket esistente non generi una valanga di eventi alla prima esecuzione"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Non segnalare nulla di antecedente a questa data.\n\nSe non impostato, il monitoraggio segnala solo ciò che appare dopo il suo avvio, in modo che un bucket esistente non generi una valanga di eventi alla prima esecuzione.\n\nDopo la prima consegna, il trigger riprende da lì: una data successiva non salta nulla; una data precedente, o indicata per la prima volta, lo riporta una volta a quella data."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cHJlZml4.display_name": {
           "source": "Prefix",

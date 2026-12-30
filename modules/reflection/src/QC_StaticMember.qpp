@@ -108,7 +108,7 @@ m.setValue(val);
 nothing StaticMember::setValue(auto val) {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
-    if (reflection_check_program_access(caller, m->pgm, "read or write the values of", xsink)) {
+    if (reflection_check_program_write_access(caller, m->pgm, "read or write the values of", xsink)) {
         return QoreValue();
     }
     // hold the Program without entering it: the checks below read its declarations, which it frees when it is
@@ -120,12 +120,12 @@ nothing StaticMember::setValue(auto val) {
     if (reflection_check_class_value_access(caller, m->cls, m->pgm, xsink)) {
         return QoreValue();
     }
-    // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, m->cls, m->pgm, xsink)) {
+    // a class that a user module does not export cannot be written by a caller its write export boundary applies to
+    if (reflection_check_class_export(caller, m->cls, m->pgm, xsink, true)) {
         return QoreValue();
     }
-    // the member's access, as the language applies it, for code that a sandbox governs or that is restricted
-    if (caller.checkClassElementAccess(m->cls, m->getAccess(), "static member", m->name.c_str(), xsink)) {
+    // the member's access, as the language applies it, for writes by sandboxed or restricted code (qore#7938)
+    if (caller.checkClassElementWriteAccess(m->cls, m->getAccess(), "static member", m->name.c_str(), xsink)) {
         return QoreValue();
     }
     // get read access to program object

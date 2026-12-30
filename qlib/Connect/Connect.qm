@@ -26,10 +26,10 @@
 
 %requires qore >= 2.3
 %requires yaml
-%requires Mime >= 1.0
+%requires Mime >= 1.9
 %requires HttpServerUtil >= 1.20
 %requires(reexport) DataProvider
-%requires HttpClientIo >= 1.40
+%requires HttpClientIo >= 1.47
 %requires AsyncSocketIo >= 3.3
 
 %requires json >= 3.0.0
@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.24";
+    version = "1.26";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -77,9 +77,10 @@ module Connect {
       interoperability with gRPC tooling
     - <b>Extensible codecs</b>: YAML is the default, but any codec (protobuf, JSON,
       etc.) can be used via the @ref Connect::AbstractConnectCodec interface
-    - <b>gRPC interop</b>: when the \c grpc module is available, code that receives unary gRPC and gRPC-Web requests
-      can answer them with the methods of a Connect handler by calling @ref Connect::GrpcProtocolAdapter
-      "GrpcProtocolAdapter"; @ref Connect::ConnectHandler "ConnectHandler" does not call it itself
+    - <b>gRPC interop</b>: when the \c grpc module is available, a @ref Connect::ConnectHandler "ConnectHandler"
+      subclass that receives unary gRPC and gRPC-Web requests can dispatch them to
+      @ref Connect::GrpcProtocolAdapter::handleGrpcRequest() "GrpcProtocolAdapter::handleGrpcRequest()" (see
+      @ref connect_grpc_interop); @ref Connect::ConnectHandler "ConnectHandler" does not call it itself
 
     Documentation:
     - @subpage connectquickstart "Quick Start": complete server and client examples for all four RPC patterns
@@ -221,8 +222,70 @@ hash<ConnectCallResult> result = stream.finish();
     @ref Connect::CborConnectCodec "CborConnectCodec" as compact binary CBOR (RFC 8949).
 
     When the \c grpc binary module is available, the
-    @ref Connect::ProtobufConnectCodec can be added for protobuf serialization,
-    enabling gRPC client interoperability.
+    @ref Connect::ProtobufConnectCodec can be added for protobuf serialization
+    (\c application/proto and \c application/connect+proto), and passed to
+    @ref Connect::GrpcProtocolAdapter::handleGrpcRequest() from a
+    @ref Connect::ConnectHandler subclass to serve gRPC and gRPC-Web clients
+    (see @ref connect_grpc_interop).
+
+    @section connect_grpc_interop Serving gRPC and gRPC-Web Requests
+
+    A plain @ref Connect::ConnectHandler "ConnectHandler" serves Connect content types
+    only (\c application/{codec}, \c application/connect+{codec}, and
+    \c application/connect+datagram+{codec}) and returns HTTP 415 for any other or
+    missing \c Content-Type, including \c application/grpc* and
+    \c application/grpc-web*.  The YAML types \c text/x-yaml, \c text/yaml and
+    \c application/x-yaml are read as \c application/yaml; %Qore's data stream and REST
+    clients send \c text/x-yaml.
+
+    When the \c grpc binary module is installed, subclass
+    @ref Connect::ConnectHandler "ConnectHandler" and override
+    @ref Connect::ConnectHandler::handleRequest() "handleRequest()" to detect gRPC and
+    gRPC-Web requests with @ref Connect::GrpcDetection "GrpcDetection" and dispatch them
+    to @ref Connect::GrpcProtocolAdapter::handleGrpcRequest()
+    "GrpcProtocolAdapter::handleGrpcRequest()":
+
+    @code{.py}
+%modern
+%requires Connect
+
+class DualConnectGrpcHandler inherits Connect::ConnectHandler {
+    private {
+        Connect::AbstractConnectCodec grpc_codec;
+    }
+
+    constructor(Connect::AbstractConnectCodec grpc_codec) : Connect::ConnectHandler() {
+        self.grpc_codec = grpc_codec;
+        addCodec(grpc_codec);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s,
+            hash<auto> cx, hash<auto> hdr, *data body) {
+        bool is_grpc = Connect::GrpcDetection::isGrpcRequest(hdr);
+        bool is_grpc_web = Connect::GrpcDetection::isGrpcWebRequest(hdr);
+        if (hdr.method == "POST" && (is_grpc || is_grpc_web)) {
+            string path = (hdr.path ?? "").split("?")[0];
+            if (path[0] == "/") {
+                path = path.substr(1);
+            }
+            *hash<Connect::ConnectServerMethodInfo> mi = getMethodRegistry(){path};
+            if (!mi) {
+                return <HttpResponseInfo>{
+                    "code": 404,
+                    "body": sprintf("unknown method: %s", path),
+                    "hdr": {"Content-Type": "text/plain"},
+                };
+            }
+            return is_grpc_web
+                ? Connect::GrpcProtocolAdapter::handleGrpcWebRequest(
+                    s, cx, hdr, body, mi, grpc_codec, NOTHING, self)
+                : Connect::GrpcProtocolAdapter::handleGrpcRequest(
+                    s, cx, hdr, body, mi, grpc_codec, NOTHING, self);
+        }
+        return Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+    @endcode
 
     @par Per-message compression
 
@@ -501,6 +564,19 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_26 Connect Module Version 1.26
+    - @ref Connect::ConnectHandler now returns HTTP 415 for requests with an unsupported or missing
+      \c Content-Type (including \c application/grpc* and \c application/grpc-web*) instead of decoding them with the
+      default codec, and documents how a subclass dispatches gRPC and gRPC-Web requests to
+      @ref Connect::GrpcProtocolAdapter::handleGrpcRequest(); the YAML types \c text/x-yaml, \c text/yaml and
+      \c application/x-yaml are read as \c application/yaml
+      (<a href="https://github.com/qoretechnologies/qore/issues/9893">issue 9893</a>)
+
+    @section connect_v1_25 Connect Module Version 1.25
+    - @ref Connect::ConnectClient::sendDatagram() and @ref Connect::ConnectDatagramStream now report a refused
+      HTTP/3 call with \c CONNECT-DATAGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10309">issue 10309</a>)
 
     @section connect_v1_24 Connect Module Version 1.24
     - the HTTP status of an error is the one of the Connect protocol: 499 for \c canceled, 504 for \c deadline_exceeded

@@ -1,0 +1,664 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The %x field of a layout is the text of the exception of an event.  The logger_bin module makes it: it has the form
+# of Util::get_exception_string(), needs no Util module in the Program that logs, and no function of that Program runs
+# while the event is formatted.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+
+%exec-class LayoutExceptionTextTest
+
+#! records the texts that it is given, formatted with the given pattern
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor(string pattern) : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern(pattern)) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+}
+
+#! an object as the argument of an exception
+class ArgObject {
+    public {
+        int i = 1;
+        string s = "text";
+    }
+}
+
+#! an object with members that a log does not show
+class HiddenMembers {
+    public {
+        int i = 1;
+        auto other;
+    }
+
+    private {
+        string login = "HIDDEN-private";
+    }
+
+    private:internal {
+        hash<auto> data = {"login": "HIDDEN-internal"};
+    }
+
+    #! returns the text that the code of the class gets for the object
+    string getText() {
+        return sprintf("%y", self);
+    }
+}
+
+#! a class with a public member
+class PublicBase {
+    public {
+        string inherited = "HIDDEN-inherited";
+    }
+}
+
+#! inherits the public member privately
+class PrivateChild inherits private PublicBase {
+    public {
+        int n = 2;
+    }
+
+    #! returns the text that the code of the class gets for the object
+    string getText() {
+        return sprintf("%y", self);
+    }
+}
+
+#! an event whose methods raise an exception
+class RaisingEvent inherits LoggerEvent {
+    constructor(*hash<ExceptionInfo> ex) : LoggerEvent("fqcn", "cat", LoggerLevel::getLevelInfo(), "msg", NOTHING,
+            NOTHING, NOTHING, NOTHING, ex) {
+    }
+
+    date getTimeStamp() {
+        throw "EVENT-ERROR", "getTimeStamp";
+    }
+
+    LoggerLevel getLevel() {
+        throw "EVENT-ERROR", "getLevel";
+    }
+
+    *hash<ExceptionInfo> getThrowableInfo() {
+        throw "EVENT-ERROR", "getThrowableInfo";
+    }
+}
+
+#! an event whose methods give the values of the builtin ones
+class PlainEvent inherits LoggerEvent {
+    constructor(*hash<ExceptionInfo> ex) : LoggerEvent("fqcn", "cat", LoggerLevel::getLevelInfo(), "msg", NOTHING,
+            NOTHING, NOTHING, 2026-01-02, ex) {
+    }
+}
+
+#! an event class that inherits the builtin one with private:internal inheritance
+class HiddenEvent inherits private:internal LoggerEvent {
+    constructor(*hash<ExceptionInfo> ex) : LoggerEvent("fqcn", "cat", LoggerLevel::getLevelInfo(), "msg", NOTHING,
+            new hash<CallStackInfo>({"file": "f.q", "line": 7, "function": "func"}), 5, 2026-01-02, ex) {
+    }
+}
+
+#! a layout whose own code calls the builtin method for a field: the methods of an event's subclass are called then
+class FieldLayout inherits LoggerLayoutPattern {
+    constructor() : LoggerLayoutPattern("%m") {
+    }
+
+    *string getField(auto event, string key, *string option) {
+        return LoggerLayoutPattern::resolveField(event, key, option);
+    }
+}
+
+#! the code of a Program with its own logger; "%s" is replaced by more declarations
+const LoggerSource = "%modern
+%requires logger_bin
+
+our int calls = 0;
+
+class Rec inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout(\"rec\", new LoggerLayoutPattern(\"%x\")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+}
+
+sub fail() {
+    throw \"OWN-ERROR\", \"own description\", {\"a\": 1};
+}
+
+list<auto> sub log_own() {
+    Logger l(\"own\", LoggerLevel::getLevelAll());
+    Rec rec();
+    l.addAppender(rec);
+    try {
+        fail();
+    } catch (hash<ExceptionInfo> ex) {
+        l.error(\"failed\", ex);
+        return (rec.msgs, ex);
+    }
+}
+
+string sub format_own() {
+    try {
+        fail();
+    } catch (hash<ExceptionInfo> ex) {
+        LoggerEvent e(\"fqcn\", \"cat\", LoggerLevel::getLevelInfo(), \"msg\", NOTHING, NOTHING, NOTHING, NOTHING, ex);
+        return new LoggerLayoutPattern(\"%x\").format(e);
+    }
+}
+
+hash<ExceptionInfo> sub log_lent(LoggerInterface l) {
+    try {
+        fail();
+    } catch (hash<ExceptionInfo> ex) {
+        l.error(\"failed\", ex);
+        return ex;
+    }
+}
+
+int sub get_calls() {
+    return calls;
+}
+";
+
+#! functions with the name of the one in Util that a Program can declare
+const OwnFunctions = {
+    "none": "",
+    "same arguments": "string sub get_exception_string(hash<auto> ex) { ++calls; return \"OWN\"; }",
+    "other arguments": "string sub get_exception_string(int i, string s) { ++calls; return \"OWN\"; }",
+    "other type": "public list<auto> sub get_exception_string(auto ex) { ++calls; return (1, 2); }",
+    "no value": "sub get_exception_string(auto ex) { ++calls; }",
+    "raises": "string sub get_exception_string(auto ex) { ++calls; throw \"OWN-FUNCTION\", \"called\"; }",
+};
+
+public class LayoutExceptionTextTest inherits QUnit::Test {
+    constructor() : Test("LayoutExceptionText", "1.0", \ARGV) {
+        addTestCase("the text is that of get_exception_string()", \sameTextTest());
+        addTestCase("objects with their public members only", \publicMembersTest());
+        addTestCase("missing values", \missingValuesTest());
+        addTestCase("weak references", \weakReferenceTest());
+        addTestCase("a Program without Util, and with a function of the same name", \ownLoggerTest());
+        addTestCase("a lent logger", \lentLoggerTest());
+        addTestCase("a sandboxed Program with a lent logger", \sandboxedTest());
+        addTestCase("a long text and the memory limit", \memoryLimitTest());
+        addTestCase("the methods of an event's subclass", \eventSubclassTest());
+        set_return_value(main());
+    }
+
+    private string format(*hash<ExceptionInfo> ex, string pattern = "%x") {
+        LoggerEvent e("fqcn", "cat", LoggerLevel::getLevelInfo(), "msg", NOTHING, NOTHING, NOTHING, NOTHING, ex);
+        return new LoggerLayoutPattern(pattern).format(e);
+    }
+
+    private hash<ExceptionInfo> getEx(auto err = "TEST-ERROR", auto desc = "description", auto arg) {
+        try {
+            throw err, desc, arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private hash<ExceptionInfo> getBackgroundEx() {
+        Queue q();
+        code thrower = sub () {
+            try {
+                throw "THREAD-ERROR", "in a thread";
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        };
+        background thrower();
+        return q.get(30s);
+    }
+
+    private hash<ExceptionInfo> getRethrown() {
+        try {
+            try {
+                throw "TEST-ERROR", "description";
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private hash<ExceptionInfo> getChained() {
+        try {
+            on_exit throw "SECOND-ERROR", "second", (1, 2);
+            throw "FIRST-ERROR", "first", {"k": "v"};
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private object getDeletedProgramObject(string members = "") {
+        Program p(PO_NEW_STYLE);
+        p.parse("class X { public { int i = 1; } " + members + "} X sub get() { return new X(); }", "deleted");
+        object o = p.callFunction("get");
+        delete p;
+        return o;
+    }
+
+    private sameTextTest() {
+        hash<ExceptionInfo> plain = getEx();
+        hash<auto> args = {
+            "nothing": NOTHING,
+            "null": NULL,
+            "int": 5,
+            "false": False,
+            "float": 1.5,
+            "number": 1.25n,
+            "string": "a string with %s and %d",
+            "empty string": "",
+            "date": 2026-01-02T03:04:05Z,
+            "duration": 5s,
+            "binary": <abcd>,
+            "list": (1, "two", (3, NOTHING)),
+            "empty list": (),
+            "hash": {"a": 1, "b": {"c": (1, 2)}},
+            "empty hash": {},
+            "object": new ArgObject(),
+            "hash with an object of a deleted Program": {"o": getDeletedProgramObject()},
+            "source exception": {"ex": plain},
+            "source exception and more": {"ex": getEx("INNER", "inner", {"x": 1}), "info": "more", "n": (1, 2)},
+            "source exception in a source exception": {"ex": getEx("A", "a", {"ex": getEx("B", "b", 5), "z": 1})},
+            "source exception with an object of a deleted Program":
+                {"ex": getEx("A", "a", {"o": getDeletedProgramObject()}), "z": 1},
+            "object of a deleted Program beside a source exception":
+                {"ex": plain, "o": getDeletedProgramObject()},
+            "chained source exception": {"ex": getChained()},
+            "source exception as a plain hash": {"ex": {} + plain},
+            "plain source exception without a location": {"ex": {"err": "E", "desc": "D", "callstack": ()}},
+            "no source exception: no call stack": {"ex": {"err": "E", "desc": "D"}},
+            "no source exception: a list as description": {"ex": {"err": "E", "desc": (1, 2), "callstack": ()}},
+            "no source exception: an int": {"ex": 5},
+            "no source exception: nothing": {"ex": NOTHING, "a": 1},
+            "diagnostic": new hash<RuntimeDiagnosticInfo>({
+                "id": "ID", "hint": "a hint", "suggestions": ("one", "two"), "facts": {"f": "v"},
+            }),
+            "diagnostic without suggestions": new hash<RuntimeDiagnosticInfo>({"id": "ID", "hint": "a hint"}),
+            "another typed hash": new hash<StatInfo>(),
+        };
+        foreach hash<auto> i in (args.pairIterator()) {
+            hash<ExceptionInfo> ex = getEx("TEST-ERROR", "description", i.value);
+            assertEq(get_exception_string(ex), format(ex), i.key);
+        }
+
+        # an object whose Program is deleted, as the argument itself, is given with its members
+        assertRegex("description \\(arg: \\{<X object>: \\{i: 1\\}\\}\\)",
+            format(getEx("TEST-ERROR", "description", getDeletedProgramObject())));
+
+        hash<string, hash<ExceptionInfo>> exs = {
+            "plain": plain,
+            "raised by the library": getLibraryEx(),
+            "a value that is no string as code": getEx(5, "d"),
+            "a list as description": getEx("E", (1, 2)),
+            "a hash as code and no description": getEx({"a": 1}, NOTHING),
+            "UTF-8 text": getEx("E", "p\u0159\u00ed\u0161ern\u011b \u017elu\u0165ou\u010dk\u00fd k\u016f\u0148"),
+            "another encoding": getEx("E", convert_encoding("\u00e9t\u00e9", "ISO-8859-1"),
+                convert_encoding("\u00e9", "ISO-8859-1")),
+            "started in the background": getBackgroundEx(),
+            "raised again": getRethrown(),
+            "chained": getChained(),
+            "a language": cast<hash<ExceptionInfo>>(plain + {"lang": "Java"}),
+            "a source": cast<hash<ExceptionInfo>>(plain + {"source": "src.q", "offset": 12}),
+            "a source and no language": cast<hash<ExceptionInfo>>(getNoLang(plain) + {"source": "src.q", "offset": 12}),
+            "no language and no source": cast<hash<ExceptionInfo>>(getNoLang(plain) + {"source": ""}),
+        };
+        map assertEq(get_exception_string($1.value), format($1.value), $1.key), exs.pairIterator();
+        # the forms that the texts above must have shown, so that two empty texts are not taken for equal ones
+        assertRegex("^User exception: .*: TEST-ERROR: description", format(plain));
+        assertRegex("thread started by background operator", format(exs."started in the background"));
+        assertRegex("RETHROW at", format(exs."raised again"));
+        assertRegex("FIRST-ERROR: first.*\nchained exception:\n.*SECOND-ERROR: second",
+            regex_subst(format(exs.chained), "\n  [^\n]*", "", RE_Global));
+        assertRegex("; source exception: User exception: .*INNER: inner",
+            format(getEx("TEST-ERROR", "description", args."source exception and more")));
+        assertRegex("hint \\(ID\\): a hint\n    - one\n    - two",
+            format(getEx("TEST-ERROR", "description", args.diagnostic)));
+
+        # the field in a pattern with other text, a width and no exception
+        assertEq("[" + get_exception_string(plain) + "] msg", format(plain, "[%x] %m"));
+        assertEq("[User]", format(plain, "[%.4x]"));
+        assertEq("[]", format(NOTHING, "[%x]"));
+        assertEq("[     ]", format(NOTHING, "[%5x]"));
+    }
+
+    private publicMembersTest() {
+        HiddenMembers obj();
+        HiddenMembers outer();
+        outer.other = obj;
+        hash<auto!> weak = {};
+        weak.o := obj;
+        string text = "{<HiddenMembers object>: {i: 1, other: null}}";
+        hash<string, hash<auto>> args = {
+            "the object": {"arg": obj, "text": text},
+            "in a hash": {"arg": {"a": obj}, "text": "{a: " + text + "}"},
+            "in a list": {"arg": (1, obj), "text": "[1, " + text + "]"},
+            "in a member": {"arg": outer, "text": "{<HiddenMembers object>: {i: 1, other: " + text + "}}"},
+            "a weak reference": {"arg": weak, "text": "{o: " + text + "}"},
+            "beside a source exception": {"arg": {"ex": getEx(), "o": obj}, "text": "{o: " + text + "}"},
+            "in a source exception": {"arg": {"ex": getEx("INNER", "inner", obj)}, "text": text},
+        };
+        foreach hash<auto> i in (args.pairIterator()) {
+            string str = format(getEx("TEST-ERROR", "description", i.value.arg));
+            assertGe(0, str.find("(arg: " + i.value.text + ")"), i.key + ": " + str);
+            assertEq(-1, str.find("HIDDEN"), i.key);
+        }
+        # an object as the code and as the description gives no text
+        assertRegex(": E: $", format(getEx("E", obj)).split("\n")[0]);
+        assertRegex(": : d$", format(getEx(obj, "d")).split("\n")[0]);
+
+        # an object of a deleted Program, and a member that is inherited privately
+        object other = getDeletedProgramObject("private { string login = 'HIDDEN-deleted'; }");
+        string str = format(getEx("TEST-ERROR", "description", (other, new PrivateChild())));
+        assertGe(0, str.find("(arg: [{<X object>: {i: 1}}, {<PrivateChild object>: {n: 2}}])"), str);
+        assertRegex("HIDDEN-inherited", new PrivateChild().getText());
+
+        # the object is raised as the argument by code that it is lent to; the layout is the host's
+        foreach hash<auto> i in ({"unrestricted": NOTHING, "sandboxed": new SandboxManager()}.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            if (i.value) {
+                p.setSandboxManager(i.value);
+            }
+            p.parse("%requires logger_bin
+sub log_object(LoggerInterface l, object o) {
+    try {
+        throw \"LENT-ERROR\", \"lent\", {\"o\": o};
+    } catch (hash<ExceptionInfo> ex) {
+        l.error(\"failed\", ex);
+    }
+}", "lent-object");
+            Logger logger("host", LoggerLevel::getLevelAll());
+            Recorder rec("%x");
+            logger.addAppender(rec);
+            p.callFunction("log_object", new RestrictedLogger(logger), obj);
+            assertEq(1, rec.msgs.size(), i.key);
+            assertGe(0, rec.msgs[0].find("(arg: {o: " + text + "})"), i.key + ": " + rec.msgs[0]);
+            assertEq(-1, rec.msgs[0].find("HIDDEN"), i.key);
+        }
+
+        # the code of the class formats its object as before
+        assertRegex("HIDDEN-private", obj.getText());
+    }
+
+    private hash<ExceptionInfo> getLibraryEx() {
+        try {
+            ReadOnlyFile f(tmp_location() + "/no/such/file/" + get_random_string());
+            fail("a file that does not exist was opened");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private hash<ExceptionInfo> getNoLang(hash<ExceptionInfo> ex) {
+        remove ex.lang;
+        map remove ex.callstack[$1].lang, xrange(0, ex.callstack.size());
+        return ex;
+    }
+
+    private missingValuesTest() {
+        # an exception hash that has none of its values
+        hash<ExceptionInfo> ex();
+        assertEq(get_exception_string(ex), format(ex));
+        ex.err = "ONLY-CODE";
+        assertEq(get_exception_string(ex), format(ex));
+        assertRegex("<unknown>:0", format(ex));
+        # an entry of the call stack that has none of its values
+        ex.callstack = (new hash<CallStackInfo>(), new hash<CallStackInfo>({"function": "f", "type": "user"}));
+        assertEq(get_exception_string(ex), format(ex));
+        # a call stack in a source exception whose entries are no hashes: they are left out
+        ex.arg = {"ex": {"err": "E", "desc": "D", "callstack": (1, NOTHING, "x", {"function": "g"})}};
+        string str = format(ex);
+        assertRegex("; source exception: .*E: D\n  g\\(\\) called at <unknown>:0", str);
+        # one entry of a call stack without a list, in a chained exception
+        ex.arg = {"ex": {"err": "E", "desc": "D", "callstack": (), "next": {
+            "err": "N", "callstack": {"function": "single", "type": "user"},
+        }}};
+        assertEq(get_exception_string(ex), format(ex));
+        assertRegex("\n  single\\(\\) called at", format(ex));
+        # a call stack that is no list and no hash is left out
+        ex.arg = {"ex": {"err": "E", "desc": "D", "callstack": (), "next": {"err": "N", "callstack": "x"}}};
+        assertRegex("chained exception:\n.*: N: ", format(ex));
+        # a chained exception in one that is no hash of an exception
+        ex.arg = {"ex": {"err": "E", "desc": "D", "callstack": (), "next": {"err": "N"}}};
+        assertEq(get_exception_string(ex), format(ex));
+        assertRegex("chained exception:\n.*: N: ", format(ex));
+    }
+
+    private weakReferenceTest() {
+        # the source exception, its call stack and the chained exception are weak references
+        list<auto> callstack = ({"function": "weak_call", "type": "user"},);
+        hash<auto!> chained = {"err": "CHAINED", "desc": "weak", "callstack": ()};
+        hash<auto!> source = {"err": "SOURCE", "desc": "weak"};
+        source.callstack := callstack;
+        source.next := chained;
+        hash<auto!> arg = {};
+        arg.ex := source;
+        hash<ExceptionInfo> ex = getEx("TEST-ERROR", "description", arg);
+        string str = format(ex);
+        assertEq(get_exception_string(ex), str);
+        assertRegex("; source exception: .*: SOURCE: weak\n  weak_call\\(\\) called at .*\n"
+            "chained exception:\n.*: CHAINED: weak", str);
+
+        # exceptions that refer to each other: each is shown once
+        chained.next := source;
+        str = format(ex);
+        assertEq(1, (str =~ x/(SOURCE: weak)/g).size());
+        assertEq(1, (str =~ x/(CHAINED: weak)/g).size());
+        # an exception that refers to itself
+        source.next := source;
+        str = format(ex);
+        assertEq(1, (str =~ x/(SOURCE: weak)/g).size());
+        assertEq(NOTHING, str =~ x/(CHAINED)/);
+        # the same text in two exceptions of a chain: both are shown
+        source.next = {"err": "SOURCE", "desc": "weak"};
+        assertEq(2, (format(ex) =~ x/(SOURCE: weak)/g).size());
+        # an exception that is its own source exception, alone and with other data in the argument
+        delete source.next;
+        source.arg := arg;
+        str = format(ex);
+        assertEq(1, (str =~ x/(SOURCE: weak)/g).size(), str);
+        assertEq(1, (str =~ x/(source exception)/g).size(), str);
+        arg.other = "more";
+        str = format(ex);
+        assertEq(1, (str =~ x/(SOURCE: weak)/g).size(), str);
+        assertRegex("SOURCE: weak \\(arg: \\{other: \"more\"\\}\\)", str);
+        remove arg.other;
+        delete source.arg;
+        # a chained exception with the first one of its chain as its source exception, and the other way round
+        hash<auto!> back = {};
+        back.ex := source;
+        source.next := chained;
+        chained.next = NOTHING;
+        chained.arg := back;
+        str = format(ex);
+        assertEq(1, (str =~ x/(SOURCE: weak)/g).size(), str);
+        assertEq(1, (str =~ x/(CHAINED: weak)/g).size(), str);
+        delete chained.arg;
+        chained.next := source;
+        hash<auto!> forth = {};
+        forth.ex := chained;
+        delete source.next;
+        source.arg := forth;
+        str = format(ex);
+        assertEq(1, (str =~ x/(SOURCE: weak)/g).size(), str);
+        assertEq(1, (str =~ x/(CHAINED: weak)/g).size(), str);
+        delete source.arg;
+        delete chained.next;
+        # the same exception as the source of two exceptions of a chain: shown for each of them, as by Util
+        source.next = {"err": "CHAINED", "desc": "strong", "arg": {"ex": chained}};
+        source.arg = {"ex": chained};
+        str = format(ex);
+        assertEq(2, (str =~ x/(CHAINED: weak)/g).size(), str);
+        assertEq(get_exception_string(ex), str);
+        delete source.arg;
+    }
+
+    private ownLoggerTest() {
+        foreach hash<auto> i in (OwnFunctions.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            p.parse(LoggerSource + i.value, "own-logger");
+            p.run();
+            list<auto> l = p.callFunction("log_own");
+            assertEq((get_exception_string(l[1]),), l[0], i.key);
+            assertRegex("OWN-ERROR: own description \\(arg: \\{a: 1\\}\\)", l[0][0], i.key);
+            assertRegex("OWN-ERROR: own description \\(arg: \\{a: 1\\}\\)", p.callFunction("format_own"), i.key);
+            assertEq(0, p.callFunction("get_calls"), i.key);
+        }
+
+        # with Util in the Program
+        Program p(PO_NEW_STYLE);
+        p.parse(LoggerSource + "%requires Util\n", "own-logger");
+        p.run();
+        list<auto> l = p.callFunction("log_own");
+        assertEq((get_exception_string(l[1]),), l[0]);
+    }
+
+    private lentLoggerTest() {
+        foreach hash<auto> i in (OwnFunctions.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            p.parse(LoggerSource + i.value, "lent-logger");
+            p.run();
+            checkLent(p, i.key);
+        }
+    }
+
+    private sandboxedTest() {
+        foreach hash<auto> i in (OwnFunctions.pairIterator()) {
+            SandboxManager sm();
+            sm.setMemoryLimit(256 * 1024 * 1024);
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL
+                | PO_NO_EXTERNAL_PROCESS);
+            p.setSandboxManager(sm);
+            p.parse(LoggerSource + i.value, "sandboxed");
+            p.run();
+            checkLent(p, i.key);
+            # its own logger
+            list<auto> l = p.callFunction("log_own");
+            assertEq(1, l[0].size(), i.key);
+            assertRegex("OWN-ERROR: own description \\(arg: \\{a: 1\\}\\)", l[0][0], i.key);
+            assertEq(0, p.callFunction("get_calls"), i.key);
+        }
+    }
+
+    private checkLent(Program p, string label) {
+        Logger logger("host", LoggerLevel::getLevelAll());
+        Recorder rec("%x");
+        logger.addAppender(rec);
+        hash<ExceptionInfo> ex = p.callFunction("log_lent", new RestrictedLogger(logger));
+        assertEq(1, rec.msgs.size(), label);
+        assertEq(get_exception_string(ex), rec.msgs[0], label);
+        assertRegex("OWN-ERROR: own description \\(arg: \\{a: 1\\}\\)", rec.msgs[0], label);
+        # no function of the Program ran for the layout of the host
+        assertEq(0, p.callFunction("get_calls"), label);
+        p.callFunction("log_lent", logger);
+        assertEq(2, rec.msgs.size(), label);
+        assertEq(0, p.callFunction("get_calls"), label);
+    }
+
+    private memoryLimitTest() {
+        SandboxManager sm();
+        sm.setMemoryLimit(32 * 1024 * 1024);
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_PROCESS);
+        p.setSandboxManager(sm);
+        p.parse(LoggerSource + "
+string sub log_long(LoggerInterface l, int size, int refs) {
+    # one text that is in the argument many times
+    string text = strmul(\"x\", size);
+    list<auto> arg = map text, xrange(0, refs);
+    try {
+        try {
+            throw \"LONG-ERROR\", text, arg;
+        } catch (hash<ExceptionInfo> ex) {
+            l.error(\"failed\", ex);
+        }
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "memory");
+        p.run();
+        Logger logger("host", LoggerLevel::getLevelAll());
+        Recorder rec("%x");
+        logger.addAppender(rec);
+        RestrictedLogger lent(logger);
+        # a long text below the limit is given whole
+        assertEq("ok", p.callFunction("log_long", lent, 1024 * 1024, 2));
+        assertEq(1, rec.msgs.size());
+        assertGt(3 * 1024 * 1024, rec.msgs[0].size());
+        rec.msgs = ();
+        # one that would be above the limit is refused, and the appender gets nothing
+        assertEq("SANDBOX-MEMORY-LIMIT", p.callFunction("log_long", lent, 1024 * 1024, 60));
+        assertEq(0, rec.msgs.size());
+    }
+
+    private eventSubclassTest() {
+        hash<ExceptionInfo> ex = getEx();
+        RaisingEvent raising(ex);
+        FieldLayout layout();
+        hash<string, string> methods = {
+            "d": "getTimeStamp",
+            "r": "getTimeStamp",
+            "p": "getLevel",
+            "x": "getThrowableInfo",
+        };
+        foreach hash<auto> i in (methods.pairIterator()) {
+            # the values of the event itself
+            assertEq(Type::String, new LoggerLayoutPattern("%" + i.key).format(raising).type(), i.key);
+            assertThrows("EVENT-ERROR", i.value, \layout.getField(), (raising, i.key));
+        }
+        PlainEvent plain(ex);
+        assertEq(get_exception_string(ex), new LoggerLayoutPattern("%x").format(plain));
+        assertEq("", new LoggerLayoutPattern("%x").format(new PlainEvent()));
+        assertEq(get_exception_string(ex), layout.getField(plain, "x"));
+        assertEq("", layout.getField(new PlainEvent(), "x"));
+        assertEq("2026", layout.getField(plain, "d", "YYYY"));
+        assertEq("INFO", layout.getField(plain, "p"));
+
+        # every field of an event whose class hides the builtin methods
+        HiddenEvent hidden(ex);
+        assertEq(get_exception_string(ex), layout.getField(hidden, "x"));
+        hash<string, string> fields = {
+            "c": "cat", "C": "fqcn", "F": "f.q", "l": "f.q:7 [func()]", "L": "7", "m": "msg", "M": "func",
+            "p": "INFO", "t": "5",
+        };
+        map assertEq($1.value, layout.getField(hidden, $1.key), $1.key), fields.pairIterator();
+        assertEq("2026", layout.getField(hidden, "d", "YYYY"));
+        assertRegex("^-?[0-9]+$", layout.getField(hidden, "r"));
+        assertRegex("^[0-9]+$", layout.getField(hidden, "u"));
+        assertThrows("UNSUPPORTED-EVENT-TYPE", \layout.getField(), (1, "x"));
+
+        # a message that cannot be cut to the width of the last field
+        LoggerEvent invalid("fqcn", "cat", LoggerLevel::getLevelInfo(), "ab" + binary_to_string(<c3c3c3>, "UTF-8"));
+        assertThrows("INVALID-ENCODING", \(new LoggerLayoutPattern("%.4m")).format(), invalid);
+        assertEq("2026 INFO", new LoggerLayoutPattern("%d{YYYY} %p").format(plain));
+    }
+}
