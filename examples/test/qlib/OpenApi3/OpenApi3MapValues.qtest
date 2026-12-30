@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires OpenApi3
+%requires Swagger
+%requires json
+%exec-class OpenApi3MapValuesTest
+
+class OpenApi3MapValuesTest inherits QUnit::Test {
+    public {
+        const Item = {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ("id",)};
+        const Choices = {"type": "string", "enum": ("red", "blue")};
+        const Map = {"type": "object", "additionalProperties": Item};
+    }
+
+    constructor() : Test("OpenApi3MapValues", "1.0", \ARGV) {
+        addTestCase("map values retain object fields", \objectTest());
+        addTestCase("map values retain scalar constraints", \enumTest());
+        addTestCase("map values retain union alternatives", \unionTest());
+        addTestCase("map values retain array elements", \arrayTest());
+        addTestCase("a composed map inherits its value schema", \compositionTest());
+        addTestCase("a recursive map reuses the map type", \recursiveTest());
+        addTestCase("an explicit value policy takes precedence", \policyTest());
+        addTestCase("nullable values keep their fields", \nullableTest());
+        addTestCase("Swagger map values retain their fields and constraints", \swaggerTest());
+        addTestCase("map values without an explicit object type", \implicitTest());
+        addTestCase("a closed member forbids extra fields in either order", \closedTest());
+        addTestCase("maps beside named properties keep both types", \namedTest());
+        addTestCase("Swagger inherits a map value through allOf", \swaggerMapTest());
+        set_return_value(main());
+    }
+
+    private static OpenApi3Schema document(hash<auto> schema) {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.1.0", "info": {"title": "Maps", "version": "1"}, "paths": {},
+            "components": {"schemas": {"Map": schema}},
+        }), True);
+    }
+
+    private static AbstractDataProviderType valueType(OpenApi3Schema doc) {
+        return cast<HashDataType>(doc.components.schemas.Map.getDataType()).getDefaultOtherFieldType();
+    }
+
+    objectTest() {
+        OpenApi3Schema doc = document(Map);
+        AbstractDataProviderType t = valueType(doc);
+        assertEq(("id",), keys t.getFields());
+        assertTrue(t.getFields().id.isMandatory());
+        assertEq("int", t.getFields().id.getType().getBaseTypeName());
+    }
+
+    enumTest() {
+        OpenApi3Schema doc = document({"type": "object", "additionalProperties": Choices});
+        assertEq(("red", "blue"), valueType(doc).getConstraints().enum_values);
+    }
+
+    unionTest() {
+        foreach string keyword in (("oneOf", "anyOf")) {
+            OpenApi3Schema doc = document({"type": "object", "additionalProperties": {keyword: (Item, Choices)}});
+            AbstractDataProviderType t = valueType(doc);
+            assertTrue(t instanceof QoreUnionDataType, keyword);
+            auto variants = cast<QoreUnionDataType>(t).getUnionTypes();
+            assertEq(2, variants.size());
+            assertEq(("id",), keys variants[0].getFields());
+            assertEq(("red", "blue"), variants[1].getConstraints().enum_values);
+        }
+    }
+
+    arrayTest() {
+        OpenApi3Schema doc = document({"type": "object", "additionalProperties": {"type": "array", "items": Item}});
+        auto t = valueType(doc);
+        assertEq(("id",), keys t.getElementType().getFields());
+    }
+
+    compositionTest() {
+        hash<auto> plain = {"type": "object"};
+        foreach hash<auto> schema in (({"type": "object", "allOf": (Map,)},
+                {"allOf": (plain, Map)}, {"type": "object", "allOf": (Map, plain)})) {
+            OpenApi3Schema doc = document(schema);
+            assertEq(("id",), keys valueType(doc).getFields(), sprintf("%y", schema));
+        }
+    }
+
+    recursiveTest() {
+        OpenApi3Schema doc = document({"type": "object", "additionalProperties": {"$ref": "#/components/schemas/Map"}});
+        assertTrue(valueType(doc) === doc.components.schemas.Map.getDataType());
+    }
+
+    policyTest() {
+        OpenApi3Schema doc = document({"type": "object", "additionalProperties": Choices, "allOf": (Map,)});
+        assertEq(("red", "blue"), valueType(doc).getConstraints().enum_values);
+        doc = document({"type": "object", "additionalProperties": False, "allOf": (Map,)});
+        assertFalse(exists cast<HashDataType>(doc.components.schemas.Map.getDataType()).getDefaultOtherFieldType());
+        doc = document({"type": "object", "additionalProperties": True});
+        assertEq("auto", valueType(doc).getName());
+    }
+
+    nullableTest() {
+        OpenApi3Schema doc = document({"type": "object", "additionalProperties": Item + {"type": ("object", "null")}});
+        AbstractDataProviderType t = valueType(doc);
+        assertTrue(t.isOrNothingType());
+        assertEq(("id",), keys t.getFields());
+    }
+
+    swaggerTest() {
+        SwaggerSchema doc = SwaggerLoader::fromString(make_json({
+            "swagger": "2.0", "info": {"title": "Maps", "version": "1"}, "paths": {},
+            "definitions": {"Map": Map, "Colors": {"type": "object", "additionalProperties": Choices}},
+        }));
+        auto t = doc.definitions.Map.getDataType();
+        assertEq(("id",), keys t.getDefaultOtherFieldType().getFields());
+        t = doc.definitions.Colors.getDataType();
+        assertEq(("red", "blue"), t.getDefaultOtherFieldType().getConstraints().enum_values);
+    }
+
+    implicitTest() {
+        OpenApi3Schema doc = document({"additionalProperties": Item});
+        # additionalProperties only restricts objects. Without an object type, scalars still match.
+        assertEq(1, doc.components.schemas.Map.getDataType().acceptsValue(1));
+        doc = document({"additionalProperties": {}});
+        assertEq(1, doc.components.schemas.Map.getDataType().acceptsValue(1));
+        doc = document({"type": "object", "additionalProperties": {}});
+        assertEq(1, valueType(doc).acceptsValue(1));
+        doc = document({"allOf": (Map,), "additionalProperties": Choices});
+        assertEq(("red", "blue"), valueType(doc).getConstraints().enum_values);
+        doc = document({"type": "object", "additionalProperties": {"anyOf": (
+            {"allOf": ({"type": "object"}, Map)}, {"type": "integer"},
+        )}});
+        auto t = valueType(doc);
+        auto nested = t.getUnionTypes()[0].getDefaultOtherFieldType();
+        assertEq(("id",), keys nested.getFields());
+    }
+
+    closedTest() {
+        hash<auto> closed = {"type": "object", "additionalProperties": False};
+        foreach list members in (((closed, Map), (Map, closed))) {
+            foreach hash<auto> outer in (({"type": "object"}, Item)) {
+                OpenApi3Schema doc = document(outer + {"allOf": members});
+                auto t = doc.components.schemas.Map.getDataType();
+                assertFalse(exists t.getDefaultOtherFieldType());
+            }
+        }
+    }
+
+    namedTest() {
+        OpenApi3Schema doc = document(Item + {"additionalProperties": Choices});
+        auto t = doc.components.schemas.Map.getDataType();
+        assertEq("int", t.getFields().id.getType().getBaseTypeName());
+        assertEq(("red", "blue"), t.getDefaultOtherFieldType().getConstraints().enum_values);
+    }
+
+    swaggerMapTest() {
+        SwaggerSchema doc = SwaggerLoader::fromString(make_json({
+            "swagger": "2.0", "info": {"title": "Maps", "version": "1"}, "paths": {},
+            "definitions": {"All": {"type": "object", "allOf": (Map,)}},
+        }));
+        auto t = doc.definitions.All.getDataType();
+        assertEq(("id",), keys t.getDefaultOtherFieldType().getFields());
+    }
+}

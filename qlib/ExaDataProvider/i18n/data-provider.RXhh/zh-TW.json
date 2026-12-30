@@ -5114,6 +5114,126 @@
         "app.RXhh.action.Z2V0LW1vbml0b3ItcnVu.option.aGFzQ2hhbmdl.desc": {
           "source": "Filter results by change status. Set to true for changed URLs only, or false for unchanged and errored URLs. Omit to return all results.",
           "message": "依變更狀態篩選結果。設為 true 只返回有變更的 URL，設為 false 則只返回未變更和發生錯誤的 URL。省略時會返回所有結果。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "條件"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.short_desc": {
+          "source": "What makes the statement true and what makes it false",
+          "message": "使陳述為真與為假的條件"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.desc": {
+          "source": "What makes the statement true and what makes it false.",
+          "message": "使陳述為真與為假的條件。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.display_name": {
+          "source": "False",
+          "message": "否"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.short_desc": {
+          "source": "When the statement is false",
+          "message": "陳述為假的情況"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.desc": {
+          "source": "When the statement is false.",
+          "message": "陳述為假的情況。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.display_name": {
+          "source": "True",
+          "message": "是"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.short_desc": {
+          "source": "When the statement is true",
+          "message": "陳述為真的情況"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.desc": {
+          "source": "When the statement is true.",
+          "message": "陳述為真的情況。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "指示"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "要判斷的事項（以白話說明）"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "要判斷的事項（以白話說明）。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "類型"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.dHlwZQ.allowed-value.c3RyaW5nOm5vdWw.display_name": {
+          "source": "noul",
+          "message": "noul"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "條件"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.short_desc": {
+          "source": "2 to 255 options",
+          "message": "2 至 255 個選項"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.desc": {
+          "source": "2 to 255 options. Each key is an option the answer can return, and each value describes when it applies.",
+          "message": "2 至 255 個選項。每個鍵為回答可返回的選項，每個值說明該選項適用的情況。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "指示"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "要判斷的事項（以白話說明）"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "要判斷的事項（以白話說明）。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "類型"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNob2ljZQ.display_name": {
+          "source": "choice",
+          "message": "選擇"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "條件"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.short_desc": {
+          "source": "2 to 10 levels, lowest first",
+          "message": "2 至 10 個層級，由低至高"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.desc": {
+          "source": "2 to 10 levels, lowest first. Levels are indexed from 0.",
+          "message": "2 至 10 個層級，由低至高。層級索引從 0 開始。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "指示"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "要判斷的事項（以白話說明）"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "要判斷的事項（以白話說明）。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "類型"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.dHlwZQ.allowed-value.c3RyaW5nOnNjb3Jl.display_name": {
+          "source": "score",
+          "message": "分數"
         }
       }
     }
