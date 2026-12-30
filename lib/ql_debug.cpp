@@ -17123,6 +17123,87 @@ public:
         xsink.clear();
     }
 
+    //! A wake of a socket for which there is no memory runs the socket's operation all the same
+    /** The operation waits for a notifier that nobody notifies, without a time limit, so that only the wake can run it
+        again; it has no close wake, and its thread no queue for them.  There is no memory for the command that carries
+        the wake (WF_COMMAND), for the hash of the socket, so that all sockets are woken (WF_KEY), or for the record
+        that the I/O thread makes of it (WF_RECORD).  The thread's fallback, which runs all of its operations, fails
+        once too (qore_dbg_close_wake_all_fails) and must run again.
+    */
+    enum WakeFailure {
+        WF_COMMAND,
+        WF_KEY,
+        WF_RECORD,
+    };
+    static void runWakeWithoutMemory(UnitTestCounters& c, WakeFailure mode) {
+        const std::string when = mode == WF_COMMAND ? " (no memory for the wake's command)"
+            : (mode == WF_KEY ? " (no memory for the socket's hash)" : " (no memory for the wake's record)");
+        ExceptionSink xsink;
+        ReferenceHolder<AsyncIoControllerPriv> ctrl(new AsyncIoControllerPriv(false, &xsink), &xsink);
+        UT_ASSERT(c, !xsink, ("the controller is created" + when).c_str());
+        if (xsink) {
+            xsink.clear();
+            return;
+        }
+        struct Cleanup {
+            AsyncIoControllerPriv* ctrl;
+            ExceptionSink& xsink;
+            ~Cleanup() {
+                xsink.clear();
+                ctrl->stopClear(&xsink);
+                xsink.clear();
+            }
+        } cleanup{*ctrl, xsink};
+        ctrl->setMaxIoThreads(1, &xsink);
+        ctrl->start(&xsink);
+        bool ready = !xsink && ctrl->waitReady(5000, &xsink);
+        UT_ASSERT(c, ready && !xsink, ("the controller starts" + when).c_str());
+        if (!ready || xsink) {
+            return;
+        }
+        ReferenceHolder<QoreEventNotifier> notifier(new QoreEventNotifier(&xsink), &xsink);
+        if (xsink || !notifier->isValid()) {
+            UT_ASSERT(c, false, ("the notifier is made" + when).c_str());
+            return;
+        }
+        notifier->ref();
+        ReferenceHolder<QoreObject> notifier_obj(new QoreObject(QC_EVENTNOTIFIER, getProgram(), *notifier), &xsink);
+        ReferenceHolder<QoreObject> queue_obj(&xsink);
+        if (!submitExtraFdOp(c, **ctrl, *notifier_obj, new ReadyOp(*notifier_obj), "wake-without-memory-unit-test",
+                queue_obj, xsink)) {
+            return;
+        }
+        ReferenceHolder<Queue> queue(static_cast<Queue*>(queue_obj->getReferencedPrivateData(CID_QUEUE, &xsink)),
+            &xsink);
+        if (!queue || xsink) {
+            return;
+        }
+        struct WakeFailHelper {
+            explicit WakeFailHelper(WakeFailure mode) {
+                qore_dbg_wake_command_fails.store(mode == WF_COMMAND, std::memory_order_relaxed);
+                qore_dbg_wake_record_fails.store(mode == WF_RECORD, std::memory_order_relaxed);
+                qore_dbg_close_wake_all_fails.store(1, std::memory_order_relaxed);
+            }
+            ~WakeFailHelper() {
+                qore_dbg_wake_command_fails.store(false, std::memory_order_relaxed);
+                qore_dbg_wake_record_fails.store(false, std::memory_order_relaxed);
+                qore_dbg_close_wake_all_fails.store(0, std::memory_order_relaxed);
+            }
+        } wake_fail_helper(mode);
+        if (mode == WF_KEY) {
+            ctrl->wakeAllSockets();
+        } else {
+            ctrl->wakeSocket(notifier->getIoIdentityHash());
+        }
+        bool timed_out = false;
+        ValueHolder result(queue->shift(&xsink, 30000, &timed_out), &xsink);
+        UT_ASSERT(c, !timed_out && !xsink && result->getType() == NT_HASH,
+            ("the wake runs the operation, which ends" + when).c_str());
+        UT_ASSERT_EQ(c, 0, qore_dbg_close_wake_all_fails.load(std::memory_order_relaxed),
+            ("the fallback failed once before it ran the operation" + when).c_str());
+        xsink.clear();
+    }
+
     //! A close of a socket that has no descriptor changes its descriptor generation and nothing else (qore#7003)
     /** A close through the async I/O controller (Socket::close(), QoreSocket::close()) of a socket without a
         descriptor ends a connection being made, which checks the generation, and keeps the rest of the socket's
@@ -51541,6 +51622,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     AsyncIoDescriptorHoldTest::runPollableExtraFdClose(c, AsyncIoDescriptorHoldTest::XFD_POLL_DIFFERS);
     AsyncIoDescriptorHoldTest::runPollableExtraFdClose(c, AsyncIoDescriptorHoldTest::XFD_ALL_FALLBACK);
     AsyncIoDescriptorHoldTest::runPollableExtraFdClose(c, AsyncIoDescriptorHoldTest::XFD_DRAIN_FALLBACK);
+    AsyncIoDescriptorHoldTest::runWakeWithoutMemory(c, AsyncIoDescriptorHoldTest::WF_COMMAND);
+    AsyncIoDescriptorHoldTest::runWakeWithoutMemory(c, AsyncIoDescriptorHoldTest::WF_KEY);
+    AsyncIoDescriptorHoldTest::runWakeWithoutMemory(c, AsyncIoDescriptorHoldTest::WF_RECORD);
     AsyncIoDescriptorHoldTest::runReplaceDescriptorGeneration(c);
     AsyncIoDescriptorHoldTest::runConnectClosedSocketAttempt(c);
 #ifdef __linux__

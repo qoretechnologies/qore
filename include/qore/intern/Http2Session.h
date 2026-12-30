@@ -2160,7 +2160,7 @@ private:
     std::mutex drain_waiters_mtx_;
     std::unordered_map<QoreObject*, size_t> drain_waiters_;
 
-    DLLLOCAL void wakeStreamDrainWaiters();
+    DLLLOCAL void wakeStreamDrainWaiters() noexcept;
 
 #if defined(__linux__) && defined(HAVE_IO_URING)
     //! Non-owning pointer to io_uring instance (owned by QoreEventLoop)

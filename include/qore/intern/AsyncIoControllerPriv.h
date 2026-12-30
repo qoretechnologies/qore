@@ -1568,6 +1568,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_close_wake_drain_fails;
 //! Debug builds: the number of times that the I/O thread's fallback that wakes all of its operations fails, as when
 //! there is no memory, before it runs; for the C++ unit tests of its retry
 DLLLOCAL extern std::atomic<int> qore_dbg_close_wake_all_fails;
+//! Debug builds: if true, AsyncIoControllerPriv::wakeSocket() cannot make its command, as when there is no memory; for
+//! the C++ unit tests of the fallback that wakes all of the I/O thread's operations
+DLLLOCAL extern std::atomic<bool> qore_dbg_wake_command_fails;
+//! Debug builds: if true, an I/O thread cannot record the socket of a WakeSocket command, as when there is no memory;
+//! for the C++ unit tests of the fallback that wakes all of the I/O thread's operations
+DLLLOCAL extern std::atomic<bool> qore_dbg_wake_record_fails;
 #endif
 
 //! C++ async I/O controller - direct translation of AsyncSocketIoController.qc
@@ -1793,9 +1799,17 @@ public:
 
 
     //! Wake the I/O thread for a specific socket that has pending data
-    /** @param sock_hash the socket hash identifying the target operation
+    /** The wake is only queued: the call does not wait.  If there is no memory to queue it, the I/O thread of the
+        socket runs all of its operations again, so that no wake is lost; waitForProcessing() does not wait for that.
+
+        @param sock_hash the socket hash identifying the target operation
     */
-    DLLLOCAL void wakeSocket(const std::string& sock_hash);
+    DLLLOCAL void wakeSocket(const std::string& sock_hash) noexcept;
+
+    //! Has every running I/O thread run all of its operations again; needs no memory
+    /** For a wake whose socket cannot be named, as there is no memory for its hash
+    */
+    DLLLOCAL void wakeAllSockets() noexcept;
 
 #ifdef DEBUG
     //! Debug-only: wakes the operations of every socket that has a route to an I/O thread
@@ -2283,6 +2297,17 @@ public:
 
     //! Custom deref with ExceptionSink
     DLLLOCAL virtual void deref(ExceptionSink* xsink);
+
+    //! Releases a reference in code that must not throw
+    /** Memory is needed only if it is the last reference: if it is refused then, the controller is not freed
+    */
+    DLLLOCAL void derefNoThrow() noexcept;
+
+private:
+    //! Stops and frees the controller when its last reference was released
+    DLLLOCAL void releaseLast(ExceptionSink* xsink);
+
+public:
 
     //! Runs a native task on a callback worker, off the async I/O execution path
     /** @param task the task (ownership transferred); discarded instead of run if it cannot be dispatched
@@ -3445,6 +3470,24 @@ private:
         //! The sockets that closes made by other threads woke (see makeCloseWake()); made by the thread when it first
         //! needs it
         std::shared_ptr<CloseWakeQueue> close_wakes;
+        //! True if a wake could not be recorded (no memory): every operation of the thread runs again; set by any
+        //! thread, which then notifies the thread (see wakeAll()), and reset by the thread
+        std::atomic<bool> wake_all{false};
+
+        //! Has the thread run all of its operations again; needs no memory and does not wait
+        /** Another thread calls it with the controller's lock held, which keeps the context alive
+        */
+        DLLLOCAL void wakeAll() noexcept {
+            wake_all.store(true, std::memory_order_release);
+            if (notifier) {
+                notifier->notify();
+            }
+        }
+
+        //! Has the operations of the socket run again in the next Phase 1, or all operations without memory for that
+        /** Called only by the thread itself
+        */
+        DLLLOCAL void recordWake(const std::string& sock_hash) noexcept;
 
         //! IDs of the operations needing their first continuePoll (empty cached_sock_hash)
         std::vector<uint64_t> new_entry_ids;
@@ -3638,6 +3681,14 @@ private:
         //! The index of the first command of \c quit_batch that was not processed
         size_t quit_batch_start = 0;
     };
+
+    //! Returns a WakeSocket command, or nullptr if there is no memory for it
+    DLLLOCAL static std::unique_ptr<MpscQueue<Command>::Node> makeWakeCommand(const std::string& sock_hash) noexcept;
+
+    //! Gives a command of makeWakeCommand() to a running thread, or wakes all of its operations without one
+    /** Called with the controller's lock held
+    */
+    DLLLOCAL void queueWakeLocked(IoThreadContext& t, std::unique_ptr<MpscQueue<Command>::Node> node) noexcept;
 
     //! Get the I/O thread index for a route key (hash-based affinity)
     /** The route key of an operation is that of its socket (see @ref getRouteKey()), so every operation on one

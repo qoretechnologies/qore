@@ -1558,7 +1558,7 @@ size_t qore_http_stream_value_body_size(const QoreValue& v) {
     }
 }
 
-void qore_http_stream_wake_socket(const std::string& sock_hash) {
+void qore_http_stream_wake_socket(const std::string& sock_hash) noexcept {
     if (sock_hash.empty()) {
         return;
     }
@@ -1568,9 +1568,14 @@ void qore_http_stream_wake_socket(const std::string& sock_hash) {
         return;
     }
     ctl->wakeSocket(sock_hash);
-    ExceptionSink xsink;
-    ctl->deref(&xsink);
-    xsink.clear();
+    ctl->derefNoThrow();
+}
+
+void qore_http_stream_wake_all_sockets() noexcept {
+    if (AsyncIoControllerPriv* ctl = qore_get_async_io_controller_if_exists()) {
+        ctl->wakeAllSockets();
+        ctl->derefNoThrow();
+    }
 }
 
 namespace {
@@ -1581,6 +1586,8 @@ struct HttpStreamWakeDeferralState {
     const std::string* own_hash = nullptr;
     //! set if the outermost deferral was made in a callback: every wake-up is dropped
     bool in_callback = false;
+    //! set if there was no memory to record a wake-up: all sockets are woken
+    bool all = false;
     std::vector<std::string> hashes;
 };
 thread_local HttpStreamWakeDeferralState http_stream_wake_deferral;
@@ -1604,17 +1611,17 @@ HttpStreamWakeDeferral::~HttpStreamWakeDeferral() {
     hashes.swap(http_stream_wake_deferral.hashes);
     http_stream_wake_deferral.own_hash = nullptr;
     http_stream_wake_deferral.in_callback = false;
+    if (http_stream_wake_deferral.all) {
+        http_stream_wake_deferral.all = false;
+        qore_http_stream_wake_all_sockets();
+        return;
+    }
     for (const std::string& h : hashes) {
-        try {
-            qore_http_stream_wake_socket(h);
-        } catch (...) {
-            // the credit is sent with the next event on the connection
-            assert(false);
-        }
+        qore_http_stream_wake_socket(h);
     }
 }
 
-bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) {
+bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) noexcept {
     HttpStreamWakeDeferralState& st = http_stream_wake_deferral;
     if (!st.depth) {
         return false;
@@ -1622,7 +1629,11 @@ bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) {
     // the I/O thread sends the credit of its own socket itself when the deferral ends
     if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash)
             && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
-        st.hashes.push_back(sock_hash);
+        try {
+            st.hashes.push_back(sock_hash);
+        } catch (const std::bad_alloc&) {
+            st.all = true;
+        }
     }
     return true;
 }
@@ -5480,42 +5491,43 @@ void Http2Session::unregisterStreamDrainWaiter(QoreObject* sock_obj, ExceptionSi
     }
 }
 
-void Http2Session::wakeStreamDrainWaiters() {
-    std::vector<QoreObject*> waiters;
+void Http2Session::wakeStreamDrainWaiters() noexcept {
     {
+        // mostly there is none
         std::lock_guard<std::mutex> lock(drain_waiters_mtx_);
-        waiters.reserve(drain_waiters_.size());
-        for (auto& [obj, count] : drain_waiters_) {
-            (void)count;
-            obj->ref();
-            waiters.push_back(obj);
+        if (drain_waiters_.empty()) {
+            return;
         }
     }
-    if (waiters.empty()) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(&xsink), &xsink);
-    ReferenceHolder<AsyncIoControllerPriv> ctrl(
-        ctl_obj
-            ? static_cast<AsyncIoControllerPriv*>(
-                (*ctl_obj)->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &xsink))
-            : nullptr,
-        &xsink);
-    if (!xsink && ctrl) {
-        for (QoreObject* obj : waiters) {
-            ctrl->wakeSocketByObject(obj, &xsink);
-            if (xsink) {
-                break;
+    // called in callbacks of nghttp2, which no exception may leave
+    try {
+        // made before the references are taken
+        ExceptionSink xsink;
+        std::vector<QoreObject*> waiters;
+        {
+            std::lock_guard<std::mutex> lock(drain_waiters_mtx_);
+            waiters.reserve(drain_waiters_.size());
+            for (auto& [obj, count] : drain_waiters_) {
+                (void)count;
+                obj->ref();
+                waiters.push_back(obj);
             }
         }
-    }
-    for (QoreObject* obj : waiters) {
-        obj->deref(&xsink);
-    }
-    if (xsink) {
-        xsink.clear();
+        // without a controller, there is no I/O thread to wake
+        AsyncIoControllerPriv* ctrl = qore_get_async_io_controller_if_exists();
+        for (QoreObject* obj : waiters) {
+            if (ctrl) {
+                ctrl->wakeSocketByObject(obj, &xsink);
+            }
+            obj->deref(&xsink);
+            xsink.clear();
+        }
+        if (ctrl) {
+            ctrl->derefNoThrow();
+        }
+    } catch (...) {
+        // no memory for the list of the waiters
+        qore_http_stream_wake_all_sockets();
     }
 }
 

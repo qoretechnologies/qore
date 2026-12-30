@@ -33,6 +33,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -50,7 +51,42 @@ DLLLOCAL void qore_dbg_ws_advance_budget_waited();
 DLLLOCAL size_t qore_http_stream_value_body_size(const QoreValue& v);
 
 //! Wakes the async I/O controller thread that serves the socket with the given hash, if it still exists
-DLLLOCAL void qore_http_stream_wake_socket(const std::string& sock_hash);
+/** Can be called in every thread, also in the step of an operation: the wake is only queued.  Without memory to queue
+    it, the thread runs all of its operations again (AsyncIoControllerPriv::wakeSocket()), so that no wake is lost.
+*/
+DLLLOCAL void qore_http_stream_wake_socket(const std::string& sock_hash) noexcept;
+
+//! Has the async I/O controller run the operations of all sockets again, if it exists; needs no memory
+/** For a caller that has no memory for the hash of its socket
+*/
+DLLLOCAL void qore_http_stream_wake_all_sockets() noexcept;
+
+//! A wake of a socket that is noted with a lock held and made after the lock is released; nothing here throws
+class HttpStreamPendingWake {
+public:
+    //! Notes the socket with the given I/O identity hash; without memory for the hash, all sockets are woken
+    DLLLOCAL void set(const std::string& sock_hash) noexcept {
+        try {
+            hash = sock_hash;
+        } catch (const std::bad_alloc&) {
+            all = true;
+        }
+    }
+
+    //! Makes the wake, if a socket was noted
+    DLLLOCAL void wake() const noexcept {
+        if (all) {
+            qore_http_stream_wake_all_sockets();
+        } else {
+            // does nothing without a hash
+            qore_http_stream_wake_socket(hash);
+        }
+    }
+
+private:
+    std::string hash;
+    bool all = false;
+};
 
 #ifdef DEBUG
 //! Adds bytes reported as consumed after their session was gone to the debug accounting
@@ -75,11 +111,7 @@ public:
         if (room) {
             room->store(true, std::memory_order_seq_cst);
         }
-        try {
-            qore_http_stream_wake_socket(route_key);
-        } catch (...) {
-            // the drain runs with the next event on the connection
-        }
+        qore_http_stream_wake_socket(route_key);
     }
 
 private:
@@ -110,9 +142,11 @@ public:
     DLLLOCAL ~HttpStreamWakeDeferral();
 
     //! Records a wake-up if a deferral is active on the thread
-    /** @return True if it was recorded (or dropped), False if the caller must wake the socket itself
+    /** Without memory to record it, all sockets are woken when the deferral ends.
+
+        @return True if it was recorded (or dropped), False if the caller must wake the socket itself
     */
-    DLLLOCAL static bool defer(const std::string& sock_hash);
+    DLLLOCAL static bool defer(const std::string& sock_hash) noexcept;
 
 private:
     bool outer;

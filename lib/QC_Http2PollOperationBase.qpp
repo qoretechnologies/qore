@@ -194,23 +194,21 @@ void Http2PollOperationPriv::endWithError() {
     ExceptionSink xsink;
     // the references of ended registrations are released after op_lock
     ReleasedRegistrations released(&xsink);
-    std::string wake_flush_hash;
+    HttpStreamPendingWake wake_flush;
     {
         AutoLocker al(op_lock);
         if (flush_cancelled) {
             flush_cancelled->store(true, std::memory_order_release);
             flush_cancelled.reset();
             if (sock) {
-                wake_flush_hash = sock->getIoIdentityHash();
+                wake_flush.set(sock->getIoIdentityHash());
             }
         }
         if (h2_state != H2ServerState::CLOSED) {
             setClosed(released, "the socket was closed or replaced while the operation waited for it");
         }
     }
-    if (!wake_flush_hash.empty()) {
-        qore_http_stream_wake_socket(wake_flush_hash);
-    }
+    wake_flush.wake();
 }
 
 bool qore_http2_server_poll_op_end_with_error(SocketPollOperationBase* op) {
@@ -255,7 +253,7 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
     ReleasedRegistrations released(xsink);
     // if a lightweight session flush operation was submitted on REQUEST_READY, stop it via its shared flag and wake
     // the socket after op_lock (qore#9967)
-    std::string wake_flush_hash;
+    HttpStreamPendingWake wake_flush;
     // true if another abort aborts the inner operation: this one returns once it is aborted
     bool wait_inner = false;
     {
@@ -273,7 +271,7 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
             flush_cancelled->store(true, std::memory_order_release);
             flush_cancelled.reset();
             if (sock) {
-                wake_flush_hash = sock->getIoIdentityHash();
+                wake_flush.set(sock->getIoIdentityHash());
             }
         }
         setClosed(released, "the operation was aborted");
@@ -282,9 +280,7 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
         persistent_session_queue = nullptr;
         persistent_session_queue_obj = nullptr;
     }
-    if (!wake_flush_hash.empty()) {
-        qore_http_stream_wake_socket(wake_flush_hash);
-    }
+    wake_flush.wake();
     if (inner) {
         ServerInnerAbortGate::End end(inner_abort_gate, op_lock);
 #ifdef DEBUG
@@ -392,7 +388,7 @@ void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
     // released after op_lock (qore#9678)
     ReferenceHolder<QoreHashNode> old_request(xsink);
     // stop any lightweight REQUEST_READY flush op before resuming reads so the main op is the sole reader (qore#9967)
-    std::string wake_flush_hash;
+    HttpStreamPendingWake wake_flush;
     {
         AutoLocker al(op_lock);
         if (h2_state == H2ServerState::REQUEST_READY && request_pending) {
@@ -412,7 +408,7 @@ void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
             flush_cancelled->store(true, std::memory_order_release);
             flush_cancelled.reset();
             if (sock) {
-                wake_flush_hash = sock->getIoIdentityHash();
+                wake_flush.set(sock->getIoIdentityHash());
             }
         }
         old_request = request;
@@ -421,9 +417,7 @@ void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
         empty_read_count = 0;
         h2_state = H2ServerState::READING;
     }
-    if (!wake_flush_hash.empty()) {
-        qore_http_stream_wake_socket(wake_flush_hash);
-    }
+    wake_flush.wake();
 }
 
 void Http2PollOperationPriv::cleanup(ExceptionSink* xsink) {

@@ -1063,26 +1063,17 @@ std::string qore_socket_async_io_route_key(const qore_socket_private* priv) {
     return tmp.c_str();
 }
 
-static void qore_socket_wake_async_controller(qore_socket_private* priv) {
-    if (qore_on_async_io_thread()) {
-        // the socket can be the one of another operation than the one whose step runs: the wake is queued for the
-        // next round of the thread that has the socket; no controller is created here
+//! Has the I/O thread of the socket run the socket's operations in its next round; can be called in every thread
+/** The wake is only queued, also on an I/O thread, where the socket can be the one of another operation than the one
+    whose step runs.  Nothing is done without a controller, as there is no I/O thread to wake then.
+*/
+static void qore_socket_wake_async_controller(const qore_socket_private* priv) noexcept {
+    try {
         qore_http_stream_wake_socket(qore_socket_async_io_route_key(priv));
-        return;
+    } catch (const std::bad_alloc&) {
+        // no memory for the key
+        qore_http_stream_wake_all_sockets();
     }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(&xsink), &xsink);
-    ReferenceHolder<AsyncIoControllerPriv> ctrl(
-        !xsink && ctl_obj
-            ? static_cast<AsyncIoControllerPriv*>(
-                (*ctl_obj)->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &xsink))
-            : nullptr,
-        &xsink);
-    if (!xsink && ctrl) {
-        ctrl->wakeSocket(qore_socket_async_io_route_key(priv));
-    }
-    xsink.clear();
 }
 
 class QoreSocketControllerPollable : public AsyncIoRoutedPollable {
@@ -3862,7 +3853,7 @@ public:
         // the stream credit granted for the data taken (issue #5820) is sent by the session's poll operation, which
         // the wake-up runs again
         if (credit_due) {
-            h2->sendStreamCredit(qore_socket_async_io_route_key(priv));
+            qore_socket_wake_async_controller(priv);
         }
         done = true;
         return nullptr;
