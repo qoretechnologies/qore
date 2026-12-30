@@ -1909,9 +1909,10 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         setTransformProof();
     }
 
-    #! Assigns the members of the class after deserialization: the deserializing code is the connection's creator
+    #! Sets the members of the class after deserialization: the deserializing code is the connection's creator
+    /** Nothing is taken from \a members: the only member that the class declares is transient
+    */
     private:internal deserializeMembers(hash<auto> members) {
-        self += members;
         setTransformProof();
     }
 

@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ConnectionProvider
+%requires Logger
+
+%exec-class ConnectionDeserializedCachesTest
+
+#! A logger that writes nothing and differs from a missing one only in the answer to isInfoEnabled()
+class MarkerLogger inherits LoggerWrapper {
+    bool isInfoEnabled() {
+        return True;
+    }
+}
+
+#! Verifies that a connection makes the values that it keeps for showing its header options itself
+class ConnectionDeserializedCachesTest inherits QUnit::Test {
+    constructor() : Test("ConnectionDeserializedCaches", "1.0", \ARGV) {
+        addTestCase("kept header options in the data are not shown", \keptHeaderTest());
+        addTestCase("a logger in the data is not used", \loggerTest());
+        addTestCase("values that the members do not accept are ignored", \otherTypeTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns a connection made from its own data, with values for the given members added to them
+    private HttpConnection restore(hash<auto> members) {
+        HttpConnection conn("caches", "test", "http://127.0.0.1:1", {"monitor": False}, {"headers": {"X-Note": "one"}});
+        # the connection and the values are written together, so that they have one index
+        hash<SerializationInfo> info = Serializable::serializeToData({"conn": conn, "members": members});
+        hash<auto> data = info._index{info._data._index}._members;
+        list<string> names = select keys info._index{data.conn._index}._class_data, $1 =~ /AbstractConnection$/;
+        assertEq(1, names.size(), "the data of the class are found");
+        info._index{data.conn._index}._class_data{names[0]} += info._index{data.members._index}._members;
+        if (m_options.verbose > 2) {
+            printf("%N\n", info);
+        }
+        # the values are in the data of the class under the names of the members
+        hash<auto> written = info._index{data.conn._index}._class_data{names[0]};
+        foreach hash<auto> i in (members.pairIterator()) {
+            assertTrue(written.hasKey(i.key), i.key + " is in the data");
+            hash<SerializationInfo> value = info;
+            value._data = written{i.key};
+            auto v = Serializable::deserialize(value);
+            if (i.value instanceof LoggerInterface) {
+                assertTrue(v.isInfoEnabled(), i.key + " is the marker");
+            } else {
+                assertEq(i.value, v, i.key + " has the value");
+            }
+        }
+        return cast<HttpConnection>(Serializable::deserialize(info).conn);
+    }
+
+    keptHeaderTest() {
+        # the values that the forms for the header options of this connection are built from: it has no credentials
+        hash<auto> sources = {
+            "secrets": (),
+            "passwords": (),
+            "usernames": (),
+            "client_ids": (),
+            "client_secrets": (),
+            "url_username": NOTHING,
+            "url_password": NOTHING,
+            "extra": (),
+        };
+        HttpConnection conn = restore({
+            "redaction_cache": {
+                "sources": sources,
+                "ctx": {"secrets": False},
+                "hdr_in": {"headers": {"X-Note": "one"}},
+                "hdr_out": {"headers": {"X-Note": "from the data"}},
+            },
+        });
+        assertEq("one", conn.getInfo().opts.headers."X-Note");
+        # also when the connection has kept them itself
+        assertEq("one", conn.getInfo().opts.headers."X-Note");
+    }
+
+    loggerTest() {
+        HttpConnection conn = restore({"logger": new MarkerLogger()});
+        assertFalse(conn.isInfoEnabled(), "the connection has no logger");
+    }
+
+    otherTypeTest() {
+        HttpConnection conn = restore({
+            "redaction_cache_lock": "text",
+            "redaction_cache": "text",
+            "credential_redaction_cache": "text",
+        });
+        assertEq("one", conn.getInfo().opts.headers."X-Note");
+    }
+}
