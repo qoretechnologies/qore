@@ -41,11 +41,12 @@ class DataProviderSandboxState {
         */
         static hash<string, bool> uncontrolled_modules = {};
 
-        #! The modules that registered a deferred app that is not initialized yet: module name -> app name -> True
+        #! The modules with a deferred app that is not initialized yet: module name -> app name -> module path
         /** Its declarations are not known yet; read without a lock by DataProviderSandboxCheck, changed only by
-            setAppPending()
+            setAppPending() and clearAppPending().  An app whose initialization failed stays here until it is registered
+            or removed
         */
-        static hash<string, hash<string, bool>> pending_modules = {};
+        static hash<string, hash<string, string>> pending_modules = {};
 
         #! Incremented after each change of @ref uncontrolled_modules or @ref pending_modules, so that
         #! DataProviderSandboxCheck objects can cache their decision
@@ -1042,28 +1043,30 @@ class DataProviderSandboxState {
         });
     }
 
-    #! The module's deferred app is now, or is no longer, pending
+    #! The module's deferred app is now pending
     /** No cancellation point; see setModuleUncontrolled()
 
         @param module_name the module that registered the app
         @param app the app
-        @param pending @ref True if the app is pending, @ref False if it was initialized or removed
+        @param module_path the path of the module
     */
-    static setAppPending(string module_name, string app, bool pending) {
+    static setAppPending(string module_name, string app, string module_path) {
         defer_thread_cancel(sub () {
             AutoLock al(lck);
-            if (pending) {
-                pending_modules{module_name}{app} = True;
-            } else {
-                if (!exists pending_modules{module_name}{app}) {
-                    return;
-                }
-                remove pending_modules{module_name}{app};
-                if (!pending_modules{module_name}) {
-                    remove pending_modules{module_name};
-                }
-            }
+            pending_modules{module_name}{app} = module_path;
             ++generation;
+        });
+    }
+
+    #! Returns the modules in which the app is pending: module path -> module name
+    /** No cancellation point: the catalog calls it between the walk of the values of an app and the record of the app
+    */
+    static hash<string, string> getPendingOwners(string app) {
+        return defer_thread_cancel(hash<string, string> sub () {
+            AutoLock al(lck);
+            hash<string, string> rv = {};
+            map rv{$1.value{app}} = $1.key, pending_modules.pairIterator(), exists $1.value{app};
+            return rv;
         });
     }
 
@@ -1091,8 +1094,8 @@ class DataProviderSandboxState {
     }
 
     #! Returns the deferred apps of the given modules that are still pending
-    static hash<string, bool> getPendingApps(list<string> modules) {
-        hash<string, bool> rv = {};
+    static hash<string, string> getPendingApps(list<string> modules) {
+        hash<string, string> rv = {};
         map rv += pending_modules{$1}, modules, pending_modules{$1};
         return rv;
     }

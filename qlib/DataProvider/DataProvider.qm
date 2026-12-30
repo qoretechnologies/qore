@@ -2626,6 +2626,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       reader that must not wait, as sandboxed code that is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR or
       \c SHARED-INIT-CYCLE then, as while other registrations of the application run
       (<a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
+    - an app that a module registers with
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"
+      belongs to this module also if the lookup of its connection scheme registers it, or a call after its
+      initialization failed;
+      @ref DataProvider::DataProviderActionCatalog::getModulePathsForApp() "DataProviderActionCatalog::getModulePathsForApp()"
+      returned nothing for such an app before
+    - a deferred app of a module stays registered, with its actions, if it is initialized while another module is loaded
+      whose load then fails
 
     @section dataprovider_v3_78 DataProvider v3.78
     - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare

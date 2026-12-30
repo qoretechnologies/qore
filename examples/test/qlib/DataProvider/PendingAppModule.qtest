@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class PendingAppModuleTest
+
+#! Tests that a deferred app belongs to the module that registered it, however it is initialized
+public class PendingAppModuleTest inherits QUnit::Test {
+    constructor() : Test("module of a deferred app", "1.0") {
+        addTestCase("an app that the lookup of its connection scheme registers", \schemeLookupTest());
+        addTestCase("an app that is registered by a direct call", \directCallTest());
+        addTestCase("an app that is registered after its initialization failed", \failedInitTest());
+        addTestCase("the module of an earlier registration", \earlierModuleTest());
+        addTestCase("the modules of deferred apps are internal", \internalStateTest());
+        set_return_value(main());
+    }
+
+    schemeLookupTest() {
+        load_module(normalize_dir(get_script_dir()) + "/PendingLookupExternalIoFixture.qm");
+        string app = "QoreTestPendingLookupApp";
+        AbstractConnection other = Class::forName("PendingLookupOtherConnection").newObject();
+
+        # the app is registered by its scheme, and not by the catalog
+        assertTrue(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()), "premise: the app is known");
+        assertNothing((select DataProviderActionCatalog::getAllAppsNoInit(), $1.name == app)[0],
+            "premise: the app is deferred");
+        assertTrue(exists ConnectionSchemeCache::getScheme("qoretestpendinglookup"), "the scheme is registered");
+        assertTrue((select DataProviderActionCatalog::getAllAppsNoInit(), $1.name == app)[0].external_io,
+            "the app is registered");
+        assertEq(("PendingLookupExternalIoFixture.qm",),
+            (map basename($1), DataProviderActionCatalog::getModulePathsForApp(app)) ?? (), "the module of the app");
+
+        SandboxManager sm();
+        sm.blockPrivateNetworks();
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("auto sub through(code c) { return c(); }", "pending-app-module-sandbox");
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", app, sub () {
+            p.callFunction("through", sub () { other.get(); });
+        }, NOTHING, "another connection of the module");
+        assertEq("PendingLookupClient", other.get().className(), "trusted code");
+    }
+
+    directCallTest() {
+        string module_path = "/no/such/directory/PendingAppModuleTestOwner.qm";
+        foreach *string path in ((module_path, NOTHING)) {
+            string label = path ? "with a module" : "without a module";
+            hash<DataProviderAppInfo> app = getApp("QoreTestPendingDirect" + (path ? "Owned" : "Unowned"));
+            bool run = False;
+            DataProviderActionCatalog::registerPendingApp(app.name, sub () { run = True; }, path);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            DataProviderActionCatalog::registerApp(app);
+            assertEq(path ? (path,) : (), DataProviderActionCatalog::getModulePathsForApp(app.name) ?? (), label);
+            assertEq(app.name, DataProviderActionCatalog::getAppEx(app.name).name, label + ": registered");
+            assertFalse(run, label + ": the deferred registration is not needed any more");
+        }
+    }
+
+    failedInitTest() {
+        string module_path = "/no/such/directory/PendingAppModuleTestFailed.qm";
+        hash<DataProviderAppInfo> app = getApp("QoreTestPendingFailed");
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            ++runs;
+            throw "TEST-ERROR", "the initialization fails";
+        }, module_path);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        assertNothing(DataProviderActionCatalog::getApp(app.name), "the app is not registered");
+        assertEq(1, runs, "premise: the initialization ran");
+        DataProviderActionCatalog::registerApp(app);
+        assertEq((module_path,), DataProviderActionCatalog::getModulePathsForApp(app.name) ?? ());
+        assertEq(1, runs, "the failed initialization does not run again");
+    }
+
+    #! an app that is removed and registered by another module does not count for the first one any more
+    earlierModuleTest() {
+        hash<DataProviderAppInfo> app = getApp("QoreTestPendingEarlier");
+        app.external_io = True;
+        list<string> modules = ("PendingAppModuleTestFirst", "PendingAppModuleTestSecond");
+        foreach string module_name in (modules) {
+            string other = modules[$# ? 0 : 1];
+            string path = "/no/such/directory/" + module_name + ".qm";
+            DataProviderActionCatalog::registerPendingApp(app.name, sub () {}, path);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            DataProviderActionCatalog::registerApp(app);
+            assertEq((path,), DataProviderActionCatalog::getModulePathsForApp(app.name) ?? (), module_name);
+            assertThrows("APP-SANDBOX-ACCESS-DENIED", app.name, \DataProviderActionCatalog::checkModuleSandboxAccess(),
+                ("object", "test", module_name, True), module_name);
+            # not refused
+            DataProviderActionCatalog::checkModuleSandboxAccess("object", "test", other, True);
+        }
+        map DataProviderActionCatalog::checkModuleSandboxAccess("object", "test", $1, True), modules;
+    }
+
+    #! neither a sandboxed Program nor another one can read or change them
+    internalStateTest() {
+        foreach bool sandboxed in ((True, False)) {
+            foreach string src in (("DataProvider::DataProviderSandboxState::getPendingOwners('x');",
+                    "auto x = DataProvider::DataProviderSandboxState::pending_modules;",
+                    "DataProvider::DataProviderSandboxState::clearAppPending('x');")) {
+                Program p(PO_NEW_STYLE);
+                p.loadModule("DataProvider");
+                if (sandboxed) {
+                    SandboxManager sm();
+                    p.setSandboxManager(sm);
+                }
+                assertThrows("PARSE-EXCEPTION", "DataProviderSandboxState", \p.parse(), (src, "internal"), src);
+            }
+        }
+    }
+
+    private hash<DataProviderAppInfo> getApp(string name) {
+        return <DataProviderAppInfo>{
+            "name": name,
+            "display_name": "Deferred app",
+            "short_desc": "deferred app",
+            "desc": "deferred app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "test",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        };
+    }
+}

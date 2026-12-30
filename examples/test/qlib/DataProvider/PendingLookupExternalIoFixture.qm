@@ -1,0 +1,90 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PendingLookupExternalIoFixture.qm registers a deferred app with external I/O that is not sandbox-aware, whose
+# connection scheme is deferred as well and registers the app, for PendingAppModule.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+
+%requires DataProvider >= 3.12
+%requires ConnectionProvider >= 3.1
+
+module PendingLookupExternalIoFixture {
+    version = "1.0";
+    desc = "deferred app registered by the lookup of its connection scheme";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProviderActionCatalog::registerPendingApp(PendingLookupConnection::AppName,
+            \PendingLookupConnection::startApp());
+        ConnectionSchemeCache::registerPendingScheme(PendingLookupConnection::Scheme,
+            \PendingLookupConnection::startApp());
+    };
+}
+
+#! The object that the connections of the fixture return
+public class PendingLookupClient {
+}
+
+#! The connection of the deferred app
+public class PendingLookupConnection inherits AbstractConnection {
+    public {
+        const AppName = "QoreTestPendingLookupApp";
+
+        const Scheme = "qoretestpendinglookup";
+
+        const ConnectionScheme = <ConnectionSchemeInfo>{
+            "display_name": "Deferred app fixture",
+            "short_desc": "Deferred app fixture",
+            "desc": "Deferred app fixture",
+            "schemes": {Scheme: True},
+            "base_scheme_map": {Scheme: Scheme},
+            "cls": Class::forName("PendingLookupConnection"),
+        };
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
+    }
+
+    #! Registers the scheme and the app
+    static startApp() {
+        ConnectionSchemeCache::registerScheme(Scheme, ConnectionScheme);
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": AppName,
+            "display_name": AppName,
+            "short_desc": "deferred app fixture",
+            "desc": "deferred app fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "scheme": Scheme,
+            "logo": "fixture",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "fixture.svg",
+        } + {"external_io": True}));
+    }
+
+    string getType() {
+        return Scheme;
+    }
+
+    private PendingLookupClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new PendingLookupClient();
+    }
+}
+
+#! Another connection of the module, which is not one of the app
+public class PendingLookupOtherConnection inherits AbstractConnection {
+    constructor() : AbstractConnection({
+        "name": "pending-lookup-other",
+        "desc": "another connection of the module",
+        "url": "qoretestpendinglookupother://localhost",
+    }) {
+    }
+
+    string getType() {
+        return "qoretestpendinglookupother";
+    }
+
+    private PendingLookupClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new PendingLookupClient();
+    }
+}

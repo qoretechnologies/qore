@@ -2467,7 +2467,9 @@ public class DataProviderActionCatalog {
         @param init the initialization code that will register the app
         @param module_context optional module path to associate with the app while running \a init; with an empty path
         the app belongs to no module, also when \a init runs while a module is being loaded; only code that no sandbox
-        governs may name a module other than the one that its registration belongs to (since %DataProvider 3.14)
+        governs may name a module other than the one that its registration belongs to (since %DataProvider 3.14); the
+        app belongs to this module also if another call registers it, as the lookup of its connection scheme does
+        (since %DataProvider 3.79)
 
         Code that a sandbox governs (also under a policy barrier) cannot register a pending app, as it registers no
         app (see registerApp()); for a sandboxed reader, the registrations that trusted code made run on a catalog
@@ -2549,7 +2551,7 @@ public class DataProviderActionCatalog {
         }
 
         DataProviderActionCatalog::keepUntilUnlocked(initmap{app});
-        initmap{app} = {
+        hash<auto> registration = {
             "init": DataProviderActionCatalog::makeLazyCall(init),
             "kind": "app",
             "app": app,
@@ -2559,10 +2561,12 @@ public class DataProviderActionCatalog {
             "registrant": DataProviderActionCatalog::addPendingRegistrant(app),
         };
         # its declarations are not known until it is initialized: a sandboxed caller of an object of the module
-        # initializes it first (see DataProviderSandboxCheck)
+        # initializes it first (see DataProviderSandboxCheck).  Set before the app is pending, so that an exception
+        # cannot leave a pending app that the check does not know
         if (owner.firstKey().val()) {
-            DataProviderSandboxState::setAppPending(owner.firstValue(), app, True);
+            DataProviderSandboxState::setAppPending(owner.firstValue(), app, owner.firstKey());
         }
+        initmap{app} = registration;
         string registrant_name = initmap{app}.registrant.firstValue() ?? "";
         expected_initialization_map{app}{""} = registrant_name;
         remove unregistered_init_map{app};
@@ -4974,8 +4978,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 if (existing_cmp == incoming_cmp) {
                     if (owner.firstKey().val()) {
                         bool new_owner = !appmodmap{app.name}{owner.firstKey()};
-                        appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
+                        # first, as below
                         DataProviderActionCatalog::addExternalIoModuleApp(existing_app, owner.firstValue());
+                        appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
                             actionmodmap{app.name}{mac_name}{owner.firstKey()} = owner.firstValue();
@@ -5014,6 +5019,18 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 throw "APP-ERROR", sprintf("Application %y already registered: %y", app.name, existing_app);
             }
             DataProviderActionCatalog::publishForCatalog(app.name, app, needs_lock);
+            # the other modules that registered the app as pending: they own it, also if another call registers it than
+            # the one that the catalog makes for the pending registration: that of the lookup of its connection scheme,
+            # for example, or one after a failed initialization, which have no module, or that of another module
+            hash<string, string> pending_owners = DataProviderActionCatalog::getPendingOwners(app.name)
+                - (owner.firstKey() ?? "");
+            # its declarations are recorded for its modules before the app is stored: a stop of the thread meanwhile
+            # leaves no app whose modules are not checked
+            if (owner.firstKey().val()) {
+                DataProviderActionCatalog::addExternalIoModuleApp(app, owner.firstValue());
+            }
+            map DataProviderActionCatalog::addExternalIoModuleApp(app, $1.value), pending_owners.pairIterator();
+
             # initmap is keyed by app name (string), not by the DataProviderAppInfo hash —
             # the previous `remove initmap{app}` was a silent no-op (Qore even warns about it
             # at parse time: "cannot be converted to a string, will always evaluate to an empty
@@ -5028,14 +5045,18 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             ++catalog_revision;
             DataProviderActionCatalog::clearSuccessfulInitializationState(
                 app.name, NOTHING);
+            hash<string, string> app_owners = pending_owners;
             if (owner.firstKey().val()) {
-                appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
-                DataProviderActionCatalog::addExternalIoModuleApp(app, owner.firstValue());
+                app_owners += owner;
+            }
+            if (app_owners) {
+                appmodmap{app.name} += app_owners;
             }
             # after its declarations are recorded, so that no check sees the module neither pending nor decided
             DataProviderSandboxState::clearAppPending(app.name);
 
             DataProviderActionCatalog::addContributor(app.name, owner);
+            map DataProviderActionCatalog::addContributor(app.name, {$1.key: $1.value}), pending_owners.pairIterator();
 
             # decide whether to auto-register the framework-injected "Make an API call" action for
             # this app. Positive REST detection: inject iff the connection scheme's `cls` inherits
@@ -10278,6 +10299,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         module-load transaction (see ImplicitModuleTransaction::add()), which undoes all contributions of the module
         to the app if its load fails.
 
+        A module that is not the one being loaded on this thread gets no closure: the transaction is the one of another
+        module, whose failure does not undo what this module contributes.  This is the module of a deferred
+        registration that runs, or of a pending app that is registered, while another module is loaded.  If the load
+        of the module itself fails meanwhile, the closure of its pending registration undoes it (see
+        addPendingRegistrant()).
+
         Dynamic apps are registered at runtime, outside any module-load transaction, and are removed explicitly with
         deregisterDynamicApp(): no closure is added for them, as it would never be drained.
 
@@ -10296,9 +10323,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         # the closure is for this registration of the app only, not for a later one of the same name
         int serial = app_serials{name};
-        ImplicitModuleTransaction::add(sub () {
-            DataProviderActionCatalog::rollbackContributor(name, serial, path);
-        });
+        if (path == "" || path == get_module_context_path()) {
+            ImplicitModuleTransaction::add(sub () {
+                DataProviderActionCatalog::rollbackContributor(name, serial, path);
+            });
+        }
         # after the closure is added, so that no module is recorded without its rollback; if the closure cannot be
         # added, the app stays registered without this contributor
         app_contributors{name}{path} = True;
@@ -13390,6 +13419,22 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return h && !(name.val() && get_module_hash(){name}.init_failed);
     }
 
+    #! Returns the modules in which an app is pending, without those whose initialization failed
+    /** The pending app of such a module is dropped (see isPending())
+
+        @return the path and the name of each module; see registrationOwner()
+    */
+    private:internal static hash<string, string> getPendingOwners(string app) {
+        hash<string, string> owners = DataProviderSandboxState::getPendingOwners(app);
+        if (!owners) {
+            return owners;
+        }
+        hash<auto> modules = get_module_hash();
+        hash<string, string> rv = {};
+        map rv{$1.key} = $1.value, owners.pairIterator(), !modules{$1.value}.init_failed;
+        return rv;
+    }
+
     #! Drops a pending registration, taken out to be run, if the initialization of the module that made it failed
     /** @return @ref True if it was dropped, with what its initialization registered for the app and the module
     */
@@ -13441,7 +13486,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     ++catalog_revision;
                 }
                 if (h.module_context.val()) {
-                    DataProviderSandboxState::setAppPending(h.module_owner, h.app, True);
+                    DataProviderSandboxState::setAppPending(h.module_owner, h.app, h.module_context);
                 }
                 return True;
             }
