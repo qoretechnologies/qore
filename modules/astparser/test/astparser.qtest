@@ -515,6 +515,7 @@ sub test() {
         addTestCase("Hover doc comments", \testHoverDocComments());
         addTestCase("deprecated with a message", \testDeprecatedMessage());
         addTestCase("root-qualified cast<> types", \testRootQualifiedCast());
+        addTestCase("scoped find references and receiver filtering", \testScopedFindReferences());
         addTestCase("List assignments with generic types", \testListAssignmentGenericTypes());
         addTestCase("type names, top-level locals and self (qore#9591)", \testTypeNamesLocalsAndSelf());
 %endif
@@ -4786,5 +4787,70 @@ sub broken(int x) {
         assertEq(0, parser.getErrorCount(), "root-qualified cast<> parses without errors");
         string text = treeText(tree);
         assertEq(5, (text =~ x/(\(cast_expression)/g).size(), text);
+    }
+
+    #! issue #9443: scoped/lexical findReferences, getReferenceScope, relatedTypes, and skippedUntyped
+    testScopedFindReferences() {
+        string code = "%modern\n"
+            + "hashdecl MyH { int total; }\n"
+            + "class Base { public { int total; } int g() { return self.total + total; } }\n"
+            + "class Sub inherits Base { int h() { return total; } }\n"
+            + "class Other { public { int total; } int o() { return total; } }\n"
+            + "int sub total() { return 1; }\n"
+            + "sub run(Base b, Sub s, Other o, auto u, hash<MyH> mh) {\n"
+            + "    int total = 10;\n"
+            + "    {\n"
+            + "        int total = 20;\n"
+            + "        int a = total;\n"
+            + "    }\n"
+            + "    hash<auto> h1 = {total: 1, (total): 2};\n"
+            + "    hash<MyH> h2 = <MyH>{total: 3};\n"
+            + "    int r = b.total + s.total + o.total + u.total + mh.total;\n"
+            + "}\n";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertTrue(exists tree);
+        AstTreeSearcher searcher();
+
+        # getReferenceScope on local, function, member, hash key
+        *hash<auto> scLocal = searcher.getReferenceScope(tree, 7, 8);
+        assertEq("local", scLocal.scope);
+        assertEq("local", scLocal.kind);
+
+        *hash<auto> scFn = searcher.getReferenceScope(tree, 5, 8);
+        assertEq("global", scFn.scope);
+        assertEq("top_level", scFn.kind);
+
+        *hash<auto> scMem = searcher.getReferenceScope(tree, 2, 26);
+        assertEq("member", scMem.kind);
+        assertEq("Base", scMem.owner);
+
+        *hash<auto> scKey = searcher.getReferenceScope(tree, 12, 21);
+        assertEq(True, scKey.is_hash_key);
+
+        # Local outer total (line 7 col 8): decl (line 7) + computed key (line 12); excludes inner block & plain key
+        *list<auto> localRefs = searcher.findReferences(tree, "file:///t.q", 7, 8, True);
+        assertEq((7, 12), (map $1.range.start.line, localRefs));
+
+        # Function total() (line 5 col 8) with includeDecl=False: 0 refs (empty list, NOT nothing!)
+        *list<auto> fnNoDecl = searcher.findReferences(tree, "file:///t.q", 5, 8, False);
+        assertTrue(exists fnNoDecl);
+        assertEq(0, fnNoDecl.size());
+
+        # Member Base::total with relatedTypes=("Base", "Sub") and skippedUntyped tracking
+        *hash<auto> skipped;
+        *list<auto> memRefs = searcher.findReferencesCrossDoc(tree, "file:///t.q", 2, 26, True, NOTHING,
+            ("Base", "Sub"), \skipped);
+        # Matches: decl (line 2), self.total (line 2), bare total (line 2), Sub bare total (line 3),
+        # b.total (line 14), s.total (line 14) => 6 refs; excludes Other, o.total, mh.total, u.total
+        assertEq(6, memRefs.size(), sprintf("expected 6 Base/Sub member refs, got %y", memRefs));
+        assertEq({"file:///t.q": 1}, skipped, "u.total must be counted in skippedUntyped");
+
+        # Hashdecl MyH::total (line 1 col 19): decl (line 1), <MyH>{total: 3} (line 13), mh.total (line 14)
+        *hash<auto> hdSkipped;
+        *list<auto> hdRefs = searcher.findReferencesCrossDoc(tree, "file:///t.q", 1, 19, True, NOTHING,
+            ("MyH",), \hdSkipped);
+        assertEq((1, 13, 14), (map $1.range.start.line, hdRefs));
+        assertEq({"file:///t.q": 1}, hdSkipped);
     }
 }

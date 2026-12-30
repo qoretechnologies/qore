@@ -30,6 +30,8 @@
 
 #include <cstring>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <tree_sitter/api.h>
@@ -253,6 +255,11 @@ public:
         bool isHashKey = false;
     };
 
+    struct MemberRefContext {
+        std::unordered_set<std::string> relatedTypes;
+        std::unordered_map<std::string, int>* skippedUntyped = nullptr;
+    };
+
     //! Classify the identifier at position (0-indexed) to determine candidate file scope.
     static bool getReferenceScope(
         const AstParseResult* result,
@@ -329,7 +336,8 @@ public:
         uint32_t line, uint32_t col,
         bool includeDecl,
         const std::vector<DocumentRef>& otherDocs,
-        CSTCancelCheck& cancel);
+        CSTCancelCheck& cancel,
+        const MemberRefContext* memberCtx = nullptr);
 
     //! Collect semantic tokens from the parse tree.
     /** Walks the tree classifying nodes into semantic token types.

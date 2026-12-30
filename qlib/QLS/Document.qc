@@ -339,11 +339,12 @@ public class Document {
         @return list of {uri, range} locations, or NOTHING
     */
     *list<auto> findReferencesCrossDoc(hash<auto> Position, bool includeDecl,
-            *hash<auto> otherDocs) {
+            *hash<auto> otherDocs, *list<string> relatedTypes,
+            *reference<hash<auto>> skippedUntyped) {
         AstTreeSearcher searcher();
         if (tree) {
             return searcher.findReferencesCrossDoc(tree, uri, Position.line,
-                Position.character, includeDecl, otherDocs);
+                Position.character, includeDecl, otherDocs, relatedTypes, \skippedUntyped);
         }
         return NOTHING;
     }

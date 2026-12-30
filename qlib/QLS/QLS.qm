@@ -347,6 +347,11 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
 
 
     @section qls_v1_0_4 v1.0.4
+    - scoped and filtered @c textDocument/references, @c codeLens/resolve, @c textDocument/rename, and
+      @c callHierarchy/incomingCalls so they search only files in the target symbol's load scope, exclude
+      shadowed locals, hash keys, named-argument labels, and unrelated typed receivers, and warn on
+      @c textDocument/rename when untyped receivers are skipped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9443">issue 9443</a>)
     - the internal cleanup that takes a lock also completes in a thread that is canceled
       (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 

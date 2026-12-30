@@ -4959,10 +4959,27 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         Document doc = documents{uri};
 
         # Get all references (include declaration) via cross-doc search
-        *list<auto> refs = findReferencesCrossDoc(doc, request.params.position, True);
+        *hash<auto> skippedUntyped;
+        *list<auto> refs = findReferencesCrossDoc(doc, request.params.position, True, NOTHING, \skippedUntyped);
         if (!exists refs) {
-            # Fall back to single-doc references
             refs = doc.findReferences(request.params.position, True);
+        }
+        if (skippedUntyped) {
+            int totalSkipped = 0;
+            list<string> fileNames = ();
+            foreach string skUri in (sort(keys skippedUntyped)) {
+                totalSkipped += skippedUntyped{skUri};
+                string fname = skUri;
+                try { fname = basename(Document::getFilePath(skUri)); } catch () {}
+                push fileNames, sprintf("%s (%d)", fname, skippedUntyped{skUri});
+            }
+            if (fileNames.size() > 5) {
+                fileNames = fileNames[0..4] + (sprintf("and %d more", fileNames.size() - 5),);
+            }
+            string symName = QLSServer::getIdentifierAt(doc, request.params.position) ?? "";
+            push messagesToSend, Notification::showMessage(jsonRpcVer, MessageType.Warning,
+                sprintf("Rename of %y skipped %d occurrence(s) on untyped receiver(s) in %d file(s): %s",
+                    symName, totalSkipped, skippedUntyped.size(), join(", ", fileNames)));
         }
 
         if (!refs) {
@@ -6169,7 +6186,9 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         # Determine whether stdModuleIndex could be relevant (origin is in stdModuleIndex, or
         # cursor is on an unresolved reference in a file that %requires external modules/files)
         bool inStd = exists stdModuleIndex{uri};
-        if (!inStd && stdModuleIndexLoaded && info && info.kind == "unresolved") {
+        bool needForwardSeed = info && (info.kind == "unresolved"
+            || (info.kind == "member" && info.scope != "module"));
+        if (!inStd && stdModuleIndexLoaded && needForwardSeed) {
             hash<FileLoadInfo> docLi = FileIndex::extractLoadInfo(uri, doc.getText());
             if (docLi.requiredModules || docLi.requiredUris) {
                 inStd = True;
@@ -6205,7 +6224,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         # If the cursor is on an unresolved use (e.g. call to a library/module/included symbol),
         # seed only from declaring files actually visible forward from uri (never unrelated scripts).
         list<string> seedUris = (uri,);
-        if (info && info.kind == "unresolved") {
+        if (needForwardSeed) {
             hash<string, bool> fwd = {};
             list<string> fq = (uri,);
             fwd{uri} = True;
@@ -6258,13 +6277,16 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 if (furi == uri) {
                     continue;
                 }
+                string seedSym = (info.kind == "member" && info.owner) ? info.owner : name;
                 if (exists documents{furi}) {
-                    if (documents{furi}.getTree() && documents{furi}.findMatchingSymbols(name, True, True)) {
+                    if (documents{furi}.getTree()
+                            && (documents{furi}.findMatchingSymbols(seedSym, True, True)
+                                || (seedSym != name && documents{furi}.findMatchingSymbols(name, True, True)))) {
                         push seedUris, furi;
                     }
                 } else {
                     *FileIndex idx = workspaceIndex{furi} ?? (inStd ? stdModuleIndex{furi} : NOTHING);
-                    if (idx && idx.declares(name)) {
+                    if (idx && (idx.declares(seedSym) || (seedSym != name && idx.declares(name)))) {
                         push seedUris, furi;
                     }
                 }
@@ -6411,13 +6433,69 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         @return list of {uri, range} locations, or @ref nothing
     */
+    #! Collects the class inheritance family (ancestors and descendants) for a type name
+    private:internal list<string> getRelatedTypeFamily(string ownerType, bool includeStd) {
+        hash<string, hash<string, bool>> adj = {};
+        code addEdge = sub (string child, string parent) {
+            string c = FileIndex::getLastComponent(child);
+            string p = FileIndex::getLastComponent(parent);
+            if (c && p && c != p) {
+                adj{c}{p} = True;
+                adj{p}{c} = True;
+            }
+        };
+        foreach FileIndex idx in (workspaceIndex.iterator()) {
+            foreach hash<IndexedClass> cls in (idx.getClasses()) {
+                map addEdge(cls.name, $1), cls.parents;
+            }
+        }
+        if (includeStd && stdModuleIndexLoaded) {
+            foreach FileIndex idx in (stdModuleIndex.iterator()) {
+                foreach hash<IndexedClass> cls in (idx.getClasses()) {
+                    map addEdge(cls.name, $1), cls.parents;
+                }
+            }
+        }
+        foreach Document d in (documents.iterator()) {
+            if (!d.getTree()) {
+                continue;
+            }
+            foreach hash<auto> sym in (d.findSymbols(True, True)) {
+                if (sym.kind == ASTSymbolKind.Class) {
+                    *list<string> ps = d.getSuperclassNames(sym.location.range.start);
+                    if (ps) {
+                        map addEdge(sym.name, $1), ps;
+                    }
+                }
+            }
+        }
+        string seed = FileIndex::getLastComponent(ownerType);
+        hash<string, bool> visited = {seed: True};
+        list<string> q = (seed,);
+        for (int qi = 0; qi < q.size(); ++qi) {
+            foreach string nb in (keys adj{q[qi]}) {
+                if (!visited{nb}) {
+                    visited{nb} = True;
+                    push q, nb;
+                }
+            }
+        }
+        return q;
+    }
+
     private:internal *list<auto> findReferencesCrossDoc(Document doc, hash<auto> position, bool includeDecl,
-            *reference<hash<string, Document>> searchedDocs) {
+            *reference<hash<string, Document>> searchedDocs, *reference<hash<auto>> skippedUntyped) {
         int startVersion = doc.getVersion();
+        *hash<auto> scopeInfo = doc.getReferenceScope(position);
         hash<string, int> openVersions = {};
-        hash<string, Document> docs = getReferenceCandidates(doc, position, NOTHING, \openVersions);
+        hash<string, Document> docs = getReferenceCandidates(doc, position, scopeInfo, \openVersions);
         searchedDocs = docs;
-        *list<auto> rv = doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs));
+        *list<string> relatedTypes;
+        if (scopeInfo && scopeInfo.kind == "member" && scopeInfo.owner) {
+            relatedTypes = getRelatedTypeFamily(scopeInfo.owner, exists stdModuleIndex{doc.getUri()});
+        }
+        *list<auto> rv = doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs),
+            relatedTypes, \skippedUntyped);
         if (doc.getVersion() != startVersion) {
             throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
         }

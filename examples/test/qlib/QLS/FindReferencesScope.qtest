@@ -1,0 +1,518 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires json
+%requires astparser
+%requires QLS
+
+%exec-class FindReferencesScopeTest
+
+public class FindReferencesScopeTest inherits QUnit::Test {
+    private {
+        int reqId = 0;
+    }
+
+    constructor() : Test("QLS FindReferencesScope", "1.0") {
+        addTestCase("issue example with std modules indexed (refs, codelens, rename)", \testIssueExampleWithStdModules());
+        addTestCase("local variable same name and single-callable scope", \testLocalVariableScope());
+        addTestCase("shadowing in nested block", \testNestedBlockShadowing());
+        addTestCase("hash keys vs computed keys vs typed hash literals", \testHashKeysAndTypedHash());
+        addTestCase("our and thread_local inside blocks and list forms", \testOurAndThreadLocalInBlock());
+        addTestCase("private:internal member across split module vs external caller", \testPrivateInternalSplitModule());
+        addTestCase("bidirectional %include and unrelated script isolation", \testBidirectionalIncludeAndIsolation());
+        addTestCase("member on typed, subclass, unrelated, and untyped receivers + rename warning", \testMembersReceiversAndRenameWarning());
+        addTestCase("zero-result fallback does not pollute results", \testZeroResultFallback());
+        addTestCase("open file changing updates references and cancels mid-search", \testOpenFileChangesAndCancellation());
+
+        set_return_value(main());
+    }
+
+    private hash<auto> makeReq(string method, *hash<auto> params) {
+        return {
+            "jsonrpc": "2.0",
+            "id": ++reqId,
+            "method": method,
+            "params": params,
+        };
+    }
+
+    private *hash<auto> callReq(QLS::QLSServer server, string method, *hash<auto> params) {
+        softlist<auto> resps = server.handleRequest(make_json(makeReq(method, params)));
+        if (!resps || !resps[0]) {
+            return NOTHING;
+        }
+        return parse_json(resps[0]);
+    }
+
+    private notify(QLS::QLSServer server, string method, *hash<auto> params) {
+        hash<auto!> msg = {"jsonrpc": "2.0", "method": method};
+        if (exists params) {
+            msg.params = params;
+        }
+        server.handleRequest(make_json(msg));
+    }
+
+    private QLS::QLSServer startServer(*string rootPath, bool indexStd = False) {
+        QLS::QLSServer server();
+        hash<auto!> initParams = {
+            "processId": getpid(),
+            "capabilities": {},
+            "rootUri": rootPath ? QLS::Document::getFileUri(rootPath) : NOTHING,
+            "initializationOptions": {
+                "indexStdModules": indexStd,
+            },
+        };
+        callReq(server, "initialize", initParams);
+        notify(server, "initialized");
+        server.takeQueuedMessages();
+        return server;
+    }
+
+    private string openDoc(QLS::QLSServer server, string path, string text, int version = 1) {
+        string uri = QLS::Document::getFileUri(path);
+        notify(server, "textDocument/didOpen", {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "qore",
+                "version": version,
+                "text": text,
+            },
+        });
+        return uri;
+    }
+
+    private changeDoc(QLS::QLSServer server, string uri, string text, int version) {
+        notify(server, "textDocument/didChange", {
+            "textDocument": {
+                "uri": uri,
+                "version": version,
+            },
+            "contentChanges": ({"text": text},),
+        });
+    }
+
+    private list<auto> getRefs(QLS::QLSServer server, string uri, int line, int col, bool includeDecl) {
+        *hash<auto> resp = callReq(server, "textDocument/references", {
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": col},
+            "context": {"includeDeclaration": includeDecl},
+        });
+        assertTrue(exists resp && !exists resp.error, sprintf("references error: %y", resp.error));
+        return resp.result ?? ();
+    }
+
+    private *hash<auto> doRename(QLS::QLSServer server, string uri, int line, int col, string newName) {
+        *hash<auto> resp = callReq(server, "textDocument/rename", {
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": col},
+            "newName": newName,
+        });
+        assertTrue(exists resp && !exists resp.error, sprintf("rename error: %y", resp.error));
+        return resp.result;
+    }
+
+    private static writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    testIssueExampleWithStdModules() {
+        TmpDir tmp("qls-9443-issue");
+        string stdDir = tmp.path + "/stdmods";
+        mkdir(stdDir);
+        # Populate fake std module directory with multiple files containing "total"
+        writeFile(stdDir + "/FakeMetrics.qm",
+            "module FakeMetrics { version = \"1.0\"; }\n"
+            + "public namespace FakeMetrics {\n"
+            + "public class Counter { public { int total = 0; } int get() { return total; } }\n"
+            + "public int sub total() { return 42; }\n"
+            + "}\n");
+        writeFile(stdDir + "/FakeReport.qm",
+            "module FakeReport { version = \"1.0\"; }\n"
+            + "public namespace FakeReport {\n"
+            + "public hash<auto> sub summary() { return {\"total\": 1, total: 2}; }\n"
+            + "}\n");
+
+        string wsDir = tmp.path + "/ws";
+        mkdir(wsDir);
+        string scriptPath = wsDir + "/script.q";
+        string scriptSrc = "%modern\n"
+            + "int sub total() { return 1; }\n"
+            + "int x = total();\n";
+        writeFile(scriptPath, scriptSrc);
+        # Unrelated script in the same workspace also defining/calling total()
+        writeFile(wsDir + "/other.q",
+            "%modern\n"
+            + "int sub total() { return 2; }\n"
+            + "int y = total();\n");
+
+        QLS::QLSServer server = startServer(wsDir, True);
+        # Trigger lazy loading of the standard module index (same as a real IDE session)
+        callReq(server, "typeHierarchy/subtypes", {"item": {"name": "__load_std_modules__"}});
+        hash<QLS::IndexInfo> idxInfo = server.getIndexInfo();
+        assertTrue(idxInfo.stdModulesLoaded && idxInfo.stdModuleFiles > 0,
+            sprintf("expected std modules to be indexed, got %y", idxInfo));
+        string uri = openDoc(server, scriptPath, scriptSrc);
+
+        # Cursor on "total" in "int sub total()" (line 1, col 8)
+        list<auto> refsWithDecl = getRefs(server, uri, 1, 8, True);
+        assertEq(2, refsWithDecl.size(), sprintf("exact 2 refs (decl + call), got: %y", refsWithDecl));
+        assertEq(uri, refsWithDecl[0].uri);
+        assertEq(uri, refsWithDecl[1].uri);
+
+        list<auto> refsNoDecl = getRefs(server, uri, 1, 8, False);
+        assertEq(1, refsNoDecl.size(), sprintf("exact 1 ref without decl, got: %y", refsNoDecl));
+        assertEq(2, refsNoDecl[0].range.start.line);
+
+        # CodeLens must report "1 reference" (not inflated by std modules or other.q)
+        *hash<auto> clResp = callReq(server, "textDocument/codeLens", {"textDocument": {"uri": uri}});
+        assertTrue(exists clResp && clResp.result.size() > 0, "should have codeLens");
+        *hash<auto> totalLens;
+        foreach hash<auto> l in (clResp.result) {
+            if (l.range.start.line == 1) {
+                totalLens = l;
+                break;
+            }
+        }
+        assertTrue(exists totalLens, "should have lens on sub total()");
+        *hash<auto> resolved = callReq(server, "codeLens/resolve", totalLens);
+        assertEq("1 reference", resolved.result.command.title);
+
+        # Rename must touch only script.q (2 edits)
+        *hash<auto> edit = doRename(server, uri, 1, 8, "sum_all");
+        assertEq((uri,), keys edit.changes);
+        assertEq(2, edit.changes{uri}.size());
+    }
+
+    testLocalVariableScope() {
+        TmpDir tmp("qls-9443-local");
+        string p = tmp.path + "/locals.q";
+        string src = "%modern\n"
+            + "int sub total() { return 1; }\n"
+            + "int sub f1() {\n"
+            + "    int total = 10;\n"
+            + "    return total + 1;\n"
+            + "}\n"
+            + "int sub f2() {\n"
+            + "    int total = 20;\n"
+            + "    return total + 2;\n"
+            + "}\n"
+            + "int z = total();\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Function total() at line 1 col 8: decl (line 1) + call (line 10); excludes f1/f2 locals
+        list<auto> fnRefs = getRefs(server, uri, 1, 8, True);
+        assertEq((1, 10), (map $1.range.start.line, fnRefs));
+
+        # Local total in f1() at line 3 col 8: only lines 3 and 4
+        list<auto> f1Refs = getRefs(server, uri, 3, 8, True);
+        assertEq((3, 4), (map $1.range.start.line, f1Refs));
+
+        # Local total in f2() at line 7 col 8: only lines 7 and 8
+        list<auto> f2Refs = getRefs(server, uri, 7, 8, True);
+        assertEq((7, 8), (map $1.range.start.line, f2Refs));
+    }
+
+    testNestedBlockShadowing() {
+        TmpDir tmp("qls-9443-shadow");
+        string p = tmp.path + "/shadow.q";
+        string src = "%modern\n"
+            + "sub test() {\n"
+            + "    int x = 1;\n"
+            + "    int a = x;\n"
+            + "    {\n"
+            + "        int x = 2;\n"
+            + "        int b = x;\n"
+            + "    }\n"
+            + "    int c = x;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Outer x (line 2 col 8): lines 2, 3, 8
+        list<auto> outerRefs = getRefs(server, uri, 2, 8, True);
+        assertEq((2, 3, 8), (map $1.range.start.line, outerRefs));
+
+        # Inner x (line 5 col 12): lines 5, 6
+        list<auto> innerRefs = getRefs(server, uri, 5, 12, True);
+        assertEq((5, 6), (map $1.range.start.line, innerRefs));
+    }
+
+    testHashKeysAndTypedHash() {
+        TmpDir tmp("qls-9443-hash");
+        string p = tmp.path + "/hashkeys.q";
+        string src = "%modern\n"
+            + "hashdecl MyH { int total; }\n"
+            + "hashdecl OtherH { int total; }\n"
+            + "int sub total() { return 1; }\n"
+            + "sub run() {\n"
+            + "    hash<auto> h1 = {total: 1};\n"
+            + "    hash<auto> h2 = {(total()): 2};\n"
+            + "    hash<MyH> m1 = <MyH>{total: 3};\n"
+            + "    hash<MyH> m2 = hash<MyH>{total: 4};\n"
+            + "    hash<OtherH> o1 = <OtherH>{total: 5};\n"
+            + "    int v = m1.total + o1.total;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Function total() at line 3 col 8: decl (line 3) + computed key call (line 6); excludes plain/typed keys & members
+        list<auto> fnRefs = getRefs(server, uri, 3, 8, True);
+        assertEq((3, 6), (map $1.range.start.line, fnRefs));
+
+        # Hashdecl MyH::total at line 1 col 19: decl (line 1), <MyH>{total: 3} (line 7),
+        # hash<MyH>{total: 4} (line 8), m1.total (line 10). Excludes plain {total: 1}, OtherH::total, o1.total!
+        list<auto> myhRefs = getRefs(server, uri, 1, 19, True);
+        assertEq((1, 7, 8, 10), (map $1.range.start.line, myhRefs));
+
+        # Starting from typed hash literal key <MyH>{total: 3} (line 7 col 25) finds same 4 refs
+        list<auto> fromCastKey = getRefs(server, uri, 7, 25, True);
+        assertEq((1, 7, 8, 10), (map $1.range.start.line, fromCastKey));
+
+        # Plain literal hash key {total: 1} at line 5 col 21: empty
+        list<auto> keyRefs = getRefs(server, uri, 5, 21, True);
+        assertEq(0, keyRefs.size());
+    }
+
+    testOurAndThreadLocalInBlock() {
+        TmpDir tmp("qls-9443-our");
+        string p = tmp.path + "/globals.q";
+        string src = "%modern\n"
+            + "sub init_g() {\n"
+            + "    if (True) {\n"
+            + "        our int shared_v = 1;\n"
+            + "        thread_local int tl_v = 2;\n"
+            + "        our (int ga, int gb) = (3, 4);\n"
+            + "    }\n"
+            + "    int r = shared_v + tl_v + ga;\n"
+            + "}\n"
+            + "int sub read_g() {\n"
+            + "    return shared_v + tl_v + ga;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # our int shared_v at line 3 col 16: lines 3, 7, 10
+        assertEq((3, 7, 10), (map $1.range.start.line, getRefs(server, uri, 3, 16, True)));
+        # thread_local int tl_v at line 4 col 25: lines 4, 7, 10
+        assertEq((4, 7, 10), (map $1.range.start.line, getRefs(server, uri, 4, 25, True)));
+        # our (int ga, int gb) ga at line 5 col 17: lines 5, 7, 10
+        assertEq((5, 7, 10), (map $1.range.start.line, getRefs(server, uri, 5, 17, True)));
+    }
+
+    testPrivateInternalSplitModule() {
+        TmpDir tmp("qls-9443-privint");
+        string modDir = tmp.path + "/MyMod";
+        mkdir(modDir);
+        string qmPath = modDir + "/MyMod.qm";
+        string qcPath = modDir + "/MyModPart.qc";
+        string callerPath = tmp.path + "/client.q";
+
+        string qmSrc = "module MyMod { version = \"1.0\"; }\n"
+            + "%include MyModPart.qc\n"
+            + "public class MyMod::Svc {\n"
+            + "    private:internal { int secret_val = 1; }\n"
+            + "    int read1() { return self.secret_val; }\n"
+            + "}\n";
+        string qcSrc = "int MyMod::Svc::read2() {\n"
+            + "    return secret_val;\n"
+            + "}\n";
+        string callerSrc = "%modern\n"
+            + "%requires MyMod\n"
+            + "class Client { public { int secret_val = 9; } int r() { return secret_val; } }\n"
+            + "MyMod::Svc s();\n"
+            + "auto x = s.secret_val;\n";
+        writeFile(qmPath, qmSrc);
+        writeFile(qcPath, qcSrc);
+        writeFile(callerPath, callerSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string qmUri = openDoc(server, qmPath, qmSrc);
+        string qcUri = QLS::Document::getFileUri(qcPath);
+        string callerUri = QLS::Document::getFileUri(callerPath);
+
+        # Cursor on private:internal member secret_val in MyMod.qm (line 3 col 27)
+        list<auto> refs = getRefs(server, qmUri, 3, 27, True);
+        hash<string, int> byUri = {};
+        foreach hash<auto> r in (refs) {
+            byUri{r.uri} = (byUri{r.uri} ?? 0) + 1;
+        }
+        assertEq(2, byUri{qmUri}, sprintf("expected 2 refs in MyMod.qm, got %y", byUri));
+        assertEq(1, byUri{qcUri}, sprintf("expected 1 ref in split-module MyModPart.qc, got %y", byUri));
+        assertFalse(exists byUri{callerUri}, sprintf("private:internal must not include client.q, got %y", byUri));
+    }
+
+    testBidirectionalIncludeAndIsolation() {
+        TmpDir tmp("qls-9443-inc");
+        string mainPath = tmp.path + "/main.q";
+        string incPath = tmp.path + "/inc.q";
+        string otherPath = tmp.path + "/other.q";
+
+        string mainSrc = "%modern\n"
+            + "%include inc.q\n"
+            + "int sub from_main() { return from_inc(); }\n";
+        string incSrc = "int sub from_inc() { return from_main(); }\n";
+        string otherSrc = "%modern\n"
+            + "int sub from_main() { return 0; }\n"
+            + "int sub from_inc() { return 0; }\n";
+        writeFile(mainPath, mainSrc);
+        writeFile(incPath, incSrc);
+        writeFile(otherPath, otherSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string mainUri = openDoc(server, mainPath, mainSrc);
+        string incUri = openDoc(server, incPath, incSrc);
+        string otherUri = QLS::Document::getFileUri(otherPath);
+
+        # Function declared in main.q called in %include'd inc.q (bidirectional %include)
+        list<auto> mainRefs = getRefs(server, mainUri, 2, 8, True);
+        assertEq(2, mainRefs.size(), sprintf("from_main should have 2 refs across main+inc, got %y", mainRefs));
+        assertFalse((map $1.uri, mainRefs).contains(otherUri), "unrelated other.q must be excluded");
+
+        # Function declared in inc.q called in includer main.q
+        list<auto> incRefs = getRefs(server, incUri, 0, 8, True);
+        assertEq(2, incRefs.size(), sprintf("from_inc should have 2 refs across inc+main, got %y", incRefs));
+        assertFalse((map $1.uri, incRefs).contains(otherUri), "unrelated other.q must be excluded");
+    }
+
+    testMembersReceiversAndRenameWarning() {
+        TmpDir tmp("qls-9443-members");
+        string defsPath = tmp.path + "/defs.ql";
+        string usePath = tmp.path + "/use.q";
+
+        string defsSrc = "%modern\n"
+            + "class Base {\n"
+            + "    public { int score = 0; }\n"
+            + "    int getBase() { return self.score + score; }\n"
+            + "}\n"
+            + "class Sub inherits Base {\n"
+            + "    int getSub() { return score; }\n"
+            + "}\n"
+            + "class Unrelated {\n"
+            + "    public { int score = 9; }\n"
+            + "    int getOther() { return self.score + score; }\n"
+            + "}\n";
+        string useSrc = "%modern\n"
+            + "sub check(Base b, Sub s, Unrelated u, auto dyn, object obj, hash<auto> h) {\n"
+            + "    int x1 = b.score;\n"
+            + "    int x2 = s.score;\n"
+            + "    int x3 = u.score;\n"
+            + "    int x4 = dyn.score;\n"
+            + "    int x5 = obj.score;\n"
+            + "    int x6 = h.score;\n"
+            + "    int x7 = cast<Base>(dyn).score;\n"
+            + "    int x8 = (new Base()).score;\n"
+            + "}\n";
+        writeFile(defsPath, defsSrc);
+        writeFile(usePath, useSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string defsUri = openDoc(server, defsPath, defsSrc);
+        string useUri = openDoc(server, usePath, useSrc);
+
+        # Cursor on Base::score declaration at line 2 col 17
+        # Expected in defs.ql: decl (line 2), self.score (line 3), bare score (line 3), Sub bare score (line 6) => 4
+        # Expected in use.q: b.score (line 2), s.score (line 3), cast<Base>(dyn).score (line 8), (new Base()).score (line 9) => 4
+        # Excluded: Unrelated::score (defs line 9, 10), u.score (use line 4)
+        # Left out as untyped: dyn.score (line 5), obj.score (line 6), h.score (line 7) => 3 skipped!
+        list<auto> refs = getRefs(server, defsUri, 2, 17, True);
+        list<int> defsLines = sort(map $1.range.start.line, refs, $1.uri == defsUri);
+        list<int> useLines = sort(map $1.range.start.line, refs, $1.uri == useUri);
+        assertEq((2, 3, 3, 6), defsLines, sprintf("defs.ql member refs mismatch: %y", defsLines));
+        assertEq((2, 3, 8, 9), useLines, sprintf("use.q typed receiver refs mismatch: %y", useLines));
+
+        # Starting from typed receiver b.score in use.q (line 2 col 15) finds the same 8 typed/class refs
+        list<auto> fromRecv = getRefs(server, useUri, 2, 15, True);
+        assertEq((2, 3, 3, 6), sort(map $1.range.start.line, fromRecv, $1.uri == defsUri));
+        assertEq((2, 3, 8, 9), sort(map $1.range.start.line, fromRecv, $1.uri == useUri));
+
+        # Rename Base::score -> points: must edit only the 8 typed/class occurrences AND emit warning naming 3 skipped in use.q
+        server.takeQueuedMessages();
+        *hash<auto> edit = doRename(server, defsUri, 2, 17, "points");
+        assertEq(4, edit.changes{defsUri}.size());
+        assertEq(4, edit.changes{useUri}.size());
+
+        list<string> queued = server.takeQueuedMessages();
+        *hash<auto> warnMsg;
+        foreach string raw in (queued) {
+            hash<auto> parsed = parse_json(raw);
+            if (parsed.method == "window/showMessage") {
+                warnMsg = parsed;
+                break;
+            }
+        }
+        assertTrue(exists warnMsg, sprintf("rename must emit window/showMessage warning for untyped receivers; queued=%y", queued));
+        assertEq(QLS::MessageType.Warning, warnMsg.params.type);
+        assertTrue(warnMsg.params.message.find("3 occurrence(s)") >= 0,
+            sprintf("warning must name skipped count 3: %y", warnMsg.params.message));
+        assertTrue(warnMsg.params.message.find("use.q") >= 0,
+            sprintf("warning must name affected file use.q: %y", warnMsg.params.message));
+    }
+
+    testZeroResultFallback() {
+        TmpDir tmp("qls-9443-zero");
+        string p = tmp.path + "/unused.q";
+        string src = "%modern\n"
+            + "int sub never_called() { return 0; }\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # includeDeclaration=False on unused function must return empty list (not fall back to anything)
+        list<auto> refs = getRefs(server, uri, 1, 8, False);
+        assertEq(0, refs.size());
+    }
+
+    testOpenFileChangesAndCancellation() {
+        TmpDir tmp("qls-9443-change");
+        string p = tmp.path + "/live.q";
+        string src1 = "%modern\n"
+            + "int sub target_fn() { return 1; }\n"
+            + "int a = target_fn();\n";
+        writeFile(p, src1);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src1, 1);
+
+        assertEq(2, getRefs(server, uri, 1, 8, True).size());
+
+        # Edit open file to add another call and verify references update immediately
+        string src2 = src1 + "int b = target_fn();\n";
+        changeDoc(server, uri, src2, 2);
+        assertEq(3, getRefs(server, uri, 1, 8, True).size());
+
+        # Edit open file to remove both calls -> 0 non-decl refs
+        string src3 = "%modern\nint sub target_fn() { return 1; }\n";
+        changeDoc(server, uri, src3, 3);
+        assertEq(0, getRefs(server, uri, 1, 8, False).size());
+
+        # Explicit mid-request cancellation via cancelRequest returns RequestCancelled error
+        int cancelId = ++reqId;
+        server.registerRequest(cancelId);
+        assertTrue(server.cancelRequest(cancelId));
+        hash<auto> cancelReq = {
+            "jsonrpc": "2.0",
+            "id": cancelId,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": 1, "character": 8},
+                "context": {"includeDeclaration": True},
+            },
+        };
+        softlist<auto> cancelResps = server.handleRequest(make_json(cancelReq));
+        hash<auto> cancelParsed = parse_json(cancelResps[0]);
+        assertTrue(exists cancelParsed.error, "cancelled request should return error");
+        assertEq(-32800, cancelParsed.error.code, "should return LSP RequestCancelled (-32800)");
+    }
+}
