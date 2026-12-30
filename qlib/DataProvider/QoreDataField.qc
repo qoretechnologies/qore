@@ -344,7 +344,7 @@ public class QoreDataField inherits AbstractDataField {
             "element_allowed_values": element_allowed_values,
             "element_allowed_values_creatable": element_allowed_values_creatable ?? False,
             "type": getType().getConfigInfo(),
-            "attr": attr,
+            "attr": attr.hasKey(Priv::OptionalMember) ? Priv::get_described_attributes(attr) : attr,
         };
     }
 

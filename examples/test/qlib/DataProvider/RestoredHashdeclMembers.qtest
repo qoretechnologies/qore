@@ -1,0 +1,619 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A type restored from the description of a hashdecl type accepts a value without a member exactly when the hashdecl
+# type does.  Each row compares the original with the restored type.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class RestoredHashdeclMembersTest
+
+hashdecl RestoredAddress {
+    string street;
+    *int number;
+}
+
+#! The mandatory member has an initial value
+hashdecl RestoredDefaultAddress {
+    string street = "main street";
+    *int number;
+}
+
+#! No member is mandatory
+hashdecl RestoredNote {
+    *string text;
+    *int number;
+}
+
+hashdecl RestoredBase {
+    int id;
+}
+
+hashdecl RestoredChild inherits RestoredBase {
+    float size;
+    *string note;
+}
+
+#! The mandatory member has a soft type
+hashdecl RestoredSoftAddress {
+    softstring street;
+    *int number;
+}
+
+#! Refers to itself through an optional member
+hashdecl RestoredNode {
+    int count;
+    *hash<RestoredNode> next;
+}
+
+class RestoredHashdeclMembersTest inherits QUnit::Test {
+    private {
+        #! Work on the type that refers to itself that does not end fails its test case instead of the whole test
+        const Limit = 60s;
+
+        #! The result of a value that is accepted
+        const Ok = "accepted";
+
+        const Missing = "MISSING-VALUE-ERROR";
+        const Refused = "TYPE-VALUE-ERROR";
+
+        #! The attribute that a description gives a field that can be missing although it is mandatory
+        const Key = "qore_optional_member";
+
+        #! What the soft types of a hashdecl type answer to a value without a mandatory member
+        const SoftMissing = Missing;
+    }
+
+    constructor() : Test("RestoredHashdeclMembersTest", "1.0") {
+        addTestCase("a member is not given", \missingTest());
+        addTestCase("a member with an initial value", \initialTest());
+        addTestCase("soft types", \softTest());
+        addTestCase("optional types", \orNothingTest());
+        addTestCase("fields added or replaced later", \laterTest());
+        addTestCase("copies", \copyTest());
+        addTestCase("a type that is built", \buildingTest());
+        addTestCase("a type graph", \graphTest());
+        addTestCase("in a record, a list and a union", \containerTest());
+        addTestCase("inherited members", \inheritedTest());
+        addTestCase("a type that refers to itself", \recursiveTest());
+        addTestCase("the description", \infoTest());
+        addTestCase("the attribute has another value", \valueTest());
+        addTestCase("a field that has the attribute itself", \ownAttributeTest());
+        addTestCase("a field of a restored type in another type", \movedFieldTest());
+        addTestCase("a second description", \againTest());
+        addTestCase("what does not change", \unchangedTest());
+        set_return_value(main());
+    }
+
+    private static AbstractDataProviderType getType(string name) {
+        return AbstractDataProviderType::get(new Type(name));
+    }
+
+    private static AbstractDataProviderType restore(AbstractDataProviderType t) {
+        return AbstractDataProviderType::get(t.getInfo());
+    }
+
+    #! Returns "accepted" or the code of the error
+    private static string check(AbstractDataProviderType t, auto value) {
+        try {
+            t.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return Ok;
+    }
+
+    #! Returns the names of the fields that the description says can be missing
+    private static list<string> marked(hash<DataTypeInfo> info) {
+        list<string> rv = ();
+        foreach hash<auto> i in (info.fields.pairIterator()) {
+            if (i.value.attr{Key}) {
+                push rv, i.key;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns if a field of the description has the attribute, whatever its value is
+    private static bool hasKey(hash<DataTypeInfo> info, string name) {
+        *hash<auto> attr = info.fields{name}.attr;
+        return attr ? attr.hasKey(Key) : False;
+    }
+
+    #! Returns the description with other attributes of the field \c street
+    private static hash<DataTypeInfo> withAttributes(hash<DataTypeInfo> info, *hash<auto> attr) {
+        info.fields.street.attr = attr;
+        return info;
+    }
+
+    #! Returns the description without the identities of types and fields
+    private static auto withoutKeys(auto v) {
+        if (v.typeCode() == NT_HASH) {
+            hash<auto> h = {} + v;
+            hash<auto> rv = {};
+            foreach hash<auto> i in (h.pairIterator()) {
+                if (exists i.value && i.key != "unique_key") {
+                    rv{i.key} = withoutKeys(i.value);
+                }
+            }
+            return rv;
+        }
+        if (v.typeCode() == NT_LIST) {
+            list<auto> rv = ();
+            foreach auto e in (v) {
+                push rv, withoutKeys(e);
+            }
+            return rv;
+        }
+        return v;
+    }
+
+    #! Returns the result of the code, which must end in the time limit
+    private static auto limited(code c) {
+        Queue q();
+        int tid = background sub () {
+            try {
+                q.push({"value": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ex": ex});
+            }
+        }();
+        hash<auto> rv;
+        try {
+            rv = q.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            cancel_thread(tid);
+            q.get();
+            throw "TEST-ERROR", sprintf("no result in %y", Limit);
+        }
+        if (rv.ex) {
+            throw rv.ex.err, rv.ex.desc;
+        }
+        return rv.value;
+    }
+
+    #! Checks a value with the original and with the restored type; the results are the same if one is given
+    private row(string what, AbstractDataProviderType original, AbstractDataProviderType restored, auto value,
+            string expected, *string expected_restored) {
+        assertEq(expected, check(original, value), what + ": original");
+        assertEq(expected_restored ?? expected, check(restored, value), what + ": restored");
+    }
+
+    missingTest() {
+        AbstractDataProviderType t = getType("hash<RestoredAddress>");
+        AbstractDataProviderType r = restore(t);
+        row("all members", t, r, {"street": "x", "number": 1}, Ok);
+        row("the optional member is missing", t, r, {"street": "x"}, Ok);
+        row("the mandatory member is missing", t, r, {"number": 1}, Ok);
+        row("no member", t, r, {}, Ok);
+        # a member that is not given has no value
+        assertEq({"number": 1}, r.acceptsValue({"number": 1}));
+        assertFalse(r.acceptsValue({"number": 1}).hasKey("street"));
+        assertEq({}, r.acceptsValue({}));
+        # the hashdecl type and the restored one have different codes for a member that is given without a value
+        row("given without a value", t, r, {"street": NOTHING}, Refused, Missing);
+        row("null", t, r, {"street": NULL}, Refused);
+        row("another type", t, r, {"street": 1.5}, Refused);
+        row("an unknown member", t, r, {"street": "x", "other": 1}, "HASHDECL-INIT-ERROR", Refused);
+        row("an unknown member, and one is missing", t, r, {"other": 1}, "HASHDECL-INIT-ERROR", Refused);
+        row("no hash", t, r, 1, Refused);
+        row("no value", t, r, NOTHING, Refused, Missing);
+        row("null instead of a hash", t, r, NULL, Refused);
+    }
+
+    initialTest() {
+        AbstractDataProviderType t = getType("hash<RestoredDefaultAddress>");
+        AbstractDataProviderType r = restore(t);
+        row("the member is missing", t, r, {"number": 1}, Ok);
+        assertEq("main street", t.acceptsValue({"number": 1}).street);
+        assertEq("main street", r.acceptsValue({"number": 1}).street);
+        # the hashdecl type refuses a member that is given without a value; the restored one takes the initial value
+        row("given without a value", t, r, {"street": NOTHING}, Refused, Ok);
+        assertEq("main street", r.acceptsValue({"street": NOTHING}).street);
+        row("null", t, r, {"street": NULL}, Refused);
+    }
+
+    softTest() {
+        AbstractDataProviderType t = getType("hash<RestoredAddress>");
+        AbstractDataProviderType soft = t.getSoftType();
+        foreach AbstractDataProviderType r in ((restore(t).getSoftType(), restore(soft))) {
+            row("all members", soft, r, {"street": 1, "number": "1"}, Ok);
+            row("the mandatory member is missing", soft, r, {"number": 1}, SoftMissing);
+            row("no member", soft, r, {}, SoftMissing);
+            row("given without a value", soft, r, {"street": NOTHING}, Missing);
+            row("null", soft, r, {"street": NULL}, Refused);
+            row("an unknown member", soft, r, {"street": "x", "other": 1}, Refused);
+        }
+        # the type of the member is soft already
+        t = getType("hash<RestoredSoftAddress>");
+        row("a soft member is missing", t, restore(t), {"number": 1}, Ok);
+        soft = t.getSoftType();
+        row("a soft member is missing: soft type", soft, restore(t).getSoftType(), {"number": 1}, SoftMissing);
+        row("a soft member is missing: soft type, then restored", soft, restore(soft), {"number": 1}, SoftMissing);
+        assertEq((), marked(soft.getInfo()));
+    }
+
+    orNothingTest() {
+        AbstractDataProviderType t = getType("hash<RestoredAddress>");
+        AbstractDataProviderType opt = t.getOrNothingType();
+        AbstractDataProviderType r = restore(t).getOrNothingType();
+        row("no value", opt, r, NOTHING, Ok);
+        row("the mandatory member is missing", opt, r, {"number": 1}, Ok);
+        row("no member", opt, r, {}, Ok);
+        # the members of the original's optional type are optional themselves; those of the restored one are not
+        row("given without a value", opt, r, {"street": NOTHING}, Ok, Missing);
+        row("null", opt, r, {"street": NULL}, Ok, Refused);
+        row("an unknown member", opt, r, {"street": "x", "other": 1}, Refused);
+        # the optional type of the hashdecl itself, and the types restored from the descriptions of both
+        AbstractDataProviderType declared = getType("*hash<RestoredAddress>");
+        row("declared as optional", declared, restore(declared), {"number": 1}, Ok);
+        row("declared as optional: no value", declared, restore(declared), NOTHING, Ok);
+        row("declared as optional: null", declared, restore(declared), NULL, Ok, Missing);
+        row("made optional, then restored", opt, restore(opt), {"number": 1}, Ok);
+        # mandatory again
+        row("mandatory", declared.getMandatoryType(), restore(declared).getMandatoryType(), {"number": 1}, Ok);
+    }
+
+    #! Returns a list type with the given element type
+    private static ListDataType getList(AbstractDataProviderType element_type) {
+        # with a name and a type, as the module cannot resolve the name of a hashdecl of this program
+        return new ListDataType(<QoreTypeInfo>{
+            "name": sprintf("list<%s>", element_type.getName()),
+            "type": AutoListType,
+        }, element_type);
+    }
+
+    private HashDataType getRestoredRecord(string name) {
+        AbstractDataProviderType r = restore(getType(name));
+        assertTrue(r instanceof HashDataType);
+        return cast<HashDataType>(r);
+    }
+
+    laterTest() {
+        QoreDataField zip("zip", "the postal code", StringType);
+        QoreDataField street("street", "the street", StringType);
+        QoreDataField number("number", "the number", IntType);
+        hash<auto> none = {};
+        hash<auto> with_zip = {"zip": "1"};
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            r.addField(zip);
+            assertEq(Missing, check(r, none), "added: missing");
+            assertEq(Ok, check(r, with_zip), "added: given");
+        }
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            r.addOrReplaceField(zip);
+            assertEq(Missing, check(r, none), "added or replaced: missing");
+            assertEq(Ok, check(r, with_zip), "added or replaced: given");
+            r.addOrReplaceField(street);
+            assertEq(Missing, check(r, with_zip), "a member that was replaced: missing");
+        }
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            r.addQoreFields({"zip": {"type": StringType, "desc": "the postal code"}});
+            assertEq(Missing, check(r, none), "added from a description: missing");
+            assertEq(Ok, check(r, with_zip), "added from a description: given");
+        }
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            r.replaceField(street);
+            assertEq(Missing, check(r, none), "replaced: missing");
+        }
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            r.replaceField(number);
+            assertEq(Missing, check(r, none), "another field was replaced: it is missing");
+            assertEq(Ok, check(r, {"number": 1}), "another field was replaced: the member is missing");
+        }
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            r.setFields({"street": street});
+            assertEq(Missing, check(r, none), "all fields set: missing");
+        }
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            r.setFieldList((street,));
+            assertEq(Missing, check(r, none), "a list of fields set: missing");
+        }
+        {
+            HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+            assertEq(Missing, check(r.copyWithFields({"street": street}), none), "a copy with fields: missing");
+            assertEq(Ok, check(r, none), "the type that was copied");
+        }
+    }
+
+    copyTest() {
+        HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+        HashDataType copied = r.copy();
+        assertEq(Ok, check(copied, {"number": 1}), "copy");
+        assertEq(Ok, check(r.copyWithTags({"unit": "mm"}), {"number": 1}), "copy with tags");
+        AbstractDataProviderType limited_type =
+            r.copyWithConstraints(<DataTypeConstraintInfo>{"max_properties": 1});
+        assertEq(Ok, check(limited_type, {"number": 1}), "copy with constraints");
+        assertEq(Ok, check(r.getOrNothingType().getMandatoryType(), {"number": 1}), "optional and mandatory again");
+        # a change of the copy is not one of the original
+        copied.addOrReplaceField(new QoreDataField("street", "the street", StringType));
+        assertEq(Missing, check(copied, {"number": 1}), "changed copy");
+        assertEq(Ok, check(r, {"number": 1}), "original of the changed copy");
+        # a type that is read from serialized data requires the member; its description says so, too
+        HashDataType read = cast<HashDataType>(Serializable::deserialize(Serializable::serialize(r)));
+        assertEq(Missing, check(read, {"number": 1}), "serialized: missing");
+        assertEq(Ok, check(read, {"street": "x"}), "serialized: given");
+        assertEq((), marked(read.getInfo()));
+        assertEq(Missing, check(restore(read), {"number": 1}), "serialized, then restored");
+        assertEq(Ok, check(r, {"number": 1}), "original of the serialized type");
+    }
+
+    #! A copy made while the fields of a type are being added gets what the type has when they are complete
+    buildingTest() {
+        HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+        AbstractDataProviderType follower;
+        AbstractDataProviderType opt;
+        {
+            r.beginBuildingFields();
+            on_exit r.finishBuildingFields();
+            follower = r.copy();
+            opt = r.getOrNothingType();
+            r.addOrReplaceField(new QoreDataField("zip", "the postal code", StringType));
+        }
+        foreach AbstractDataProviderType t in ((r, follower, opt)) {
+            assertEq(Ok, check(t, {"zip": "1"}), t.getName() + ": the member is missing");
+            assertEq(Missing, check(t, {"number": 1}), t.getName() + ": the added field is missing");
+        }
+    }
+
+    graphTest() {
+        AbstractDataProviderType t = getType("hash<RestoredAddress>");
+        AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(t.getInfoGraph());
+        row("type graph: the member is missing", t, r, {"number": 1}, Ok);
+        row("type graph: null", t, r, {"street": NULL}, Refused);
+    }
+
+    containerTest() {
+        AbstractDataProviderType t = getType("hash<RestoredAddress>");
+        hash<auto> address = {};
+        address.number = 1;
+        # a field of a record
+        HashDataType order("Order");
+        order.addField(new QoreDataField("address", "the address", t));
+        hash<auto> value = {};
+        value.address = address;
+        row("a field: the member is missing", order, restore(order), value, Ok);
+        row("a field: not given", order, restore(order), {}, Missing);
+        row("a field, type graph", order, AbstractDataProviderType::getFromGraph(order.getInfoGraph()), value, Ok);
+        # an element of a list
+        ListDataType addresses = getList(t);
+        list<auto> l = ();
+        push l, address;
+        row("an element: the member is missing", addresses, restore(addresses), l, Ok);
+        row("an element, type graph", addresses, AbstractDataProviderType::getFromGraph(addresses.getInfoGraph()), l,
+            Ok);
+        # an alternative of a union
+        QoreUnionDataType choice((t, AbstractDataProviderType::get(IntType)));
+        row("an alternative: the member is missing", choice, restore(choice), address, Ok);
+        row("an alternative: an unknown member", choice, restore(choice), {"other": 1}, Refused);
+        row("an alternative, type graph", choice, AbstractDataProviderType::getFromGraph(choice.getInfoGraph()),
+            address, Ok);
+    }
+
+    inheritedTest() {
+        AbstractDataProviderType t = getType("hash<RestoredChild>");
+        AbstractDataProviderType r = restore(t);
+        row("no member", t, r, {}, Ok);
+        row("the inherited member is missing", t, r, {"size": 1.5}, Ok);
+        row("the hashdecl's own member is missing", t, r, {"id": 1}, Ok);
+        row("the inherited member has another type", t, r, {"id": "x", "size": 1.5}, Refused);
+        assertEq(("id", "size"), marked(t.getInfo()));
+    }
+
+    recursiveTest() {
+        AbstractDataProviderType t = getType("hash<RestoredNode>");
+        AbstractDataProviderType r = cast<AbstractDataProviderType>(limited(auto sub () {
+            return restore(t);
+        }));
+        # the value of a member with a hashdecl type is a hash of the hashdecl
+        hash<RestoredNode> empty = <RestoredNode>{};
+        hash<RestoredNode> full = <RestoredNode>{"count": 1};
+        hash<auto> first = {};
+        first.next = full;
+        hash<auto> second = {};
+        second.count = 1;
+        second.next = empty;
+        hash<auto> both = {};
+        both.next = empty;
+        row("missing at the first level", t, r, first, Ok);
+        row("missing at the second level", t, r, second, Ok);
+        row("missing at both levels", t, r, both, Ok);
+        # a hash without the hashdecl, also a complete one, is no value of the member; a restored type is a record type
+        # that has no hashdecl, so it accepts such a hash
+        hash<auto> plain = {};
+        plain.count = 1;
+        hash<auto> outer = {};
+        outer.count = 1;
+        outer.next = plain;
+        assertEq(Refused, check(t, outer), "a hash without the hashdecl: original");
+        assertEq(Ok, check(r, outer), "a hash without the hashdecl: restored");
+        outer.next = full;
+        row("the same content with the hashdecl", t, r, outer, Ok);
+        # the original refuses it for the missing hashdecl, the restored type for the type of the member
+        hash<auto> wrong = {};
+        wrong.count = "x";
+        hash<auto> refused = {};
+        refused.next = wrong;
+        row("another type at the second level", t, r, refused, Refused);
+    }
+
+    infoTest() {
+        # the mandatory members without an initial value have the attribute
+        hash<DataTypeInfo> info = getType("hash<RestoredAddress>").getInfo();
+        assertEq(("street",), marked(info));
+        assertTrue(info.fields.street.attr{Key} === True);
+        assertFalse(hasKey(info, "number"));
+        assertEq((), marked(getType("hash<RestoredDefaultAddress>").getInfo()), "initial value");
+        assertEq((), marked(getType("hash<RestoredNote>").getInfo()), "optional members");
+        HashDataType record("Record");
+        record.addField(new QoreDataField("street", "the street", StringType));
+        assertEq((), marked(record.getInfo()), "record");
+        # it is only in the description
+        assertEq(NOTHING, getType("hash<RestoredAddress>").getField("street").getAttributes(){Key});
+        assertEq(NOTHING, getRestoredRecord("hash<RestoredAddress>").getField("street").getAttributes(){Key});
+        # a description without it, as an earlier version writes it, gives a type that requires the member
+        assertEq(Missing, check(AbstractDataProviderType::get(withAttributes(info, NOTHING)), {"number": 1}));
+        # other attributes are kept
+        AbstractDataProviderType r = AbstractDataProviderType::get(withAttributes(info,
+            {Key: True, "unit": "mm"}));
+        assertEq({"unit": "mm"}, r.getField("street").getAttributes());
+        assertEq(Ok, check(r, {"number": 1}));
+        # a field that is required by an attribute is required
+        r = AbstractDataProviderType::get(withAttributes(info, {Key: True, "required": True}));
+        assertEq(Missing, check(r, {"number": 1}), "required");
+    }
+
+    #! Only @ref True has a meaning; the field is required with any other value
+    valueTest() {
+        hash<DataTypeInfo> info = getType("hash<RestoredAddress>").getInfo();
+        hash<auto> h = {};
+        h.x = 1;
+        list<auto> values = ();
+        push values, False;
+        push values, 1;
+        push values, "true";
+        push values, NULL;
+        push values, NOTHING;
+        push values, h;
+        foreach auto value in (values) {
+            hash<auto> attr = {};
+            attr{Key} = value;
+            AbstractDataProviderType r = AbstractDataProviderType::get(withAttributes(info, attr));
+            string what = sprintf("%y", value);
+            assertEq(Missing, check(r, {"number": 1}), what);
+            assertFalse(hasKey(r.getInfo(), "street"), what);
+        }
+    }
+
+    #! The attribute has no meaning if it is set on a field: no required field becomes optional by it
+    ownAttributeTest() {
+        QoreDataField street("street", "the street", StringType);
+        street.setAttributes({Key: True, "unit": "mm"});
+        HashDataType record("Record");
+        record.addField(street);
+        row("set on a field", record, restore(record), {}, Missing);
+        assertFalse(hasKey(record.getInfo(), "street"));
+        assertEq("mm", record.getInfo().fields.street.attr.unit);
+        # without another attribute there are none
+        street.replaceAttributes({Key: True});
+        assertFalse(hasKey(record.getInfo(), "street"));
+        assertEq(NOTHING, record.getInfo().fields.street.attr);
+        row("the attributes were replaced", record, restore(record), {}, Missing);
+        # nor if it is given when the field is made
+        HashDataType described("Described");
+        described.addQoreFields({"street": {"type": StringType, "desc": "the street", "attr": {Key: True}}});
+        row("given with a field", described, restore(described), {}, Missing);
+        assertFalse(hasKey(described.getInfo(), "street"));
+        # nor on a field that is added to a restored type; the member of the hashdecl can be missing as before
+        QoreDataField zip("zip", "the postal code", StringType);
+        zip.setAttributes({Key: True});
+        HashDataType changed = getRestoredRecord("hash<RestoredAddress>");
+        changed.addField(zip);
+        row("added to a restored type", changed, restore(changed), {"number": 1}, Missing);
+        row("added to a restored type: given", changed, restore(changed), {"zip": "1"}, Ok);
+        assertEq(("street",), marked(changed.getInfo()));
+        # nor in a type graph
+        AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(record.getInfoGraph());
+        row("type graph", record, r, {}, Missing);
+        # nor in the description of the field alone
+        assertFalse((street.getInfo().attr ?? {}).hasKey(Key));
+        assertFalse((street.getLocalInfo().attr ?? {}).hasKey(Key));
+        assertFalse((street.getInputInfo().attr ?? {}).hasKey(Key));
+        assertFalse((street.getConfigInfo().attr ?? {}).hasKey(Key));
+    }
+
+    #! A field of a restored type, or one that is made from its description alone, is required in another type
+    movedFieldTest() {
+        *AbstractDataField moved = getRestoredRecord("hash<RestoredAddress>").getField("street");
+        hash<DataFieldInfo> info = getType("hash<RestoredAddress>").getInfo().fields.street;
+        hash<auto> plain_info = {} + info;
+        foreach AbstractDataField field in ((moved, new QoreDataField(plain_info))) {
+            HashDataType record("Record");
+            record.addField(field);
+            row("another type", record, restore(record), {}, Missing);
+            assertFalse(hasKey(record.getInfo(), "street"));
+        }
+    }
+
+    #! Describes and restores a type twice; the descriptions are the same
+    private again(string name, AbstractDataProviderType first) {
+        AbstractDataProviderType second = restore(first);
+        AbstractDataProviderType third = restore(second);
+        auto info = withoutKeys(first.getInfo());
+        assertEq(info, withoutKeys(second.getInfo()), name + ": second description");
+        assertEq(info, withoutKeys(third.getInfo()), name + ": third description");
+    }
+
+    againTest() {
+        foreach string name in (("hash<RestoredAddress>", "hash<RestoredChild>")) {
+            AbstractDataProviderType first = restore(getType(name));
+            AbstractDataProviderType second = restore(first);
+            row(name + ": no member", first, second, {}, Ok);
+            assertEq(marked(getType(name).getInfo()), marked(first.getInfo()), name);
+            again(name, first);
+        }
+        AbstractDataProviderType t = getType("hash<RestoredAddress>");
+        HashDataType order("Order");
+        order.addField(new QoreDataField("address", "the address", t));
+        again("a field", restore(order));
+        again("an element", restore(getList(t)));
+        again("an alternative", restore(new QoreUnionDataType((t, AbstractDataProviderType::get(IntType)))));
+        limited(auto sub () {
+            again("a type that refers to itself", restore(getType("hash<RestoredNode>")));
+            return True;
+        });
+        # with a field that was added
+        HashDataType changed = getRestoredRecord("hash<RestoredAddress>");
+        changed.addField(new QoreDataField("zip", "the postal code", StringType));
+        AbstractDataProviderType r = restore(changed);
+        row("with an added field: the member is missing", changed, r, {"zip": "1"}, Ok);
+        row("with an added field: it is missing", changed, r, {"number": 1}, Missing);
+        assertEq(("street",), marked(changed.getInfo()));
+    }
+
+    unchangedTest() {
+        AbstractDataProviderType t = getType("hash<RestoredAddress>");
+        HashDataType r = getRestoredRecord("hash<RestoredAddress>");
+        # a form shows the field as required
+        foreach AbstractDataProviderType type in ((t, r)) {
+            assertTrue(type.getField("street").isMandatory(), type.className());
+            assertFalse(type.getField("number").isMandatory(), type.className());
+            assertTrue(type.getInfo().fields.street.type.mandatory, type.className());
+        }
+        # so do the options that are made from the fields
+        foreach AbstractDataProviderType type in ((t, r)) {
+            hash<string, hash<ActionOptionInfo>> opts =
+                DataProviderActionCatalog::getActionOptionFromFields(type.getFields());
+            assertTrue(opts.street.type.isMandatory(), type.className());
+            assertFalse(opts.number.type.isMandatory(), type.className());
+        }
+        # a type without the mandatory member cannot be assigned
+        HashDataType source("Source");
+        source.addField(new QoreDataField("number", "the number", IntType));
+        assertFalse(t.isAssignableFrom(source));
+        assertFalse(r.isAssignableFrom(source));
+        source.addField(new QoreDataField("street", "the street", StringType));
+        assertTrue(r.isAssignableFrom(source));
+        # groups of fields of which one is required
+        r.setRequiredGroups((("street", "number"),));
+        assertEq("REQUIRED-FIELD-GROUP-ERROR", check(r, {}));
+        assertEq(Ok, check(r, {"number": 1}));
+        assertEq("REQUIRED-FIELD-GROUP-ERROR", check(restore(r), {}));
+        assertEq(Ok, check(restore(r), {"number": 1}));
+    }
+}

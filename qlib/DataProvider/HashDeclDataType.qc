@@ -61,7 +61,8 @@ public class HashDeclDataType inherits QoreDataType {
     }
 
     #! Returns the value if the value can be assigned to the type
-    /** @param value the value to assign to the type
+    /** @param value the value to assign to the type; a member that is not given gets its initial value, if it has one,
+        and otherwise has no value
 
         @return the value to be assigned; can be converted by the type
 
@@ -206,6 +207,21 @@ public class HashDeclDataType inherits QoreDataType {
             $1.getName(): new QoreDataField($1.getName(), sprintf("hashdecl %y member %y", name, $1.getName()),
                 soft_type ? Priv::get_data_type($1.getType()).getSoftType() : $1.getType(), $1.getDefaultValue()),
         }, Priv::get_hashdecl_members(hd);
+    }
+
+    #! Returns information on fields supported
+    /** @return the descriptions of the fields; a mandatory field without a default value has the attribute
+        \c qore_optional_member (see @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"), as the type accepts
+        a value without it
+    */
+    *hash<string, hash<DataFieldInfo>> getFieldInfo() {
+        hash<string, hash<DataFieldInfo>> rv = QoreDataType::getFieldInfo() ?? {};
+        foreach string name in (keys rv) {
+            if (rv{name}.type.mandatory && !exists rv{name}.default_value) {
+                rv{name}.attr = Priv::get_optional_member_attributes(rv{name}.attr);
+            }
+        }
+        return rv;
     }
 
     #! Returns the given field, if present, or @ref nothing if not

@@ -2576,6 +2576,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @note The fields of a restored type are @ref DescribedDataField objects, which give the example that their
         descriptions give, and none if the description gives none
 
+        @note The type of a @ref hashdecl "hashdecl" accepts a value without a member, and so does the type that is
+        restored from its description (see the attribute \c qore_optional_member in
+        @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"); the member then has no value.  A description
+        written by an earlier version does not say so, and the type restored from it requires the member
+
         @since DataProvider 3.49 the name and the levels of the description have limits
     */
     static AbstractDataProviderType get(hash<DataTypeInfo> info) {
@@ -2784,6 +2789,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 remove rctx.pending{key};
             }
             rv.setFields(AbstractDataProviderType::getDataFields(info.fields ?? {}));
+            rv.setOptionalMembers(info.fields);
             AbstractDataProviderType::setHashDataTypeInfo(rv, info);
             if (!info.mandatory && info.options."qore.no_null") {
                 rv.refuseNull();
@@ -3016,6 +3022,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # example that the restored type refuses is left out
         if (field.type instanceof hash<DataTypeInfo>) {
             field = field + {"type": Priv::get_data_type(field.type)};
+        }
+        # it belongs to the type, which reads it from the description; see HashDataType::setOptionalMembers()
+        if (field.attr.hasKey(Priv::OptionalMember)) {
+            field.attr = Priv::get_described_attributes(field.attr);
         }
         try {
             return new DescribedDataField(field);

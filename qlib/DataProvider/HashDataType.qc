@@ -38,6 +38,10 @@ public namespace DataProvider {
     when no value is provided, and like any other optional type it has @ref nothing and @ref null among its accepted
     types, supports no type options, and its description restores an optional type.  A mandatory field without a default value keeps
     the record mandatory (see addField()).
+
+    A type restored from the description of a @ref hashdecl "hashdecl" type accepts a value without a mandatory member,
+    as the hashdecl type does.  This is not part of the type's serialized data: a type that is stored as a serialized
+    object and read again requires the member; an application that needs it to last stores the description (getInfo()).
 */
 public class HashDataType inherits QoreDataType {
     private {
@@ -82,6 +86,13 @@ public class HashDataType inherits QoreDataType {
             must have a value.
         */
         *list<list<string>> required_groups;
+
+        #! The names of the mandatory fields that can be missing in a value, as members of a hashdecl can be
+        /** Set only in a type that is restored from a description that says so; a field that is added or replaced later
+            is required.  Transient, as other versions of the module read serialized types and refuse a member that they
+            do not know: a type that is read from serialized data requires the fields
+        */
+        transient *hash<string, bool> optional_members;
     }
 
     #! creates the object and assigns the name as the type
@@ -182,6 +193,7 @@ public class HashDataType inherits QoreDataType {
         HashDataType rv = copy();
         remove rv.building_source;
         rv.fields = fields;
+        remove rv.optional_members;
         return rv;
     }
 
@@ -272,6 +284,7 @@ public class HashDataType inherits QoreDataType {
         target.default_value = default_value;
         target.default_value_needs_check = boolean(default_value_needs_check);
         target.required_groups = required_groups;
+        target.optional_members = optional_members;
         if (!target.or_nothing_type && optional_by_defaults) {
             target.setOptionalByDefaults(True);
         } else if (target.or_nothing_type) {
@@ -584,6 +597,11 @@ auto v = t.getDefaultValue();
                     continue;
                 }
                 if (!value.hasKey(key)) {
+                    # only a hash can be without the member
+                    if (input_value.typeCode() == NT_HASH && optional_members{key}
+                        && !field.getAttributes().required) {
+                        continue;
+                    }
                     throw "MISSING-VALUE-ERROR", sprintf("Error in type %y: required field %y is absent",
                         getName(), key);
                 }
@@ -858,8 +876,24 @@ node.setFields(fields);
                 required_fields = True;
             }
         }
+        remove optional_members;
         remove building_source;
         return self;
+    }
+
+    #! Sets the names of the mandatory fields that can be missing in a value from the descriptions of the fields
+    /** Called after the fields are set.  The descriptions are read and not the fields, as the types that the fields
+        refer to can still be incomplete
+
+        @param info the descriptions of the fields; see @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"
+    */
+    private setOptionalMembers(*hash<string, hash<DataFieldInfo>> info) {
+        foreach hash<auto> i in (info.pairIterator()) {
+            if (i.value.attr{Priv::OptionalMember} === True && i.value.type.mandatory
+                && !exists i.value.default_value) {
+                optional_members{i.key} = True;
+            }
+        }
     }
 
     #! Sets the fields of the type, as if they had been added in order to the type without fields
@@ -894,6 +928,7 @@ response.setFieldList((id_field, name_field));
                 SandboxManager::checkPublishedObjects((prepared.fields, prepared.default_value));
             }
             self.fields = prepared.fields;
+            remove optional_members;
             default_value = prepared.default_value;
             default_value_needs_check = prepared.default_value_needs_check;
             required_fields = prepared.required_fields;
@@ -918,6 +953,7 @@ response.setFieldList((id_field, name_field));
 
     private:internal applyFieldList(list<AbstractDataField> fields) {
         self.fields = {};
+        remove optional_members;
         remove default_value;
         default_value_needs_check = False;
         required_fields = False;
@@ -957,6 +993,18 @@ response.setFieldList((id_field, name_field));
         remove building_source;
         postProcessAddedField(fields{field.getName()} = field);
         return self;
+    }
+
+    #! Returns information on fields supported
+    /** @return the descriptions of the fields; a mandatory field that can be missing in a value has the attribute
+        \c qore_optional_member; see @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"
+    */
+    *hash<string, hash<DataFieldInfo>> getFieldInfo() {
+        *hash<string, hash<DataFieldInfo>> rv = QoreDataType::getFieldInfo();
+        foreach string name in (keys optional_members) {
+            rv{name}.attr = Priv::get_optional_member_attributes(rv{name}.attr);
+        }
+        return rv;
     }
 
     #! Returns the given field, if present, or @ref nothing if not
@@ -1098,6 +1146,8 @@ response.setFieldList((id_field, name_field));
         HashDataType rv = QoreDataType::getOrNothingType();
         remove rv.building_source;
         map rv.fields{$1.key} = $1.value.getOrNothingType(), fields.pairIterator();
+        # no field is mandatory
+        remove rv.optional_members;
         return rv;
     }
 
@@ -1108,6 +1158,9 @@ response.setFieldList((id_field, name_field));
         @since DataProvider 3.0
     */
     private postProcessAddedField(AbstractDataField field) {
+        if (optional_members) {
+            remove optional_members{field.getName()};
+        }
         if (default_other_field_type && !manual_default_other_field_type) {
             remove default_other_field_type;
         }
