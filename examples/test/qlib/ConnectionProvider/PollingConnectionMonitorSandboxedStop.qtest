@@ -1,0 +1,326 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the thread pool tasks and timers of the async I/O controller for sandboxed and tenant code (thread-local callback application, sandbox restrictions on worker threads)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+%requires PollingMonitorStopFixture
+
+%exec-class PollingConnectionMonitorSandboxedStopTest
+
+#! Tests that PollingConnectionMonitor::stop() cancels its own pending poll, and so returns at once instead of waiting
+#! for the next scheduled ping, whether the monitor was created by host, parse-option restricted, sandboxed or tenant
+#! code, and that a thread pool task that the code of an async I/O callback submits runs for the callback's
+#! application, keeps its sandbox and leaves no application to the next task of its worker (qore#9225)
+public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
+    public {
+        #! the longest that a stop may take, against a ping repeat interval of one hour
+        const StopBoundMs = 10000;
+
+        #! the monitors whose stop did not complete
+        static list<StopFixtureMonitor> Pending;
+
+        #! The code that the monitors run in: the monitor is created by this code
+        const MonitorSource = "
+            StopFixtureMonitor sub startMonitor(AbstractConnection conn) {
+                StopFixtureMonitor mon();
+                mon.add(conn);
+                mon.waitForNextPing();
+                return mon;
+            }
+
+            StopFixtureMonitor sub restartMonitor(StopFixtureMonitor mon) {
+                mon.start();
+                mon.waitForNextPing();
+                return mon;
+            }
+
+            hash<PollingConnectionMonitorStopInfo> sub stopClearMonitor(StopFixtureMonitor mon, int timeout_ms) {
+                return mon.stopClear(timeout_ms);
+            }
+
+            hash<PollingConnectionMonitorStopInfo> sub stopMonitor(StopFixtureMonitor mon, int timeout_ms) {
+                return mon.stop(timeout_ms);
+            }
+
+            hash<auto> sub probeFromTimer(CallbackPoolProbe probe, *string path, bool raise) {
+                return probe.submitFromTimer(path, raise);
+            }
+
+            hash<auto> sub probeDirect(CallbackPoolProbe probe) {
+                return probe.submitDirect();
+            }
+
+            hash<auto> sub probeFromTimerVia(CallbackPoolProbe probe, code cb) {
+                return probe.submitFromTimerVia(cb);
+            }
+
+            code sub makeSubmitter(CallbackPoolProbe probe) {
+                return hash<auto> sub () {
+                    return probe.submitDirect();
+                };
+            }
+
+            bool sub probeCancel(CallbackPoolProbe probe, int timer_id) {
+                return probe.cancelTimer(timer_id);
+            }
+        ";
+    }
+
+    constructor() : QUnit::Test("PollingConnectionMonitorSandboxedStop", "1.0", \ARGV) {
+        addTestCase("host monitor stops at once", \hostTest());
+        addTestCase("PO_NO_NETWORK monitor stops at once", \poRestrictedTest());
+        addTestCase("sandboxed monitor stops at once", \sandboxedTest());
+        addTestCase("tenant monitor stops at once", \tenantTest());
+        addTestCase("a tenant monitor can be started again after it stopped, and stopped again and cleared",
+            \restartTest());
+        addTestCase("two tenants' monitors stop at once and independently", \twoTenantsTest());
+        addTestCase("a task that a tenant's timer submits runs for the tenant; the worker's next task does not",
+            \workerNextTaskTest());
+        addTestCase("a raising task that a tenant's timer submits leaves no application to the worker's next task",
+            \workerRaisingTaskTest());
+        addTestCase("a task that a tenant's timer submits keeps the tenant's sandbox", \taskSandboxTest());
+        addTestCase("a task that another tenant's code submits in a tenant's timer does not run for the timer's tenant",
+            \otherTenantInTimerTest());
+        int rv = main();
+        if (Pending) {
+            exit(rv);
+        }
+        set_return_value(rv);
+    }
+
+    private Program makeProgram(int po, *SandboxManager sm, string label) {
+        Program p(po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.loadModule("Logger");
+        p.loadModule("ConnectionProvider");
+        p.loadModule("PollingMonitorStopFixture");
+        p.parse("%modern\n" + MonitorSource, label);
+        return p;
+    }
+
+    #! Checks that the stop canceled the poll that was pending: the host cancels it again, which finds no timer
+    /** Calls the controller directly, not through the monitor, so that the host's own context cancels it: if the stop
+        left the timer pending, this cancels it (which returns @ref True) and the test fails
+    */
+    private assertPollCanceled(StopFixtureMonitor mon, string label) {
+        *int timer_id = mon.getLastTimer();
+        assertTrue(exists timer_id, label + ": a poll was scheduled");
+        assertFalse(AsyncIoController::cancelTimer(timer_id), label + ": stop() canceled the pending poll");
+    }
+
+    #! Keeps a monitor whose stop did not complete, so that it is not destroyed
+    /** Destroying it would wait for its pending poll without a time limit (one ping repeat interval, one hour): the
+        test then ends with exit() (see the constructor) instead of hanging; this happens only if the test fails
+    */
+    private keepIfPending(StopFixtureMonitor mon, hash<PollingConnectionMonitorStopInfo> info) {
+        if (!info.complete) {
+            Pending += mon;
+        }
+    }
+
+    #! Returns a pool with one worker, which stays: its tasks all run on the same thread, one after the other
+    /** The pool's task error callback handles the exception of a task of the probe that raises one
+    */
+    private ThreadPool makePool() {
+        ThreadPool pool(1, 1, 1);
+        pool.setTaskErrorCallback(bool sub (code task, auto cancel_data, hash<ExceptionInfo> ex) {
+            return ex.err == "PROBE-TASK-ERROR";
+        });
+        return pool;
+    }
+
+    #! Cancels the timers of the probe's tasks that are still pending, as the host, which can cancel every timer
+    private cancelProbeTimers(list<hash<auto>> results) {
+        map AsyncIoController::cancelTimer($1.timer_id), results, exists $1.timer_id;
+    }
+
+    #! Checks that the task that the tenant's timer submitted ran for the tenant, and the next task of its worker not
+    private checkWorkerNextTask(bool raise) {
+        SandboxManager sm();
+        sm.setIsolationDomain(raise ? "tenant-pool-raise" : "tenant-pool");
+        Program p = makeProgram(PO_NEW_STYLE, sm, raise ? "pool-raise" : "pool");
+        ThreadPool pool = makePool();
+        on_exit pool.stopWait();
+        CallbackPoolProbe probe(pool);
+        list<hash<auto>> results = ();
+        on_exit cancelProbeTimers(results);
+
+        # the task that the code of the tenant's timer submits adds a timer of the tenant, which the tenant cancels
+        hash<auto> from_cb = p.callFunction("probeFromTimer", probe, NOTHING, raise);
+        results += from_cb;
+        # the next task of the same worker, which no callback submitted: the host's
+        hash<auto> next = probe.submitDirect();
+        results += next;
+        assertEq(from_cb.tid, next.tid, "both tasks ran on the same worker thread");
+        assertTrue(p.callFunction("probeCancel", probe, from_cb.timer_id),
+            "the tenant cancels the timer that the task of its timer added");
+        assertFalse(p.callFunction("probeCancel", probe, next.timer_id),
+            "the timer that the worker's next task added does not belong to the tenant");
+        assertTrue(AsyncIoController::cancelTimer(next.timer_id),
+            "the timer that the worker's next task added is pending, and the host cancels it");
+
+        # the task that the tenant's own direct call submits through module code on the same worker records the
+        # tenant's application (qore#8704), so the tenant can cancel its timer
+        hash<auto> own = p.callFunction("probeDirect", probe);
+        results += own;
+        assertEq(from_cb.tid, own.tid, "the tenant's own task ran on the same worker thread");
+        assertTrue(p.callFunction("probeCancel", probe, own.timer_id),
+            "the tenant cancels the timer of the task that its own direct call submitted");
+
+        # a second tenant's direct call through module code on the same worker does not inherit the earlier task's
+        # application: the first tenant cannot cancel its timer, while the second tenant can
+        SandboxManager sm2();
+        sm2.setIsolationDomain(raise ? "tenant-pool-raise-2" : "tenant-pool-2");
+        Program p2 = makeProgram(PO_NEW_STYLE, sm2, raise ? "pool-raise-2" : "pool-2");
+        hash<auto> other = p2.callFunction("probeDirect", probe);
+        results += other;
+        assertEq(from_cb.tid, other.tid, "the second tenant's task ran on the same worker thread");
+        assertFalse(p.callFunction("probeCancel", probe, other.timer_id),
+            "the second tenant's task does not inherit the application of the earlier task");
+        assertTrue(p2.callFunction("probeCancel", probe, other.timer_id),
+            "the second tenant cancels the timer of its own task");
+    }
+
+    workerNextTaskTest() {
+        checkWorkerNextTask(False);
+    }
+
+    workerRaisingTaskTest() {
+        checkWorkerNextTask(True);
+    }
+
+    taskSandboxTest() {
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-pool-sandbox");
+        sm.setFilesystemDefaultPolicy(False);
+        Program p = makeProgram(PO_NEW_STYLE, sm, "pool-sandbox");
+        ThreadPool pool = makePool();
+        on_exit pool.stopWait();
+        CallbackPoolProbe probe(pool);
+        list<hash<auto>> results = ();
+        on_exit cancelProbeTimers(results);
+
+        # the file can be opened: the host's task opens it
+        string path = get_script_path();
+        hash<auto> host = probe.submitDirect(path);
+        results += host;
+        assertEq("opened", host.file, "the host's task opens the file");
+
+        # the task that the code of the tenant's timer submits runs for the tenant, governed by its sandbox
+        hash<auto> from_cb = p.callFunction("probeFromTimer", probe, path, False);
+        results += from_cb;
+        assertEq(NOTHING, from_cb.file, "the tenant's task does not open the file");
+        assertEq("FILESYSTEM-ACCESS-DENIED", from_cb.file_err, "the tenant's sandbox refuses the file");
+        assertTrue(p.callFunction("probeCancel", probe, from_cb.timer_id),
+            "the task runs for the tenant: the tenant cancels its timer");
+    }
+
+    otherTenantInTimerTest() {
+        SandboxManager sma();
+        sma.setIsolationDomain("tenant-pool-timer");
+        SandboxManager smb();
+        smb.setIsolationDomain("tenant-pool-other");
+        Program pa = makeProgram(PO_NEW_STYLE, sma, "pool-timer");
+        Program pb = makeProgram(PO_NEW_STYLE, smb, "pool-other");
+        ThreadPool pool = makePool();
+        on_exit pool.stopWait();
+        CallbackPoolProbe probe(pool);
+        list<hash<auto>> results = ();
+        on_exit cancelProbeTimers(results);
+
+        # the code of tenant a's timer calls the code of tenant b, which submits the task: b's code acts for b, so the
+        # task does not continue for a, the application of the timer
+        code b_submit = pb.callFunction("makeSubmitter", probe);
+        hash<auto> r = pa.callFunction("probeFromTimerVia", probe, b_submit);
+        results += r;
+        assertFalse(pa.callFunction("probeCancel", probe, r.timer_id),
+            "the timer's tenant cannot cancel the timer of the task that the other tenant's code submitted");
+        assertTrue(AsyncIoController::cancelTimer(r.timer_id),
+            "the timer of the task that the other tenant's code submitted is pending, and the host cancels it");
+    }
+
+    #! Starts a monitor of the connection in the program, stops it there and checks that the stop was prompt
+    private checkStop(Program p, string label, string conn_name) {
+        StopFixtureConnection conn(conn_name);
+        StopFixtureMonitor mon = p.callFunction("startMonitor", conn);
+        hash<PollingConnectionMonitorStopInfo> info = p.callFunction("stopMonitor", mon, StopBoundMs);
+        keepIfPending(mon, info);
+        assertTrue(info.complete, label + ": stop() completed: " + sprintf("%y", info));
+        assertEq(0, info.outstanding, label + ": no ping task left");
+        assertPollCanceled(mon, label);
+    }
+
+    hostTest() {
+        checkStop(makeProgram(PO_NEW_STYLE, NOTHING, "mon-host"), "host", "stop-host");
+    }
+
+    poRestrictedTest() {
+        checkStop(makeProgram(PO_NEW_STYLE | PO_NO_NETWORK, NOTHING, "mon-ponet"), "PO_NO_NETWORK", "stop-ponet");
+    }
+
+    sandboxedTest() {
+        checkStop(makeProgram(PO_NEW_STYLE, new SandboxManager(), "mon-sbx"), "sandboxed", "stop-sbx");
+    }
+
+    tenantTest() {
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-stop");
+        checkStop(makeProgram(PO_NEW_STYLE, sm, "mon-tenant"), "tenant", "stop-tenant");
+    }
+
+    restartTest() {
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-restart");
+        Program p = makeProgram(PO_NEW_STYLE, sm, "mon-restart");
+        StopFixtureConnection conn("stop-restart");
+        StopFixtureMonitor mon = p.callFunction("startMonitor", conn);
+        hash<PollingConnectionMonitorStopInfo> info = p.callFunction("stopMonitor", mon, StopBoundMs);
+        keepIfPending(mon, info);
+        assertTrue(info.complete, "first stop() completed");
+        assertPollCanceled(mon, "first stop");
+        assertEq({"stop-restart": "idle"}, mon.getInfo().connections, "the stop left no timer in the monitor");
+        assertFalse(mon.getInfo().active, "monitoring ended");
+
+        # started again: the connection is polled again (a timer is pending), and it stops again
+        mon = p.callFunction("restartMonitor", mon);
+        assertTrue(mon.getInfo().active, "monitoring started again");
+        assertEq({"stop-restart": "timer"}, mon.getInfo().connections, "the restart scheduled a poll");
+        info = p.callFunction("stopClearMonitor", mon, StopBoundMs);
+        keepIfPending(mon, info);
+        assertTrue(info.complete, "stopClear() completed");
+        assertPollCanceled(mon, "stopClear");
+        assertEq({}, mon.getInfo().connections, "stopClear() removed the connection");
+    }
+
+    twoTenantsTest() {
+        # both monitors have a pending poll before either is stopped: each stop cancels its own poll only
+        SandboxManager sma();
+        sma.setIsolationDomain("tenant-stop-a");
+        SandboxManager smb();
+        smb.setIsolationDomain("tenant-stop-b");
+        Program pa = makeProgram(PO_NEW_STYLE, sma, "mon-tenant-a");
+        Program pb = makeProgram(PO_NEW_STYLE, smb, "mon-tenant-b");
+        StopFixtureConnection ca("stop-tenant-a");
+        StopFixtureConnection cb("stop-tenant-b");
+        StopFixtureMonitor ma = pa.callFunction("startMonitor", ca);
+        StopFixtureMonitor mb = pb.callFunction("startMonitor", cb);
+        hash<PollingConnectionMonitorStopInfo> ia = pa.callFunction("stopMonitor", ma, StopBoundMs);
+        hash<PollingConnectionMonitorStopInfo> ib = pb.callFunction("stopMonitor", mb, StopBoundMs);
+        keepIfPending(ma, ia);
+        keepIfPending(mb, ib);
+        assertTrue(ia.complete, "tenant a: stop() completed");
+        assertTrue(ib.complete, "tenant b: stop() completed");
+        assertPollCanceled(ma, "tenant a");
+        assertPollCanceled(mb, "tenant b");
+    }
+}

@@ -50963,6 +50963,227 @@ static void ut_use_counted_scratch(void*) {
     assert(scratch && UtCountedScratch<N>::live.load() > 0);
 }
 
+namespace {
+//! A call reference that records the application of the async I/O callback that its caller runs for (qore#9225)
+class UtCallbackAppProbe final : public ResolvedCallReferenceNode {
+public:
+    explicit UtCallbackAppProbe(bool raise = false) : raise(raise) {
+    }
+
+    QoreValue execValue(const QoreListNode* args, ExceptionSink* xsink) const override {
+        return dispatchValue(args, xsink);
+    }
+
+    QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override {
+        const qore_program_id_t* app_id = qore_aio_callback_app_id();
+        seen_set = app_id != nullptr;
+        seen_id = app_id ? *app_id : 0;
+        ++calls;
+        if (raise) {
+            xsink->raiseException("UT-PROBE-ERROR", "the probe raises an exception");
+        }
+        return QoreValue();
+    }
+
+    QoreFunction* getFunction() const override {
+        return nullptr;
+    }
+
+    //! true if the probe's caller ran for a callback's application at its last call
+    mutable bool seen_set = false;
+    //! the application at the last call, if any
+    mutable qore_program_id_t seen_id = 0;
+    //! the number of calls
+    mutable int calls = 0;
+
+private:
+    const bool raise;
+};
+
+//! The state of the application of the async I/O callback of the thread: whether it is set, and its raw value
+struct UtCallbackAppState {
+    bool set = aio_callback_app_set;
+    qore_program_id_t id = aio_callback_app_id;
+
+    bool operator==(const UtCallbackAppState& other) const {
+        return set == other.set && id == other.id;
+    }
+};
+
+//! Creates a task of \a code in the calling thread, in the callback of an operation of \a app if it is not 0
+ThreadTask* ut_make_callback_task(UtCallbackAppProbe* code, UtCallbackAppProbe* cancel,
+        qore_program_id_t app) {
+    std::optional<AioCallbackAppScope> scope;
+    if (app) {
+        scope.emplace(app);
+    }
+    return new ThreadTask(code->refRefSelf(), cancel ? cancel->refRefSelf() : nullptr);
+}
+}
+
+//! A task of a thread pool that the code of an async I/O callback submits runs, and is canceled and has its errors
+//! handled, for the callback's application, and restores the application state of the worker thread afterwards, also
+//! when it raises an exception; a task that no callback submitted runs for no callback's application, also after one
+//! that did on the same thread (qore#9225)
+static void ut_thread_task_callback_app(UnitTestCounters& c) {
+    const qore_program_id_t app_a = 2000000201;
+    const qore_program_id_t app_b = 2000000202;
+    ExceptionSink xsink;
+    ReferenceHolder<UtCallbackAppProbe> probe(new UtCallbackAppProbe, &xsink);
+    ReferenceHolder<UtCallbackAppProbe> raising(new UtCallbackAppProbe(true), &xsink);
+    ReferenceHolder<UtCallbackAppProbe> cancel_probe(new UtCallbackAppProbe, &xsink);
+    ReferenceHolder<UtCallbackAppProbe> pool_probe(new UtCallbackAppProbe, &xsink);
+
+    UT_ASSERT(c, !qore_aio_callback_app_id(), "the unit tests run for no callback's application");
+    const UtCallbackAppState none_state;
+    // a task continues only the application that its submitter acts for: the unsandboxed host code that runs the unit
+    // tests acts for the application of the callback that it runs in, which the positive cases below rely on
+    {
+        AioCallbackAppScope scope(app_a);
+        UT_ASSERT(c, qore_aio_caller_app_id(-1) == app_a,
+            "precondition: the code of the unit tests acts for the application of the callback that it runs in");
+    }
+
+    // a task that a callback of app a submitted, run on a thread that runs for app b's callback
+    for (bool raise : {false, true}) {
+        UtCallbackAppProbe* code = raise ? *raising : *probe;
+        code->seen_set = false;
+        ThreadTask* task = ut_make_callback_task(code, nullptr, app_a);
+        UT_ASSERT(c, UtCallbackAppState() == none_state, "creating a task restores the state of the submitter");
+        {
+            AioCallbackAppScope worker_scope(app_b);
+            const UtCallbackAppState worker_state;
+            QoreReferenceProgramEntry entry;
+            task->run(&xsink, entry).discard(&xsink);
+            UT_ASSERT(c, code->seen_set && code->seen_id == app_a,
+                raise ? "a raising task runs for the application of the callback that submitted it"
+                    : "a task runs for the application of the callback that submitted it");
+            UT_ASSERT(c, (bool)xsink == raise, "the task's exception is raised as usual");
+            xsink.clear();
+            UT_ASSERT(c, UtCallbackAppState() == worker_state,
+                raise ? "the worker's application state (id and set flag) is restored after a raising task"
+                    : "the worker's application state (id and set flag) is restored after the task");
+        }
+        task->del(&xsink);
+        UT_ASSERT(c, UtCallbackAppState() == none_state, "the worker's own scope ends as before");
+    }
+
+    // the same on a thread that runs for no callback's application, followed on the same thread by a task that no
+    // callback submitted
+    for (bool raise : {false, true}) {
+        UtCallbackAppProbe* code = raise ? *raising : *probe;
+        code->seen_set = false;
+        code->seen_id = 0;
+        const int calls = code->calls;
+        ThreadTask* task = ut_make_callback_task(code, nullptr, app_a);
+        {
+            QoreReferenceProgramEntry entry;
+            task->run(&xsink, entry).discard(&xsink);
+        }
+        UT_ASSERT(c, code->calls == calls + 1, "the task ran");
+        UT_ASSERT(c, code->seen_set && code->seen_id == app_a,
+            "a task runs for the callback's application on a thread with no application");
+        UT_ASSERT(c, (bool)xsink == raise, "the task's exception is raised as usual (thread with no application)");
+        xsink.clear();
+        task->del(&xsink);
+        UT_ASSERT(c, UtCallbackAppState() == none_state,
+            raise ? "a thread with no application has none after a raising task (id and set flag restored)"
+                : "a thread with no application has none after the task (id and set flag restored)");
+
+        probe->seen_set = true;
+        probe->seen_id = 0;
+        ThreadTask* plain = ut_make_callback_task(*probe, nullptr, 0);
+        {
+            QoreReferenceProgramEntry entry;
+            plain->run(&xsink, entry).discard(&xsink);
+        }
+        UT_ASSERT(c, !probe->seen_set,
+            "a later task of the same thread that no callback submitted runs for no callback's application");
+        UT_ASSERT(c, !xsink, "the later task raises no exception");
+        xsink.clear();
+        plain->del(&xsink);
+        UT_ASSERT(c, UtCallbackAppState() == none_state, "the later task leaves no application");
+    }
+
+    // a task that no callback submitted runs for no callback's application, also on a thread that runs for one (the
+    // thread that stops a pool in a callback runs the cancel callbacks of its tasks), and its own cancel callback too
+    {
+        probe->seen_set = true;
+        cancel_probe->seen_set = true;
+        ThreadTask* plain = ut_make_callback_task(*probe, *cancel_probe, 0);
+        {
+            AioCallbackAppScope thread_scope(app_b);
+            const UtCallbackAppState thread_state;
+            QoreReferenceProgramEntry entry;
+            plain->run(&xsink, entry).discard(&xsink);
+            UT_ASSERT(c, !probe->seen_set,
+                "a task that no callback submitted runs for no callback's application on a thread that runs for one");
+            plain->cancel(nullptr, &xsink);
+            UT_ASSERT(c, !cancel_probe->seen_set,
+                "the cancel callback of a task that no callback submitted runs for no callback's application");
+            UT_ASSERT(c, !xsink, "the plain task and its cancel callback raise no exception");
+            xsink.clear();
+            UT_ASSERT(c, UtCallbackAppState() == thread_state,
+                "the thread's application state is restored after the plain task and its cancellation");
+        }
+        plain->del(&xsink);
+    }
+
+    // a callback of no application has nothing for a task to continue
+    {
+        probe->seen_set = true;
+        ThreadTask* task = ut_make_callback_task(*probe, nullptr, QORE_NO_PROGRAM_ID);
+        {
+            QoreReferenceProgramEntry entry;
+            task->run(&xsink, entry).discard(&xsink);
+        }
+        UT_ASSERT(c, !probe->seen_set, "a task that a callback of no application submitted runs for none");
+        xsink.clear();
+        task->del(&xsink);
+    }
+
+    // the cancel callbacks of the task (its own and the pool's) run for the callback's application too
+    {
+        cancel_probe->seen_set = false;
+        pool_probe->seen_set = false;
+        ThreadTask* task = ut_make_callback_task(*probe, *cancel_probe, app_a);
+        {
+            AioCallbackAppScope worker_scope(app_b);
+            const UtCallbackAppState worker_state;
+            task->cancel(*pool_probe, &xsink);
+            UT_ASSERT(c, cancel_probe->seen_set && cancel_probe->seen_id == app_a,
+                "a task's cancel callback runs for the application of the callback that submitted it");
+            UT_ASSERT(c, pool_probe->seen_set && pool_probe->seen_id == app_a,
+                "the pool's task cancel callback runs for the application of the callback that submitted the task");
+            UT_ASSERT(c, !xsink, "the cancel callbacks raise no exception");
+            xsink.clear();
+            UT_ASSERT(c, UtCallbackAppState() == worker_state, "the application state is restored after the cancel");
+        }
+        task->del(&xsink);
+    }
+
+    // and so does the pool's task error callback
+    {
+        pool_probe->seen_set = false;
+        ThreadTask* task = ut_make_callback_task(*probe, nullptr, app_a);
+        {
+            AioCallbackAppScope worker_scope(app_b);
+            const UtCallbackAppState worker_state;
+            xsink.raiseException("UT-TASK-ERROR", "the task's exception");
+            task->error(*pool_probe, &xsink);
+            UT_ASSERT(c, pool_probe->seen_set && pool_probe->seen_id == app_a,
+                "the pool's task error callback runs for the application of the callback that submitted the task");
+            UT_ASSERT(c, (bool)xsink, "the error callback that returns no value leaves the task's exception");
+            xsink.clear();
+            UT_ASSERT(c, UtCallbackAppState() == worker_state,
+                "the application state is restored after the error callback");
+        }
+        task->del(&xsink);
+    }
+    UT_ASSERT(c, UtCallbackAppState() == none_state, "the unit test leaves no application");
+    UT_ASSERT(c, !xsink, "no exception is left");
+}
+
 //! Per-thread scratch objects (QoreThreadScratch) are released in every thread that uses them
 /** A registered thread keeps its object and releases it when the thread's data is deleted, also when it is first used
     by the destructor of thread-local data, which runs after the thread's objects were released; a thread without
@@ -51402,6 +51623,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ProcessEndCallbacksTest::run(c);
 
     ut_thread_scratch(c);
+    ut_thread_task_callback_app(c);
 #ifdef DEBUG
     ut_thread_local_object_exit_cleanup_fails(c);
 #endif

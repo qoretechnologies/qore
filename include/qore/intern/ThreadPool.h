@@ -162,6 +162,10 @@ public:
             return QoreValue();
         }
         SandboxScope sandbox_scope(sandbox_context);
+        // a task that the code of an async I/O callback submitted for the callback's application continues for it:
+        // the sandbox and the restrictions that it carries already are that code's, and an operation or timer that
+        // the task adds belongs to the same application; any other task runs for no callback's application (qore#9225)
+        CallbackAppScope callback_app_scope(callback_app);
         // the task's code has the caller of the code that submitted it as its caller (qore#6852)
         QoreCallerProgramScope caller_scope(&caller);
         // a task that the cleanup counts cannot start another one after its deadline (qore#7027)
@@ -186,8 +190,9 @@ public:
     }
 
     //! Runs the cancel callbacks of a task that its pool cancels: the task's own, then the pool's
-    /** Both run with the context of the task's submission (its sandbox scope, run-time parse options and caller
-        Program), as the task's own code would have.  The pool's callback gets the task's callable as its only
+    /** Both run with the context of the task's submission (its sandbox scope, run-time parse options, caller
+        Program and the application of the async I/O callback that submitted it, if one did), as the task's own code
+        would have.  The pool's callback gets the task's callable as its only
         argument and runs with a sink of its own, so that it runs also when the task's own callback raises an
         exception; its exceptions are then added to \a xsink.  Its second argument is the task's cancel data.
 
@@ -202,6 +207,7 @@ public:
         QoreChainOriginScope origin_scope(sandbox_context.chain_origin);
         QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
         SandboxScope sandbox_scope(sandbox_context);
+        CallbackAppScope callback_app_scope(callback_app);
         QoreCallerProgramScope caller_scope(&caller);
         if (cancelCode) {
             cancelCode->invoke(0, xsink).discard(xsink);
@@ -268,6 +274,9 @@ protected:
     // initialized before it (qore#8782)
     const QoreThreadRuntimeParseOptions runtime_po
         = QoreThreadRuntimeParseOptions::captureWithLentCall(sandbox_context);
+    //! the application of the async I/O callback that submitted the task, if the submitting code acted for it
+    //! (qore#9225)
+    const std::optional<qore_program_id_t> callback_app = captureCallbackApp();
     //! the caller Program of the code that submitted the task (qore#6852)
     const QoreCallerProgramCapture caller;
     //! True for a task of the asynchronous I/O controller, which the module cleanup counts (qore#7027)
@@ -276,6 +285,50 @@ protected:
     QoreModuleCleanupWorkFlag module_cleanup_work;
     //! The place of a task of sandboxed code among the waiting tasks of its sandbox; see QoreAsyncQueueSlot
     QoreAsyncQueueSlotPtr queue_slot;
+
+    //! Returns the application of the async I/O callback that the submitting code runs in, if it acts for it
+    /** Only an application that the submitting code acts for itself is continued (see
+        AsyncIoControllerPriv::callerAppId()): not where the code runs for no application in the callback (the
+        initialization of library code), nor where it acts for another application (the sandboxed code of another
+        application Program that the callback calls), nor for a callback of no application
+    */
+    DLLLOCAL static std::optional<qore_program_id_t> captureCallbackApp() {
+        const qore_program_id_t* app_id = qore_aio_callback_app_id();
+        if (!app_id || !*app_id || *app_id == QORE_NO_PROGRAM_ID || qore_aio_caller_app_id(-1) != *app_id) {
+            return std::nullopt;
+        }
+        return *app_id;
+    }
+
+    //! Runs the task's code for the application of the async I/O callback that submitted it while the object exists
+    /** For a task that was not submitted by code acting for the application of an async I/O callback, no callback
+        application is set, even where the thread runs for one (as when the cancel callbacks of the tasks of a pool
+        run in the callback of an operation that stops the pool); the thread's application and whether one was set
+        are restored when the object is destroyed, so that a later task of the same worker thread never runs for a
+        callback application that it did not capture (qore#9225)
+    */
+    class CallbackAppScope {
+    public:
+        DLLLOCAL CallbackAppScope(const std::optional<qore_program_id_t>& app_id) : old_id(aio_callback_app_id),
+                old_set(aio_callback_app_set) {
+            aio_callback_app_set = app_id.has_value();
+            if (app_id) {
+                aio_callback_app_id = *app_id;
+            }
+        }
+
+        DLLLOCAL ~CallbackAppScope() {
+            aio_callback_app_id = old_id;
+            aio_callback_app_set = old_set;
+        }
+
+        CallbackAppScope(const CallbackAppScope&) = delete;
+        CallbackAppScope& operator=(const CallbackAppScope&) = delete;
+
+    private:
+        qore_program_id_t old_id;
+        bool old_set;
+    };
 
     //! Applies the sandbox of the submitting thread while the object exists, if a sandbox governed it
     /** Without one, the sandbox lookups of the worker resolve normally, so a task created by sandboxed code (a

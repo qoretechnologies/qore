@@ -653,25 +653,8 @@ struct AioTimerRestriction {
     uint64_t gen = 0;
 };
 
-//! the application that the code of a callback of an operation runs for (qore#7010)
-DLLLOCAL extern thread_local constinit qore_program_id_t aio_callback_app_id;
-DLLLOCAL extern thread_local constinit bool aio_callback_app_set;
-
-//! Sets the application that the code of a callback of an operation runs for while it exists (qore#7010)
-/** The callback (the operation's step, completion, abort, stream data or result, or a timer's code) runs on a
-    worker thread for the application that the operation was submitted for (see AsyncIoControllerPriv::callerAppId()):
-    an operation that it submits belongs to that application, also when no Program of the application is on the
-    thread's stack
-*/
-class AioCallbackAppScope {
-public:
-    DLLLOCAL explicit AioCallbackAppScope(qore_program_id_t app_id);
-    DLLLOCAL ~AioCallbackAppScope();
-
-private:
-    qore_program_id_t old_id;
-    bool old_set;
-};
+//! (AioCallbackAppScope, the application that the code of a callback of an operation runs for, is declared in
+//! qore_thread_intern.h: a task of a thread pool continues it, qore#9225)
 
 //! The types that QoreCallDispatcher and its lanes share
 struct QoreCallDispatchTypes {

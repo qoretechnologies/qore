@@ -1743,6 +1743,26 @@ DLLLOCAL qore_program_id_t qore_module_host_caller_app_id(const QoreProgram* cal
 //! Returns the application of the operation whose callback runs on the thread, or nullptr if none runs (qore#7010)
 DLLLOCAL const qore_program_id_t* qore_aio_callback_app_id();
 
+//! the application that the code of a callback of an operation runs for (qore#7010)
+DLLLOCAL extern thread_local constinit qore_program_id_t aio_callback_app_id;
+DLLLOCAL extern thread_local constinit bool aio_callback_app_set;
+
+//! Sets the application that the code of a callback of an operation runs for while it exists (qore#7010)
+/** The callback (the operation's step, completion, abort, stream data or result, or a timer's code) runs on a
+    worker thread for the application that the operation was submitted for (see AsyncIoControllerPriv::callerAppId()):
+    an operation that it submits belongs to that application, also when no Program of the application is on the
+    thread's stack
+*/
+class AioCallbackAppScope {
+public:
+    DLLLOCAL explicit AioCallbackAppScope(qore_program_id_t app_id);
+    DLLLOCAL ~AioCallbackAppScope();
+
+private:
+    qore_program_id_t old_id;
+    bool old_set;
+};
+
 //! Returns the application that the calling code acts for in the ownership checks of the async I/O controller
 /** AsyncIoControllerPriv::callerAppId(): the application Program's ID, QORE_NO_PROGRAM_ID for no application; recorded
     in the contexts that the code captures, so that the work that it hands off acts for the same application (qore#7148)
