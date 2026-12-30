@@ -29,6 +29,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -108,6 +109,9 @@ def wait_for_exit(pid, timeout=60):
         except ProcessLookupError:
             return
         except OSError as e:
+            # the kernel answers EINVAL for a process that ends in this moment, and for an ID that a thread has now
+            if e.errno == errno.EINVAL:
+                return
             if e.errno not in (errno.ENOSYS, errno.EPERM):
                 raise
         else:
@@ -326,6 +330,26 @@ class RunnerTree:
 
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
+class WaitForExitTest(unittest.TestCase):
+    """wait_for_exit(): what the kernel answers for a process that has ended ends the wait"""
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open"), "no pidfds")
+    def test_process_that_has_ended(self):
+        for number in (errno.ESRCH, errno.EINVAL):
+            with self.subTest(errno.errorcode[number]):
+                with unittest.mock.patch("os.pidfd_open", side_effect=OSError(number, "")) as opened, \
+                        unittest.mock.patch("os.kill") as kill:
+                    wait_for_exit(1)
+                opened.assert_called_once_with(1)
+                kill.assert_not_called()
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open"), "no pidfds")
+    def test_other_errors_are_raised(self):
+        with unittest.mock.patch("os.pidfd_open", side_effect=OSError(errno.EMFILE, "")):
+            with self.assertRaises(OSError):
+                wait_for_exit(1)
+
+
 class EventFifoTest(unittest.TestCase):
     """The event FIFO of a runner is its own"""
 
