@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpClientStreamHandle.qc Abstract base for HTTP client stream handles
 
-/** HttpClientStreamHandle.qc Copyright 2026 Qore Technologies, s.r.o.
+/* HttpClientStreamHandle.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

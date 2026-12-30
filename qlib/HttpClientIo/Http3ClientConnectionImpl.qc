@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http3ClientConnectionImpl.qc HTTP/3 client connection implementation over QUIC
 
-/** Http3ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http3ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
