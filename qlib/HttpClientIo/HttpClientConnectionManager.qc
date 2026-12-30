@@ -6163,8 +6163,10 @@ printf("%d connection(s) migrated\n", migrated);
         return opts.proxy_url.val() ? opts.proxy_url : NOTHING;
     }
 
-    #! Returns @ref True if this manager does not connect through the given proxy; its proxy is not given out
-    /** @param proxy_url the URL of the proxy, or @ref nothing for no proxy
+    #! Returns @ref True if this manager does not connect through the given proxy
+    /** The result does not tell which proxy it uses; see @ref getProxyUrl() for its URL
+
+        @param proxy_url the URL of the proxy, or @ref nothing for no proxy
 
         @return @ref True if this manager connects through another proxy, or through one if \a proxy_url is not given,
         or without a proxy if it is
@@ -6175,8 +6177,10 @@ printf("%d connection(s) migrated\n", migrated);
         return (opts.proxy_url ?? "") != (proxy_url ?? "");
     }
 
-    #! Returns @ref True if this manager connects through a proxy on another host; its proxy is not given out
-    /** @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
+    #! Returns @ref True if this manager connects through a proxy on another host
+    /** The result does not tell which proxy it is; see @ref getProxyUrl() for its URL
+
+        @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
 
         @since HttpClientIo 1.26
     */

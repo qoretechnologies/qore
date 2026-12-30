@@ -412,8 +412,8 @@ string sub call(code c) {
     try {
         return c();
     } catch (hash<ExceptionInfo> ex) {
-        # the description of an error that no row expects
-        return inlist(ex.err, (\"AZURE-AUTH-ERROR\", \"BFL-DOWNLOAD-ERROR\")) ? ex.err : ex.err + \": \" + ex.desc;
+        # the whole error: the caller searches it for the login of the proxy
+        return sprintf(\"%s: %s: %y\", ex.err, ex.desc, ex.arg);
     }
 }
 
@@ -512,7 +512,6 @@ auto sub document_ai_subclass(object client, string url) {
     return c.get();
 }
 auto sub cloud_storage_subclass(object client, string url) { return (new CloudStorage(client)).get(); }
-auto sub request(object client, string url) { return client.restGet(\"test\").body.ok; }
 ";
 
 #! The clients that a client, connection or data provider creates for another address use its proxy option
@@ -1235,7 +1234,8 @@ class SecondClientProxyTest inherits QUnit::Test {
                 AzureAuth::clearTokenCache();
                 reset(name == "azure" ? 403 : 200);
                 string result = p.callFunction(name, LookupUrl, with_proxy, key);
-                got{name} = ((result, keys (map {$1.path: True}, proxy.getConnects()) ?? ()),);
+                got{name} = ((getOutcome(result, i.key + ", " + name + ": proxy"),
+                    keys (map {$1.path: True}, proxy.getConnects()) ?? ()),);
                 assertEq((), service.getRequests(), i.key + ", " + name + ": proxy: nothing directly");
                 assertEq((), (map $1, proxy.getConnects(), $1."proxy-authorization" != "Basic " + ProxyBasic),
                     i.key + ", " + name + ": the login of the proxy");
@@ -1244,10 +1244,10 @@ class SecondClientProxyTest inherits QUnit::Test {
                 AzureAuth::clearTokenCache();
                 reset();
                 result = p.callFunction(name, LookupUrl, tls, key);
-                push got{name}, (result, service.getRequests().size() > 0);
+                push got{name}, (getOutcome(result, i.key + ", " + name + ": no proxy"),
+                    service.getRequests().size() > 0);
                 assertEq((), proxy.getConnects(), i.key + ", " + name + ": no proxy: nothing at the proxy");
             }
-            assertEq(-1, sprintf("%y", got).find(ProxyWord), i.key + ": no error has the login");
             all{i.key} = got;
         }
         hash<auto> refused = remove all."no network";
@@ -1259,6 +1259,13 @@ class SecondClientProxyTest inherits QUnit::Test {
             assertRegex("^PERMISSION-DENIED: .*NETWORK", i.value[1][0], label);
             assertFalse(i.value[1][1], label + ": no request");
         }
+    }
+
+    #! Checks that the result has no login of the proxy; returns it, or only the code of an error that a row expects
+    private string getOutcome(string result, string label) {
+        assertEq((), (map $1, (ProxyWord, ProxyBasic), result.find($1) >= 0), label + ": the result has no login");
+        *string err = (result =~ x/^(AZURE-AUTH-ERROR|BFL-DOWNLOAD-ERROR): /)[0];
+        return err ?? result;
     }
 
     #! The token request of a synchronous client goes through the proxy that is set when it is made
@@ -1294,15 +1301,15 @@ class SecondClientProxyTest inherits QUnit::Test {
     }
 
     #! The token request of a connection that is lent to restricted code
-    /** Code with the \c NETWORK domain makes it through the proxy of the connection.  Code without it makes no request,
-        whatever proxy the connection has.
+    /** Code with the \c NETWORK domain makes it through the proxy of the connection, with its login.  Code without it
+        makes no request, whatever proxy the connection has.
     */
     lentTest() {
         checkPki();
         Endpoint other(pki, True);
         # its thread keeps the object
         on_exit delete other;
-        string own = sprintf("http://127.0.0.1:%d", proxy.port);
+        string own = sprintf("http://%s:%s@127.0.0.1:%d", ProxyUser, ProxyWord, proxy.port);
         string changed = sprintf("http://127.0.0.1:%d", other.port);
         list<string> target = (sprintf("127.0.0.1:%d", service.port),);
         foreach hash<auto> i in ({
@@ -1348,6 +1355,9 @@ class SecondClientProxyTest inherits QUnit::Test {
                 assertEq(i.value.ok ? "found" : "GCP-AUTH-ERROR", borrower.callFunction("token", conn), label);
                 assertEq(i.value.ok ? target : (), keys (map {$1.path: True}, proxy.getConnects()) ?? (),
                     label + ": CONNECT");
+                assertEq(i.value.ok ? ("Basic " + ProxyBasic,) : (),
+                    keys (map {$1."proxy-authorization": True}, proxy.getConnects()) ?? (),
+                    label + ": the login of the proxy");
                 assertEq((), other.getConnects(), label + ": nothing at the other proxy");
                 assertEq((), service.getRequests(), label + ": nothing directly");
             }

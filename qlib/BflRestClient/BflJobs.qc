@@ -218,7 +218,7 @@ hash<auto> sub getDownloadOptions(RestClientIo::RestClientIo client) {
 }
 
 #! Downloads an asset of a job of a client through the proxy of the client and with its TLS trust options
-/** The options of the download are not given out, as the URL of the proxy can have a login
+/** The proxy and the trust options are those of the client when the download starts
 
     @param client the BFL client that the asset is for; an \c http URL of it is the explicit loopback origin
     @param url signed delivery URL; never included in diagnostics

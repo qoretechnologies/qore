@@ -385,7 +385,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
     }
 
     #! Returns a hash with the proxy of the REST client, if any, for the requests to other Google servers
-    /** It is not a part of the credential context, which is readable, as the URL can have a password
+    /** The proxy is that of the client when the request is made, so it is not a part of the credential context
     */
     private *hash<auto> getProxyOption() {
         return rest ? rest.getCredentialProxyOptions() : NOTHING;
