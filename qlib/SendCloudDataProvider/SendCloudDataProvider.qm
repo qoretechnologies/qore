@@ -29,6 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.74
 
+%requires HttpUtil >= 1.4
 %requires RestClientIo >= 1.42
 %requires(reexport) SendCloudRestClient >= 1.1
 %requires json
@@ -724,6 +725,7 @@ printf("Created parcel: %d\n", result.id);
       \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
     - threads that use another server of the service at the same time share one client for it
+    - a refused login with another server of the service is reported with the error text of the service
 
     @subsection sendclouddataproviderv1_7 SendCloudDataProvider v1.7
     - the event for returns compares the complete list with the states that are known, as a return has no time of its

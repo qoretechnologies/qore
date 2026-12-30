@@ -72,8 +72,17 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Used for cross-host endpoints (servicepoints subdomain) and v3 prefix calls.
         hash<string, RestClientIo::RestClientIo> base_url_clients;
 
-        #! Lock protecting @ref base_url_clients
+        #! Lock protecting @ref base_url_clients and @ref token_updates
         transient Mutex base_url_clients_lock();
+
+        #! One lock for each base URL, held while a client is made for it, as the client logs in then
+        /** Protected by @ref base_url_clients_lock, which can be acquired with one of these locks held, and not the
+            other way around
+        */
+        transient hash<string, Mutex> base_url_locks;
+
+        #! The number of calls of @ref updateConnectionTokenImpl()
+        transient int token_updates = 0;
 
         #! Cached shipping-method-id → shipping-option-code translations from the v3
         #! compatibility endpoint (process-local; safe to cache as IDs are stable).
@@ -293,8 +302,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         if (params) {
             path += "?" + buildQueryString(params);
         }
-        RestClientIo::RestClientIo client = getBaseUrlClient(origin);
         try {
+            RestClientIo::RestClientIo client = getBaseUrlClient(origin);
             hash<auto> response = client.restGet(path);
             return response.body;
         } catch (hash<ExceptionInfo> ex) {
@@ -313,8 +322,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         if (params) {
             url += "?" + buildQueryString(params);
         }
-        RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
         try {
+            RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
             hash<auto> response = client.restGet(url);
             return response.body;
         } catch (hash<ExceptionInfo> ex) {
@@ -330,8 +339,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     auto doV3Post(string path, hash<auto> body) {
         string url = "/" + path;
-        RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
         try {
+            RestClientIo::RestClientIo client = getBaseUrlClient(V3BaseUrl);
             hash<auto> response = client.restPost(url, body);
             return response.body;
         } catch (hash<ExceptionInfo> ex) {
@@ -383,12 +392,23 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         @throw SENDCLOUD-ERROR no credentials are available
     */
     private RestClientIo::RestClientIo getBaseUrlClient(string base_url) {
+        Mutex url_lock;
         {
             AutoLock al(base_url_clients_lock);
-            *RestClientIo::RestClientIo c = base_url_clients{base_url};
-            if (c) {
+            if (*RestClientIo::RestClientIo c = base_url_clients{base_url}) {
                 return c;
             }
+            url_lock = base_url_locks{base_url} ?? (base_url_locks{base_url} = new Mutex());
+        }
+        # threads that need the same client wait for the one that makes it
+        AutoLock url_al(url_lock);
+        int updates;
+        {
+            AutoLock al(base_url_clients_lock);
+            if (*RestClientIo::RestClientIo c = base_url_clients{base_url}) {
+                return c;
+            }
+            updates = token_updates;
         }
         if (!sc_creds) {
             throw "SENDCLOUD-ERROR",
@@ -421,10 +441,21 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 "password": sc_creds.secret_key,
             };
         }
-        RestClientIo::RestClientIo c(copts);
-        AutoLock al(base_url_clients_lock);
-        # another thread can have made a client for the URL in the meantime
-        return base_url_clients{base_url} ?? (base_url_clients{base_url} = c);
+        while (True) {
+            RestClientIo::RestClientIo c(copts);
+            AutoLock al(base_url_clients_lock);
+            if (updates == token_updates || !isRestOrigin(base_url)) {
+                return base_url_clients{base_url} = c;
+            }
+            # the provider's client got a token meanwhile, so this one can have its old login
+            updates = token_updates;
+        }
+    }
+
+    #! Returns @ref True if the URL is on the origin of the provider's client
+    private bool isRestOrigin(string url) {
+        return rest && HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(url))
+            == HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(rest.getUrl()));
     }
 
     private *string getUpdateConnectionUnsupportedReasonImpl() {
@@ -434,12 +465,25 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Updates a renewed token in place on @ref rest
     /** The clients for other base URLs have the credentials of the connection and a login of their own (or share that
         of @ref rest for the same origin), which they renew themselves.  They do not get the token: with it they would
-        hold the same refresh token as @ref rest without sharing its login
+        hold the same refresh token as @ref rest without sharing its login.  @ref rest leaves the login that it shares
+        when it takes a new token, so the clients that shared it are made again when they are needed
     */
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest
-            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry)
-            : False;
+        if (!rest) {
+            return False;
+        }
+        # released after the lock
+        hash<string, RestClientIo::RestClientIo> old_clients;
+        on_exit {
+            AutoLock al(base_url_clients_lock);
+            ++token_updates;
+            foreach string url in (keys base_url_clients) {
+                if (isRestOrigin(url)) {
+                    old_clients{url} = remove base_url_clients{url};
+                }
+            }
+        }
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)

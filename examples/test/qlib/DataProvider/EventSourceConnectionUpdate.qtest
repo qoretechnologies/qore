@@ -877,6 +877,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         assertEq(sc_other_token, sc_other.getToken(), "a renewal does not change the login of the other client");
 
         # threads that ask for a client for the same URL at the same time get one client
+        int sc_logins = sc_handler.requests.size();
         Counter sc_gate(1);
         Queue sc_clients();
         for (int i = 0; i < 8; ++i) {
@@ -889,6 +890,33 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         RestClientIo::RestClientIo sc_first = sc_clients.get(10s);
         for (int i = 1; i < 8; ++i) {
             assertTrue(sc_first === sc_clients.get(10s));
+        }
+        assertEq(1, sc_handler.requests.size() - sc_logins, "they log in once");
+
+        # a client for the origin of the provider's client shares its login; when that one takes a new token and leaves
+        # the login, the provider does not go on with the old refresh token
+        RestClientIo::RestClientIo sc_same = scp.makeDerived("http://127.0.0.1:1/api/v3");
+        assertTrue(sc_same === scp.makeDerived("http://127.0.0.1:1/api/v3"));
+        assertTrue(scp.updateConnectionToken(<ConnectionTokenInfo>{
+            "token": "sc-2", "refresh_token": "sc-refresh-2", "token_expiry": t2,
+        }));
+        assertFalse(sc_same === scp.makeDerived("http://127.0.0.1:1/api/v3"));
+        assertFalse(sc_same === scp.makeDerived("HTTP://127.0.0.1:1/api/v3"));
+        assertTrue(sc_other === scp.makeDerived("http://127.0.0.1:2/api/v3"), "the other server's client stays");
+
+        # a refused login with another server is reported as the other errors of the service are
+        sc_handler.responder = hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            return {
+                "code": 400,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"error": {"message": "the keys are not valid"}}),
+            };
+        };
+        try {
+            scp.doAbsoluteGet("http://127.0.0.1:5/service-points");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex(": the keys are not valid$", ex.desc);
         }
 
         # 6. RestClient::setToken() replaces Authorization / token_api_key_header atomically (no header-less window)
