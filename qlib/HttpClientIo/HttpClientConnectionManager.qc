@@ -11188,6 +11188,7 @@ printf("%d connection(s) migrated\n", migrated);
             || err == "HTTP3-EMPTY-READ"
             || err == "HTTP2-EMPTY-READ"
             || err == "HTTP2-CONNECTION-CLOSED"
+            || err == "HTTP2-PROTOCOL-ERROR"
             || err == "HTTP2-CONNECT-ERROR"
             || err == "HTTP2-CONNECT-TIMEOUT"    # connect_timeout expired in the connect phase
             || err == "HTTP2-ALPN-ERROR"
