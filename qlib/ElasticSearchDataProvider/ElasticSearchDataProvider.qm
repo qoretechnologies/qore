@@ -46,7 +46,7 @@
 module ElasticSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "user module providing a data provider API for ElasticSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,10 @@ module ElasticSearchDataProvider {
     @endverbatim
 
     @section elasticsearchdataprovider_relnotes Release Notes
+
+    @subsection elasticsearchdataprovider_v1_11 ElasticSearchDataProvider v1.11
+    - record searches scroll through the results and detect repeated pages
+      (see @ref elasticsearchdataprovider_paging)
 
     @subsection elasticsearchdataprovider_v1_10 ElasticSearchDataProvider v1.10
     - supports direct bulk creation and single and bulk index upserts and discards failed write buffers

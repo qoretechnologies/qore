@@ -37,7 +37,7 @@
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -275,6 +275,10 @@ module ServiceNowRestDataProvider {
 
     The table search option \c groupby has been withdrawn because it did not group the returned
     rows. Remove it from table searches and group the retrieved records in the caller.
+
+    @subsection servicenowrestdataprovider_v2_9 ServiceNowRestDataProvider v2.9
+    - table searches follow pages in stable order and detect repeated pages
+      (see @ref servicenowrestdataprovider_paging)
 
     @subsection servicenowrestdataprovider_v2_8 ServiceNowRestDataProvider v2.8
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
