@@ -719,9 +719,21 @@ QoreHashNode* FtpDataPollOperationPriv::handleFinishing(ExceptionSink* xsink) {
     return nullptr;
 }
 
+#ifdef DEBUG
+std::atomic<int> dbg_ftp_data_submit_failures{0};
+#endif
+
 QoreObject* FtpDataPollOperationPriv::submitToController(ExceptionSink* xsink, const char* owner,
         int timeout_ms, bool replace) {
     assert(self);
+#ifdef DEBUG
+    // test hook: the submission fails, as when no I/O thread can be started
+    if (dbg_ftp_data_submit_failures.load(std::memory_order_relaxed) > 0
+            && dbg_ftp_data_submit_failures.fetch_sub(1, std::memory_order_relaxed) > 0) {
+        xsink->raiseException("FTP-DATA-ERROR", "the submission of the data operation fails for a test");
+        return nullptr;
+    }
+#endif
 
     ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
     if (*xsink || !*ctl_obj) {
@@ -820,10 +832,9 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
     if (ssl_trust_store) {
         qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setSslTrustStore(*ssl_trust_store);
     }
-    QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
-    qore_poll_op_set_member(self, "sock", sock_obj, xsink);
+    // takes over the reference of the object, also if it raises an exception
+    qore_poll_op_set_member(self, "sock", new QoreObject(QC_SOCKET, getProgram(), sock_priv), xsink);
     if (*xsink) {
-        sock_obj->deref(xsink);
         return;
     }
     qore_poll_op_set_member(self, "goal", new QoreStringNode("ftp-data-recv"), xsink);
@@ -888,10 +899,9 @@ FtpDataPollOperation::constructor(string host, int port, binary data, bool secur
     if (ssl_trust_store) {
         qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setSslTrustStore(*ssl_trust_store);
     }
-    QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
-    qore_poll_op_set_member(self, "sock", sock_obj, xsink);
+    // takes over the reference of the object, also if it raises an exception
+    qore_poll_op_set_member(self, "sock", new QoreObject(QC_SOCKET, getProgram(), sock_priv), xsink);
     if (*xsink) {
-        sock_obj->deref(xsink);
         return;
     }
     qore_poll_op_set_member(self, "goal", new QoreStringNode("ftp-data-send"), xsink);

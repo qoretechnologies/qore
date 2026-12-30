@@ -1295,11 +1295,9 @@ struct qore_ftp_private {
 
         // Create QoreObject wrapper for the poll operation
         ctrl_op_obj = new QoreObject(QC_FTPCONTROLPOLLOPERATION, getProgram());
-        // Set sock member (setMemberValue takes ownership)
-        QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
-        qore_poll_op_set_member(ctrl_op_obj, "sock", sock_obj, xsink);
+        // Set sock member (takes over the reference of the object, also if it raises an exception)
+        qore_poll_op_set_member(ctrl_op_obj, "sock", new QoreObject(QC_SOCKET, getProgram(), sock_priv), xsink);
         if (*xsink) {
-            sock_obj->deref(xsink);
             connect_op->deref(xsink);
             ctrl_op_obj->deref(xsink);
             ctrl_op_obj = nullptr;
@@ -1417,6 +1415,9 @@ struct qore_ftp_private {
     /** Returns the data op priv, the operation object, and the controller result
         queue. Does NOT block — the caller must send the transfer command
         (RETR/STOR/LIST) on the control channel and then wait on the queue.
+
+        The function takes over the reference of send_data in every case, also if it raises an exception and returns
+        nullptr; the callers keep their references of the streams.
     */
     DLLLOCAL FtpDataPollOperationPriv* createAndSubmitDataOp(
             const char* data_host, int data_port, bool recv_mode,
@@ -1424,6 +1425,8 @@ struct qore_ftp_private {
             QoreObject*& data_op_obj_out,
             QoreObject*& data_queue_obj_out,
             ExceptionSink* xsink) {
+        // released here until the operation takes it over
+        SimpleRefHolder<BinaryNode> send_data_holder(send_data);
         // Create data socket.
         // Refcount plan: new=1 (consumed below by `new QoreObject(QC_SOCKET...)`
         // which takes ownership of the priv); +1 ref here for the connect op.
@@ -1447,9 +1450,9 @@ struct qore_ftp_private {
         // Create QoreObject for the data poll op
         QoreObject* dop_obj = new QoreObject(QC_FTPDATAPOLLOPERATION, getProgram());
         QoreObject* dsock_obj = new QoreObject(QC_SOCKET, getProgram(), dsock);
+        // takes over the reference of the object, also if it raises an exception
         qore_poll_op_set_member(dop_obj, "sock", dsock_obj, xsink);
         if (*xsink) {
-            dsock_obj->deref(xsink);
             dconnect->deref(xsink);
             dop_obj->deref(xsink);
             return nullptr;
@@ -1475,7 +1478,7 @@ struct qore_ftp_private {
             send_input_stream->ref();
             dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data, send_input_stream);
         } else {
-            dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data, send_data);
+            dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data, send_data_holder.release());
         }
         dop_obj->setPrivate(CID_FTPDATAPOLLOPERATION, dop);
         // Set self on the connect op so it can create poll info
@@ -2137,11 +2140,10 @@ struct qore_ftp_private {
         QoreObject* data_op_obj = nullptr;
         QoreObject* data_queue_obj = nullptr;
         FtpDataPollOperationPriv* data_op = createAndSubmitDataOp(
-            dhost.c_str(), dport, false, *send_bin, nullptr, nullptr, data_op_obj, data_queue_obj, xsink);
+            dhost.c_str(), dport, false, send_bin.release(), nullptr, nullptr, data_op_obj, data_queue_obj, xsink);
         if (!data_op) {
             return -1;
         }
-        send_bin.release();
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
         FtpDataStatsGuard data_stats_guard(this, data_op);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);

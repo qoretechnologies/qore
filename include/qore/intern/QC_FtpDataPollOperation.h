@@ -39,6 +39,7 @@
 #include "qore/InputStream.h"
 #include "qore/OutputStream.h"
 
+#include <atomic>
 #include <string>
 
 //! FTP data channel transfer direction
@@ -227,6 +228,11 @@ private:
     */
     DLLLOCAL int startFinish(ExceptionSink* xsink);
 };
+
+#ifdef DEBUG
+//! the number of the next submissions of an operation to the I/O controller that fail; set by a test
+DLLLOCAL extern std::atomic<int> dbg_ftp_data_submit_failures;
+#endif
 
 DLLLOCAL extern qore_classid_t CID_FTPDATAPOLLOPERATION;
 DLLLOCAL extern QoreClass* QC_FTPDATAPOLLOPERATION;
