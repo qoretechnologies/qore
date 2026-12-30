@@ -36,6 +36,7 @@
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreDeferredRelease.h"
 #include "qore/intern/QoreDebugLiveCount.h"
+#include "qore/intern/QoreRetryableOnce.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1534,7 +1535,7 @@ protected:
     //! references, computed once for its copies (getBuiltinModuleNames())
     mutable std::vector<QoreTypeOwner*> builtin_module_names;
     //! Guards the computation of builtin_module_names
-    mutable std::once_flag builtin_module_names_once;
+    mutable QoreRetryableOnce builtin_module_names_once;
 
 public:
     //! the declaration's QoreTypeOwner (issue #5790); the last member, so the layout of the others is not changed

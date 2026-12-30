@@ -674,7 +674,7 @@ protected:
     mutable QoreAOTContext* cached_toplevel_aot_ctx = nullptr;
     //! the debug IR of top-level code compiled ahead of time, which runs while a debugger is attached (qore#5851)
     mutable QoreIRFunction* cached_toplevel_aot_debug_ir = nullptr;
-    mutable std::mutex toplevel_aot_debug_ir_mutex;
+    mutable QoreForkSafeMutex toplevel_aot_debug_ir_mutex;
 
     //! Runs the IR of the top-level code: compiled by the JIT if \a use_jit, or in the IR interpreter
     //! returns the parse options of the top-level code, which its lowered code runs with

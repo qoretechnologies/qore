@@ -150,6 +150,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreRetryableOnce.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreIRToLLVM.h"
@@ -42405,6 +42406,128 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     return rv.release();
 }
 
+//! Debug-only: creates a child process with fork() while another thread runs an action that is run once
+/** The other thread is inside the action of a QoreRetryableOnce (\a what is \c "once") or holds a QoreForkSafeMutex
+    (\c "mutex") when fork() is called; it does not exist in the child, which then runs the action, or takes the lock,
+    itself in two threads at the same time.  A child of the child, created in the same way, does so too.  A child that
+    waits is ended by SIGALRM after 30 seconds.
+
+    @return a hash: \c status: the exit status of the child: 0 if everything ran, 1: the action did not run exactly
+    once in the child, 2: the same in the child of the child, -1: the child was ended by a signal; \c runs: the
+    number of times that the action ran in this process, which is 1
+
+    @throw DBG-FORK-ERROR unknown value of \a what, or fork() failed
+*/
+static QoreValue f_dbg_fork_while_once_running(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringNodeValueHelper what(get_param_value(params, 0));
+    const bool once = !strcmp(what->c_str(), "once");
+    if (!once && strcmp(what->c_str(), "mutex")) {
+        xsink->raiseException("DBG-FORK-ERROR", "unknown kind of action '%s'", what->c_str());
+        return QoreValue();
+    }
+    // the state of the action
+    struct OnceState {
+        QoreRetryableOnce flag;
+        QoreForkSafeMutex lock;
+        //! stands for the result of the action when it is protected by the lock
+        bool made = false;
+        std::atomic<int> runs{0};
+    };
+    // runs the action, or takes the lock and makes the result if there is none; the hook is called inside
+    auto run = [once](OnceState& s, const std::function<void()>& hook) {
+        if (once) {
+            s.flag.call([&]() {
+                hook();
+                ++s.runs;
+                return true;
+            });
+            return;
+        }
+        std::lock_guard<QoreForkSafeMutex> lg(s.lock);
+        if (!s.made) {
+            hook();
+            ++s.runs;
+            s.made = true;
+        }
+    };
+    // a thread that stays inside the action until it is released
+    struct Holder {
+        std::mutex m;
+        std::condition_variable cv;
+        bool inside = false;
+        bool release = false;
+        std::thread t;
+
+        void start(const std::function<void(const std::function<void()>&)>& f) {
+            t = std::thread([this, f]() {
+                f([this]() {
+                    std::unique_lock<std::mutex> ul(m);
+                    inside = true;
+                    cv.notify_all();
+                    cv.wait(ul, [this]() { return release; });
+                });
+            });
+            std::unique_lock<std::mutex> ul(m);
+            cv.wait(ul, [this]() { return inside; });
+        }
+
+        void end() {
+            {
+                std::lock_guard<std::mutex> lg(m);
+                release = true;
+                cv.notify_all();
+            }
+            t.join();
+        }
+    };
+    // runs the action in two threads of a child
+    auto run_twice = [&run](OnceState& s) {
+        std::thread t([&run, &s]() { run(s, []() {}); });
+        run(s, []() {});
+        t.join();
+        return s.runs == 1;
+    };
+
+    OnceState first;
+    // for the child of the child: the thread that is inside belongs to the child
+    OnceState second;
+    Holder h;
+    h.start([&run, &first](const std::function<void()>& hook) { run(first, hook); });
+    pid_t pid = fork();
+    if (!pid) {
+        signal(SIGALRM, SIG_DFL);
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGALRM);
+        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+        alarm(30);
+        if (!run_twice(first)) {
+            _exit(1);
+        }
+        // not destroyed: the child ends without joining the thread
+        Holder* ch = new Holder;
+        ch->start([&run, &second](const std::function<void()>& hook) { run(second, hook); });
+        pid_t cpid = fork();
+        if (!cpid) {
+            alarm(30);
+            _exit(run_twice(second) && first.runs == 1 ? 0 : 1);
+        }
+        _exit(cpid < 0 || ut_wait_child(cpid) ? 2 : 0);
+    }
+    int fork_errno = errno;
+    h.end();
+    if (pid < 0) {
+        xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+        return QoreValue();
+    }
+    int status = ut_wait_child(pid);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("status", status, xsink);
+    rv->setKeyValue("runs", first.runs.load(), xsink);
+    return rv.release();
+}
+
 //! Debug-only: holds QoreProgramDestroyedGate's mutex in another thread while fork() runs (qore#10067)
 /** Runs \a child_code in the child if the lock is not inherited held (otherwise exits with 98). */
 static QoreValue f_dbg_fork_while_program_destroyed_gate_held(const QoreListNode* params, RuntimeConfig& rc,
@@ -70673,6 +70796,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "which", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_fork_while_once_running", f_dbg_fork_while_once_running, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_fork_while_program_destroyed_gate_held",
         f_dbg_fork_while_program_destroyed_gate_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "child_code");

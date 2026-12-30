@@ -119,6 +119,9 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
         I/O thread holds no such lock here, so that the cases with a call that is in progress don't depend on the time
         of the fork.
 
+        So no case here covers a child that closes a socket whose wait the I/O thread has already registered in the
+        event loop of the parent.
+
         @param method the method of Socket that the call is made with
     */
     private holdNextWait(string method) {

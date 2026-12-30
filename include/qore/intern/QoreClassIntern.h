@@ -5157,9 +5157,9 @@ public:
     //! the resolved defaults of the type parameters (nullptr for a parameter without one), resolved with the bounds
     //! in the class's own Program, so that a copy imported into another Program keeps them (qore#6285)
     type_vec_t type_param_default_types;
-    //! the defaults resolved at run time for a class loaded from compiled code (runtimeResolveTypeParamDefault())
+    //! the defaults resolved at run time for a class loaded from compiled code (runtimeResolveTypeParamDefault());
+    //! protected by qore_cache_stripe_lock()
     mutable type_vec_t runtime_default_types;
-    mutable std::mutex runtime_default_lock;
     std::vector<const QoreTypeInfo*> parameterized_vparents;
 
     int64 domain;                    // capabilities of builtin class to use in the context of parse restrictions

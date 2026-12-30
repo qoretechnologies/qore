@@ -1345,7 +1345,7 @@ TopLevelStatementBlock::~TopLevelStatementBlock() {
 }
 
 QoreIRFunction* TopLevelStatementBlock::getAOTDebugIR(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(toplevel_aot_debug_ir_mutex);
+    std::lock_guard<QoreForkSafeMutex> lock(toplevel_aot_debug_ir_mutex);
     if (!cached_toplevel_aot_debug_ir) {
         std::string error;
         std::unique_ptr<QoreIRFunction> ir = cached_toplevel_aot_ctx->materializeDebugIR("_toplevel", error);

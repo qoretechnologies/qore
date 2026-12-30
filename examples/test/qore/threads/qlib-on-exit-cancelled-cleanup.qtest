@@ -910,6 +910,10 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
     }
 
     testProviderIndex() {
+        # ProviderIndex runs its workers with the process module and has no runWorker() without it
+        if (!get_module_hash().hasKey("process")) {
+            testSkip("the process module is not available");
+        }
         TmpDir tmp("pidx-cancel-");
         StaticMethod run_worker = cast<StaticMethod>(
             Class::forName("ProviderIndex::ProviderIndex").getMethod("runWorker"));

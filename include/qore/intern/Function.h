@@ -2506,10 +2506,10 @@ protected:
     //! created with the first specialization, under specializedIRMutex(); unregistered by the destructor
     mutable std::unique_ptr<SpecializedIRCache> specialized_ir_registration;
     //! Protects lazy source-stripped AOT debug IR materialization.
-    mutable std::mutex aot_debug_ir_mutex;
+    mutable QoreForkSafeMutex aot_debug_ir_mutex;
     //! Serialized fallback IR installed before AOT publication and protected during materialization.
     mutable std::shared_ptr<const QoreAOTLazyClosureIR> aot_lazy_closure_ir;
-    mutable std::mutex aot_lazy_closure_ir_mutex;
+    mutable QoreForkSafeMutex aot_lazy_closure_ir_mutex;
     //! Lock-free closure-call guard; publishes aot_lazy_closure_ir before first invocation.
     mutable std::atomic<bool> has_aot_lazy_closure_ir{false};
     //! The serialized IR of a closure with a native body, compiled with debugging (qcc -g), which runs in the IR
@@ -2520,7 +2520,7 @@ protected:
     mutable std::shared_ptr<const QoreAOTLazyFunctionIR> aot_lazy_function_ir;
     //! Entry in the shared lazy-function descriptor table.
     mutable uint32_t aot_lazy_function_ir_index = 0;
-    mutable std::mutex aot_lazy_function_ir_mutex;
+    mutable QoreForkSafeMutex aot_lazy_function_ir_mutex;
     //! Lock-free call guard; publishes aot_lazy_function_ir before first invocation.
     mutable std::atomic<bool> has_aot_lazy_function_ir{false};
     //! Initialized before cached_aot_ctx is published. cached_aot_fn remains the native symbol for lookup.

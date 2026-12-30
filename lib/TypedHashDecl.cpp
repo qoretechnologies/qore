@@ -1128,12 +1128,13 @@ const std::vector<QoreTypeOwner*>& typed_hash_decl_private::getBuiltinModuleName
     assert(type_owner.isTypeOwnerSystem());
     // the members of a builtin hashdecl are complete when it is first copied; an exception leaves the list to the next
     // call
-    std::call_once(builtin_module_names_once, [this] () {
+    builtin_module_names_once.call([this] () {
         std::vector<QoreTypeOwner*> names;
         addMemberModuleNames(names);
         addBuiltinParentModuleNames(names);
         qore_type_owner_add_module_class_names(names);
         builtin_module_names.swap(names);
+        return true;
     });
     return builtin_module_names;
 }

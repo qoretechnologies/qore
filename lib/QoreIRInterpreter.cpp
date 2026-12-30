@@ -560,6 +560,7 @@ static bool guardPredicate(QoreIROpcode opcode, const QoreValue& value, const Qo
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
 
 
@@ -6564,10 +6565,21 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
     return true;
 }
 
+//! held shared while a function is analyzed, exclusively by fork()
+/** The analysis changes the function in many steps, with a lock of the function held.  fork() waits for the analyses
+    that other threads make, so that a child process never gets one that is half made or a lock that nobody releases.
+*/
+static QoreNeverDestroyed<std::shared_mutex> ir_analysis_gate_storage;
+static std::shared_mutex& ir_analysis_gate = ir_analysis_gate_storage.value;
+static QoreNeverDestroyed<QoreForkSharedMutex> ir_analysis_fork_handler(ir_analysis_gate, QFLR_IR_ANALYSIS,
+    "ir_analysis");
+
 static bool ensureInterpreterLocalAnalysis(const QoreIRFunction& func, ExceptionSink* xsink) {
     if (func.interpreter_analysis_ready.load(std::memory_order_acquire)) {
         return true;
     }
+    // first the gate, then the lock of the function: a thread that waits for the lock holds the gate as its holder does
+    std::shared_lock<std::shared_mutex> gate(ir_analysis_gate);
     std::lock_guard<std::mutex> lock(func.interpreter_analysis_mutex);
     return func.interpreter_analysis_ready.load(std::memory_order_acquire)
         || buildInterpreterAnalysis(func, xsink);

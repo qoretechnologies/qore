@@ -49,6 +49,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "native_call_names",
             "class_member_add",
             "class_data_registry",
+            "class_ancestry_registry",
+            "retryable_once",
         );
 
         const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
@@ -66,14 +68,14 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "dbg_async_io_pending_releases", "dbg_async_io_sync_releases", "dbg_async_io_wait_registration_pause",
             "dbg_detached_async_io_sockets", "dbg_fast_release_hold", "dbi_objects", "debug_attach_frames",
             "encodings", "external_thread_reaper", "external_types", "governed_attach_records", "hazard_wait",
-            "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_options", "namespace_locations",
-            "node_watches", "opaque_target_shards", "owned_descriptors", "parse_options_values", "private_data_rules",
-            "program_cache_create", "program_caches", "program_cleanup", "program_registry",
-            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "registered_store_pins",
-            "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks", "sandbox_enforcement_level",
-            "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait", "scan_wait_notify", "scan_waits",
-            "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars", "tpd_live_count", "u_tld_seq",
-            "utc_offset_zones", "watchdog"
+            "ir_analysis", "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_options",
+            "namespace_locations", "node_watches", "opaque_target_shards", "owned_descriptors",
+            "parse_options_values", "private_data_rules", "program_cache_create", "program_caches", "program_cleanup",
+            "program_registry", "program_thread_containers", "quic_test_settings", "quic_ticket_cache",
+            "registered_store_pins", "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks",
+            "sandbox_enforcement_level", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
+            "scan_wait_notify", "scan_waits", "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars",
+            "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses
@@ -105,6 +107,7 @@ class ForkLeafLocksTest inherits QUnit::Test {
             \testPollOperations());
         addTestCase("a child commits a class after another thread held the lock of the registry of class data at "
             "fork()", \testClassDataRegistry());
+        addTestCase("fork() while another thread runs an action that is run once", \onceTest());
         addTestCase("the process-wide locks", \processLocksTest());
         addTestCase("the per-object cache locks", \stripesTest());
         addTestCase("an unknown stripe", \unknownStripeTest());
@@ -255,6 +258,22 @@ class ForkLeafLocksTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         p.parse("Mutex sub f() { return new Mutex(); }", "fork-leaf-locks-child");
         return p.callFunction("f") instanceof Mutex ? 0 : 1;
+    }
+
+    onceTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        # the lowering of a function to IR and the results that are made once for one object: a child made meanwhile
+        # waited forever for the thread that made them, which does not exist in it (qore#9941)
+        foreach string what in ("once", "mutex") {
+            hash<auto> r = call_function("dbg_fork_while_once_running", what);
+            assertEq(0, r.status, sprintf("%y: a child and its child run the action once", what));
+            assertEq(1, r.runs, sprintf("%y: the parent runs the action once", what));
+        }
     }
 
     processLocksTest() {
