@@ -1017,7 +1017,7 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
                 fail(sprintf("%s: the host waits for the client: %s", how, ex.err));
             }
             assertFalse(client.isOpen(), how);
-            # for a client that would not reconnect, isReconnecting() tells only that it is not connected any more
+            # a client that would not reconnect has nothing to wait for
             if (how != "disconnect" && how != "failing logger") {
                 waitNoReconnect(client, how);
             }
