@@ -1,0 +1,760 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file Obligations.qm Monitoring expected arrivals
+
+/*  Obligations.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires DataProvider
+%requires WorkCalendar
+%requires json
+
+module Obligations {
+    version = "1.0";
+    desc = "Track expected deliveries and missing arrivals";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "THREAD_CONTROL";
+}
+
+/** @mainpage Obligations Module
+    @tableofcontents
+
+    @section obligationsintro Obligations Module Introduction
+
+    Use @ref Obligations::ObligationMonitor to track a delivery even when no record arrives.
+    The memory store loses its contents when the application exits. Evaluate after changes and
+    at deadlines, or start a background worker with run() and call stop() when finished.
+
+    @code{.q}
+    %requires Obligations
+    %requires DataProvider
+    ManualClock clock(2027-01-04T05:00:00Z);
+    ObligationMonitor monitor(clock, new MemoryObligationStore("suppliers"));
+    monitor.expect(<ObligationInfo>{"obligation": "prices", "occurrence": "2027-01-04",
+        "opens": clock.now(), "due": 2027-01-04T06:00:00Z, "warn_at": 2027-01-04T06:10:00Z});
+    clock.advance(70m);
+    monitor.evaluate();
+    list<hash<ObligationEvent>> events = monitor.takeEvents();
+    @endcode
+
+    @section obligationsrules Ordering and retention
+
+    Name the occurrence on each report or register the complete schedule first. An unnamed
+    report matches the latest opening at or before its delivery time. Equal openings require
+    a name. Adding another expectation never moves an already matched report.
+
+    |!Input|!Result
+    |Delivery exactly at due|On time, including the last microsecond.
+    |Report before its expectation|Keep it until the first matching plan arrives.
+    |Evaluation at warn_at with no report|Raise overdue once. A missing warn_at means due.
+    |Report after overdue|Raise corrected for an on-time delivery or late otherwise.
+    |Competing reports|Earliest delivery wins, then smallest ID. A losing report is unmatched.
+    |Newer plan moving a warning into the future|Withdraw an outstanding warning.
+    |Cancellation|Use a higher version. Reports for a cancelled occurrence are unmatched.
+
+    Calls take effect in store order. If evaluation wins a tie with an on-time report,
+    the corrected event closes the overdue event. Replaying a retained arrival ID does nothing.
+    Stale plans and changes to closed occurrences are ignored. Changing a plan at the same
+    version raises OBLIGATION-VERSION. Cancelling an unknown occurrence raises OBLIGATION-CONFIG.
+
+    @ref Obligations::MemoryObligationStore keeps one scope. An event ID encodes the scope,
+    obligation, occurrence, version and revision as a JSON array. Unmatched reports use scope,
+    obligation and arrival ID. Keep identifiers unique beyond the retention period if a consumer
+    deduplicates events over a longer interval. Reading events removes them immediately.
+
+    After a full queue, take events and evaluate again until the next warning is in the future
+    or absent. A single evaluation fills at most the free slots, in registration order. A full
+    queue with a warning due raises OBLIGATION-LIMIT. Changes to a single plan must fit with
+    all the events they produce. Pending reports for one obligation cannot exceed max_events.
+    Allow one additional slot for a withdrawal when moving an already overdue plan.
+
+    @section obligationsrelnotes Release Notes
+    @subsection obligations_1_0 Obligations 1.0
+    - initial release
+*/
+
+#! Expectations, arrivals and deadline events
+public namespace Obligations {
+    #! One expected occurrence, identified independently of its deadline
+    public hashdecl ObligationInfo {
+        #! Name of the standing expectation
+        string obligation;
+        #! Application identifier such as a nominal calendar day
+        string occurrence;
+        #! Start of the interval for matching unnamed arrivals
+        date opens;
+        #! Last instant for an on-time delivery
+        date due;
+        #! First instant for a warning, defaults to due
+        *date warn_at;
+        #! Increase to reschedule an open occurrence
+        int version = 1;
+    }
+
+    #! A delivery report
+    public hashdecl ObligationArrival {
+        #! Standing expectation
+        string obligation;
+        #! Unique within this obligation while retained
+        string id;
+        #! Time of delivery, independent of when the report was received
+        date arrived;
+        #! Name the occurrence explicitly or match by arrival time
+        *string occurrence;
+    }
+
+    #! Changes visible to a consumer
+    public enum ObligationEventKind : string {
+        OnTime = "on-time",
+        Late = "late",
+        Overdue = "overdue",
+        Corrected = "corrected",
+        Withdrawn = "withdrawn",
+        Cancelled = "cancelled",
+        Unmatched = "unmatched",
+    }
+
+    #! A change to an occurrence or an unmatched delivery
+    public hashdecl ObligationEvent {
+        #! Application scope
+        string scope;
+        #! Why an unmatched report was refused
+        *string reason;
+        #! Stable identifier for deduplication
+        string id;
+        #! Reason for this event
+        enum<ObligationEventKind> kind;
+        #! Standing expectation
+        string obligation;
+        #! The occurrence, if matched
+        *string occurrence;
+        #! Plan version, or zero for an unmatched report
+        int version;
+        #! Increasing change number within this occurrence
+        int revision;
+        #! When the event was recorded
+        date raised;
+        #! The deadline at the time of this change
+        *date due;
+        #! When the delivery arrived
+        *date arrived;
+        #! The delivery report ID
+        *string arrival_id;
+        #! Whether an overdue warning was issued
+        bool warned;
+        #! ID of the event that this event supersedes
+        *string closes;
+    }
+
+    #! Limits for a single in-memory scope
+    public hashdecl ObligationLimits {
+        #! Maximum open occurrences
+        int max_open = 10000;
+        #! Maximum closed occurrences and bound on retained delivery reports
+        int max_kept = 10000;
+        #! Maximum reports awaiting an expectation
+        int max_pending_arrivals = 10000;
+        #! Maximum unread events
+        int max_events = 10000;
+    }
+
+    #! Current store counts and next deadline
+    public hashdecl ObligationStatus {
+        #! Open occurrences, including overdue ones
+        int open;
+        #! Retained closed occurrences
+        int kept;
+        #! Unread events
+        int unread;
+        #! Deliveries waiting for a matching expectation
+        int pending_arrivals;
+        #! Closed occurrences removed by the retention limit
+        int evicted;
+        #! First outstanding warning time
+        *date next_warning;
+    }
+
+    #! A working-day schedule in the calendar's region
+    public hashdecl CalendarObligationInfo {
+        #! Name of the standing expectation
+        string obligation;
+        #! Working calendar
+        WorkCalendar calendar;
+        #! Local time in HH:MM:SS form
+        string time;
+        #! Fixed interval before the deadline
+        date opens_before = 0s;
+        #! Fixed grace period
+        date warn_after = 0s;
+        #! Plan revision
+        int version = 1;
+    }
+
+    #! Builds one expectation per working day, in calendar order
+    public final class CalendarObligationSource {
+        private:internal {
+            string name;
+            WorkCalendar calendar;
+            string time;
+            date lead;
+            date grace;
+            int version;
+        }
+
+        #! Uses fixed durations before and after the resolved instant
+        constructor(hash<CalendarObligationInfo> info) {
+            if (!info.obligation.size() || info.obligation.size() > 1024 || info.version < 1
+                    || info.time !~ /\A(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\z/) {
+                throw "OBLIGATION-CONFIG", "expected a name, HH:MM:SS and a positive plan version";
+            }
+            foreach date d in ((info.opens_before, info.warn_after)) {
+                if (!d.relative() || d.months() || d.years() || d.durationSeconds() < 0
+                        || d.durationSeconds() > 31622400 || d.durationMicroseconds() < 0
+                        || d.durationMicroseconds() > 31622400000000) {
+                    throw "OBLIGATION-CONFIG", "expected a fixed duration between zero and 366 days";
+                }
+            }
+            name = info.obligation;
+            calendar = info.calendar;
+            time = info.time;
+            lead = 1us * info.opens_before.durationMicroseconds();
+            grace = 1us * info.warn_after.durationMicroseconds();
+            version = info.version;
+        }
+
+        #! Inclusive range of up to 10000 civil days in YYYY-MM-DD form
+        list<hash<ObligationInfo>> getOccurrences(string first, string last) {
+            calendar.dayInfo(first);
+            calendar.dayInfo(last);
+            TimeZone utc(0);
+            date day = utc.date(first + "T00:00:00");
+            date end = utc.date(last + "T00:00:00");
+            if (day > end || end.getEpochSeconds() - day.getEpochSeconds() >= 864000000) {
+                throw "OBLIGATION-CONFIG", "expected an ordered range of at most 10000 days";
+            }
+            list<hash<ObligationInfo>> result = ();
+            while (day <= end) {
+                string label = day.format("YYYY-MM-DD");
+                if (calendar.isWorkingDay(label)) {
+                    date due = calendar.resolve(label, time).instant;
+                    result += <ObligationInfo>{"obligation": name, "occurrence": label, "opens": due - lead,
+                        "due": due, "warn_at": due + grace, "version": version};
+                }
+                day += 1D;
+            }
+            return result;
+        }
+    }
+
+    #! Storage contract for one scope. Each operation commits its changes and resulting events atomically.
+    public class AbstractObligationStore {
+        #! Application scope
+        abstract string getScope();
+        #! Register or revise one expected occurrence
+        abstract expect(hash<ObligationInfo> info, date now);
+        #! Record a report once by obligation and arrival ID
+        abstract arrived(hash<ObligationArrival> arrival, date now);
+        #! Cancel an open occurrence with a newer version
+        abstract cancel(string obligation, string occurrence, int version, date now);
+        #! Raise outstanding warnings at or before now in batches that fit the event queue
+        abstract evaluate(date now);
+        #! Remove and return up to count events in insertion order
+        abstract list<hash<ObligationEvent>> takeEvents(int count);
+        #! Return a consistent snapshot
+        abstract hash<ObligationStatus> getStatus();
+    }
+
+    #! Bounded, process-local storage. All state is lost when the store is released.
+    /** On overflow of open occurrences, pending arrivals or unread events, the operation raises
+        OBLIGATION-LIMIT without changing state. Closed occurrences and processed arrival IDs
+        each retain the most recent max_kept entries in insertion order. After eviction a key
+        can be used again. Scope and identifiers must be nonempty and at most 1024 bytes.
+    */
+    public final class MemoryObligationStore inherits AbstractObligationStore {
+        private:internal {
+            Mutex guard();
+            string scope;
+            hash<ObligationLimits> limits;
+            # One copy-on-write snapshot per mutation, including the outbox and deduplication keys.
+            hash<auto> state = {"rows": {}, "closed": {}, "pending": {}, "seen": {}, "events": (),
+                "open": 0, "evicted": 0};
+        }
+
+        #! Creates an empty store for one application scope
+        constructor(string name, *hash<ObligationLimits> options) {
+            checkName(name);
+            scope = name;
+            limits = options ?? <ObligationLimits>{};
+            if (limits.max_open < 1 || limits.max_kept < 1 || limits.max_pending_arrivals < 1
+                    || limits.max_events < 1) {
+                throw "OBLIGATION-CONFIG", "all store limits must be positive";
+            }
+        }
+
+        private:internal copy() {
+        }
+
+        string getScope() {
+            return scope;
+        }
+
+        private static checkName(string name) {
+            if (!name.size() || name.size() > 1024) {
+                throw "OBLIGATION-CONFIG", "expected an identifier of 1 to 1024 bytes";
+            }
+        }
+
+        private static checkTime(date instant) {
+            if (instant.relative()) {
+                throw "OBLIGATION-CONFIG", "expected an absolute instant";
+            }
+        }
+
+        private static string key(string obligation, string id) {
+            checkName(obligation);
+            checkName(id);
+            return make_json((obligation, id));
+        }
+
+        private append(hash<ObligationEvent> event) {
+            if (state.events.size() >= limits.max_events) {
+                throw "OBLIGATION-LIMIT", "unread event limit reached";
+            }
+            state.events += event;
+        }
+
+        private emit(string k, enum<ObligationEventKind> kind, date now, *hash<ObligationArrival> a = NOTHING) {
+            hash<auto> r = state.rows{k};
+            string id = make_json((scope, r.info.obligation, r.info.occurrence, r.info.version, r.revision));
+            append(<ObligationEvent>{"scope": scope, "id": id, "kind": kind, "raised": now,
+                "obligation": r.info.obligation, "occurrence": r.info.occurrence, "version": r.info.version,
+                "revision": r.revision, "due": r.info.due, "warned": r.warned, "closes": r.active,
+                "arrived": a.arrived, "arrival_id": a.id});
+            state.rows{k}.active = kind == ObligationEventKind::Overdue || kind == ObligationEventKind::Late
+                ? id : NOTHING;
+        }
+
+        private closeRow(string k) {
+            --state.open;
+            state.closed{k} = True;
+            if (state.closed.size() > limits.max_kept) {
+                string first = (keys state.closed)[0];
+                remove state.closed{first};
+                remove state.rows{first};
+                ++state.evicted;
+            }
+        }
+
+        private *string matchRow(hash<ObligationArrival> a) {
+            if (a.occurrence !== NOTHING) {
+                string k = key(a.obligation, a.occurrence);
+                return state.rows.hasKey(k) ? k : NOTHING;
+            }
+            *string best;
+            bool ambiguous = False;
+            foreach string k in (keys state.rows) {
+                hash<ObligationInfo> info = state.rows{k}.info;
+                if (info.obligation != a.obligation || info.opens > a.arrived) {
+                    continue;
+                }
+                if (best === NOTHING || info.opens > state.rows{best}.info.opens) {
+                    best = k;
+                    ambiguous = False;
+                } else if (info.opens == state.rows{best}.info.opens) {
+                    ambiguous = True;
+                }
+            }
+            if (ambiguous) {
+                throw "OBLIGATION-CONFIG", "matching intervals coincide, name the occurrence";
+            }
+            return best;
+        }
+
+        private accept(string k, hash<ObligationArrival> a, date now) {
+            string receipt = key(a.obligation, a.id);
+            state.seen{receipt} = True;
+            if (state.seen.size() > limits.max_kept) {
+                remove state.seen{(keys state.seen)[0]};
+            }
+            hash<auto> r = state.rows{k};
+            if (r.cancelled || (r.winner && (a.arrived > r.winner.arrived
+                    || (a.arrived == r.winner.arrived && a.id >= r.winner.id)))) {
+                append(<ObligationEvent>{"scope": scope, "kind": ObligationEventKind::Unmatched,
+                    "id": make_json((scope, a.obligation, a.id)), "obligation": a.obligation,
+                    "version": 0, "revision": 0, "raised": now, "arrived": a.arrived, "arrival_id": a.id,
+                    "warned": False, "reason": r.cancelled ? "cancelled" : "already-fulfilled"});
+                return;
+            }
+            ++state.rows{k}.revision;
+            state.rows{k}.winner = a;
+            if (!r.winner) {
+                closeRow(k);
+                emit(k, a.arrived > r.info.due ? ObligationEventKind::Late :
+                    (r.warned ? ObligationEventKind::Corrected : ObligationEventKind::OnTime), now, a);
+            } else if (r.winner.arrived > r.info.due && a.arrived <= r.info.due) {
+                emit(k, ObligationEventKind::Corrected, now, a);
+            }
+        }
+
+        private rematch(hash<ObligationInfo> info, date now) {
+            list<hash<ObligationArrival>> matches = ();
+            foreach hash<ObligationArrival> a in (state.pending.values()) {
+                # Every pending report had no matching row before this change.
+                if (a.obligation == info.obligation && (a.occurrence !== NOTHING
+                        ? a.occurrence == info.occurrence : a.arrived >= info.opens)) {
+                    matches += a;
+                }
+            }
+            foreach hash<ObligationArrival> a in (sort(matches, int sub (hash<ObligationArrival> a,
+                    hash<ObligationArrival> b) {
+                return a.arrived == b.arrived ? a.id <=> b.id : a.arrived <=> b.arrived;
+            })) {
+                string k = key(info.obligation, info.occurrence);
+                remove state.pending{key(a.obligation, a.id)};
+                accept(k, a, now);
+            }
+        }
+
+        expect(hash<ObligationInfo> info, date now) {
+            string k = key(info.obligation, info.occurrence);
+            info.warn_at = info.warn_at ?? info.due;
+            checkTime(now);
+            checkTime(info.opens);
+            checkTime(info.due);
+            checkTime(info.warn_at);
+            if (info.version < 1 || info.opens > info.due || info.due > info.warn_at) {
+                throw "OBLIGATION-CONFIG", "expected a positive version and opens <= due <= warn_at";
+            }
+            AutoLock al(guard);
+            hash<auto> before = state;
+            on_error state = before;
+            if (state.rows.hasKey(k)) {
+                hash<auto> r = state.rows{k};
+                if (r.cancelled || r.winner || info.version < r.info.version) {
+                    return;
+                }
+                if (info.version == r.info.version) {
+                    if (info != r.info) {
+                        throw "OBLIGATION-VERSION", "plan changed without increasing the version";
+                    }
+                    return;
+                }
+                state.rows{k}.info = info;
+                ++state.rows{k}.revision;
+                if (r.warned && info.warn_at > now) {
+                    emit(k, ObligationEventKind::Withdrawn, now);
+                    state.rows{k}.warned = False;
+                }
+            } else {
+                if (state.open >= limits.max_open) {
+                    throw "OBLIGATION-LIMIT", "open occurrence limit reached";
+                }
+                ++state.open;
+                state.rows{k} = {"info": info, "revision": 1, "warned": False, "cancelled": False};
+            }
+            rematch(info, now);
+        }
+
+        arrived(hash<ObligationArrival> arrival, date now) {
+            string id = key(arrival.obligation, arrival.id);
+            checkTime(now);
+            checkTime(arrival.arrived);
+            AutoLock al(guard);
+            if (state.seen.hasKey(id) || state.pending.hasKey(id)) {
+                return;
+            }
+            *string k = matchRow(arrival);
+            hash<auto> before = state;
+            on_error state = before;
+            if (k === NOTHING) {
+                if (state.pending.size() >= limits.max_pending_arrivals) {
+                    throw "OBLIGATION-LIMIT", "pending arrival limit reached";
+                }
+                # An expectation can release every queued report for its obligation at once.
+                if (state.pending.size() >= limits.max_events) {
+                    int n = 0;
+                    foreach hash<ObligationArrival> a in (state.pending.values()) {
+                        if (a.obligation == arrival.obligation && ++n >= limits.max_events) {
+                            throw "OBLIGATION-LIMIT", "pending reports would exceed the event limit";
+                        }
+                    }
+                }
+                state.pending{id} = arrival;
+            } else {
+                accept(k, arrival, now);
+            }
+        }
+
+        cancel(string obligation, string occurrence, int version, date now) {
+            string k = key(obligation, occurrence);
+            checkTime(now);
+            AutoLock al(guard);
+            if (!state.rows.hasKey(k) || version < 1) {
+                throw "OBLIGATION-CONFIG", "expected a known occurrence and positive version";
+            }
+            hash<auto> r = state.rows{k};
+            if (r.cancelled || r.winner || version < r.info.version) {
+                return;
+            }
+            if (version == r.info.version) {
+                throw "OBLIGATION-VERSION", "cancel requires a newer version";
+            }
+            hash<auto> before = state;
+            on_error state = before;
+            state.rows{k}.info.version = version;
+            state.rows{k}.cancelled = True;
+            ++state.rows{k}.revision;
+            emit(k, ObligationEventKind::Cancelled, now);
+            closeRow(k);
+        }
+
+        evaluate(date now) {
+            checkTime(now);
+            AutoLock al(guard);
+            hash<auto> before = state;
+            on_error state = before;
+            foreach string k in (keys state.rows) {
+                hash<auto> r = state.rows{k};
+                if (!r.winner && !r.cancelled && !r.warned && now >= r.info.warn_at) {
+                    ++state.rows{k}.revision;
+                    state.rows{k}.warned = True;
+                    emit(k, ObligationEventKind::Overdue, now);
+                    if (state.events.size() == limits.max_events) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        list<hash<ObligationEvent>> takeEvents(int count) {
+            if (count < 1) {
+                throw "OBLIGATION-CONFIG", "expected a positive count";
+            }
+            AutoLock al(guard);
+            list<hash<ObligationEvent>> events = extract state.events, 0, count;
+            return events;
+        }
+
+        hash<ObligationStatus> getStatus() {
+            AutoLock al(guard);
+            *date next;
+            foreach hash<auto> r in (state.rows.values()) {
+                if (!r.winner && !r.cancelled && !r.warned && (next === NOTHING || r.info.warn_at < next)) {
+                    next = r.info.warn_at;
+                }
+            }
+            return <ObligationStatus>{"open": state.open, "kept": state.closed.size(), "unread": state.events.size(),
+                "pending_arrivals": state.pending.size(), "evicted": state.evicted, "next_warning": next};
+        }
+    }
+
+    # Keep the thread independent of its owner's lifetime so releasing the monitor joins it.
+    class ObligationWorker {
+        private:internal {
+            Mutex guard();
+            Condition changed();
+            AbstractClock clock;
+            AbstractObligationStore store;
+            int generation = 0;
+            bool stopping = False;
+            bool ready = False;
+            *hash<ExceptionInfo> failure;
+        }
+
+        constructor(AbstractClock c, AbstractObligationStore s) {
+            clock = c;
+            store = s;
+        }
+
+        notify(bool halt = False) {
+            AutoLock al(guard);
+            ++generation;
+            stopping = stopping || halt;
+            changed.broadcast();
+        }
+
+        awaitStart() {
+            AutoLock al(guard);
+            while (!ready) {
+                changed.wait(guard);
+            }
+        }
+
+        check() {
+            if (failure) {
+                throw failure.err, failure.desc, failure.arg;
+            }
+        }
+
+        loop() {
+            on_exit defer_thread_cancel(sub () {
+                on_exit {
+                    AutoLock al(guard);
+                    ready = True;
+                    changed.broadcast();
+                }
+                clock.finishWaiter();
+            });
+            try {
+                while (True) {
+                    int observed;
+                    {
+                        AutoLock al(guard);
+                        if (stopping) {
+                            return;
+                        }
+                        observed = generation;
+                    }
+                    bool full = False;
+                    try {
+                        store.evaluate(clock.now());
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "OBLIGATION-LIMIT") {
+                            rethrow;
+                        }
+                        full = True;
+                    }
+                    *date warning = store.getStatus().next_warning;
+                    int start = clock.monotonicUs();
+                    int delay = 60000000;
+                    if (!full && warning !== NOTHING) {
+                        date wall = clock.now();
+                        if (warning <= wall) {
+                            continue;
+                        }
+                        if (warning < wall + 60s) {
+                            delay = (warning - wall).durationMicroseconds();
+                        }
+                    }
+                    AutoLock al(guard);
+                    if (observed != generation) {
+                        continue;
+                    }
+                    ready = True;
+                    changed.broadcast();
+                    clock.waitUntil(changed, guard, full || warning === NOTHING || start > 9223372036854775807 - delay
+                        ? NOTHING : start + delay);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "THREAD-CANCELLED") {
+                    failure = ex;
+                }
+            }
+        }
+    }
+
+    #! Applies a clock to one store and optionally evaluates in the background
+    /** Call run() to start the worker. A full event queue pauses warning generation until
+        takeEvents() frees space. While a deadline is pending, the worker checks the wall clock at least every 60 elapsed
+        seconds. stop() joins it and reports worker errors. Releasing the monitor stops it too.
+    */
+    public final class ObligationMonitor {
+        private:internal {
+            AbstractClock clock;
+            AbstractObligationStore store;
+            Mutex lifecycle();
+            *ObligationWorker worker;
+            *int tid;
+        }
+
+        #! Use one monitor per store
+        constructor(AbstractClock c, AbstractObligationStore s) {
+            clock = c;
+            store = s;
+        }
+
+        private:internal copy() {
+        }
+
+        destructor() {
+            defer_thread_cancel(sub () { stop(); });
+        }
+
+        private wake() {
+            *ObligationWorker w = worker;
+            if (w) {
+                w.notify();
+            }
+        }
+
+        #! Register or reschedule one occurrence
+        expect(hash<ObligationInfo> info) {
+            store.expect(info, clock.now());
+            wake();
+        }
+
+        #! Record a delivery, even before its expectation
+        arrived(hash<ObligationArrival> arrival) {
+            store.arrived(arrival, clock.now());
+            wake();
+        }
+
+        #! Cancel an open occurrence with a newer version
+        cancel(string obligation, string occurrence, int version) {
+            store.cancel(obligation, occurrence, version, clock.now());
+            wake();
+        }
+
+        #! Generate outstanding warnings synchronously
+        evaluate() {
+            store.evaluate(clock.now());
+        }
+
+        #! Consume up to count events
+        list<hash<ObligationEvent>> takeEvents(int count = 100) {
+            list<hash<ObligationEvent>> result = store.takeEvents(count);
+            wake();
+            return result;
+        }
+
+        #! Read counts and the next warning time
+        hash<ObligationStatus> getStatus() {
+            return store.getStatus();
+        }
+
+        #! Start one worker and wait until it has checked the store
+        run() {
+            AutoLock al(lifecycle);
+            if (tid === NOTHING) {
+                ObligationWorker w(clock, store);
+                worker = w;
+                tid = background w.loop();
+                w.awaitStart();
+                w.check();
+            }
+        }
+
+        #! Stop and join the worker if running
+        stop() {
+            AutoLock al(lifecycle);
+            if (tid !== NOTHING) {
+                ObligationWorker w = worker;
+                w.notify(True);
+                thread_join(tid);
+                tid = NOTHING;
+                worker = NOTHING;
+                w.check();
+            }
+        }
+    }
+}

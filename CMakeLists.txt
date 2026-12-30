@@ -4648,6 +4648,7 @@ qore_user_module("qlib/MllpUtil")
 # base 3 modules
 set(QORE_DOC_EXTRA_MODULES_DataProvider DpqlWebSocket RestClientIo)
 qore_user_module("qlib/DataProvider" "../../doxygen/DataProvider-Full.svg;Qore-Q-square.svg")
+qore_user_module("qlib/Obligations.qm")
 set(QORE_DOC_EXTRA_MODULES_AvroUtil avro)
 qore_user_module("qlib/AvroUtil.qm")
 qore_user_module("qlib/DataProviderML" "ml-logo.svg")

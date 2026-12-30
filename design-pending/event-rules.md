@@ -2,7 +2,7 @@
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 
-**Status:** Draft of 2026-12-29, proposed for Qore 3.1; not built yet.
+**Status:** Draft of 2026-12-29, proposed for Qore 3.1. See [the in-memory implementation](../design/obligations.md) for the current subset.
 
 ## 1. Summary
 A supplier's price file is due at 06:00 on working days. Today nothing arrives. Who notices, and when?
