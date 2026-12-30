@@ -35,7 +35,7 @@
 module SmartSheetDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Smartsheet spreadsheet and work "
         "management";
     author = "Qore Technologies <info@qoretechnologies.com>";
@@ -655,6 +655,9 @@ module SmartSheetDataProvider {
     To use this module, use \c "%requires SmartSheetDataProvider" in your code.
 
     @section smartsheetdataproviderrelnotes Release Notes
+
+    @subsection smartsheetdataproviderv1_5 SmartSheetDataProvider v1.5
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 
     @subsection smartsheetdataproviderv1_4 SmartSheetDataProvider v1.4
     - the event actions declare the options of their events, and the values that are set on an action reach its event

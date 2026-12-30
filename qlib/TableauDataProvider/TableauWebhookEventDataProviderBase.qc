@@ -183,12 +183,12 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
     }
 
     #! Checks if a request should be retried, and remembers if Tableau can have made a webhook without an answer
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
         *int status = get_exception_arg_hash(ex.arg).status_code;
         if (status ? status >= 500 : !NotSentErrors{ex.err}) {
             webhook_unknown = True;
         }
-        return TableauDataProviderBase::retryRequest(ex, \retries);
+        return TableauDataProviderBase::retryRequest(method, ex, \retries);
     }
 
     #! Deletes the webhooks with the name of this provider that it does not use, if there can be any

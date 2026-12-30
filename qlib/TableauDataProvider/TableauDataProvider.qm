@@ -39,7 +39,7 @@ module TableauDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and finishes
     # its work for an event or a webhook also in a thread that is cancelled
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Tableau analytics and content management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -648,6 +648,9 @@ module TableauDataProvider {
     All the public symbols in the module are defined in the TableauDataProvider namespace.
 
     @section tableaudataproviderrelnotes Release Notes
+
+    @subsection tableaudataproviderv1_9 TableauDataProvider v1.9
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 
     @subsection tableaudataproviderv1_8 TableauDataProvider v1.8
     - the triggers for new data sources and new projects ask Tableau for the ones created at or after the last one
