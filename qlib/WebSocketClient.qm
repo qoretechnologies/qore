@@ -11531,8 +11531,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         } catch (hash<ExceptionInfo> ex) {
             try {
                 if (l) {
-                    l.error("WebSocketClientDataProvider: a client that was replaced cannot be disconnected: %s: %s",
-                        ex.err, ex.desc);
+                    l.error("WebSocketClientDataProvider: a client that was replaced cannot be disconnected: %s",
+                        log_get_masked_exception_summary(ex));
                 }
             } catch (hash<ExceptionInfo> ex0) {
                 # the logger can be deleted
@@ -11579,9 +11579,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         - An exception of the new client's connection attempt is raised as well: the provider has the new client then,
           which is not connected; @ref reconnect() or another call of this method connects it.
         - An observer can call this method while the new client connects; the last change counts.
-        - If @ref observersReady() or @ref reconnect() is starting the old client during the change, the old client is
-          disconnected again when that start ends, unless it has observers then because another provider uses it.  Give
-          it to a provider without observers only when these calls have ended.
+        - If @ref observersReady() or @ref reconnect() is starting the old client during the change, or when this object
+          is deleted, the client is disconnected when that start ends.  Use the client directly, or give it to another
+          provider, only after these calls have ended, or it can lose that connection as well.
+        - A copy never disconnects the client that it shares, also if its @ref observersReady() connects the client
+          after the original has got another one.
     */
     updateConnectionObjects(object conn, object connobj) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
@@ -11629,8 +11631,10 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                     client_state = new ProviderClientState(new_client);
                 }
                 client = new_client;
-                takeStopCall();
+                # first: the state has the client of this object also if the client refuses its call
                 start = client_state.endChange(new_client, stop_again, \again);
+                on_error client_state.end(start);
+                takeStopCall();
             });
             if (again) {
                 WebSocketClientDataProviderBase::stopReplaced(l, stop_again);
