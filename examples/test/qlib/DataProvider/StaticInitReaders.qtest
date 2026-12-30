@@ -1,0 +1,920 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+
+%exec-class StaticInitReadersTest
+
+#! Helper subclass exposing PublishedSchemaObject::runWithSchemaLock() for schema-lock exclusion tests
+class TestSchemaObject inherits PublishedSchemaObject {
+    static auto runLocked(code c) {
+        return PublishedSchemaObject::runWithSchemaLock(c);
+    }
+}
+
+#! Threads that check the static initializers of the data provider module while another one runs them
+public class StaticInitReadersTest inherits QUnit::Test {
+    private {
+        #! the bound of the waits
+        const LockLimit = 10s;
+    }
+
+    constructor() : Test("DataProvider static initializers and other readers", "1.0") {
+        foreach bool runner_sandboxed in (False, True) {
+            foreach bool second_sandboxed in (False, True) {
+                foreach bool further in (True, False) {
+                    addTestCase(sprintf("a %s reader while a %s reader runs the initializers%s",
+                        second_sandboxed ? "sandboxed" : "host", runner_sandboxed ? "sandboxed" : "host",
+                        further ? ", one of which registers another" : ""),
+                        \secondReaderTest(), (runner_sandboxed, second_sandboxed, further));
+                }
+            }
+        }
+        addTestCase("initializers deferred while others run", \deferTest());
+        addTestCase("module load during an active run does not wait and loses no pending initializers",
+            \moduleLoadDuringRunTest());
+        addTestCase("catalog lock and schema lock holders during an active run do not wait",
+            \catalogAndSchemaLockDuringRunTest());
+        addTestCase("catalog worker during an active run does not wait", \catalogWorkerDuringRunTest());
+        addTestCase("app initializer and lazy value reader during a run do not wait; runner sees complete app",
+            \appInitAndLazyValueDuringRunTest());
+        addTestCase("reader cancelled while waiting ends at once; run and second reader finish",
+            \cancelWhileWaitingTest());
+        addTestCase("failing initializer restores remaining initializers for waiting reader",
+            \failingInitWakesReaderTest());
+        addTestCase("failing initializer with two waiting readers: second reader waits for restored initializer",
+            \failingInitTwoReadersTest());
+        addTestCase("forked child with empty list does not wait for parent's active run",
+            \forkDuringRunEmptyListTest());
+        addTestCase("forked child: waiting reader after module-loader run hits no LOCK-ERROR in checkFork()",
+            \forkWaitStaticInitRunNoLockErrorTest());
+        addTestCase("forked child: cycle check still finds a runner that forked",
+            \forkRunnerCycleCheckTest());
+        addTestCase("restricted readers during a run (> max workers) queue no worker jobs",
+            \manySandboxedReadersNoWorkerJobTest());
+        set_return_value(main());
+    }
+
+    #! A second reader that nothing waits for returns only when the initializers have run
+    secondReaderTest(bool runner_sandboxed, bool second_sandboxed, bool further) {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go();
+        bool initialized = False;
+        int further_runs = 0;
+        DataProvider::registerStaticInitializer(sub () {
+            if (further) {
+                DataProvider::registerStaticInitializer(sub () { ++further_runs; });
+            }
+            has_lock.push();
+            go.get(LockLimit);
+            initialized = True;
+        });
+        hash<auto> runner = start(getCheck(runner_sandboxed));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+        code check = getCheck(second_sandboxed);
+        hash<auto> second = start(auto sub () {
+            auto rv = check();
+            return {"result": rv, "initialized": initialized};
+        });
+        on_error cancel(second);
+        # lets a reader that waits get there; the result does not depend on it
+        DataProviderActionCatalog::waitForInitWait(second.tid, "", 1s);
+        go.push();
+        assertEq("done", getResult(runner), "the reader that runs the initializers");
+        assertEq({"result": "done", "initialized": True}, getResult(second), "the second reader");
+        DataProvider::checkStaticInit();
+        assertEq(further ? 1 : 0, further_runs, "the initializer registered meanwhile");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Initializers that are deferred while others run are run once, after they have been restored
+    deferTest() {
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go();
+        list<string> runs = ();
+        DataProvider::registerStaticInitializer(sub () {
+            DataProvider::registerStaticInitializer(sub () { runs += "nested"; });
+            has_lock.push();
+            go.get(LockLimit);
+            runs += "first";
+        });
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+        {
+            DataProvider::deferStaticInitialization();
+            on_exit DataProvider::restoreStaticInitialization();
+            go.push();
+            assertEq("done", getResult(runner));
+            assertEq("done", getCheck(False)());
+            assertEq("done", getCheck(True)());
+            assertEq(("first",), runs, "the nested one is deferred");
+            DataProvider::registerStaticInitializer(sub () { runs += "later"; });
+        }
+        assertEq("done", getCheck(True)());
+        DataProvider::checkStaticInit();
+        assertEq(("first", "later", "nested"), sort(runs), "each ran once");
+    }
+
+    #! Returns code that checks the static initializers, in a sandboxed Program or not
+    private code getCheck(bool sandboxed) {
+        if (!sandboxed) {
+            return string sub () { DataProvider::checkStaticInit(); return "done"; };
+        }
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        p.parse("%requires DataProvider
+string sub check() {
+    try { DataProvider::checkStaticInit(); return 'done'; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+", "static-init-reader");
+        p.setSandboxManager(new SandboxManager());
+        return auto sub () { return p.callFunction("check"); };
+    }
+
+    #! Runs code in a thread
+    private hash<auto> start(code c) {
+        Queue result();
+        int tid = background sub () {
+            try {
+                result.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return {"tid": tid, "result": result};
+    }
+
+    #! Returns the result of the thread, or a text if it does not end in time
+    private auto getResult(hash<auto> thread) {
+        try {
+            return thread.result.get(LockLimit);
+        } catch (hash<ExceptionInfo> ex) {
+            return "the thread did not end: " + ex.err;
+        }
+    }
+
+    #! Ends the wait of a thread, so that the process can end
+    private cancel(hash<auto> thread) {
+        try {
+            cancel_thread(thread.tid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended
+        }
+    }
+
+    #! Registers a temporary test app
+    private string registerTestApp(string name) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": name,
+            "display_name": name,
+            "short_desc": name,
+            "desc": name,
+            "scheme": name.lwr(),
+            "logo": "x",
+            "logo_file_name": "x.svg",
+            "logo_mime_type": "image/svg+xml",
+            "groups": (AppGroup::DataTransformation,),
+            "dynamic": True,
+        });
+        return name;
+    }
+
+    #! a thread loading a module (host or restricted) does not wait for an active run (empty ilist);
+    #! a host thread loading a module with non-empty ilist uses trylock() and does not deadlock
+    moduleLoadDuringRunTest() {
+        DataProvider::checkStaticInit();
+        string tmpdir = make_tmp_dir("static-init-mod-");
+        on_exit remove_tree(tmpdir);
+
+        # write three tiny user modules whose init calls DataProvider::checkStaticInit()
+        list<string> mod_names = ("StaticInitModHostEmpty", "StaticInitModSbxEmpty", "StaticInitModHostNonEmpty");
+        foreach string mname in (mod_names) {
+            File f();
+            f.open2(tmpdir + "/" + mname + ".qm", O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(sprintf("%%modern\n%%requires DataProvider\nmodule %s {\n"
+                "    version = \"1.0\";\n    desc = \"test\";\n    author = \"test\";\n"
+                "    url = \"http://qore.org\";\n    license = \"MIT\";\n"
+                "    init = sub () { DataProvider::checkStaticInit(); };\n"
+                "}\n", mname));
+            f.close();
+        }
+
+        # empty ilist while a run is held open
+        {
+            Queue has_lock();
+            Queue go();
+            bool initialized = False;
+            DataProvider::registerStaticInitializer(sub () {
+                has_lock.push();
+                go.get(LockLimit);
+                initialized = True;
+            });
+            hash<auto> runner = start(getCheck(False));
+            on_error cancel(runner);
+            has_lock.get(LockLimit);
+
+            # host thread loading a module returns immediately without waiting
+            hash<auto> host_loader = start(auto sub () {
+                load_module(tmpdir + "/StaticInitModHostEmpty.qm");
+                return {"initialized": initialized};
+            });
+            on_error cancel(host_loader);
+            assertEq({"initialized": False}, getResult(host_loader),
+                "host module load does not wait for active run");
+
+            # restricted thread loading a module with empty ilist returns immediately (does not throw or wait)
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+            SandboxManager sm();
+            sm.addFilesystemAllowedPath(tmpdir, QSEC_READ);
+            p.setSandboxManager(sm);
+            p.parse("%requires DataProvider\n"
+                "nothing sub load_it(string path) { load_module(path); }\n", "sbx-mod-loader");
+            hash<auto> sbx_loader = start(auto sub () {
+                p.callFunction("load_it", tmpdir + "/StaticInitModSbxEmpty.qm");
+                return {"initialized": initialized};
+            });
+            on_error cancel(sbx_loader);
+            assertEq({"initialized": False}, getResult(sbx_loader),
+                "sandboxed module load with empty ilist returns without waiting or throwing");
+
+            go.push();
+            assertEq("done", getResult(runner), "runner completes");
+        }
+
+        # host thread loading a module with non-empty ilist uses trylock() and does not wait
+        {
+            Queue has_lock();
+            Queue go();
+            bool initialized = False;
+            int further_runs = 0;
+            DataProvider::registerStaticInitializer(sub () {
+                DataProvider::registerStaticInitializer(sub () { ++further_runs; });
+                has_lock.push();
+                go.get(LockLimit);
+                initialized = True;
+            });
+            hash<auto> runner = start(getCheck(False));
+            on_error cancel(runner);
+            has_lock.get(LockLimit);
+
+            hash<auto> host_loader = start(auto sub () {
+                load_module(tmpdir + "/StaticInitModHostNonEmpty.qm");
+                return {"initialized": initialized, "further": further_runs};
+            });
+            on_error cancel(host_loader);
+            assertEq({"initialized": False, "further": 0}, getResult(host_loader),
+                "host module load with non-empty ilist does not wait for held static_init_lock");
+
+            go.push();
+            assertEq("done", getResult(runner), "runner completes");
+            DataProvider::checkStaticInit();
+            assertEq(1, further_runs, "deferred initializer runs on next check");
+        }
+    }
+
+    #! threads holding the catalog lock or a schema lock do not wait for an active run
+    catalogAndSchemaLockDuringRunTest() {
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go();
+        bool initialized = False;
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push();
+            go.get(LockLimit);
+            initialized = True;
+        });
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+
+        # catalog lock (via publishQualifiedDiscovery)
+        string app = registerTestApp("StaticInitCatalogLockApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        DataProviderQualifiedDiscovery qualification = DataProviderActionCatalog::sealDiscovery(
+            DataProviderActionCatalog::beginDiscovery((), (app,)));
+        on_exit DataProviderActionCatalog::discardQualifiedDiscovery(qualification);
+        hash<auto> cat_holder = start(auto sub () {
+            bool saw_init = True;
+            DataProviderActionCatalog::publishQualifiedDiscovery(qualification, sub () {
+                DataProvider::checkStaticInit();
+                saw_init = initialized;
+            });
+            return {"initialized": saw_init};
+        });
+        on_error cancel(cat_holder);
+        assertEq({"initialized": False}, getResult(cat_holder),
+            "thread holding catalog lock does not wait for active run");
+
+        # schema lock (via PublishedSchemaObject::runWithSchemaLock)
+        hash<auto> schema_holder = start(auto sub () {
+            bool saw_init = True;
+            TestSchemaObject::runLocked(sub () {
+                DataProvider::checkStaticInit();
+                saw_init = initialized;
+            });
+            return {"initialized": saw_init};
+        });
+        on_error cancel(schema_holder);
+        assertEq({"initialized": False}, getResult(schema_holder),
+            "thread holding schema lock does not wait for active run");
+
+        go.push();
+        assertEq("done", getResult(runner), "runner completes");
+    }
+
+    #! a catalog worker running a job does not wait for an active run
+    catalogWorkerDuringRunTest() {
+        DataProvider::checkStaticInit();
+        string app = registerTestApp("StaticInitCatalogWorkerApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Queue has_lock();
+        Queue go();
+        bool initialized = False;
+        bool worker_saw_init = True;
+
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            DataProvider::checkStaticInit();
+            worker_saw_init = initialized;
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push();
+            go.get(LockLimit);
+            initialized = True;
+        });
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+
+        # sandboxed reader triggers the catalog worker to run the lazy app registration
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("%requires DataProvider\n"
+            "auto sub read_app(string a) { return DataProviderActionCatalog::getActionHash(a); }\n", "b4-reader");
+        hash<auto> reader = start(auto sub () {
+            p.callFunction("read_app", app);
+            return {"worker_saw_init": worker_saw_init};
+        });
+        on_error cancel(reader);
+        assertEq({"worker_saw_init": False}, getResult(reader),
+            "catalog worker does not wait for active run");
+
+        go.push();
+        assertEq("done", getResult(runner), "runner completes");
+    }
+
+    #! a thread initializing an app or reading a lazy value does not wait for an active run,
+    #! and the runner reads the complete app
+    appInitAndLazyValueDuringRunTest() {
+        DataProvider::checkStaticInit();
+        string app = registerTestApp("StaticInitAppInitApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Queue runner_in();
+        Queue app_in();
+        Queue app_go();
+        bool initialized = False;
+        bool app_saw_init = True;
+        *hash<string, hash<DataProviderActionInfo>> runner_actions;
+
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            app_in.push();
+            app_go.get(LockLimit);
+            # app initializer calls checkStaticInit() while runner holds static_init_lock
+            DataProvider::checkStaticInit();
+            app_saw_init = initialized;
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app,
+                "action": "init-action",
+                "display_name": "Init Action",
+                "short_desc": "Init Action",
+                "desc": "Init Action",
+                "path": "/init",
+                "action_code": DPAT_API,
+            });
+        });
+
+        DataProvider::registerStaticInitializer(sub () {
+            runner_in.push();
+            app_in.get(LockLimit);
+            app_go.push();
+            # runner reads the app: because app initializer did not wait, runner gets the COMPLETE app
+            runner_actions = DataProviderActionCatalog::getActionHash(app);
+            initialized = True;
+        });
+
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        runner_in.get(LockLimit);
+
+        hash<auto> app_thread = start(auto sub () {
+            DataProviderActionCatalog::getActionHash(app);
+            return {"app_saw_init": app_saw_init};
+        });
+        on_error cancel(app_thread);
+
+        assertEq({"app_saw_init": False}, getResult(app_thread),
+            "app initializer did not wait for active run");
+        assertEq("done", getResult(runner), "runner completed");
+        assertTrue(exists runner_actions."init-action", "runner read the complete app");
+
+        # lazy value: a thread building/reading a catalog lazy value does not wait for an active run
+        string tmpdir = make_tmp_dir("static-init-lv-");
+        on_exit remove_tree(tmpdir);
+        Queue lv_has_lock();
+        Queue lv_go();
+        bool lv_initialized = False;
+        bool lv_saw_init = True;
+        string lv_mod = tmpdir + "/StaticInitLazyValMod.qm";
+        {
+            File f();
+            f.open2(lv_mod, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write("%modern\n%requires DataProvider\n"
+                "module StaticInitLazyValMod {\n"
+                "    version = \"1.0\"; desc = \"test\"; author = \"test\";\n"
+                "    url = \"http://qore.org\"; license = \"MIT\";\n"
+                "    init = sub () {\n"
+                "        StaticInitLazyValHolder::id = DataProviderActionCatalog::registerLazyValue("
+                "string sub () { return StaticInitLazyValHolder::cb(); });\n"
+                "    };\n"
+                "}\n"
+                "public class StaticInitLazyValHolder {\n"
+                "    public { static int id; static *code cb; }\n"
+                "    static setCallback(code c) { cb = c; }\n"
+                "    static auto getVal() { return DataProviderActionCatalog::getLazyValue(id); }\n"
+                "}\n");
+            f.close();
+        }
+        load_module(lv_mod);
+        call_static_method("StaticInitLazyValHolder", "setCallback", string sub () {
+            DataProvider::checkStaticInit();
+            lv_saw_init = lv_initialized;
+            return "lv-ok";
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            lv_has_lock.push();
+            lv_go.get(LockLimit);
+            lv_initialized = True;
+        });
+        hash<auto> lv_runner = start(getCheck(False));
+        on_error cancel(lv_runner);
+        lv_has_lock.get(LockLimit);
+
+        hash<auto> lv_reader = start(auto sub () {
+            auto v = call_static_method("StaticInitLazyValHolder", "getVal");
+            return {"val": v, "lv_saw_init": lv_saw_init};
+        });
+        on_error cancel(lv_reader);
+        assertEq({"val": "lv-ok", "lv_saw_init": False}, getResult(lv_reader),
+            "lazy value reader did not wait for active run");
+        lv_go.push();
+        assertEq("done", getResult(lv_runner), "lazy value runner completed");
+    }
+
+    #! A waiting reader cancelled with cancel_thread() ends at once; the run and another waiting reader finish
+    cancelWhileWaitingTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go();
+        bool initialized = False;
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push();
+            go.get(LockLimit);
+            initialized = True;
+        });
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+
+        hash<auto> r1 = start(auto sub () {
+            DataProvider::checkStaticInit();
+            return "unexpected";
+        });
+        on_error cancel(r1);
+        hash<auto> r2 = start(auto sub () {
+            DataProvider::checkStaticInit();
+            return {"result": "done", "initialized": initialized};
+        });
+        on_error cancel(r2);
+
+        assertTrue(DataProviderActionCatalog::waitForInitWait(r1.tid, "", LockLimit), "r1 waiting");
+        assertTrue(DataProviderActionCatalog::waitForInitWait(r2.tid, "", LockLimit), "r2 waiting");
+        cancel_thread(r1.tid);
+        assertRegex("^THREAD-CANCELLED:", string(getResult(r1)), "cancelled reader ended at once");
+
+        go.push();
+        assertEq("done", getResult(runner), "runner finished after r1 cancelled");
+        assertEq({"result": "done", "initialized": True}, getResult(r2), "second waiting reader finished");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! When an initializer throws while a reader waits, remaining initializers are restored and run by the reader
+    failingInitWakesReaderTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go();
+        int second_init_runs = 0;
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push();
+            go.get(LockLimit);
+            throw "TEST-INIT-FAIL", "first initializer failed";
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            ++second_init_runs;
+        });
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+
+        hash<auto> reader = start(auto sub () {
+            DataProvider::checkStaticInit();
+            return {"second_init_runs": second_init_runs};
+        });
+        on_error cancel(reader);
+        assertTrue(DataProviderActionCatalog::waitForInitWait(reader.tid, "", LockLimit), "reader waiting");
+
+        go.push();
+        assertRegex("^TEST-INIT-FAIL:", string(getResult(runner)), "runner saw first initializer error");
+        assertEq({"second_init_runs": 1}, getResult(reader),
+            "waiting reader woke and ran the restored second initializer");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Two waiting readers, first initializer fails, second initializer held by test; neither reader returns early
+    #! while the restored second initializer is still running
+    failingInitTwoReadersTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        Queue has_init1();
+        Queue go1();
+        Queue has_init2();
+        Queue go2();
+        bool second_done = False;
+        int init2_tid = 0;
+        DataProvider::registerStaticInitializer(sub () {
+            has_init1.push();
+            go1.get(LockLimit);
+            throw "TEST-INIT1-FAIL", "first initializer failed";
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            init2_tid = gettid();
+            has_init2.push();
+            go2.get(LockLimit);
+            second_done = True;
+        });
+        hash<auto> runner = start(auto sub () {
+            try {
+                DataProvider::checkStaticInit();
+                return "unexpected-ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        });
+        on_error cancel(runner);
+        has_init1.get(LockLimit);
+
+        Queue finished();
+        code make_reader = auto sub () {
+            DataProvider::checkStaticInit();
+            bool saw = second_done;
+            finished.push(gettid());
+            return {"second_done": saw};
+        };
+        hash<auto> r1 = start(make_reader);
+        on_error cancel(r1);
+        hash<auto> r2 = start(make_reader);
+        on_error cancel(r2);
+        assertTrue(DataProviderActionCatalog::waitForInitWait(r1.tid, "", LockLimit), "reader 1 waiting on run 1");
+        assertTrue(DataProviderActionCatalog::waitForInitWait(r2.tid, "", LockLimit), "reader 2 waiting on run 1");
+
+        # release init1 so it throws, restoring init2 to ilist and waking both readers
+        go1.push();
+        assertEq("TEST-INIT1-FAIL", getResult(runner), "runner saw init1 error");
+        # wait until one of the two readers has started init2 (which is held on go2)
+        has_init2.get(LockLimit);
+        int other_tid = init2_tid == r1.tid ? r2.tid : r1.tid;
+        assertTrue(init2_tid == r1.tid || init2_tid == r2.tid, "one of the waiting readers took init2");
+        # the other reader must loop and wait for init2's run instead of returning early
+        assertTrue(DataProviderActionCatalog::waitForInitWait(other_tid, "", LockLimit),
+            "second reader waits for restored init2 run");
+        assertEq(0, finished.size(), "neither reader returned before init2 finished");
+
+        go2.push();
+        assertEq({"second_done": True}, getResult(r1), "reader 1 saw second_done=True");
+        assertEq({"second_done": True}, getResult(r2), "reader 2 saw second_done=True");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Sends a result string from a forked child to its parent over a loopback socket and exits
+    private static sendForkResult(int port, string status) {
+        try {
+            Socket c();
+            c.connectINET("127.0.0.1", port, 10s);
+            c.send(status);
+            c.close();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("sendForkResult(%d) failed: %s: %s\n", port, ex.err, ex.desc);
+        }
+        exit(0);
+    }
+
+    #! Reads the full result string sent by a forked child over a loopback socket within \a limit; kills the child
+    #! and returns NOTHING if the child does not connect and close within \a limit
+    private *string readForkResult(Socket srv, int pid, timeout limit) {
+        date deadline = now_us() + limit;
+        try {
+            *Socket conn = srv.accept(limit);
+            if (!conn) {
+                kill(pid, SIGKILL);
+                return NOTHING;
+            }
+            on_exit conn.close();
+            string out = "";
+            while (True) {
+                int rem_ms = (deadline - now_us()).durationMilliseconds();
+                if (rem_ms <= 0) {
+                    kill(pid, SIGKILL);
+                    return NOTHING;
+                }
+                *string chunk;
+                try {
+                    chunk = conn.recv(0, rem_ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN") {
+                        break;
+                    }
+                    kill(pid, SIGKILL);
+                    return NOTHING;
+                }
+                if (!chunk.val()) {
+                    break;
+                }
+                out += chunk;
+            }
+            return out;
+        } catch () {
+            kill(pid, SIGKILL);
+            return NOTHING;
+        }
+    }
+
+    #! In a forked child where init_fork_gen has not been updated yet (first run comes from a module loader, which
+    #! skips checkFork()), a second reader entering waitStaticInitRun() must not hit LOCK-ERROR
+    forkWaitStaticInitRunNoLockErrorTest() {
+        DataProvider::checkStaticInit();
+        string tmpdir = make_tmp_dir("static-init-fork-lockerr-");
+        on_exit remove_tree(tmpdir);
+        string mod_path = tmpdir + "/ForkRunMod.qm";
+        {
+            File f();
+            f.open2(mod_path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write("%modern\n"
+                "%requires DataProvider\n"
+                "module ForkRunMod {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"triggers checkStaticInit() during module load\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "    init = sub () { DataProvider::checkStaticInit(); };\n"
+                "}\n");
+            f.close();
+        }
+        Socket srv();
+        srv.bindINET("127.0.0.1", 0);
+        srv.listen();
+        on_exit srv.close();
+        int port = srv.getSocketInfo().port;
+
+        int pid = fork();
+        if (pid == 0) {
+            string status = "ok";
+            try {
+                Queue has_lock();
+                Queue go();
+                bool init_done = False;
+                DataProvider::registerStaticInitializer(sub () {
+                    has_lock.push();
+                    go.get(10s);
+                    init_done = True;
+                });
+                # module loader starts the run in the child without calling DataProviderActionCatalog::checkFork()
+                Queue loader_done();
+                background sub () {
+                    try {
+                        load_module(mod_path);
+                        loader_done.push("ok");
+                    } catch (hash<ExceptionInfo> ex) {
+                        loader_done.push(sprintf("loader:%s:%s", ex.err, ex.desc));
+                    }
+                }();
+                has_lock.get(10s);
+                # second reader enters waitStaticInitRun() while init_fork_gen != child fork_gen
+                Queue reader_done();
+                int rtid = background sub () {
+                    try {
+                        DataProvider::checkStaticInit();
+                        reader_done.push(init_done ? "ok" : "early");
+                    } catch (hash<ExceptionInfo> ex) {
+                        reader_done.push(sprintf("reader:%s:%s", ex.err, ex.desc));
+                    }
+                }();
+                bool waited = True;
+%ifdef QoreDebug
+                waited = DataProviderActionCatalog::waitForInitWait(rtid, "", 10s);
+%endif
+                go.push();
+                string lres = loader_done.get(10s);
+                string rres = reader_done.get(10s);
+                status = waited ? sprintf("loader=%s;reader=%s", lres, rres)
+                    : sprintf("reader-not-waiting;loader=%s;reader=%s", lres, rres);
+            } catch (hash<ExceptionInfo> ex) {
+                status = sprintf("child:%s:%s", ex.err, ex.desc);
+            }
+            StaticInitReadersTest::sendForkResult(port, status);
+        }
+        *string res = readForkResult(srv, pid, 60s);
+        assertTrue(exists res, "child completed without hanging");
+        if (exists res) {
+            assertEq("loader=ok;reader=ok", res,
+                "waitStaticInitRun() in forked child after module-loader run did not raise LOCK-ERROR");
+        }
+    }
+
+    #! A forked child with an empty list does not wait for a parent's active run (different fork_gen)
+    forkDuringRunEmptyListTest() {
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go();
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push();
+            go.get(90s);
+        });
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+
+        Socket srv();
+        srv.bindINET("127.0.0.1", 0);
+        srv.listen();
+        on_exit srv.close();
+        int port = srv.getSocketInfo().port;
+
+        int pid = fork();
+        if (pid == 0) {
+            string status = "done";
+            try {
+                DataProvider::checkStaticInit();
+            } catch (hash<ExceptionInfo> ex) {
+                status = sprintf("child:%s:%s", ex.err, ex.desc);
+            }
+            StaticInitReadersTest::sendForkResult(port, status);
+        }
+        *string res = readForkResult(srv, pid, 60s);
+        go.push();
+        assertEq("done", getResult(runner), "parent runner completed");
+        assertTrue(exists res, "child with empty list did not wait for parent's active run");
+        if (exists res) {
+            assertEq("done", res, "child completed cleanly");
+        }
+    }
+
+    #! Cycle check in a forked child still finds a runner that forked: the runner registers another initializer and
+    #! forks; in the child a second thread initializes an app and calls checkStaticInit() (finding ilist non-empty),
+    #! then the runner reads that app; waitReaches() must detect the cycle instead of deadlocking
+    forkRunnerCycleCheckTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        string app = registerTestApp("StaticInitForkCycleApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Socket srv();
+        srv.bindINET("127.0.0.1", 0);
+        srv.listen();
+        on_exit srv.close();
+        int port = srv.getSocketInfo().port;
+
+        int child_pid = -1;
+        bool parent_done = False;
+
+        DataProvider::registerStaticInitializer(sub () {
+            DataProvider::registerStaticInitializer(sub () {});
+            int pid = fork();
+            if (pid == 0) {
+                string status = "ok";
+                try {
+                    Queue app_init_entered();
+                    Queue t2_done();
+                    DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                        app_init_entered.push();
+                        # ilist is non-empty, so this thread enters enterStaticInitWait() and blocks on
+                        # static_init_lock held by the forked runner
+                        DataProvider::checkStaticInit();
+                    });
+                    int t2 = background sub () {
+                        try {
+                            DataProviderActionCatalog::getActionHash(app);
+                            t2_done.push("ok");
+                        } catch (hash<ExceptionInfo> ex) {
+                            t2_done.push(sprintf("t2:%s:%s", ex.err, ex.desc));
+                        }
+                    }();
+                    app_init_entered.get(10s);
+                    # wait until t2 has recorded its static-init wait; must succeed or the cycle is not tested
+                    if (!DataProviderActionCatalog::waitForInitWait(t2, "", 10s)) {
+                        status = "t2-not-waiting";
+                    } else {
+                        # now the runner needs the app that t2 is initializing: waitReaches() must see t2 -> runner
+                        # via StaticInitRun::tid and refuse the cyclic wait instead of deadlocking
+                        DataProviderActionCatalog::getActionHash(app);
+                        status = "ok";
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    status = sprintf("child:%s:%s", ex.err, ex.desc);
+                }
+                StaticInitReadersTest::sendForkResult(port, status);
+            }
+            child_pid = pid;
+            parent_done = True;
+        });
+        DataProvider::checkStaticInit();
+        # clear the extra initializer registered for the child
+        DataProvider::checkStaticInit();
+        assertTrue(parent_done, "parent runner completed");
+        # outer limit (60s) is clearly longer than the child's inner waits combined (10s + 10s + 10s)
+        *string res = readForkResult(srv, child_pid, 60s);
+        assertTrue(exists res, "child did not deadlock when runner forked and needed an app held by a waiter");
+        if (exists res) {
+            assertEq("ok", res, "cycle check detected runner in forked child without error");
+        }
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Restricted readers during a run (> max workers) wait on their own threads and queue 0 catalog worker jobs
+    manySandboxedReadersNoWorkerJobTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go();
+        bool initialized = False;
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push();
+            go.get(LockLimit);
+            initialized = True;
+        });
+        hash<auto> runner = start(getCheck(False));
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+
+        int queued_before = DataProviderActionCatalog::getLazyInitsQueued();
+        list<hash<auto>> readers = ();
+        for (int i = 0; i < 6; ++i) {
+            code check = getCheck(True);
+            hash<auto> r = start(auto sub () {
+                auto rv = check();
+                return {"result": rv, "initialized": initialized};
+            });
+            on_error cancel(r);
+            readers += r;
+        }
+        foreach hash<auto> r in (readers) {
+            assertTrue(DataProviderActionCatalog::waitForInitWait(r.tid, "", LockLimit),
+                "sandboxed reader waiting on its own thread");
+        }
+        go.push();
+        assertEq("done", getResult(runner), "runner completed");
+        foreach hash<auto> r in (readers) {
+            assertEq({"result": "done", "initialized": True}, getResult(r),
+                "sandboxed reader saw initialized=True");
+        }
+        assertEq(queued_before, DataProviderActionCatalog::getLazyInitsQueued(),
+            "6 restricted readers during a run queued 0 catalog worker jobs");
+%else
+        testSkip("needs a debug build (waitForInitWait() / getLazyInitsQueued())");
+%endif
+    }
+}

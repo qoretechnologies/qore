@@ -126,8 +126,10 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         }
         addTestCase("the static initializers need a worker, and all wait for a thread that checks them",
             \staticInitThreadTest());
-        addTestCase("the static initializers need a worker, and a sandboxed reader has one that waits for them",
+        addTestCase("the static initializers need a worker, and a sandboxed reader waits on its own thread",
             \staticInitFreeWorkerTest());
+        addTestCase("all catalog workers busy: a sandboxed reader still returns when the static-init run ends",
+            \staticInitAllWorkersBusyTest());
         addTestCase("an initializer fails while a thread waits for the static initializers", \staticInitFailureTest());
         addTestCase("a fork() while a thread waits for the static initializers", \forkTest());
         addTestCase("the process ends while the job runs", \processEndTest());
@@ -554,35 +556,94 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
         on_error cancel(runner);
         has_lock.get(LockLimit);
-        int queued = 0;
-        while (DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 1ms)) {
-            ++queued;
-        }
-        # the job of the reader is ahead of the one that the initializer needs
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        # the sandboxed reader waits on its own thread for the active run and queues 0 catalog worker jobs (qore#10061)
         hash<auto> outside = start(auto sub () {
             auto rv = WaitedReaderJobsTest::getReader().callFunction("static_init");
             return {"result": rv, "initialized": initialized};
         });
         on_error cancel(outside);
-        bool in_order = DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, LockLimit);
+        assertTrue(DataProviderActionCatalog::waitForInitWait(outside.tid, "", LockLimit),
+            "the sandboxed reader waits on its own thread");
+        assertEq(queued, DataProviderActionCatalog::getLazyInitsQueued(),
+            "the sandboxed reader queued 0 catalog worker jobs");
         go_runner.push();
-        in_order = DataProviderActionCatalog::waitForLazyInitsQueued(queued + 2, LockLimit) && in_order;
-        # one worker takes the reader's job; the others are still busy
+        assertTrue(DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, LockLimit),
+            "the initializer's own job is queued");
+        # release one worker to run the initializer's job while the others remain busy
         go_worker.push();
-        bool waits = DataProviderActionCatalog::waitForInitWait(released.get(LockLimit), "", LockLimit);
+        assertEq("done", getResult(runner), "the thread that runs the initializers");
+        assertEq({"result": "done", "initialized": True}, getResult(outside), "the sandboxed reader");
         map go_worker.push(), xrange(MaxWorkers - 1);
 
-        assertEq({"result": "done", "initialized": True}, getResult(outside), "the sandboxed reader");
-        assertEq("done", getResult(runner), "the thread that runs the initializers");
         foreach hash<auto> reader in (readers) {
             assertEq(("action",), getResult(reader), "a reader");
         }
-        assertTrue(in_order, "premise: the order of the jobs");
-        assertTrue(waits, "the worker of the sandboxed reader waits for the lock");
         assertEq(("inner",), seen, "what the sandboxed code of the initializer read");
         DataProvider::checkStaticInit();
         assertEq(1, later_runs, "the initializer registered meanwhile");
         assertEq((), DataProviderActionCatalog::getInitializationFailures(apps + inner));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! With all catalog workers busy, a sandboxed reader during an active run still returns when the run ends
+    staticInitAllWorkersBusyTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        list<string> apps = map registerApp("WaitedStaticAllBusy"), xrange(MaxWorkers);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), apps;
+        Queue worker_tid();
+        Queue go_worker();
+        code before = sub () {
+            worker_tid.push(gettid());
+            go_worker.get(LockLimit);
+        };
+        map WaitedReaderJobsTest::registerLater($1, before), apps;
+        Queue has_lock();
+        Queue go_runner();
+        bool initialized = False;
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push();
+            go_runner.get(LockLimit);
+            initialized = True;
+        });
+
+        # occupy ALL MaxWorkers catalog workers
+        list<hash<auto>> readers = ();
+        on_error map cancel($1), readers;
+        foreach string app in (apps) {
+            readers += start(auto sub () {
+                return WaitedReaderJobsTest::getReader().callFunction("read", app);
+            });
+            worker_tid.get(LockLimit);
+        }
+        hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+
+        # outside sandboxed reader waits on its own thread and completes even while all workers stay busy
+        hash<auto> outside = start(auto sub () {
+            auto rv = WaitedReaderJobsTest::getReader().callFunction("static_init");
+            return {"result": rv, "initialized": initialized};
+        });
+        on_error cancel(outside);
+        assertTrue(DataProviderActionCatalog::waitForInitWait(outside.tid, "", LockLimit),
+            "outside reader waits on its own thread");
+        go_runner.push();
+        assertEq("done", getResult(runner), "runner completed");
+        assertEq({"result": "done", "initialized": True}, getResult(outside),
+            "outside reader returned when the run ended while all workers were still busy");
+        assertEq(queued, DataProviderActionCatalog::getLazyInitsQueued(),
+            "outside reader queued 0 worker jobs");
+
+        map go_worker.push(), xrange(MaxWorkers);
+        foreach hash<auto> reader in (readers) {
+            assertEq(("action",), getResult(reader), "busy worker reader completed");
+        }
+        assertEq((), DataProviderActionCatalog::getInitializationFailures(apps));
 %else
         testSkip("needs a debug build (waitForInitWait())");
 %endif

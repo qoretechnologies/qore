@@ -10948,8 +10948,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return True;
         }
         if (own_job || DataProviderActionCatalog::mayPublishBuiltValue()) {
-            # it only tries to take the lock of the initializers
-            if (no_wait) {
+            # it only tries to take the lock of the initializers when holding the catalog lock or loading a module
+            if (no_wait || get_module_context_path()) {
+                no_wait = True;
                 return False;
             }
             # a cancellation is delivered after the wait, as with the wait itself (see checkStaticInit())
@@ -10973,6 +10974,52 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         DataProviderActionCatalog::checkFork();
         DataProviderActionCatalog::runOnWorker({"static_init": True});
+        return True;
+    }
+
+    #! Waits for an active static-initializer run to finish on the caller's own thread, if the caller may wait
+    /** For DataProvider::checkStaticInit() only; not for direct use.  Returns @ref True if the caller waited for
+        \a run to finish, or @ref False if it returned immediately without waiting for one of:
+        - the runner itself, or a thread running a job for it (\c _static_init_running, \c _host_static_init)
+        - a thread that is loading a module (get_module_context_path())
+        - a thread holding the catalog lock or a schema lock (DataProvider::holdsSchemaLock())
+        - a catalog worker or a host thread running a job for one (isLazyWorker())
+        - a thread that others can wait for: one initializing an app or reading a lazy value
+        - a thread whose wait would close a cycle (enterStaticInitWaitLocked())
+    */
+    static bool waitStaticInitRun(hash<auto> run) {
+        int tid = gettid();
+        if (run.tid == tid || Priv::_static_init_running || Priv::_host_static_init) {
+            return False;
+        }
+        if (get_module_context_path() || lck.lockOwner() || DataProvider::holdsSchemaLock()
+                || DataProviderActionCatalog::isLazyWorker()) {
+            return False;
+        }
+        string tkey = tid.toString();
+        on_exit remove Priv::StaticInitRun::waits{tkey};
+        bool should_wait = defer_thread_cancel(bool sub () {
+            # checkFork() takes init_lck when recovering after fork(), so it must run before init_lck is locked
+            DataProviderActionCatalog::checkFork();
+            AutoLock al(init_lck);
+            if (run.fork_gen != get_fork_generation()) {
+                return False;
+            }
+            if (value_reads{tkey}) {
+                return False;
+            }
+            foreach hash<auto> info in (init_owners.iterator()) {
+                if (info.tid == tid) {
+                    return False;
+                }
+            }
+            return DataProviderActionCatalog::enterStaticInitWaitLocked(tid);
+        });
+        if (!should_wait) {
+            return False;
+        }
+        # interruptible by cancellation and sandbox limits, without defer_thread_cancel
+        run.done.waitForZero();
         return True;
     }
 
@@ -12219,6 +12266,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             init_guests = map {$1.key: $1.value}, init_guests.pairIterator(), $1.key == gettid().toString();
             Priv::StaticInitRun::waits = {};
+            if (Priv::StaticInitRun::run && Priv::StaticInitRun::run.fork_gen != fork_gen) {
+                remove Priv::StaticInitRun::run;
+            }
             # only this thread runs here
             value_reads = map {$1.key: $1.value}, value_reads.pairIterator(), $1.key == gettid().toString();
             # the parent's worker does not run here; the first sandboxed reader starts one (see startLazyWorker())
@@ -12335,6 +12385,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! thread that runs them waits, directly or through others, for it
     private:internal static bool enterStaticInitWait(int tid) {
         AutoLock al(init_lck);
+        return DataProviderActionCatalog::enterStaticInitWaitLocked(tid);
+    }
+
+    #! As enterStaticInitWait(); init_lck is held
+    private:internal static bool enterStaticInitWaitLocked(int tid) {
         *int runner = Priv::StaticInitRun::tid;
         # a job that no worker runs yet is run by another worker unless all of them wait for this thread
         if (runner && runner != tid && DataProviderActionCatalog::waitReaches((runner,), tid,
@@ -12968,10 +13023,18 @@ thread_local *bool _static_init_running;
 #! The state of the lock of the static initializers of the data provider module; module-private
 class StaticInitRun {
     public {
-        #! the thread that runs them, which holds the lock
+        #! the thread that holds the lock and runs the initializers, or @ref NOTHING (not cleared on fork(), so cycle
+        #! checks still find a runner that forked)
         static *int tid;
 
-        #! the threads that wait for the lock: TID -> @ref True; see DataProviderActionCatalog::enterStaticInitWait()
+        #! the active run: \c {tid, fork_gen, done}, or @ref NOTHING when no run is in progress
+        static *hash<auto> run;
+
+        #! monotonically incremented when a new run is published in DataProvider::runStaticInit()
+        static int seq = 0;
+
+        #! the threads that wait for the lock or the end of the active run: TID -> @ref True; see
+        #! DataProviderActionCatalog::enterStaticInitWait()
         static hash<string, bool> waits = {};
     }
 }

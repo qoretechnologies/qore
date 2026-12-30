@@ -3465,6 +3465,10 @@ if (action.data_provider_info) {
         code loads first by its path, \a init is deferred as for any code that no sandbox governs: only a sandbox needs
         protection (qore#8245).  Code that no sandbox governs cannot register an initializer that cannot be checked.
 
+        An initializer must not wait for another thread in a way the catalog's cycle checks do not see (such as a
+        @ref Qore::Thread::Queue "Queue" or @ref Qore::Thread::Counter "Counter") if that thread reads the catalog,
+        because that thread waits for the active static-initializer run (see @ref checkStaticInit()).
+
         @throw DATA-PROVIDER-REGISTRATION-DENIED code that no sandbox governs and that has no restrictions registers
         an initializer that cannot be checked (see
         Qore::SandboxManager::checkUnrestrictedOrigin(); since %DataProvider 3.14)
@@ -3503,6 +3507,24 @@ if (action.data_provider_info) {
         the call does not wait for another thread that runs the initializers, which can need that lock: it returns
         while that thread still runs them.
 
+        A caller that finds the pending list empty while another thread's run is still in progress waits for that run
+        to finish on its own thread (including when it holds an application lock or reads a @ref LazySharedValue
+        outside the catalog), unless it is excluded from waiting (the runner itself, a thread loading a module, a
+        thread holding the catalog or a schema lock, a catalog worker, a thread initializing an app or reading a
+        catalog lazy value, or a wait that would close a cycle).  A host thread loading a module that finds the
+        pending list non-empty while another thread holds the lock only tries to take the lock and returns without
+        waiting, with the initializers possibly unfinished, so a runner that needs the module being loaded does not
+        deadlock.  An initializer must not wait for another thread in a way the catalog's cycle checks do not see
+        (such as a @ref Qore::Thread::Queue "Queue" or @ref Qore::Thread::Counter "Counter") if that thread reads the
+        catalog, as that thread waits for the active run.
+
+        Known limits in the child of a \c fork(): initializers that the parent's active run had already taken from
+        the list but not yet begun are absent from the child; if another thread in the parent held the static
+        initializer lock (or \c init_lck in @ref DataProviderActionCatalog::checkFork()) at the time of \c fork(),
+        that lock remains held by a thread that no longer exists in the child; and if the thread running the
+        initializers itself forks, its active run keeps the parent's fork generation so other threads of the child do
+        not wait for it.
+
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers is loading a module, or has no
         catalog worker to run them
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
@@ -3510,14 +3532,41 @@ if (action.data_provider_info) {
         @since DataProvider 3.0
     */
     static checkStaticInit() {
-        if (ilist) {
-            # set before the wait is recorded; if this thread runs the initializers already, its record is gone
-            string tkey = gettid().toString();
-            on_exit remove Priv::StaticInitRun::waits{tkey};
-            # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
-            bool no_wait = False;
-            if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
-                DataProvider::checkStaticInitIntern(no_wait);
+        while (True) {
+            int seq = Priv::StaticInitRun::seq;
+            *hash<auto> run = Priv::StaticInitRun::run;
+            if (run && run.fork_gen == get_fork_generation()) {
+                if (!DataProviderActionCatalog::waitStaticInitRun(run)) {
+                    # excluded from waiting (runner itself, module loader, lock holder, worker, etc.): still run or
+                    # trylock if ilist is non-empty (e.g. nested run on the runner)
+                    if (ilist) {
+                        string tkey = gettid().toString();
+                        on_exit remove Priv::StaticInitRun::waits{tkey};
+                        bool no_wait = False;
+                        if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
+                            DataProvider::checkStaticInitIntern(no_wait);
+                        }
+                    }
+                    return;
+                }
+                continue;
+            }
+            if (ilist) {
+                # set before the wait is recorded; if this thread runs the initializers already, its record is gone
+                string tkey = gettid().toString();
+                on_exit remove Priv::StaticInitRun::waits{tkey};
+                # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
+                bool no_wait = False;
+                if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
+                    DataProvider::checkStaticInitIntern(no_wait);
+                }
+                return;
+            }
+            # re-check Priv::StaticInitRun::run, ilist, and the run sequence after seeing ilist empty: a run may have
+            # started (or failed and been replaced by another run) between the reads above (qore#10061)
+            run = Priv::StaticInitRun::run;
+            if ((!run || run.fork_gen != get_fork_generation()) && !ilist && Priv::StaticInitRun::seq == seq) {
+                return;
             }
         }
     }
@@ -3570,23 +3619,42 @@ if (action.data_provider_info) {
     #! Runs the static initializers; the lock of the static initializers is held
     private static runStaticInit() {
         if (ilist) {
-            # the list is emptied first, so an initializer that checks static initialization again does not run the
-            # others while it runs; if an initializer fails, or the thread is cancelled between two of them, those that
-            # have not begun are restored ahead of any registered in the meantime, so they are run by the next check
-            # instead of being lost
-            list<code> l = extract ilist, 0;
-            # code that a sandbox governs that the initializers call does not wait for the catalog worker, which
-            # would wait for this thread (see DataProviderActionCatalog::runStaticInitOnWorker())
+            # publish the active run before emptying the list, so a second reader never sees both an empty list and
+            # no active run; StaticInitRun::tid is set first (without a fork generation) so cycle checks still find a
+            # runner that forked, and a nested run by the lock owner keeps the outer run
             *bool running = Priv::_static_init_running;
             *int runner = Priv::StaticInitRun::tid;
+            int fg = get_fork_generation();
+            bool own_run = !Priv::StaticInitRun::run || Priv::StaticInitRun::run.fork_gen != fg;
+            *Counter done;
             on_exit {
                 Priv::_static_init_running = running;
                 Priv::StaticInitRun::tid = runner;
+                if (own_run && done) {
+                    if (Priv::StaticInitRun::run.done == done) {
+                        remove Priv::StaticInitRun::run;
+                    }
+                    done.dec();
+                }
             }
             Priv::_static_init_running = True;
             Priv::StaticInitRun::tid = gettid();
+            if (own_run) {
+                done = new Counter(1);
+                ++Priv::StaticInitRun::seq;
+                Priv::StaticInitRun::run = {
+                    "tid": gettid(),
+                    "fork_gen": fg,
+                    "done": done,
+                };
+            }
             # in this order: the thread that has the lock is found at any time
             remove Priv::StaticInitRun::waits{gettid().toString()};
+            # the list is emptied first, so an initializer that checks static initialization again does not run the
+            # others while it runs; if an initializer fails, or the thread is cancelled between two of them, those that
+            # have not begun are restored ahead of any registered in the meantime (in on_error, which runs before the
+            # on_exit above), so they are run by the next check instead of being lost
+            list<code> l = extract ilist, 0;
             int begun = 0;
             on_error {
                 # with one operation: another thread can register an initializer at the same time
