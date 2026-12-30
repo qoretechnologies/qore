@@ -220,6 +220,38 @@ class FastGmailWatch inherits GmailDataProvider::GmailMessageWatchDataProvider {
     }
 }
 
+#! The client that another thread makes, for the thread that waits for it
+class TestSendCloudLogin inherits SendCloudDataProvider::SendCloudClientLogin {
+    public {
+        #! the number of waiting threads that have asked for the kind of the error
+        int asked = 0;
+    }
+    private {
+        code done_waiting;
+    }
+
+    constructor(code done_waiting) {
+        self.done_waiting = done_waiting;
+    }
+
+    #! The other thread fails
+    fail(string err) {
+        try {
+            throw err, "the client was not made";
+        } catch (hash<ExceptionInfo> ex) {
+            self.ex = ex;
+        }
+        done.dec();
+    }
+
+    #! Called by the thread that has waited; only then the entry goes, so that this thread surely found it
+    bool isRefused() {
+        ++asked;
+        done_waiting();
+        return SendCloudDataProvider::SendCloudClientLogin::isRefused();
+    }
+}
+
 class TestSendCloudDerivedProvider inherits SendCloudDataProvider::SendCloudDataProviderBase {
     constructor(RestClientIo::RestClientIo r, hash<auto> creds) : SendCloudDataProviderBase(r) {
         sc_creds = creds;
@@ -227,6 +259,21 @@ class TestSendCloudDerivedProvider inherits SendCloudDataProvider::SendCloudData
     string getName() { return "sc-derived-test"; }
     RestClientIo::RestClientIo makeDerived(string url) {
         return getBaseUrlClient(url);
+    }
+    #! Returns the client that a thread is making for the origin
+    *SendCloudDataProvider::SendCloudClientLogin getLogin(string origin) {
+        AutoLock al(base_url_clients_lock);
+        return (map $1.value, base_url_logins.pairIterator(), $1.key.find(origin) == 0)[0];
+    }
+    #! As a thread that starts to make a client
+    TestSendCloudLogin addLogin(string url) {
+        TestSendCloudLogin rv(sub () {
+            AutoLock al(base_url_clients_lock);
+            remove base_url_logins{url};
+        });
+        AutoLock al(base_url_clients_lock);
+        base_url_logins{url} = rv;
+        return rv;
     }
     private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
         return <DataProvider::DataProviderInfo>{"name": "sc-derived-test", "type": "TestSendCloudDerivedProvider"};
@@ -857,12 +904,22 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             "token": "sc-0",
             "oauth2_refresh_token": "sc-refresh-0",
         });
-        TestSendCloudDerivedProvider scp(sc_root, {
+        hash<auto> sc_creds = {
             "public_key": "pk",
             "secret_key": "sk",
             "oauth2": True,
             "oauth2_token_url": sc_srv.url + "/token",
-        });
+        };
+        # as the provider makes the options from the credentials
+        hash<auto> sc_client_opts = {
+            "data": "json",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "pk",
+            "oauth2_client_secret": "sk",
+            "oauth2_token_url": sc_srv.url + "/token",
+            "oauth2_token_use_basic_auth": True,
+        };
+        TestSendCloudDerivedProvider scp(sc_root, sc_creds);
         RestClientIo::RestClientIo sc_other = scp.makeDerived("http://127.0.0.1:2/api/v3");
         string sc_other_token = sc_other.getToken();
         assertRegex("^own-", sc_other_token, "SendCloud client for another server");
@@ -895,17 +952,47 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
 
         # a client for the origin of the provider's client shares its login; when that one takes a new token and leaves
         # the login, the provider does not go on with the old refresh token
-        RestClientIo::RestClientIo sc_same = scp.makeDerived("http://127.0.0.1:1/api/v3");
-        assertTrue(sc_same === scp.makeDerived("http://127.0.0.1:1/api/v3"));
-        assertTrue(scp.updateConnectionToken(<ConnectionTokenInfo>{
-            "token": "sc-2", "refresh_token": "sc-refresh-2", "token_expiry": t2,
+        RestClientIo::RestClientIo sc_oauth(sc_client_opts + {
+            "url": sc_srv.url,
+            "token": "sc-0",
+            "oauth2_refresh_token": "sc-refresh-0",
+            "oauth2_token_expiry": now_us() + 1h,
+        });
+        TestSendCloudDerivedProvider scp_same(sc_oauth, sc_creds);
+        RestClientIo::RestClientIo sc_same = scp_same.makeDerived(sc_srv.url + "/api/v3");
+        assertTrue(sc_same === scp_same.makeDerived(sc_srv.url + "/api/v3"));
+        assertEq("sc-0", sc_same.getToken());
+        RestClientIo::RestClientIo sc_other2 = scp_same.makeDerived("http://127.0.0.1:2/api/v3");
+        assertTrue(scp_same.updateConnectionToken(<ConnectionTokenInfo>{
+            "token": "sc-2", "refresh_token": "sc-refresh-2", "token_expiry": now_us() + 2h,
         }));
-        assertFalse(sc_same === scp.makeDerived("http://127.0.0.1:1/api/v3"));
-        assertFalse(sc_same === scp.makeDerived("HTTP://127.0.0.1:1/api/v3"));
-        assertTrue(sc_other === scp.makeDerived("http://127.0.0.1:2/api/v3"), "the other server's client stays");
+        RestClientIo::RestClientIo sc_new = scp_same.makeDerived(sc_srv.url + "/api/v3");
+        assertFalse(sc_same === sc_new);
+        assertRegex("^(own-|sc-2$)", sc_new.getToken());
+        assertNeq("sc-refresh-0", sc_new.getOAuth2Options().oauth2_refresh_token);
+        assertTrue(sc_other2 === scp_same.makeDerived("http://127.0.0.1:2/api/v3"), "the other server's client stays");
 
-        # a refused login with another server is reported as the other errors of the service are
+        # a thread that waits for a client gets the error of a refused login, and tries itself after another error
+        foreach string err in ("OAUTH2-ERROR", "PROGRAM-INTERRUPTED") {
+            Queue sc_results();
+            TestSendCloudLogin sc_login = scp.addLogin("http://127.0.0.1:6/api/v3");
+            background sub () {
+                try {
+                    sc_results.push(scp.makeDerived("http://127.0.0.1:6/api/v3").getToken());
+                } catch (hash<ExceptionInfo> ex) {
+                    sc_results.push(ex.err);
+                }
+            }();
+            sc_login.fail(err);
+            assertRegex(err == "OAUTH2-ERROR" ? "^OAUTH2-ERROR$" : "^own-", sc_results.get(20s), err);
+            assertEq(1, sc_login.asked, err);
+        }
+
+        # a refused login with another server is reported as the other errors of the service are, and the threads that
+        # wait for this client get it as well
+        *SendCloudDataProvider::SendCloudClientLogin sc_refused;
         sc_handler.responder = hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            sc_refused = scp.getLogin("http://127.0.0.1:5");
             return {
                 "code": 400,
                 "hdr": {"Content-Type": "application/json"},
@@ -918,6 +1005,9 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertRegex(": the keys are not valid$", ex.desc);
         }
+        assertTrue(sc_refused.isRefused());
+        assertEq(0, sc_refused.done.getCount());
+        assertNothing(scp.getLogin("http://127.0.0.1:5"));
 
         # 6. RestClient::setToken() replaces Authorization / token_api_key_header atomically (no header-less window)
         #    and serializes with concurrent addDefaultHeaders() so no default header update is lost

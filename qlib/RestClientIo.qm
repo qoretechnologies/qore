@@ -9807,11 +9807,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             # before the options that are to be reported are changed, as they are for the owner of the login
             dropLentUpdateOptions(SandboxManager::getImmediateCaller());
             # a method that a subclass can override: before the locks are taken
-            string header = getTokenHeaderValue(token_type, token);
-            if (setTokenIntern(token_type, token, header, new_refresh_token, token_expiry)) {
-                # the client has a login of its own now (qore#9811)
-                leaveLogin(new_refresh_token.val());
+            string header = token_api_key_header_val.val() ? "" : getTokenHeaderValue(token_type, token);
+            bool given = False;
+            # the client has a login of its own then (qore#9811), also if the thread is cancelled after the token was
+            # set
+            on_exit {
+                if (given) {
+                    defer_thread_cancel(sub () { leaveLogin(new_refresh_token.val()); });
+                }
             }
+            given = setTokenIntern(token_type, token, header, new_refresh_token, token_expiry);
         }
 
         #! Returns the value of the \c Authorization header with a token of the client
@@ -9832,7 +9837,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         #! Sets the token and returns @ref True if other code than the processing of an answer has given it
         /** @param token_type the token type
             @param token the token
-            @param header the \c Authorization header with the token
+            @param header the \c Authorization header with the token, if the client sends the token in it
             @param new_refresh_token the refresh token that was given with the token, if any
             @param token_expiry the time when the token expires, if known
         */
@@ -9855,7 +9860,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 if (refresh_tokens_given != answer.given_refresh) {
                     remove new_refresh_token;
                 }
-            } else if (updating && keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
+            } else if (updating && (rest_io_token_updates{id}.repair
+                || keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry))) {
                 # another thread has set this token or a newer one meanwhile, or the client has it from a change that
                 # failed in the method of a subclass, which is completed now
                 remove rest_io_token_updates{id}.active;
@@ -9936,6 +9942,8 @@ rest.addSensitiveHeaders("Qorus-Token");
         bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
             # asked here, as setToken() sees this module as its caller
             bool drop = isLoginLentTo(SandboxManager::getImmediateCaller());
+            # True if the change of the token that the client holds is only completed
+            bool repair = False;
             {
                 AutoLock kept_lock(login_report_lock);
                 AutoWriteLock al(config_lock);
@@ -9950,11 +9958,12 @@ rest.addSensitiveHeaders("Qorus-Token");
                     new_refresh_token = refresh_token;
                     token_expiry = oauth2_token_expiry;
                     drop = False;
+                    repair = True;
                 }
             }
             string id = get_object_unique_hash(self);
             *hash<auto> outer = rest_io_token_updates{id};
-            rest_io_token_updates{id} = {} + {"active": True, "drop": drop};
+            rest_io_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair};
             on_exit {
                 if (outer) {
                     rest_io_token_updates{id} = outer;

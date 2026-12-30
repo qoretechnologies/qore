@@ -1540,6 +1540,7 @@ thread_local *hash<string, int> rest_client_login_infos;
 #! The clients that the current thread gives a token with RestClient::updateToken(), by their unique hashes
 /** - active: @ref True until the first call of RestClient::setToken() of the update
     - drop: @ref True if the update_options callback goes with the old token
+    - repair: @ref True if only the change of the token that the client holds is completed
     - change: the number of the change of the token (see RestClient::token_changes)
 */
 thread_local *hash<string, hash<auto>> rest_client_token_updates;
@@ -12129,87 +12130,105 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         bool given = False;
         bool held = False;
         {
-            AutoLock al(login_report_lock);
-            if (isProcessingLogin()) {
-                # other code can have given the client a token since the login was requested
-                hash<auto> answer = rest_client_login_answers{id};
-                use_token = tokens_given == answer.given;
-                if (use_token && answer.replace_header) {
-                    AutoLock hal(headers_lock);
-                    custom_auth_header = False;
+            # the client has a login of its own then, also if the thread is cancelled after the token was set
+            on_exit {
+                if (given) {
+                    defer_thread_cancel(sub () {
+                        leaveSharedLogin(SharedLoginAccess::get(), refresh_token.val());
+                    });
                 }
-                if (refresh_tokens_given != answer.given_refresh) {
-                    remove refresh_token;
-                }
-            } else if (updating && keepHeldToken(token_type, token, refresh_token, token_expiry)) {
-                if (token_changes_done == token_changes) {
-                    # another thread has set this token or a newer one meanwhile
-                    return;
-                }
-                # the token that the client holds is not in the headers yet; only they are changed, so the client
-                # goes on sharing its login, and a login in progress is not taken for an older one
-                remove rest_client_token_updates{id}.active;
-                change = rest_client_token_updates{id}.change = token_changes;
-                token_type = self.token_type ?? "Bearer";
-                token = self.token;
-                remove refresh_token;
-                held = True;
-            } else {
-                if (isUpdatingToken()) {
-                    # a further call for this client, from a method that a subclass overrides, is one of its own
+            }
+            {
+                AutoLock al(login_report_lock);
+                if (isProcessingLogin()) {
+                    # other code can have given the client a token since the login was requested
+                    hash<auto> answer = rest_client_login_answers{id};
+                    use_token = tokens_given == answer.given;
+                    if (use_token && answer.replace_header) {
+                        AutoLock hal(headers_lock);
+                        custom_auth_header = False;
+                    }
+                    if (refresh_tokens_given != answer.given_refresh) {
+                        remove refresh_token;
+                    }
+                } else if (updating && (rest_client_token_updates{id}.repair
+                    || keepHeldToken(token_type, token, refresh_token, token_expiry))) {
+                    if (token_changes_done == token_changes || !self.token.val()) {
+                        # another thread has set this token or a newer one meanwhile, or it has completed it
+                        return;
+                    }
+                    # the token that the client holds is not in the headers yet; only they are changed, so the client
+                    # goes on sharing its login, and a login in progress is not taken for an older one
                     remove rest_client_token_updates{id}.active;
-                    if (rest_client_token_updates{id}.drop) {
-                        removeLentUpdateOptionsIntern();
+                    change = rest_client_token_updates{id}.change = token_changes;
+                    token_type = self.token_type ?? "Bearer";
+                    token = self.token;
+                    remove refresh_token;
+                    held = True;
+                } else {
+                    if (isUpdatingToken()) {
+                        # a further call for this client, from a method that a subclass overrides, is one of its own
+                        remove rest_client_token_updates{id}.active;
+                        if (rest_client_token_updates{id}.drop) {
+                            removeLentUpdateOptionsIntern();
+                        }
+                    }
+                    # an answer that was not processed, or is being processed by another thread, is older
+                    ++tokens_given;
+                    if (refresh_token) {
+                        ++refresh_tokens_given;
+                    }
+                    *hash<auto> kept = remove kept_login;
+                    keepFoundOptions(kept.opts);
+                    removeReportedLogin(refresh_token.val());
+                    given = True;
+                }
+                if (refresh_token) {
+                    self.refresh_token = refresh_token;
+                }
+                if (use_token && !held) {
+                    change = ++token_changes;
+                    if (updating) {
+                        rest_client_token_updates{id}.change = change;
+                    }
+                    self.token_type = token_type;
+                    self.token = token;
+                    if (token_expiry) {
+                        setTokenExpiry(token_expiry);
+                    } else if (oauth2_token_expiry_hint) {
+                        setTokenExpiry(now_us() + minutes(oauth2_token_expiry_hint));
+                    } else {
+                        # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
+                        remove oauth2_token_expiry;
+                        remove oauth2_token_refresh_time;
                     }
                 }
-                # an answer that was not processed, or is being processed by another thread, is older
-                ++tokens_given;
-                if (refresh_token) {
-                    ++refresh_tokens_given;
-                }
-                *hash<auto> kept = remove kept_login;
-                keepFoundOptions(kept.opts);
-                removeReportedLogin(refresh_token.val());
-                given = True;
             }
-            if (refresh_token) {
-                self.refresh_token = refresh_token;
-            }
-            if (use_token && !held) {
-                change = ++token_changes;
-                if (updating) {
-                    rest_client_token_updates{id}.change = change;
-                }
-                self.token_type = token_type;
-                self.token = token;
-                if (token_expiry) {
-                    setTokenExpiry(token_expiry);
-                } else if (oauth2_token_expiry_hint) {
-                    setTokenExpiry(now_us() + minutes(oauth2_token_expiry_hint));
-                } else {
-                    # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
-                    remove oauth2_token_expiry;
-                    remove oauth2_token_refresh_time;
-                }
-            }
-        }
-        if (given) {
-            # the client has a login of its own now
-            leaveSharedLogin(SharedLoginAccess::get(), refresh_token.val());
         }
         # without the lock, as putTokenHeader() calls a method that can be overridden; if another thread has set a
         # token meanwhile, the header gets this one
-        while (use_token) {
-            putTokenHeader(token_type, token);
-            AutoLock al(login_report_lock);
-            if (self.token == token && self.token_type == token_type) {
-                if (!updating) {
-                    token_changes_done = max(token_changes_done, change);
+        if (use_token) {
+            # the header can have the token of this thread in place of a newer one then: the change is not complete
+            on_error defer_thread_cancel(sub () {
+                AutoLock al(login_report_lock);
+                token_changes_done = min(token_changes_done, token_changes - 1);
+            });
+            while (True) {
+                putTokenHeader(token_type, token);
+                AutoLock al(login_report_lock);
+                if (!self.token.val()) {
+                    # a login failed meanwhile, and the client has the header from before
+                    break;
                 }
-                break;
+                if (self.token == token && (self.token_type ?? "Bearer") == token_type) {
+                    if (!updating) {
+                        token_changes_done = max(token_changes_done, change);
+                    }
+                    break;
+                }
+                token = self.token;
+                token_type = self.token_type ?? "Bearer";
             }
-            token = self.token;
-            token_type = self.token_type;
         }
         if (rest_client_token_requests) {
             if (rest_client_token_requests{id}.no_login) {
@@ -12238,6 +12257,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
     bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         # asked here, as setToken() sees this module as its caller
         bool drop = isLoginLentTo(SandboxManager::getImmediateCaller());
+        # True if the change of the token that the client holds is only completed
+        bool repair = False;
         {
             AutoLock al(login_report_lock);
             if (keepHeldToken(token_type, token, refresh_token, token_expiry)) {
@@ -12250,11 +12271,12 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
                 refresh_token = self.refresh_token;
                 token_expiry = oauth2_token_expiry;
                 drop = False;
+                repair = True;
             }
         }
         string id = get_object_unique_hash(self);
         *hash<auto> outer = rest_client_token_updates{id};
-        rest_client_token_updates{id} = {} + {"active": True, "drop": drop};
+        rest_client_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair};
         on_exit {
             if (outer) {
                 rest_client_token_updates{id} = outer;

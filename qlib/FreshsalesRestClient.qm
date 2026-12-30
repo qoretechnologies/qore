@@ -245,6 +245,15 @@ public class FreshsalesRestClientBase {
             rv.url = "https://app.myfreshworks.com";
         }
 
+        if (!opts.apikey.val() && opts.token.val()) {
+            # the header of an earlier API key or token, in the options of a copy of a client that got a new token
+            *list<string> old = select keys hdr, $1.lwr() == "authorization" && hdr{$1}.typeCode() == NT_STRING
+                && hdr{$1}.find(TokenAuthPrefix) == 0;
+            if (old) {
+                rv.headers = hdr = hdr - old;
+            }
+        }
+
         # Set Freshsales token authentication
         if (opts.apikey.val()) {
             hdr.Authorization = getAuthHeader(opts.apikey);

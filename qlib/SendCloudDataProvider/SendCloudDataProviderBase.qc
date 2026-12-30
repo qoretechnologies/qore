@@ -25,6 +25,26 @@
 #! Contains all public definitions in the SendCloudDataProvider module
 public namespace SendCloudDataProvider {
 
+#! A client for another base URL that a thread makes, for the threads that wait for it
+public class SendCloudClientLogin {
+    public {
+        #! zero when the thread is done
+        Counter done(1);
+        #! the client, if it was made
+        *RestClientIo::RestClientIo client;
+        #! the error, if not
+        *hash<ExceptionInfo> ex;
+    }
+
+    #! Returns @ref True if the server refused the login or could not be reached
+    /** This is an answer for the waiting threads as well.  Other errors, such as the end of the time limit of the other
+        thread or the network policy of its caller, are not
+    */
+    bool isRefused() {
+        return ex && ex.err =~ /^(HTTP|OAUTH2|REST|SOCKET|SSL)/;
+    }
+}
+
 #! Base class for SendCloud data providers
 public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvider {
     public {
@@ -72,14 +92,11 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Used for cross-host endpoints (servicepoints subdomain) and v3 prefix calls.
         hash<string, RestClientIo::RestClientIo> base_url_clients;
 
-        #! Lock protecting @ref base_url_clients and @ref token_updates
+        #! Lock protecting @ref base_url_clients, @ref base_url_logins, and @ref token_updates
         transient Mutex base_url_clients_lock();
 
-        #! One lock for each base URL, held while a client is made for it, as the client logs in then
-        /** Protected by @ref base_url_clients_lock, which can be acquired with one of these locks held, and not the
-            other way around
-        */
-        transient hash<string, Mutex> base_url_locks;
+        #! The clients that threads are making now: base URL -> object; protected by @ref base_url_clients_lock
+        transient hash<string, SendCloudClientLogin> base_url_logins;
 
         #! The number of calls of @ref updateConnectionTokenImpl()
         transient int token_updates = 0;
@@ -392,22 +409,52 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         @throw SENDCLOUD-ERROR no credentials are available
     */
     private RestClientIo::RestClientIo getBaseUrlClient(string base_url) {
-        Mutex url_lock;
-        {
-            AutoLock al(base_url_clients_lock);
-            if (*RestClientIo::RestClientIo c = base_url_clients{base_url}) {
-                return c;
+        while (True) {
+            SendCloudClientLogin login;
+            bool own = False;
+            {
+                AutoLock al(base_url_clients_lock);
+                if (*RestClientIo::RestClientIo c = base_url_clients{base_url}) {
+                    return c;
+                }
+                if (base_url_logins{base_url}) {
+                    login = base_url_logins{base_url};
+                } else {
+                    login = base_url_logins{base_url} = new SendCloudClientLogin();
+                    own = True;
+                }
             }
-            url_lock = base_url_locks{base_url} ?? (base_url_locks{base_url} = new Mutex());
+            if (own) {
+                return makeBaseUrlClient(base_url, login);
+            }
+            # the client logs in when it is made: threads that need the same one wait for the thread that makes it
+            login.done.waitForZero();
+            if (login.client) {
+                return login.client;
+            }
+            if (login.isRefused()) {
+                throw login.ex.err, login.ex.desc, login.ex.arg;
+            }
+            # the other thread was stopped, for example
         }
-        # threads that need the same client wait for the one that makes it
-        AutoLock url_al(url_lock);
+    }
+
+    #! Makes the client for a base URL
+    /** @param base_url the base URL
+        @param login the object that other threads wait for
+    */
+    private:internal RestClientIo::RestClientIo makeBaseUrlClient(string base_url, SendCloudClientLogin login) {
+        on_exit defer_thread_cancel(sub () {
+            {
+                AutoLock al(base_url_clients_lock);
+                remove base_url_logins{base_url};
+            }
+            login.done.dec();
+        });
+        on_error login.ex = $1;
         int updates;
         {
             AutoLock al(base_url_clients_lock);
-            if (*RestClientIo::RestClientIo c = base_url_clients{base_url}) {
-                return c;
-            }
             updates = token_updates;
         }
         if (!sc_creds) {
@@ -445,7 +492,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
             RestClientIo::RestClientIo c(copts);
             AutoLock al(base_url_clients_lock);
             if (updates == token_updates || !isRestOrigin(base_url)) {
-                return base_url_clients{base_url} = c;
+                return login.client = base_url_clients{base_url} = c;
             }
             # the provider's client got a token meanwhile, so this one can have its old login
             updates = token_updates;
@@ -474,7 +521,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         }
         # released after the lock
         hash<string, RestClientIo::RestClientIo> old_clients;
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(base_url_clients_lock);
             ++token_updates;
             foreach string url in (keys base_url_clients) {
@@ -482,7 +529,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                     old_clients{url} = remove base_url_clients{url};
                 }
             }
-        }
+        });
         return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 
