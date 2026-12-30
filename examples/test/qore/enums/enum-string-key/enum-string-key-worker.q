@@ -53,6 +53,18 @@ hash<auto> sub literal(int i) {
     };
 }
 
+# the error for code with a constant key that has a NUL character, which is refused when the code is parsed
+string sub nulError(string key) {
+    try {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("EnumStringKeyModule");
+        p.parse("hash<auto> sub f() { return {'k': 1, KeyNul::" + key + ": 2}; }", "nul");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "no error";
+}
+
 string sub steps(KeyHolder top, KeyHolder other) {
     top.(KeyName::One).(KeyName::Six) := other;
     top.(EnumLong).(LocalOne) := other;
@@ -80,3 +92,4 @@ top.a = new KeyHolder("first");
 top.seven77 = new KeyHolder("second");
 KeyHolder other("other");
 printf("%s\n%s\n", sources(top), steps(top, other));
+printf("%s %s\n", nulError("Short"), nulError("Long"));
