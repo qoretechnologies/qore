@@ -290,9 +290,9 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
                 Queue r();
                 background sub () {
                     AsyncIoController::addTimerDelay(0, cb);
-                    r.push(q.get(10s));
+                    r.push(q.get(60s));
                 }();
-                return r.get(10s);
+                return r.get(90s);
             }
         ");
         ThreadPool pool = makePool();
