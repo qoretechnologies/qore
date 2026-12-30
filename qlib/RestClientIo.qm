@@ -2458,8 +2458,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
 
             headers += DefaultHeaders + opts.headers;
-            custom_auth_header = RestClient::AbstractRestClient::hasLastingAuthorization(opts.headers,
-                opts.token_api_key_header);
 
             setSerialization(opts.data ?? "auto");
 
@@ -2485,6 +2483,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 sensitive_headers += RestClient::RestDiagnostics::normalizeHeaderNames(opts.token_api_key_header);
                 token_api_key_header_val = opts.token_api_key_header.lwr();
             }
+            # after the check of the name, which gives the error for a name that is not a string
+            custom_auth_header = RestClient::AbstractRestClient::hasLastingAuthorization(opts.headers,
+                token_api_key_header_val);
 
             if (opts.rest_body_auth_error_check) {
                 rest_body_auth_error_check = opts.rest_body_auth_error_check;

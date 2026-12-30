@@ -13788,7 +13788,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         - %RestClient 2.7 invalid OAuth2 options raise \c OAUTH2-ERROR also with \a no_exceptions
     */
     private setupAuth(hash<auto> opts, *bool no_exceptions) {
-        custom_auth_header = AbstractRestClient::hasLastingAuthorization(opts.headers, opts.token_api_key_header);
+        custom_auth_header = AbstractRestClient::hasLastingAuthorization(opts.headers, token_api_key_header);
         # set any token
         if (opts.token.val()) {
             setToken(opts.token_type ?? "Bearer", opts.token, opts.oauth2_refresh_token, opts.oauth2_token_expiry);
