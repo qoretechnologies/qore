@@ -642,7 +642,7 @@ module DataProvider {
     The %Qore command-line program \c qdp provides a user-friendly interface to data provider functionality.
     It auto-detects DPQL search expressions and also supports forcing DPQL parsing with the <tt>-q/--dpql</tt> option,
     for example:
-    @code{.py}
+    @code{.sh}
 qdp mydb/tables/users search -q '@name == "John"'
     @endcode
 
@@ -696,7 +696,7 @@ qdp mydb/tables/users search -q '@name == "John"'
     reference, see @ref dataprovider_dpql "DPQL - Data Provider Query Language".
 
     @par Example Searches
-    @code{.py}
+    @code{.sh}
 qdp mydb/tables/users search '@name == "John"'
 qdp mydb/tables/users search '@age between 18 and 65'
 qdp mydb/tables/users search '(@active == true) && (@age >= 21)'
@@ -714,7 +714,7 @@ qdp mydb/tables/users search '@role in ("admin", "editor")'
     Implement a public function with the following signature to support dynamic discovery of data providers:
     @code{.py}
 # returns a hash of connection provider factory names to module names
-public hash<string, string> sub get_data_provider_map() { ... }
+public hash<string, string> sub get_data_provider_map() { return {"myfactory": "MyModule"}; }
     @endcode
 
     @subsection dataprovider_type_dynamic_discovery Data Provider Type Dynamic Discovery
@@ -722,7 +722,7 @@ public hash<string, string> sub get_data_provider_map() { ... }
     Implement a public function with the following signature to support dynamic discovery of data provider types:
     @code{.py}
 # returns a hash of type prefix paths (ex: "qore/sftp") to module names
-public hash<string, string> sub get_type_provider_map() { ... }
+public hash<string, string> sub get_type_provider_map() { return {"qore/sftp": "SftpClient"}; }
     @endcode
 
     The modules that the variable names by their module name in the environment that the process started with
@@ -1718,9 +1718,9 @@ hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('!(@deleted
     @par Using with Data Providers
     @code{.py}
 # Search a data provider using parsed DPQL
-hash<DataProviderExpression> where = DataProvider::parseDpqlExpression(
+hash<DataProviderExpression> where_cond = DataProvider::parseDpqlExpression(
     '@created > 2024-01-01 && @type == "order"');
-AbstractDataProviderRecordIterator i = provider.searchRecords(where);
+AbstractDataProviderRecordIterator i = provider.searchRecords(where_cond);
 
 # Providers that support search expressions can also accept a DPQL string directly
 AbstractDataProviderRecordIterator i2 = provider.searchRecords(
@@ -1932,9 +1932,9 @@ list<hash<DpqlCompletionItem>> items = DataProvider::getDpqlCompletions('@na', 3
 %requires DpqlWebSocket
 
 DataProvider::DpqlWebSocketHandler handler();
-HttpServer server({"port": 8080});
-server.addHandler("/ws/dpql", handler);
-server.start();
+HttpServer server();
+server.setHandler("dpql", "/ws/dpql", NOTHING, handler);
+server.addListener(<HttpListenerOptionInfo>{"service": 8080});
     @endcode
 
     The WebSocket message protocol is defined in:
@@ -1991,7 +1991,7 @@ if (errors) {
     @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider" implements
     the sequence every ordered watch provider needs:
 
-    @code
+    @code{.unparsed}
 fetch
   -> discard items at or before the durable cursor
   -> sort ascending by the provider-defined ordering key
@@ -2262,7 +2262,7 @@ DataProvider::registerKnownFactories();
     @endcode
 
     The same from the command line:
-    @code{.py}
+    @code{.sh}
 qdp -a                          # every app with its scheme, its number of actions and its description
 qdp @Gmail list                 # the actions of an app
 qdp '@Csv/read-data' ai         # an action: its kind and its options with their types and values
