@@ -1391,6 +1391,53 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" is thread-safe.
     */
     public class RestClientIo inherits RestClient::AbstractRestClient {
+        #! Whether a provider may repeat a request after a failure it already considers transient (qore#10441)
+        /** Call before spending the retry budget. The provider still decides which errors to retry and how long
+            to wait. Set replay_safe only for a known read or a write for which the server
+            documents a deduplication key (such as Idempotency-Key) and the caller sends the same key and payload
+            on every attempt. A timeout does not prove that the server left the request unprocessed.
+            A connection failure before submission is safe for any method. A closed socket alone says nothing
+            about whether the server processed a write.
+        */
+        static bool canRepeatRequest(string method, hash<ExceptionInfo> ex, bool replay_safe = False) {
+            if (replay_safe || inlist(toupper(method), ("GET", "HEAD", "OPTIONS", "PUT", "DELETE", "TRACE"))) {
+                return True;
+            }
+            hash<auto!> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+            if (arg.hasKey("status_code")) {
+                if (arg.status_code === 429) {
+                    return True;
+                }
+                if (arg.status_code === 503 && arg.headers.typeCode() == NT_HASH) {
+                    foreach string key in (keys arg.headers) {
+                        auto value = arg.headers{key};
+                        if (tolower(key) == "retry-after" && value.typeCode() == NT_STRING) {
+                            string delay = trim(value);
+                            if (delay =~ /^[0-9]+$/) {
+                                return True;
+                            }
+                            if (delay =~ /^[A-Za-z]{3}, .* GMT$/) {
+                                try {
+                                    date parsed = date(delay);
+                                    return exists parsed;
+                                } catch () {
+                                    return False;
+                                }
+                            }
+                        }
+                    }
+                }
+                return False;
+            }
+            if (HttpClientIo::HttpClientConnectionManager::isRefusedRequestErrorStatic(ex.err)) {
+                return True;
+            }
+            if (arg.hasKey("request_sent")) {
+                return HttpClientIo::HttpClientConnectionManager::isUnsentRequestErrorStatic(ex);
+            }
+            return inlist(ex.err, ("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "HTTP-CLIENT-CONNECT-ERROR"));
+        }
+
         private:internal {
             #! The proof of the code that created the client, given to the manager that it creates (qore#7262)
             /** Taken when the client is created (see HttpClientIo::HttpClientCreatorProof::forClient()): a client that
