@@ -272,7 +272,7 @@ public class PdfCoConvertHtmlToPdfDataProvider inherits PdfCoDataProviderBase {
             throw "PDFCO-ERROR", sprintf("unsupported source type: %y; supported types: %y",
                 source_type, keys HtmlToPdfSourceMap);
         }
-        return doPost(path, req);
+        return doConversion(path, req);
     }
 
     #! Returns static provider info

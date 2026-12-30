@@ -24,6 +24,17 @@
 
 #! contains all public definitions in the GoogleCloudStorageDataProvider module
 public namespace GoogleCloudStorageDataProvider {
+
+# The IAM endpoint uses its own URL and headers, independent of the storage client.
+class GcsIamClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool rejectWriteRedirects() {
+        return True;
+    }
+}
+
 #! Request type for creating a signed URL
 public class GoogleCloudStorageCreateSignedUrlRequestDataType inherits HashDataType {
     public {
@@ -352,7 +363,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
             # the context may have been given by the caller (the (rest, auth) constructor): only the options of a
             # credential exchange are taken from it, never an opt-out, a pin or a client certificate
             opts += RestClient::rest_credential_tls_options(auth.tls_trust);
-            iam = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
+            iam = new GcsIamClient(RestClient::rest_service_tls_options(opts));
         }
         return iam;
     }
