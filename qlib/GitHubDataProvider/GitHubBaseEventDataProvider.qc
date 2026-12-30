@@ -478,8 +478,10 @@ class GitHubWebhooks {
             }
             if (logger) {
                 # this can also be a status of 404: GitHub gives it as well if the token may not see the hooks
-                logger.warn("GitHubBaseEventDataProvider: could not delete GitHub webhook %s on %s: %s", id,
-                    repository, http_get_masked_exception_string(ex));
+                string shown = DataProvider::WebhookTriggerState::getShownRegistration(id);
+                string text = http_get_masked_exception_string(ex);
+                logger.warn("GitHubBaseEventDataProvider: could not delete GitHub webhook %s on %s: %s", shown,
+                    repository, shown == id ? text : DataProvider::WebhookDelivery::getMaskedText(text, (id,)));
             }
         }
     }

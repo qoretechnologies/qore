@@ -2628,6 +2628,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and reports its end when the thread does not hold the object any more
     - added @ref DataProvider::AbstractRequestStreamObservable "AbstractRequestStreamObservable", the base class of the
       data providers whose response is a stream of events
+    - @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()" logs a warning with
+      the status if the service does not have the webhook any more or does not show it to the login
+    - the error of @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()" at the end
+      of a trigger has the number of the webhooks that are left in the infrastructure
 
     @section dataprovider_v3_74 DataProvider v3.74
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than

@@ -1360,7 +1360,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         api.answer = hash<auto> sub (string path) {
             int page = getPage(path);
             if (page == 2) {
-                hold.waitForZero();
+                # the end of the test releases it; the limit is for a test that is stopped before
+                hold.waitForZero(60s);
             }
             return getAnswer((page,), page, 2, 2);
         };

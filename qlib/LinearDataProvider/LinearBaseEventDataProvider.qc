@@ -192,14 +192,17 @@ class LinearWebhooks inherits LinearDataProviderBase {
     deleteWebhook(string id) {
         try {
             doGraphQL(DeleteWebhookMutation, {"id": id});
-            log(LoggerLevel::INFO, "LinearBaseEventDataProvider: deleted Linear webhook %s", id);
+            log(LoggerLevel::INFO, "LinearBaseEventDataProvider: deleted Linear webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
         } catch (hash<ExceptionInfo> ex) {
             if (DataProvider::WebhookDelivery::isStop(ex)) {
                 # the state of the trigger keeps the webhook for the next stop
                 rethrow;
             }
-            log(LoggerLevel::ERROR, "LinearBaseEventDataProvider: error deleting Linear webhook %s: %s", id,
-                http_get_masked_exception_string(ex));
+            string shown = DataProvider::WebhookTriggerState::getShownRegistration(id);
+            string text = http_get_masked_exception_string(ex);
+            log(LoggerLevel::ERROR, "LinearBaseEventDataProvider: error deleting Linear webhook %s: %s", shown,
+                shown == id ? text : DataProvider::WebhookDelivery::getMaskedText(text, (id,)));
         }
     }
 }

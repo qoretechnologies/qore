@@ -30,7 +30,7 @@
 
 %requires Logger >= 1.12
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) RestSchemaActions >= 1.12
 %requires GitHubRestClient
 %requires RestClientIo
@@ -42,7 +42,7 @@
 module GitHubDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for GitHub";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -388,6 +388,9 @@ gh.getChildProviderEx("actions-create-or-update-repo-secret").doRequest(scope + 
 */
 /** @page githubdataproviderrelnotes Release Notes
 
+
+    @section githubdataproviderv1_8 GitHubDataProvider v1.8
+    - the log shows the ID of a webhook that is deleted only if it is a plain ID
 
     @section githubdataproviderv1_7 GitHubDataProvider v1.7
     - a trigger that is stopped or deleted during its start deletes its webhook at GitHub, a delivery that comes
