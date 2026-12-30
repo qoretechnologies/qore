@@ -149,7 +149,13 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         the configuration of \a http; see @ref httpclientdataprovider_client for the settings that are carried over.
         The client itself is not used for requests, and it is not changed.
 
+        TLS client credentials supplied to \a http as objects at construction are carried over to the new connection
+        manager for the client's configured origins only.
+
         @param http the synchronous HTTP client whose configuration is used
+
+        @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR \a http has object-supplied TLS client credentials and no
+        configured origin
     */
     constructor(HTTPClient http) {
         self.http = http;
@@ -201,7 +207,13 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     }
 
     #! Returns the connection manager used for requests
-    /** @return the connection manager used for requests
+    /** Its owner may choose the trust store of a copy.  A copy made with
+        @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()" has none of the
+        credentials that were given as objects; one made with
+        @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()" uses them for
+        the client's own origins only.
+
+        @return the connection manager used for requests
     */
     HttpClientIo::HttpClientConnectionManager getConnectionManager() {
         return mgr;
