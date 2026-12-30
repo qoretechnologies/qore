@@ -3625,6 +3625,9 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         of such a mutation to its end, also if it raises an exception, publishQualifiedDiscovery() refuses every token
         with \c DATA-PROVIDER-DISCOVERY-STALE.
 
+        No provider index can be published while a mutation runs, so it must be short and must not run code of the
+        caller.
+
         @param mutation mutation callback returning whether registry state changed; the revision advances only after
             a successful callback returning @ref True
 
@@ -8369,11 +8372,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         changed or registered again while the callback ran.
 
         A failure of the callback is retained for the registration of the action whose callback failed: a caller
-        that may not publish what it builds gets the retained failure, and only a caller that may publish calls the
-        callback again, as for a deferred output type (see @ref dataprovider_deferred_output_types).  Replacing the
-        action, removing it, or registering it again after it was removed drops the failure, as does publishing the
-        completed action; a failure of a callback whose action was replaced, removed, registered again or completed while
-        it ran is not retained.
+        that may not publish what it builds gets the retained failure (code that a sandbox governs gets the general
+        error \c DATA-PROVIDER-INITIALIZATION-FAILED for a failure that another call got, without the text and the
+        argument of that error), and only a caller that may publish calls the callback again, as for a deferred output
+        type (see @ref dataprovider_deferred_output_types).  Replacing the action, removing it, or registering it again
+        after it was removed drops the failure, as does publishing the completed action; a failure of a callback whose
+        action was replaced, removed, registered again or completed while it ran is not retained.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or whose
@@ -8396,11 +8400,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw APP-ACTION-ERROR the application is not registered
         @throw ACTION-ERROR the application has no such action
+        @throw DATA-PROVIDER-INITIALIZATION-FAILED the caller is code that a sandbox governs, and the callback failed in
+        an earlier call or in the call of another thread
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not publish what it builds needs the options built and
         is loading a module or holds the catalog lock, or there is no catalog worker
         @throw other the exception of the callback, also when it is retained (see above): the host's own call of the
-        callback raises it as it was raised; a retained failure, which every later caller gets, the host included, has
-        its error, description and argument as plain data (code and objects replaced by text that names them)
+        callback raises it as it was raised; a retained failure, which every later caller that may read it gets, the
+        host included, has its error, description and argument as plain data (code and objects replaced by text that
+        names them)
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options
         @throw SHARED-INIT-CYCLE the catalog worker waits, directly or through others, for this thread
     */
@@ -8501,6 +8508,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Throws the retained failure of the \c get_dynamic_options callback of an action, if any
     /** A failure holds only for the registration whose callback failed; see @ref options_failures
+
+        It is the failure of the call of another reader: code that may not read the details of such failures (see
+        readsFailureDetails()) gets the general error, as it does for the failure of a deferred output type.  The
+        reader whose own call failed gets the error of the callback from its job (see runJob())
     */
     private:internal static throwOptionsFailure(string app, string action) {
         *hash<ExceptionInfo> error;
@@ -8509,6 +8520,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             error = options_failures{app}{action};
         }
         if (error) {
+            if (!DataProviderActionCatalog::readsFailureDetails()) {
+                throw GeneralFailureError, DataProviderActionCatalog::getGeneralFailureText("action", app, action);
+            }
             throw error.err, error.desc, error.arg;
         }
     }
@@ -12021,7 +12035,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns @ref True if a stop of the current thread is pending: a cancellation, an interrupt or a limit of its
     #! sandbox
     /** A stop is a request that stays pending until it is cleared, and every cancellation point raises it again: the
-        lock of a mutex of its own, which no other thread holds, is one, and raises nothing else but the stack limit.
+        lock of a mutex of its own, which no other thread holds, is one, and raises nothing else but the stack limit,
+        which counts as a stop here (\c STACK-LIMIT-EXCEEDED is the name of one, see @ref StopFailures).
         Not in a deferral of the cancellation of the thread (defer_thread_cancel()), where no stop is raised; never
         throws
     */
