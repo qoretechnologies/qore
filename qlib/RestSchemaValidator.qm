@@ -6005,7 +6005,8 @@ public namespace RestSchemaValidator {
             # the transient members, and the inherited one for the logger, are never taken from the data
             self += members - ("type_build_lock", "type_build_undo", "type_build_undoing", "opaque_type_caches",
                 "opaque_type_cache_holders", "release_opaque_type_caches", "type_build_id", "type_build_cached",
-                "type_build_committing", "type_build_commit_id", "in_type_build", "type_build_stage_hit", "logger");
+                "type_build_committing", "type_build_commit_id", "in_type_build", "type_build_private",
+                "type_build_stage_hit", "type_publications", "caller_types_owner", "logger");
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(self);

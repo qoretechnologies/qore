@@ -3228,7 +3228,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         unresolved_mappings = ();
         schema_depth = 0;
         pending_compositions = ();
-        self += members - ("unresolved_mappings", "schema_depth", "pending_compositions", "logger");
+        schema_declarations = {};
+        not_owners = ();
+        not_sources = ();
+        external_sources = {};
+        self += members - ("unresolved_mappings", "schema_depth", "pending_compositions", "schema_declarations",
+            "not_owners", "not_sources", "external_sources", "logger");
         # the schema objects of a serialized document were complete, with their resolved mappings (qore#6947)
         load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
@@ -8439,7 +8444,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # the transient members are never taken from the data (mappings_restored is set below), nor are the caches of
         # the base class, whose own part of the data has been restored before
         self += members - ("shared_object", "pattern_cache", "mappings_restored", "pending_composition", "composing",
-            "pending_copy", "dataType", "orNothingDataType", "fieldmap", "usemap", "holds_opaque_type_caches");
+            "pending_copy", "xml_override", "dataType", "orNothingDataType", "fieldmap", "usemap",
+            "holds_opaque_type_caches");
         mappings_restored = boolean(mappedSchemas);
         if (SandboxManager::createsSharedObjects()) {
             remove alternativeDataType;
