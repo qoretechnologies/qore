@@ -4687,6 +4687,12 @@ c();               # the host's user name: a closure that the host's code handed
       the controller's debug trace (\c QORE_ASYNC_IO_TRACE) keeps the text that submitting code chose on its line:
       its line breaks and other control characters except tab are escaped (backslash is kept) and a \c % is printed as
       it is (qore#7216)
+    - the text of all values in the report (the errors, descriptions and arguments of the chain) has at most 1 MiB, but
+      each value can have 1 KiB; a list or hash that is used in several places is written in each of them.  Lists and
+      hashes are written to a depth of 250 levels, and the names have at most 4 KiB each.  A text that is cut ends with
+      <tt>...&lt;truncated&gt;</tt>.  The report has the first 1000 entries of each call stack, and says how many it
+      leaves out.  The limits of the sandbox do not stop the report.  In the report of other code, lists and hashes
+      have the same limits, and other texts and call stacks have none
 
     The marked report on @ref Qore::stderr "stderr" is a compact form of the report of other code: for each exception of
     the chain, the location where it was raised, the error, description and argument, and the function, file and line

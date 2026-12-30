@@ -1775,6 +1775,9 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                         // Simple single-key hash: output inline "- key: value"; an empty container is inline too
                         // ("- key: []"), as in a hash of several keys (qore#7997)
                         str.concat(' ');
+                        if (fbh.elideKey(str, hi.getKey(), true)) {
+                            break;
+                        }
                         q_concat_yaml_key(str, hi.getKey());
                         str.concat(": ");
                         if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
@@ -1790,13 +1793,17 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                     // the iterator has reached (qore#7936)
                     str.concat(' ');
                     ConstHashIterator hhi(h);
-                    bool first = true;
+                    size_t hcount = 0;
                     while (hhi.next()) {
-                        if (!first) {
+                        if (hcount) {
                             str.concat('\n');
                             str.addch(' ', indent + 2);
                         }
-                        first = false;
+                        // the bounds apply to this hash as to one that is not in a list
+                        if (fbh.elideElements(str, hcount, h->size()) || fbh.elideKey(str, hhi.getKey(), true)) {
+                            break;
+                        }
+                        ++hcount;
                         q_concat_yaml_key(str, hhi.getKey());
                         str.concat(':');
                         // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a

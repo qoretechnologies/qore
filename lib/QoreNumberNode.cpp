@@ -33,6 +33,7 @@
 #include "qore/intern/ql_math.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_number_private.h"
+#include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 
@@ -1369,6 +1370,11 @@ static bool concat_yaml_nonfinite_number(QoreString& str, const qore_number_priv
 int QoreNumberNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
     if (q_yaml_format(foff) && concat_yaml_nonfinite_number(str, *priv)) {
         return 0;
+    }
+    if (QoreFormatBoundsContext* fb = thread_get_format_bounds()) {
+        if (fb->elideNumber(str, priv->getMaxTextSize())) {
+            return 0;
+        }
     }
     getStringRepresentation(str);
     return 0;
