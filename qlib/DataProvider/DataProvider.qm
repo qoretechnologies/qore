@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.73";
+    version = "3.74";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2610,6 +2610,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_74 DataProvider v3.74
+    - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
+      @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
+      hash counts in each place where it is used
 
     @section dataprovider_v3_73 DataProvider v3.73
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and

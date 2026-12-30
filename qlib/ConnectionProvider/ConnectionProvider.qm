@@ -30,7 +30,7 @@
 
 %requires(reexport) Util >= 3.13
 %requires Logger >= 1.12
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.74
 %requires AsyncSocketIo
 %requires FtpClientIo >= 1.2
 %requires HttpClientIo >= 1.6
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.37";
+    version = "3.38";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -435,6 +435,11 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_38 ConnectionProvider 3.38
+    - the information of a connection (@ref ConnectionProvider::AbstractConnection::getInfo()
+      "AbstractConnection::getInfo()") gives \c "<masked>" for an option value of more than 65,536 parts; a list or hash
+      counts in each place where it is used
 
     @section connectionprovider_3_37 ConnectionProvider 3.37
     - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" postpones a ping that is refused as

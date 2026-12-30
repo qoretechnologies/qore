@@ -1098,6 +1098,12 @@
     are reported on their own, no longer as one chained exception; see @ref thread_resources
     (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>).
 
+    @par The String of an Exception Has a Limited Size
+    @ref Util::get_exception_string() "get_exception_string()" gave everything; now an argument with a text of more than
+    1 MiB is given with each list and hash once, or only by its type and size if that is still too long.  At most 100
+    exceptions and 1000 call stack entries of each are given, and none of either after the string has more than 4 MiB.
+    The string says what is left out.
+
     @par Destructors on a Cancelled or Interrupted Thread
     The destructor of a trusted class runs with cancellation and @ref sandbox_interrupt "program interrupts" deferred,
     so it completes, the destructor of a sandboxed class is skipped while a cancellation, an interrupt or a sandbox

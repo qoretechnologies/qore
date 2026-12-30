@@ -1959,7 +1959,7 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
         ConstHashIterator hi(this);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, size())) {
+            if (fbh.elideElements(str, count, size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             q_concat_yaml_key(str, hi.getKey());
@@ -1986,7 +1986,7 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
         ConstHashIterator hi(this);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, size())) {
+            if (fbh.elideElements(str, count, size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             ++count;
@@ -2017,7 +2017,7 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
     ConstHashIterator hi(this);
     size_t count = 0;
     while (hi.next()) {
-        if (fbh.elideElements(str, count, size())) {
+        if (fbh.elideElements(str, count, size()) || fbh.elideKey(str, hi.getKey(), false)) {
             break;
         }
         ++count;
