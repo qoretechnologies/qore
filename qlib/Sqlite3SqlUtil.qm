@@ -1597,6 +1597,12 @@ string sql = pk.getTableConstraintSql();
 
             #! expression map overrides for SQLite3
             const Sqlite3ExpressionMap = DefaultExpressionMap + {
+                DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        # Match the driver's IF date binds in UTC, including the shortest fractional part.
+                        return "(rtrim(rtrim(strftime('%Y-%m-%dT%H:%M:%f','now'),'0'),'.')||'+00:00')";
+                    },
+                },
                 # --- Type conversions (SQLite-specific CAST types) ---
                 # Inherit metadata from DefaultExpressionMap; provide SQLite-native code only.
                 DP_OP_TO_STRING: DefaultExpressionMap{DP_OP_TO_STRING} + {

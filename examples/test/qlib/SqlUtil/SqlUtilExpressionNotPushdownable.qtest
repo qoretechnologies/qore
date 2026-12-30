@@ -9,6 +9,12 @@
 %requires DataProvider
 %requires SqlUtil
 %requires XdbcFirebirdSqlUtilBase
+%requires DbDataProvider
+%requires PgsqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires Sqlite3SqlUtil
 
 %exec-class SqlUtilExpressionNotPushdownableTest
 
@@ -22,7 +28,9 @@ class PushdownOfflineDatasource inherits Qore::SQL::AbstractDatasource {
     *int getPort() {}
     *string getDBEncoding() {}
     string getDriverName() { return "jni"; }
-    auto getServerVersion() {}
+    private { auto version; }
+    constructor(auto ver = 80000) { version = ver; }
+    auto getServerVersion() { return version; }
     auto getClientVersion() {}
     string getConfigString() { return ""; }
     hash<auto> getConfigHash() { return {}; }
@@ -35,9 +43,13 @@ class PushdownOfflineDatasource inherits Qore::SQL::AbstractDatasource {
     auto exec(string sql, ...) { return 0; }
     auto vexec(string sql, *softlist<auto> vargs) { return 0; }
     auto execRaw(string sql) { return 0; }
-    auto select(string sql, ...) {}
+    auto select(string sql, ...) { return {}; }
     auto vselect(string sql, *softlist<auto> vargs) {}
-    auto selectRow(string sql, ...) {}
+    auto selectRow(string sql, ...) {
+        if (sql =~ /schema_name\(\)/) {
+            return {"schema": "dbo"};
+        }
+    }
     auto vselectRow(string sql, *softlist<auto> vargs) {}
     auto selectRows(string sql, ...) {}
     auto vselectRows(string sql, *softlist<auto> vargs) {}
@@ -55,6 +67,7 @@ class PushdownOfflineDatasource inherits Qore::SQL::AbstractDatasource {
 class SqlUtilExpressionNotPushdownableTest inherits QUnit::Test {
     constructor() : Test("SqlUtilExpressionNotPushdownable", "1.0", \ARGV) {
         addTestCase("an expression without SQL is refused wherever it is", \notPushdownable());
+        addTestCase("statement_time and now use the database dialect", \clockTest());
         set_return_value(main());
     }
 
@@ -66,6 +79,47 @@ class SqlUtilExpressionNotPushdownableTest inherits QUnit::Test {
         return <DataProviderFieldReference>{"field": name};
     }
 
+    private checkClocks(AbstractTable t, string original, *string clock) {
+        list<auto> args;
+        t.setupTable({"columns": {"id": {"qore_type": "integer", "notnull": True}}});
+        string sql = t.getSelectSql({"columns": (exp(DP_FUNC_NOW, ()),)}, \args);
+        assertEq(original, (sql =~ x/^select (.*) from /i)[0], sql);
+        hash<DataProviderExpression> stamp = exp(DP_FUNC_STATEMENT_TIME, ());
+        if (exists clock) {
+            sql = t.getSelectSql({"columns": (stamp,)}, \args);
+            assertEq(clock, (sql =~ x/^select (.*) from /i)[0], sql);
+            return;
+        }
+        assertFalse(exists t.getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
+        assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", sub () {
+            t.getSelectSql({"columns": (stamp,)}, \args);
+        });
+        DbTableDataProvider provider(t);
+        assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", sub () {
+            provider.searchRecords(exp(OP_EQ, (stamp, stamp)), {"allow_client_side_filter": True});
+        });
+    }
+
+    clockTest() {
+        PushdownOfflineDatasource ds();
+        checkClocks(new PgsqlTable(ds, "pd_t"), "now()", "statement_timestamp()");
+        checkClocks(new MysqlTable(ds, "pd_t"), "now(6)", "now(6)");
+        checkClocks(new MysqlTable(new PushdownOfflineDatasource(50500), "pd_t"), "now(6)", NOTHING);
+        # OracleTable needs the native module even with an offline datasource.
+        if (get_module_hash().oracle) {
+            checkClocks(new OracleTable(ds, "pd_t"), "systimestamp", "systimestamp");
+        }
+        checkClocks(new XdbcFirebirdTable(ds, "pd_t"), "current_timestamp", "current_timestamp(3)");
+        checkClocks(new Sqlite3Table(ds, "pd_t"), "current_timestamp",
+            "(rtrim(rtrim(strftime('%Y-%m-%dT%H:%M:%f','now'),'0'),'.')||'+00:00')");
+        foreach auto ver in ("Microsoft SQL Server 2022", {"name": "Microsoft SQL Server", "major_version": 16}) {
+            checkClocks(new MssqlTable(new PushdownOfflineDatasource(ver), "pd_t"), "sysdatetime()", "sysdatetime()");
+        }
+        foreach string ver in ("Adaptive Server", "unknown", "Microsoft SQL Server 2005") {
+            checkClocks(new MssqlTable(new PushdownOfflineDatasource(ver), "pd_t"), "sysdatetime()", NOTHING);
+        }
+    }
+
     notPushdownable() {
         XdbcFirebirdTable t(new PushdownOfflineDatasource(), "pd_t");
         t.setupTable({"columns": {"id": {"qore_type": "integer", "notnull": True}, "s": {"qore_type": "string",
@@ -75,6 +129,13 @@ class SqlUtilExpressionNotPushdownableTest inherits QUnit::Test {
         assertFalse(exists t.getExpressionMap(){DP_OP_REGEX_MATCH}.code);
 
         list<auto> args;
+        # OR cannot be split. Even on a server with a statement clock it must not become a local clock.
+        DbTableDataProvider provider(t);
+        hash<DataProviderExpression> stamp = exp(DP_FUNC_STATEMENT_TIME, ());
+        assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", sub () {
+            provider.searchRecords(exp(DP_OP_OR, (exp(OP_EQ, (stamp, stamp)),
+                exp(DP_OP_REGEX_MATCH, (fld("s"), "a")))), {"allow_client_side_filter": True});
+        });
         # in a where clause, as before
         assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", "regex-match", sub () {
             t.getSelectSql({"where": exp(DP_OP_REGEX_MATCH, (fld("s"), "a"))}, \args);

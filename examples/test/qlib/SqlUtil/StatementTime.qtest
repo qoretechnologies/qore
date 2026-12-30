@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# test-platform: macos - SQLite date binds and independent connections to a WAL file
+# Copyright 2026 Qore Technologies, s.r.o.
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%try-module sqlite3
+%define NoSQLite
+%endtry
+%exec-class StatementTimeTest
+
+class StatementTimeTest inherits QUnit::Test {
+    constructor() : Test("StatementTime", "1.0", \ARGV) {
+        addTestCase("SQLite statement clock", \sqliteTest());
+        # Opt in only with a disposable test database. Both connections use the same server and time zone.
+        if (getenv("QORE_TEST_STATEMENT_TIME")) {
+            addTestCase("server statement clock", \serverTest());
+        }
+        set_return_value(main());
+    }
+
+    sqliteTest() {
+%ifdef NoSQLite
+        testSkip("sqlite3 unavailable");
+%else
+        TmpDir dir("statement-time-");
+        checkClock("sqlite3:@" + dir.path + "/clock.db");
+%endif
+    }
+
+    serverTest() {
+        checkClock(getenv("QORE_TEST_STATEMENT_TIME"));
+    }
+
+    private string clockSql(AbstractTable t, string op) {
+        hash<QueryInfo> info = <QueryInfo>{"table": t, "args": ()};
+        return t.getExpressionMap(){op}.code(\info, ER_Field, ());
+    }
+
+    private date readClock(Datasource ds, string sql) {
+        auto value = ds.selectRow(sql).v;
+        return value.typeCode() == NT_STRING ? date(value) : value;
+    }
+
+    private checkClock(string config) {
+        Datasource a(config);
+        Datasource b(config);
+        string driver = a.getDriverName();
+        bool sqlite = driver == "sqlite3";
+        string name = "st_c8a05015_" + get_random_string(10).lwr();
+        string native = ({"sqlite3": "text", "pgsql": "timestamp(6) with time zone", "mysql": "datetime(6)",
+            "oracle": "timestamp(6) with time zone", "freetds": "datetime2(7)"}){driver};
+        if (sqlite) {
+            a.selectRow("pragma journal_mode=wal");
+            a.commit();
+        }
+        a.execRaw("create table " + name + " (id integer primary key, stamp " + native + ")");
+        a.commit();
+        on_exit {
+            b.rollback();
+            a.rollback();
+            a.execRaw("drop table " + name);
+            a.commit();
+        }
+        AbstractTable t = AbstractTable::getTable(a, name);
+        string clock = clockSql(t, DP_FUNC_STATEMENT_TIME);
+        string from = driver == "oracle" ? " from dual" : "";
+        string current = "select " + clock + " as v" + from;
+        string original = "select " + clockSql(t, DP_FUNC_NOW) + " as v" + from;
+        a.commit();
+        a.beginTransaction();
+        date start = readClock(a, original);
+
+        # Synchronous calls on two independent sessions. B's commit must return before A samples again.
+        b.execRaw("insert into " + name + " values (1, " + clock + ")");
+        date saved = readClock(b, "select stamp as v from " + name + " where id = 1");
+        int tries = 0;
+        while (readClock(b, current) <= saved) {
+            if (++tries == 1000) {
+                fail("database clock did not advance beyond the inserted value in 1000 statements");
+            }
+        }
+        b.commit();
+        assertTrue(a.inTransaction());
+        date after = readClock(a, current);
+        assertTrue(after > saved, sprintf("statement_time %y must follow %y", after, saved));
+        if (driver == "pgsql") {
+            assertEq(start, readClock(a, original));
+        }
+        a.rollback();
+        if (sqlite) {
+            checkBinds(b, name, clock, current);
+        }
+    }
+
+    private checkBinds(Datasource ds, string name, string clock, string current) {
+        # Compare inside SQLite, where dates are text. Skip a boundary tick or a change of second.
+        for (int i = 0; i < 1000; ++i) {
+            date tick = readClock(ds, current);
+            string sec = gmtime(tick).format("YYYY-MM-DDTHH:mm:SS");
+            date lo = date(sec + ".000001Z");
+            date hi = date(sec + ".999999Z");
+            ds.exec("insert or replace into " + name + " values (2, %v), (3, %v)", lo, hi);
+            auto row = ds.selectRow("select " + clock + " as v, l.stamp < " + clock + " and " + clock
+                + " < h.stamp as ok from " + name + " l, " + name + " h where l.id = 2 and h.id = 3");
+            date sample = date(row.v);
+            if (sample > lo && sample < hi) {
+                assertEq(sample.format("IF"), row.v);
+                assertEq(1, row.ok);
+                return;
+            }
+        }
+        fail("no SQLite clock tick between same-second binds in 1000 statements");
+    }
+}

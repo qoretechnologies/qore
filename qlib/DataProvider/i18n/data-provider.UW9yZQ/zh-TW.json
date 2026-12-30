@@ -4040,8 +4040,20 @@
           "message": "返回當前日期/時間,精度為微秒"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "返回當前日期/時間,精度為微秒"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "傳回目前時間，在資料庫中可能是交易開始時間。"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "陳述式時間"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "傳回陳述式時間。"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "最早在陳述式開始時讀取時間，在記憶體中則每次求值時讀取。"
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

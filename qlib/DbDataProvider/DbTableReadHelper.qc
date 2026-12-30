@@ -735,6 +735,18 @@ class DbTableReadHelper {
         return rv;
     }
 
+    #! A residual predicate must never substitute the client clock for the database clock
+    private static nothing checkClientClock(hash<DataProviderExpression> cond) {
+        if (cond.exp == DP_FUNC_STATEMENT_TIME) {
+            throw "SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", "statement_time() requires database evaluation";
+        }
+        foreach auto arg in (cond.args) {
+            if (arg instanceof hash<DataProviderExpression>) {
+                checkClientClock(cast<hash<DataProviderExpression>>(arg));
+            }
+        }
+    }
+
     #! Splits a read predicate into native SQL and optional client-side portions
     /** @throw CLIENT-SIDE-FILTER-DISABLED the predicate has a part that the database cannot evaluate and the
         \c allow_client_side_filter search option is not set
@@ -749,6 +761,9 @@ class DbTableReadHelper {
         hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
             cast<hash<DataProviderExpression>>(where_cond), table.getExpressionMap(),
             \DbTableDataProvider::getColumnReference());
+        if (exists split.client) {
+            checkClientClock(split.client);
+        }
         if (exists split.client && !search_options.allow_client_side_filter) {
             throw "CLIENT-SIDE-FILTER-DISABLED", sprintf(
                 "operator(s) in the search predicate have no native SQL implementation for database driver %y; "

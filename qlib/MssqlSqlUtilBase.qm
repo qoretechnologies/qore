@@ -2479,6 +2479,11 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
                     return "sysdatetime()";
                 },
             },
+            DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return "sysdatetime()";
+                },
+            },
             # --- Duration functions for MSSQL ---
             DP_FUNC_YEARS: DefaultExpressionMap{DP_FUNC_YEARS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
@@ -3171,6 +3176,10 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
 
     #! Returns the expression map for Mssql
     hash<auto> getExpressionMap() {
+        # SQL Server introduced SYSDATETIME and MERGE in 2008. Exclude Sybase and unknown versions.
+        if (!ss_has_merge) {
+            return MssqlExpressionMap + {DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME}};
+        }
         return MssqlExpressionMap;
     }
 

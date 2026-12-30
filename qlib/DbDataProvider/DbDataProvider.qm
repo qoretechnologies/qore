@@ -602,6 +602,8 @@ while (*hash<auto> block = search.getValue()) {
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_25 DbDataProvider v2.25
+    - a client-side filter cannot substitute the client clock for the database clock in
+      @ref sqlutil_statement_time "statement_time()" (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - the record iterators and bulk record interfaces of a search cannot be copied: a copy raises a
       \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 

@@ -2038,6 +2038,11 @@ string sql = db.getSqlIdentifier("Order Date");
                         return "current_timestamp";
                     },
                 },
+                DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return "current_timestamp(3)";
+                    },
+                },
                 # --- Duration functions for Firebird ---
                 # Firebird has no duration type: a duration has no SQL of its own, and is given in SQL only where
                 # it is added to or subtracted from a date, as dateadd() (see XdbcFirebirdTable::getDateArithmeticSql());
