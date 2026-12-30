@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.24
+%requires(reexport) RestSchemaValidator >= 2.27
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.31";
+    version = "2.32";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,10 +148,22 @@ RestHandler handler(NOTHING, swagger);
     code has none.  A response with a status code that the document does not describe, without a \c default response, is
     not checked.
 
+    @section swagger_circles Schemas that Refer Back to Themselves
+
+    A schema can refer to itself for a part of its value, as in a tree.  A schema can also refer back to itself through
+    \c allOf for the same value, which says nothing about the value.  A document with such a schema can be used, and a
+    value that is decided before its check comes back to the schema is accepted or refused as with any other schema.  If
+    the check comes back to the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests
+    and in responses; the error shows the way from the schema back to itself.
+
     See @subpage swagger_relnotes "Swagger Module Release Notes" for the changes in each version.
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_32 Swagger v2.32
+    - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
+      shows the way (see @ref swagger_circles)
 
     @section swagger_2_31 Swagger v2.31
     - operation headers override inherited headers regardless of case and boolean query and header values are sent as
@@ -1526,6 +1538,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             if (optional_field(objType, oh, "externalDocs", NT_HASH, \extDocsObj))
                 externalDocs = new ExternalDocumentationObject(extDocsObj);
         }
+        SchemaCircle::mark(definitions);
         load_complete = True;
     }
 
@@ -5849,6 +5862,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! Weak reference to the document; no value in a snapshot made after the document was destroyed
         *SwaggerSchema swagger;
 
+        #! The places of the schemas in allOf in the document, whose inline objects only add their properties
+        list<int> all_of_places = ();
+
         #! If the schema only describes a use of the one object schema it refers to; see isDescribedReference()
         bool described_reference = False;
 
@@ -5991,11 +6007,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             "datatype: %y", name, val.type());
                     if (val.size() == 1 && val.hasKey("$ref")) {
                         allOf[allOf.size()] = swagger.resolveSchemaObject(an, val."$ref", val);
+                        push all_of_places, $#;
                     } else if (val.type == "object" && val.properties) {
                         addProperties(val.properties, opt_flags);
                     } else {
                         allOf[allOf.size()] = SchemaObject::newSchemaObject(an, val, swagger, NOTHING,
                             AbstractRestSchemaObject::childSchemaIdentity(location, "allOf/" + $#));
+                        push all_of_places, $#;
                     }
                 }
             }
@@ -6277,7 +6295,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @ref RestSchemaValidator::AbstractRestSchemaObject::buildDataType() "AbstractRestSchemaObject::buildDataType()"
     */
     private AbstractDataProviderType buildDataType(bool required, *object rest) {
-        if (!described_reference && type != "array" && type != "integer" && type != "number" && type != "boolean") {
+        # a schema that refers back to itself for the same value has no type of the schema it refers to
+        bool use_reference = described_reference && !isOnCircle();
+        if (!use_reference && type != "array" && type != "integer" && type != "number" && type != "boolean") {
             return AbstractRestSchemaObject::buildDataType(required, rest);
         }
         if (*AbstractDataProviderType t = getReplacedDataType(required)) {
@@ -6288,7 +6308,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         # Use the same type and constraints as a field of this schema, keeping each variant independently.
         AbstractDataProviderType result;
-        if (described_reference) {
+        if (use_reference) {
             result = allOf[0].getDataType(required, rest);
         } else {
             # As in getArrayItemType(), an array accepted without items has unconstrained elements.
@@ -6326,14 +6346,44 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return True;
     }
 
+    #! Returns @ref True if the elements of this array schema lead back to it, or to each other, through arrays only
+    /** @since Swagger 2.32
+    */
+    bool isArrayOfItself() {
+        hash<string, bool> seen = {};
+        *SchemaObject element = self;
+        while (element && element.type == "array") {
+            string key = get_object_unique_hash(element);
+            if (seen{key}) {
+                return True;
+            }
+            seen{key} = True;
+            element = cast<*SchemaObject>(element.items);
+        }
+        return False;
+    }
+
     #! returns example Qore code for the object
-    string getQoreExample(reference<hash<RestQoreExampleCodeInfo>> rv, string name, bool decl) {
+    /** @param rv the info to which the hashdecls are added
+        @param name the name of the variable
+        @param decl if the code declares the variable
+        @param open the schemas that the example is a part of; a list or an object of such a schema has no contents
+
+        @return the code
+    */
+    string getQoreExample(reference<hash<RestQoreExampleCodeInfo>> rv, string name, bool decl,
+            hash<string, bool> open = {}) {
         string typestr = get_qore_type(self.name, type, format, items);
+        string key = get_object_unique_hash(self);
+        if (open{key}) {
+            return type == "array" ? "()" : sprintf("new %s()", typestr);
+        }
+        if (type == "array" || type == "object") {
+            open{key} = True;
+        }
         if (type == "array") {
-            if (decl)
-                return sprintf("%s %s(%s,);\n", typestr, name, cast<SchemaObject>(items).getQoreExample(\rv, name, False));
-            else
-                return sprintf("(%s,)", cast<SchemaObject>(items).getQoreExample(\rv, self.name, False));
+            string element = cast<SchemaObject>(items).getQoreExample(\rv, decl ? name : self.name, False, open);
+            return decl ? sprintf("%s %s(%s,);\n", typestr, name, element) : sprintf("(%s,)", element);
         }
 
         if (type != "object") {
@@ -6378,9 +6428,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             foreach hash<auto> h in (cast<hash<string, SchemaObject>>(properties).pairIterator()) {
                 string pstr;
                 if (h.value.type == "string" && (h.value.format =~ /date(-time)?/))
-                    pstr = sprintf("%y: date(%s)", h.key, h.value.getQoreExample(\rv, h.key, False));
+                    pstr = sprintf("%y: date(%s)", h.key, h.value.getQoreExample(\rv, h.key, False, open));
                 else
-                    pstr = sprintf("%y: %s", h.key, h.value.getQoreExample(\rv, h.key, False));
+                    pstr = sprintf("%y: %s", h.key, h.value.getQoreExample(\rv, h.key, False, open));
                 # add 4 spaces to the beginning of each line
                 str += foldl $1 + "\n" + $2, (map "    " + $1, pstr.split("\n"));
                 str += ",\n";
@@ -6413,7 +6463,16 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return getField(fname ?? name, desc).getExampleValue(emap, fname);
     }
 
+    #! Returns the schemas that check the same value as this one, by their place in it
+    hash<string, AbstractSchemaObject> getSameValueSchemas() {
+        hash<string, AbstractSchemaObject> rv = {};
+        map rv{"allOf/" + (all_of_places[$#] ?? $#)} = $1, allOf, exists $1;
+        return rv;
+    }
+
     #! validates the value against the schema definition
+    /** @throw INVALID-REFERENCE the schema refers back to itself for the same value; see @ref swagger_circles
+    */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
         if (request && readOnly)
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y is read-only and therefore cannot be "
@@ -6443,6 +6502,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! validates a schema object against a value
     private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
             string name, hash<auto> v, reference<hash<auto>> value, *bool no_check_others) {
+        # every "allOf" is checked here before any property, so an object for a schema on a circle ends here
+        *SchemaVisit visit = exists on_circle ? enterCheck(no_check_others ? "member" : "object") : NOTHING;
         if (type != "object" && type != "any") {
             throwInvalidType(name, "object", type, v);
         }
@@ -6460,6 +6521,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Check every declared property even when arbitrary additional properties are allowed.  The latter
         # controls unknown keys only; it must not disable validation of keys whose schemas are known.
         if (type != "any" && !no_check_others) {
+            *SchemaVisit part = SchemaVisit::enterPart();
             # issue #4825: write the hash keys to another hash in case values need to change type
             hash<auto> nv;
             foreach string key in (keys value) {
@@ -7021,7 +7083,8 @@ namespace Priv {
     #! returns the Qore type for the given schema type
     string sub get_qore_type(string name, string type, *string format, *SchemaObject items) {
         switch (type) {
-            case "array": return sprintf("list<%s>", get_qore_type(items.name, items.type, items.format, items.items));
+            case "array": return items.isArrayOfItself() ? "list<auto>"
+                : sprintf("list<%s>", get_qore_type(items.name, items.type, items.format, items.items));
             case "integer": {
                 switch (format) {
                     case "unix-time":

@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.26
+%requires(reexport) RestSchemaValidator >= 2.27
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.24";
+    version = "1.25";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -454,6 +454,15 @@ or a date, and a \c date-time string property of an object alternative a date
     - a document that was serialized by an older version of this module applies \c not only to objects after it is
       restored; read the document again to have it applied
 
+    @subsection openapi3_circles Schemas that Refer Back to Themselves
+
+    A schema can refer to itself for a part of its value, as in a tree.  A schema can also refer back to itself through
+    \c allOf, \c oneOf or \c anyOf for the same value, which says nothing about the value.  A document with such a
+    schema can be used, and a value that is decided before its check comes back to the schema is accepted or refused as
+    with any other schema, for example by an alternative before the one that leads back.  If the check comes back to
+    the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests and in responses; the
+    error shows the way from the schema back to itself.
+
     @subsection openapi3_check_limit Limit of the Checks in Alternatives
 
     Each alternative of \c oneOf, \c anyOf and \c not checks the same parts of a value again, and an alternative that
@@ -575,6 +584,12 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_25 OpenApi3 v1.25
+    - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
+      shows the way (see @ref openapi3_circles)
+    - an array whose elements lead back to the array has the type of a list of any values; building its type ended with
+      \c STACK-LIMIT-EXCEEDED (<a href="https://github.com/qoretechnologies/qore/issues/10270">issue 10270</a>)
 
     @section openapi3_1_24 OpenApi3 v1.24
     - checking a value takes less work if its schema has no \c not
@@ -2062,6 +2077,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         # the discriminator mappings are resolved now, while only this thread can read the document, so that the
         # validation of a value of a shared or published document finds them and writes nothing (qore#6947)
         resolveDiscriminatorMappings();
+        SchemaCircle::mark(components.schemas);
         # the sources of the schemas are not needed any more
         finishNotSchemas();
         load_complete = True;
@@ -3203,6 +3219,10 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                 # it for a parameter that accepts either a scalar or a list of them.  Rejecting it would
                 # fail the whole document over a construct that is simply permissive, so it produces a
                 # list of "auto"
+                # the inner list of an array whose elements are arrays of the same kind has no bounded type
+                if (arrayItems instanceof SchemaObject && cast<SchemaObject>(arrayItems).isOwnElement()) {
+                    remove arrayItems;
+                }
                 if (strict) {
                     return new ListDataType(arrayItems
                         ? arrayItems.getAlternativeDataType()
@@ -7269,7 +7289,7 @@ public class ResponseObject inherits ObjectBase, RestSchemaValidator::AbstractRe
                 }
                 matches{content} = True;
             } catch (hash<ExceptionInfo> ex) {
-                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
                     # it is not known if this representation accepts the value
                     rethrow;
                 }
@@ -7660,7 +7680,26 @@ public class OpenApi3HashDataType inherits HashDataType {
     }
 
     #! Checks if a value matches a schema (for oneOf/anyOf/not validation)
-    private bool matchesSchema(SchemaObject s, hash<auto> value, int depth = 0) {
+    /** @param s the schema
+        @param value the value
+        @param depth the number of compositions around the schema
+        @param known the results for the value by depth and schema: schemas that refer to each other lead to the same
+        ones on many ways
+    */
+    private bool matchesSchema(SchemaObject s, hash<auto> value, int depth = 0, *reference<hash<string, bool>> known) {
+        if (!s.allOf && !s.anyOf && !s.oneOf && !s.notSchema) {
+            return matchesSchemaIntern(s, value, depth, \known);
+        }
+        string key = depth + "/" + get_object_unique_hash(s);
+        if (!known.hasKey(key)) {
+            known{key} = matchesSchemaIntern(s, value, depth, \known);
+        }
+        return known{key};
+    }
+
+    #! Checks if a value matches a schema; called by matchesSchema()
+    private:internal bool matchesSchemaIntern(SchemaObject s, hash<auto> value, int depth,
+            *reference<hash<string, bool>> known) {
         # a composition keyword inside the subschema decides the match as much as "required" does, and a
         # subschema that carries nothing else is decided by it entirely: Pinecone excludes the two query
         # combinations it will not take by writing
@@ -7673,14 +7712,14 @@ public class OpenApi3HashDataType inherits HashDataType {
         # constraint compositions are a level or two deep.
         if (depth < MaxCompositionMatchDepth) {
             foreach SchemaObject m in (s.allOf) {
-                if (!matchesSchema(m, value, depth + 1)) {
+                if (!matchesSchema(m, value, depth + 1, \known)) {
                     return False;
                 }
             }
             if (s.anyOf) {
                 bool matched = False;
                 foreach SchemaObject m in (s.anyOf) {
-                    if (matchesSchema(m, value, depth + 1)) {
+                    if (matchesSchema(m, value, depth + 1, \known)) {
                         matched = True;
                         break;
                     }
@@ -7692,7 +7731,7 @@ public class OpenApi3HashDataType inherits HashDataType {
             if (s.oneOf) {
                 int matches = 0;
                 foreach SchemaObject m in (s.oneOf) {
-                    if (matchesSchema(m, value, depth + 1)) {
+                    if (matchesSchema(m, value, depth + 1, \known)) {
                         ++matches;
                     }
                 }
@@ -7700,7 +7739,7 @@ public class OpenApi3HashDataType inherits HashDataType {
                     return False;
                 }
             }
-            if (s.notSchema && matchesSchema(s.notSchema, value, depth + 1)) {
+            if (s.notSchema && matchesSchema(s.notSchema, value, depth + 1, \known)) {
                 return False;
             }
         }
@@ -7739,7 +7778,12 @@ public class OpenApi3HashDataType inherits HashDataType {
     }
 
     #! Checks if a value matches a property's expected type
-    private bool matchesPropertyType(SchemaObject prop, auto value) {
+    /** @param prop the schema of the property, or an alternative of it
+        @param value the value
+        @param seen the schemas with alternatives that have been visited for the value: an alternative that leads back
+        to one of them accepts nothing else
+    */
+    private bool matchesPropertyType(SchemaObject prop, auto value, *reference<hash<string, bool>> seen) {
         if (!exists value) {
             return prop.nullable;
         }
@@ -7764,8 +7808,13 @@ public class OpenApi3HashDataType inherits HashDataType {
         # a property that is itself a composition has no "type" of its own, so the switch below would accept
         # anything; it matches when one of its alternatives does
         if (prop.oneOf || prop.anyOf) {
-            foreach SchemaObject alt in (prop.oneOf ?? prop.anyOf) {
-                if (matchesPropertyType(alt, value)) {
+            string key = get_object_unique_hash(prop);
+            if (seen{key}) {
+                return False;
+            }
+            seen{key} = True;
+            foreach SchemaObject alt in (prop.oneOf ? prop.oneOf : prop.anyOf) {
+                if (matchesPropertyType(alt, value, \seen)) {
                     return True;
                 }
             }
@@ -9121,13 +9170,26 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     }
 
     #! returns example Qore code for the object
-    string getQoreExample(reference<hash<RestQoreExampleCodeInfo>> rv, string name, bool decl) {
+    /** @param rv the info to which the hashdecls are added
+        @param name the name of the variable
+        @param decl if the code declares the variable
+        @param open the schemas that the example is a part of; a list or an object of such a schema has no contents
+
+        @return the code
+    */
+    string getQoreExample(reference<hash<RestQoreExampleCodeInfo>> rv, string name, bool decl,
+            hash<string, bool> open = {}) {
         string typestr = get_qore_type(self.name, type, format, items);
+        string key = get_object_unique_hash(self);
+        if (open{key}) {
+            return type == "array" ? "()" : sprintf("new %s()", typestr);
+        }
+        if (type == "array" || type == "object") {
+            open{key} = True;
+        }
         if (type == "array") {
-            if (decl)
-                return sprintf("%s %s(%s,);\n", typestr, name, cast<SchemaObject>(items).getQoreExample(\rv, name, False));
-            else
-                return sprintf("(%s,)", cast<SchemaObject>(items).getQoreExample(\rv, self.name, False));
+            string element = cast<SchemaObject>(items).getQoreExample(\rv, decl ? name : self.name, False, open);
+            return decl ? sprintf("%s %s(%s,);\n", typestr, name, element) : sprintf("(%s,)", element);
         }
 
         if (type != "object") {
@@ -9172,9 +9234,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             foreach hash<auto> h in (cast<hash<string, SchemaObject>>(properties).pairIterator()) {
                 string pstr;
                 if (h.value.type == "string" && (h.value.format =~ /date(-time)?/))
-                    pstr = sprintf("%y: date(%s)", h.key, h.value.getQoreExample(\rv, h.key, False));
+                    pstr = sprintf("%y: date(%s)", h.key, h.value.getQoreExample(\rv, h.key, False, open));
                 else
-                    pstr = sprintf("%y: %s", h.key, h.value.getQoreExample(\rv, h.key, False));
+                    pstr = sprintf("%y: %s", h.key, h.value.getQoreExample(\rv, h.key, False, open));
                 # add 4 spaces to the beginning of each line
                 str += foldl $1 + "\n" + $2, (map "    " + $1, pstr.split("\n"));
                 str += ",\n";
@@ -9243,8 +9305,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (!oneOf && !anyOf) {
             return False;
         }
+        hash<string, bool> seen = {};
         foreach SchemaObject member in (oneOf + anyOf) {
-            if (!member.isConstraintOnlyMember(properties, exists items)) {
+            if (!member.isConstraintOnlyMember(properties, exists items, \seen)) {
                 return False;
             }
         }
@@ -9256,11 +9319,18 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         named here is being narrowed by the member rather than introduced by it
         @param parent_has_items the composing schema declares \c "items", so a member declaring them is
         narrowing the element type rather than introducing one
+        @param seen the members that have been visited
 
         @return True if the member only constrains what the composing schema already declares
     */
     private bool isConstraintOnlyMember(*hash<string, SchemaObject> parent_properties,
-            bool parent_has_items = False) {
+            bool parent_has_items = False, *reference<hash<string, bool>> seen) {
+        # a schema that has been seen decides nothing else, and one that refers back to itself adds nothing
+        string key = get_object_unique_hash(self);
+        if (seen{key}) {
+            return True;
+        }
+        seen{key} = True;
         # a member that declares its own type, or an "allOf", is describing a shape
         if (own_type || allOf) {
             return False;
@@ -9280,12 +9350,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
         # "not" contributes no property to the resulting type; it only excludes values
-        if (notSchema && !notSchema.isConstraintOnlyMember(parent_properties, parent_has_items)) {
+        if (notSchema && !notSchema.isConstraintOnlyMember(parent_properties, parent_has_items, \seen)) {
             return False;
         }
         # a nested composition of constraints is still constraints
         foreach SchemaObject nested in (oneOf + anyOf) {
-            if (!nested.isConstraintOnlyMember(parent_properties, parent_has_items)) {
+            if (!nested.isConstraintOnlyMember(parent_properties, parent_has_items, \seen)) {
                 return False;
             }
         }
@@ -9413,6 +9483,52 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
         update_shared_cache(self, sub () { alternativeDataType = record.prev; });
+    }
+
+    #! Returns @ref True if the elements of this array schema lead back to it, or to each other, through arrays only
+    /** @since OpenApi3 1.25
+    */
+    bool isArrayOfItself() {
+        hash<string, bool> seen = {};
+        *SchemaObject element = self;
+        while (element && element.type == "array") {
+            string key = get_object_unique_hash(element);
+            if (seen{key}) {
+                return True;
+            }
+            seen{key} = True;
+            element = cast<*SchemaObject>(element.items);
+        }
+        return False;
+    }
+
+    #! Returns @ref True if the elements of this array schema lead back to it through arrays only
+    /** Such a schema describes lists of lists of any depth; an object or a composition between them has a type of its
+        own, which ends the build of the type
+
+        @since OpenApi3 1.25
+    */
+    bool isOwnElement() {
+        hash<string, bool> seen = {};
+        *SchemaObject element = getArrayElement();
+        while (element) {
+            if (element === self) {
+                return True;
+            }
+            string key = get_object_unique_hash(element);
+            if (seen{key}) {
+                return False;
+            }
+            seen{key} = True;
+            element = element.getArrayElement();
+        }
+        return False;
+    }
+
+    #! Returns the schema that the type of an array is built from, or @ref nothing for another type
+    private *SchemaObject getArrayElement() {
+        return isAllOfWrapper() ? allOf[0]
+            : type == "array" && isPlainAlternative() ? cast<*SchemaObject>(items) : NOTHING;
     }
 
     #! Whether the type can be built from just the scalar or array declaration and its constraints
@@ -9902,9 +10018,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @see @ref adoptScalarTypeFromAllOf() for the type the schema itself reports
     */
     private bool isAllOfWrapper() {
-        return described_reference
+        # a schema that refers back to itself for the same value has no type of a member
+        return !isOnCircle() && (described_reference
             || (allOf.size() == 1 && !own_type && !properties && !oneOf && !anyOf && !notSchema
-                && additionalProperties === True);
+                && additionalProperties === True));
     }
 
     #! Returns @ref True if a schema only describes a use of the one schema it refers to
@@ -10187,6 +10304,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return getField(name, desc).getExampleValue();
     }
 
+    #! Returns the schemas that check the same value as this one, by their place in it
+    hash<string, AbstractSchemaObject> getSameValueSchemas() {
+        # most schemas are not composed of others
+        if (!allOf && !oneOf && !anyOf) {
+            return {};
+        }
+        hash<string, AbstractSchemaObject> rv = {};
+        map rv{"allOf/" + $#} = $1, allOf, exists $1;
+        map rv{"oneOf/" + $#} = $1, oneOf, exists $1;
+        map rv{"anyOf/" + $#} = $1, anyOf, exists $1;
+        return rv;
+    }
+
     #! Runs check() for a value that is not a part of another value and returns the normalized value
     private:internal auto getCheckedOutermostValue(bool serialize, bool request, string path, string method,
             string name, auto value) {
@@ -10206,6 +10336,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @throw SCHEMA-VALIDATION-ERROR the value violates the schema
         @throw SCHEMA-CHECK-LIMIT-ERROR the check was ended, as it needs too many checks in the alternatives of
         compositions; see @ref openapi3_check_limit
+        @throw INVALID-REFERENCE the schema refers back to itself for the same value; see @ref openapi3_circles
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
         *NotSchemaValue not_value = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
@@ -10253,6 +10384,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! Checks a value with the composition, the \c "not" and the positions of the schema, and then its type
     private:internal checkParts(bool serialize, bool request, string path, string method, string name,
             *NotSchemaValue not_value, reference<auto> value) {
+        # only a schema with a composition can lead back to itself for the same value
+        *SchemaVisit visit = exists on_circle ? enterCheck("") : NOTHING;
+
         # each schema of a composition can convert the value, and all of them have to accept it before a "not" that is
         # not decided is reported
         *NotSchemaValue outermost;
@@ -10323,6 +10457,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                             rethrow;
                         }
+                        if (matches && keyword == "anyOf" && SchemaCircle::isRefusal(ex)) {
+                            # another alternative accepts the value
+                            continue;
+                        }
                         alternatives.addError(ex);
                     }
                 }
@@ -10361,6 +10499,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             list<auto!> positions = ();
             positions += value;
             value = positions;
+            *SchemaVisit part = SchemaVisit::enterPart();
             for (int i = 0; i < value.size(); ++i) {
                 *SchemaObject item = i < (prefix_items ?? ()).size() ? prefix_items[i] : cast<*SchemaObject>(items);
                 if (item) {
@@ -10657,6 +10796,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since OpenApi3 1.18
     */
     auto getNotValue(bool serialize, auto value, hash<auto> before) {
+        *SchemaVisit visit = exists on_circle ? enterNotValue() : NOTHING;
         bool compound = value.typeCode() == NT_LIST || value.typeCode() == NT_HASH;
         *ValueCheckAccess budget;
         int start = 0;
@@ -10708,6 +10848,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 lists = before.lists;
                 lists{key} = True;
             }
+            *SchemaVisit part = single ? SchemaVisit::enterSingleElement() : SchemaVisit::enterPart();
             list<auto!> parts = ();
             foreach auto element in (single ? (value,) : value) {
                 *SchemaObject item = !single && $# < prefix_items.lsize()
@@ -10735,6 +10876,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 return child.getNotValue(serialize, value, before);
             }
         }
+        *SchemaVisit part = SchemaVisit::enterPart();
         hash<auto!> rv = {};
         foreach hash<auto> i in (value.pairIterator()) {
             *SchemaObject prop = cast<*SchemaObject>(properties{i.key})
@@ -10770,7 +10912,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             } catch (hash<ExceptionInfo> ex) {
                 # this alternative does not accept the value, unless its check failed or was ended
                 if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
-                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
                     rethrow;
                 }
             }
@@ -10807,6 +10949,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
             string name, hash<auto> v, reference<hash<auto>> value, *bool no_check_others,
             *bool allow_unknown) {
+        # a member of an "allOf" does not go to the schema that a discriminator names
+        *SchemaVisit visit = exists on_circle ? enterCheck(no_check_others ? "member" : "object") : NOTHING;
         *hash<auto> given = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
             ? NotSchemaValue::take(self) : NOTHING;
         *NotSchemaValue not_value = given.not_value;
@@ -10960,6 +11104,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Check every declared property even when arbitrary additional properties are allowed.  The latter
         # controls unknown keys only; it must not disable validation of keys whose schemas are known.
         if (type != "any" && !no_check_others) {
+            *SchemaVisit part = SchemaVisit::enterPart();
             # issue #4825: write the hash keys to another hash in case values need to change type
             hash<auto> nv;
             foreach string key in (keys value) {
@@ -11831,7 +11976,8 @@ namespace Priv {
     #! returns the Qore type for the given schema type
     string sub get_qore_type(string name, string type, *string format, *SchemaObject items) {
         switch (type) {
-            case "array": return sprintf("list<%s>", get_qore_type(items.name, items.type, items.format, items.items));
+            case "array": return items.isArrayOfItself() || items.isOwnElement() ? "list<auto>"
+                : sprintf("list<%s>", get_qore_type(items.name, items.type, items.format, items.items));
             case "integer": {
                 switch (format) {
                     case "unix-time":

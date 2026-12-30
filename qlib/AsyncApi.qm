@@ -34,7 +34,7 @@
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.26
+%requires(reexport) RestSchemaValidator >= 2.27
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.49
 %requires(reexport) Logger
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.12";
+    version = "1.13";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,10 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_13 AsyncApi v1.13
+    - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
+      shows the way (see @ref asyncapi_circles)
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -311,6 +315,15 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     - a raw text frame that can be JSON or plain text is refused as not decided only if neither of the two is accepted
     - a document that was serialized by an older version of this module does not apply \c not after it is restored;
       read the document again to have it applied
+
+    @section asyncapi_circles Schemas that Refer Back to Themselves
+
+    A schema can refer to itself for a part of its value, as in a tree.  A schema can also refer back to itself through
+    \c allOf, \c oneOf or \c anyOf for the same value, which says nothing about the value.  A document with such a
+    schema can be used, and a value that is decided before its check comes back to the schema is accepted or refused as
+    with any other schema, for example by an alternative before the one that leads back.  If the check comes back to
+    the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests and in responses; the
+    error shows the way from the schema back to itself.
 
     @section asyncapi_check_limit Limit of the Checks of a Value
 
@@ -1552,7 +1565,7 @@ hash<auto> headers = {};
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # a check that was ended or that failed says nothing about the message
-                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
                     rethrow;
                 }
                 lastEx = ex;
@@ -1803,6 +1816,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
     }
 
+    #! Returns the schemas that check the same value as this one, by their place in it
+    hash<string, AbstractSchemaObject> getSameValueSchemas() {
+        # most schemas are not composed of others
+        if (!allOf && !oneOf && !anyOf) {
+            return {};
+        }
+        hash<string, AbstractSchemaObject> rv = {};
+        map rv{"allOf/" + $#} = $1, allOf, exists $1;
+        map rv{"oneOf/" + $#} = $1, oneOf, exists $1;
+        map rv{"anyOf/" + $#} = $1, anyOf, exists $1;
+        return rv;
+    }
+
     #! Runs check() for a value that is not a part of another value and returns the normalized value
     private:internal auto getCheckedOutermostValue(bool serialize, bool request, string channel, string operation,
             string pname, auto value) {
@@ -1897,6 +1923,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since AsyncApi 1.10
     */
     auto getNotValue(bool serialize, auto value, hash<auto> before) {
+        *SchemaVisit visit = exists on_circle ? enterNotValue() : NOTHING;
         *ValueCheckAccess budget;
         int start = 0;
         if (allOf || oneOf || anyOf || value.typeCode() == NT_LIST || value.typeCode() == NT_HASH) {
@@ -1935,7 +1962,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # validation that selects a wire representation when the alternatives differ.
         *list<SchemaObject> matching = select schemas, !(value.typeCode() == NT_HASH
             && $1.excludesObject(before.value ?? value)) && !(value.typeCode() != NT_LIST && $1.type == "array"
-            && (before.lists{get_object_unique_hash($1)} || Priv::wrapping_arrays{get_object_unique_hash($1)}));
+            && (before.lists{get_object_unique_hash($1)} || SchemaVisit::isWrapping($1)));
         bool same = True;
         foreach SchemaObject schema in (matching) {
             push found, schema.getNotValue(serialize, value, before);
@@ -1952,7 +1979,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             } catch (hash<ExceptionInfo> ex) {
                 # this alternative does not accept the value, unless its check failed or was ended
                 if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
-                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
                     rethrow;
                 }
             }
@@ -1977,6 +2004,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 lists = before.lists;
                 lists{key} = True;
             }
+            *SchemaVisit part = lists ? SchemaVisit::enterSingleElement() : SchemaVisit::enterPart();
             list<auto!> parts = ();
             foreach auto element in (value.typeCode() == NT_LIST ? value : (value,)) {
                 push parts, items ? cast<SchemaObject>(items).getNotValue(serialize, element, before
@@ -1985,6 +2013,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return parts;
         }
         if (type == "object" && value.typeCode() == NT_HASH) {
+            *SchemaVisit part = SchemaVisit::enterPart();
             hash<auto!> rv = {};
             foreach hash<auto> i in (value.pairIterator()) {
                 *SchemaObject prop = properties{i.key}
@@ -2004,6 +2033,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     /** @throw SCHEMA-VALIDATION-ERROR the value does not match the schema
         @throw SCHEMA-CHECK-LIMIT-ERROR the check was ended, as it needs too many checks in the alternatives of
         compositions; see @ref asyncapi_check_limit
+        @throw INVALID-REFERENCE the schema refers back to itself for the same value; see @ref asyncapi_circles
     */
     check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
         *NotSchemaValue not_value = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
@@ -2037,6 +2067,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! Checks a value with the composition and the \c "not" of the schema, and then its type
     private:internal checkParts(bool serialize, bool request, string channel, string operation, string pname,
             *NotSchemaValue not_value, reference<auto> value) {
+        # only a schema with a composition can lead back to itself for the same value
+        *SchemaVisit visit = exists on_circle ? enterCheck("") : NOTHING;
+
         *ValueCheckAccess budget;
         int mode = ValueCheckAccess::NotCounted;
         int start = 0;
@@ -2165,9 +2198,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle object type
         if (type == "object" && value.typeCode() == NT_HASH) {
-            *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
-            delete Priv::wrapping_arrays;
-            on_exit Priv::wrapping_arrays = prev_wrap;
             # nothing that a derived class did not take is left
             on_exit if (not_value) {
                 NotSchemaValue::give(self);
@@ -2186,51 +2216,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         *string wire_format = serialize && format == "byte" && not_value
             && NotSchemaCheck::isEncoded(value, not_value.getValueBefore()) ? NOTHING : format;
 
-        # Handle array type: allow single-value-to-list promotion as in RestSchemaValidator, but refuse if this
-        # same array schema wraps again without an intervening real list or hash value
-        if (type == "array") {
-            if (value.typeCode() == NT_LIST) {
-                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
-                delete Priv::wrapping_arrays;
-                on_exit Priv::wrapping_arrays = prev_wrap;
-                # nothing that a derived class did not take is left
-                on_exit if (not_value) {
-                    NotSchemaValue::give(self);
-                }
-                if (not_value) {
-                    NotSchemaValue::give(self, not_value);
-                }
-                SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
-                if (outermost) {
-                    outermost.checkDecided(pname);
-                }
-                return;
-            }
-            if (exists value) {
-                string self_key = get_object_unique_hash(self);
-                if (Priv::wrapping_arrays{self_key}) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y has invalid type %y (should be \"array\")",
-                        pname, value.type());
-                }
-                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
-                Priv::wrapping_arrays{self_key} = True;
-                on_exit Priv::wrapping_arrays = prev_wrap;
-                # nothing that a derived class did not take is left
-                on_exit if (not_value) {
-                    NotSchemaValue::give(self);
-                }
-                if (not_value) {
-                    NotSchemaValue::give(self, not_value);
-                }
-                SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
-                if (outermost) {
-                    outermost.checkDecided(pname);
-                }
-                return;
-            }
+        # Delegate to base class for type checking; nothing that a derived class did not take is left
+        on_exit if (not_value) {
+            NotSchemaValue::give(self);
         }
-
-        # Delegate to base class for type checking
+        if (not_value) {
+            NotSchemaValue::give(self, type == "array" && exists value ? not_value : NOTHING);
+        }
         SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
         # all schemas have to accept the value before a "not" that is not decided is reported
         if (outermost) {
@@ -2251,6 +2243,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
+        # nothing has been met yet for the properties
+        *SchemaVisit part = SchemaVisit::enterPart();
         # the properties are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
         # hash<string, date> for {"when": now()}), and serializing a property to another type would throw
         hash<auto!> obj = value;
@@ -2570,6 +2564,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             }
         }
 
+        SchemaCircle::mark(components.schemas);
         # the sources of the schemas are not needed any more
         finishNotSchemas(oh);
     }
@@ -2812,7 +2807,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     return;
                 } catch (hash<ExceptionInfo> ex) {
                     # a check that was ended or that failed says nothing about the message
-                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
                         rethrow;
                     }
                     # Store the error and try next operation; one for a "not" that is not decided says more
@@ -4709,9 +4704,6 @@ class SchemaLoadContext {
 
 #! Active component schema load context for the current thread
 thread_local *SchemaLoadContext schema_load_ctx;
-
-#! Array schemas that have promoted a non-list value since the last real list or hash value
-thread_local *hash<string, bool> wrapping_arrays;
 
 #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
 our *ValueCheckAccess shared_check_access;

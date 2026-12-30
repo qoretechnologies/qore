@@ -232,6 +232,11 @@ public class AllOfRecursiveReferencesTest inherits QUnit::Test {
         });
         foreach string name in (("A", "B", "C", "D")) {
             assertTrue(inlist(name.lwr(), fields(schemaType(doc, name))), name);
+            # the types can be made, but no value can be checked
+            assertThrows("INVALID-REFERENCE", sub () {
+                auto value = {"a": "x"};
+                schema(doc, name).check(True, True, "/", "POST", "value", \value);
+            });
         }
     }
 

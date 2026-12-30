@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+
+%requires json
+%requires RestSchemaActions
+
+%exec-class OpenApi3ArrayOfItselfTest
+
+#! The type of an array whose elements lead back to it is a list of any values (qore#10270)
+public class OpenApi3ArrayOfItselfTest inherits QUnit::Test {
+    private {
+        const Schemas = {
+            "self": {"type": "array", "items": {"$ref": "#/components/schemas/self"}},
+            "a": {"type": "array", "items": {"$ref": "#/components/schemas/b"}},
+            "b": {"type": "array", "items": {"$ref": "#/components/schemas/a"}},
+            "wrapped": {"type": "array", "items": {"allOf": ({"$ref": "#/components/schemas/wrapped"},)}},
+            "outer": {"type": "array", "items": {"$ref": "#/components/schemas/self"}},
+            "tuple": {"type": "array", "prefixItems": ({"$ref": "#/components/schemas/of_tuples"},)},
+            "of_tuples": {"type": "array", "items": {"$ref": "#/components/schemas/tuple"}},
+        };
+
+        #! Schemas whose elements have a type of their own
+        const Others = {
+            "tree": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"},
+                "next": {"$ref": "#/components/schemas/tree"}}}},
+            "union": {"type": "array", "items": {"oneOf": ({"type": "string"},
+                {"$ref": "#/components/schemas/union"})}},
+            "ints": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+        };
+    }
+
+    constructor() : Test("OpenApi3ArrayOfItself", "1.0", \ARGV) {
+        addTestCase("lists of lists of any depth", \ownTest());
+        addTestCase("an array around such an array", \outsideTest());
+        addTestCase("the order of the builds", \orderTest());
+        addTestCase("elements with a type of their own", \otherTest());
+        addTestCase("an action", \actionTest());
+        set_return_value(main());
+    }
+
+    private static OpenApi3Schema load(hash<auto> schemas, hash<auto> paths = {}) {
+        return OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+            "servers": ({"url": "http://localhost"},), "paths": paths, "components": {"schemas": schemas}}), True);
+    }
+
+    private static auto accept(AbstractDataProviderType type, auto value) {
+        try {
+            return type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private ownTest() {
+        OpenApi3Schema doc = load(Schemas);
+        foreach string name in (keys Schemas) {
+            SchemaObject schema = doc.components.schemas{name};
+            foreach AbstractDataProviderType type in (schema.getDataType(True), schema.getDataType(False),
+                    schema.getAlternativeDataType()) {
+                foreach auto value in ((), ((),), ((), ((), ((),)))) {
+                    assertEq(value, accept(type, value), sprintf("%s: %y", name, value));
+                }
+            }
+            assertEq(NOTHING, accept(schema.getDataType(False), NOTHING), name);
+            assertRegex("ERROR", accept(schema.getAlternativeDataType(), 5).toString(), name);
+            assertRegex("ERROR", accept(schema.getAlternativeDataType(), {"n": 1}).toString(), name);
+            # the check of the value has the rule for each depth
+            if (name != "tuple" && name != "of_tuples") {
+                auto value = ((), ((5,),));
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    schema.check(True, True, "/", "POST", "value", \value);
+                });
+            }
+        }
+    }
+
+    #! An array around such an array is not one of them
+    private outsideTest() {
+        OpenApi3Schema doc = load(Schemas + {"outside": {"type": "array",
+            "items": {"$ref": "#/components/schemas/outer"}}});
+        AbstractDataProviderType type = doc.components.schemas.outside.getAlternativeDataType();
+        assertEq((((),),), accept(type, (((),),)));
+        assertRegex("ERROR", accept(type, (5,)).toString());
+        assertRegex("ERROR", accept(type, ({"n": 1},)).toString());
+    }
+
+    #! The type of a schema is the same whichever schema of the document is asked first
+    private orderTest() {
+        *hash<string, string> first;
+        foreach list<string> names in ((keys Schemas, reverse(keys Schemas))) {
+            OpenApi3Schema doc = load(Schemas);
+            hash<string, string> types = map {$1: doc.components.schemas{$1}.getDataType().getName()}, names;
+            types -= ("tuple", "of_tuples");
+            first = first ?? types;
+            assertEq(first, types);
+        }
+    }
+
+    private otherTest() {
+        OpenApi3Schema doc = load(Others);
+        hash<string, SchemaObject> schemas = doc.components.schemas;
+        AbstractDataProviderType element = schemas.tree.getDataType().getElementType();
+        assertEq(("name", "next"), sort(keys element.getFields()));
+        assertEq(({"name": "a", "next": ({"name": "b"},)},),
+            accept(schemas.tree.getDataType(), ({"name": "a", "next": ({"name": "b"},)},)));
+        assertEq(("a", ("b",)), accept(schemas.union.getDataType(), ("a", ("b",))));
+        assertRegex("ERROR", accept(schemas.union.getDataType(), (5.5,)).toString());
+        assertEq(((1,), (2, 3)), accept(schemas.ints.getDataType(), ((1,), (2, 3))));
+        assertRegex("ERROR", accept(schemas.ints.getAlternativeDataType(), (("a",),)).toString());
+    }
+
+    private actionTest() {
+        OpenApi3Schema doc = load(Schemas, {"/lists": {"post": {"operationId": "putLists",
+            "requestBody": {"content": {"application/json": {"schema": {"type": "object",
+                "properties": {"lists": {"$ref": "#/components/schemas/self"}}}}}},
+            "responses": {"200": {"description": "ok"}},
+        }}});
+        RestSchemaActionOperation op = new RestSchemaActionSet(doc, (<RestSchemaActionInfo>{
+            "action": "put_lists",
+            "method": "POST",
+            "path": "/lists",
+            "display_name": "Put Lists",
+            "short_desc": "Puts lists",
+            "desc": "Puts lists of any depth",
+        },)).getOperationEx("put_lists");
+        AbstractDataProviderType type = op.getRequestType();
+        assertEq(("lists",), keys type.getFields());
+        assertEq({"lists": ((), ((),))}, accept(type, {"lists": ((), ((),))}));
+        assertRegex("ERROR", accept(type, "abc").toString());
+    }
+}

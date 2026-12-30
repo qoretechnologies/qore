@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.26";
+    version = "2.27";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,13 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_27 RestSchemaValidator v2.27
+    - added @ref RestSchemaValidator::SchemaCircle "SchemaCircle", with which the modules OpenApi3, Swagger and AsyncApi
+      refuse a value whose check comes back to the same schema for the same value, and
+      @ref RestSchemaValidator::SchemaVisit "SchemaVisit", which records the schemas that a check has met
+    - an array schema takes a single value as a list with one element only once: a single value for an array whose
+      elements lead back to the array, such as a list of lists of any depth, is refused with \c SCHEMA-VALIDATION-ERROR
 
     @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
     - checking a value takes less work if its schema has no \c enum or \c not
@@ -597,6 +604,9 @@ public namespace RestSchemaValidator {
 
     #! The object with the value that a \c "not" is about in this thread (see NotSchemaValue::getPlace())
     thread_local *NotSchemaHandOver not_hand_over;
+
+    #! The schemas that the thread has met for the value that it checks now; see SchemaVisit
+    thread_local *hash<string, hash<string, bool>> visited_schemas;
 
     #! Thread-local staging cache for deferred type builds in an active catalog publication batch
     /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
@@ -1644,10 +1654,18 @@ public namespace RestSchemaValidator {
                 string path, string method, string name, reference<auto> value) {
             # accept a single value for an array (= one-element list)
             if (type == "array") {
-                # convert to a list before checking
-                if (exists value && value.typeCode() != NT_LIST) {
-                    value = (value,);
+                if (!exists value || value.typeCode() == NT_LIST) {
+                    checkArrayParam(serialize, request, items, path, method, name, \value);
+                    return;
                 }
+                # the element is the same value: if the elements lead back to this schema, the value is no list
+                if (visited_schemas && SchemaVisit::isWrapping(self)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y has type %y; expecting "
+                        "an array", name, getPathLabel(), path, getMethodLabel(), method, value.type());
+                }
+                SchemaVisit visit = SchemaVisit::wrap(self);
+                # convert to a list before checking
+                value = (value,);
                 checkArrayParam(serialize, request, items, path, method, name, \value);
             } else {
                 on_error rethrow $1.err, sprintf("%s (while checking parameter %y)", $1.desc, name), $1.arg;
@@ -2114,6 +2132,8 @@ public namespace RestSchemaValidator {
 
             checkEnumValueList(path, method, name, value);
 
+            # nothing has been met yet for the elements; a value that this schema takes as a list is its own element
+            *SchemaVisit part = visited_schemas && !SchemaVisit::isWrapping(self) ? SchemaVisit::enterPart() : NOTHING;
             hash<string, bool> seen;
             foreach auto val in (\value) {
                 if (items) {
@@ -2265,6 +2285,74 @@ public namespace RestSchemaValidator {
             bool readOnly = False;
         }
 
+        private {
+            #! The name of the schema, or an empty text, if it refers back to itself for the same value
+            /** Set only by setOnCircle(); a check calls enterCheck() and enterNotValue() only if this exists
+
+                @since RestSchemaValidator 2.27
+            */
+            *string on_circle;
+        }
+
+        #! Returns the schemas that check the same value as this one, by their place in it, such as \c "allOf/0"
+        /** @return the schemas; an empty hash if there are none.  This method returns an empty hash.
+
+            @since RestSchemaValidator 2.27
+        */
+        hash<string, AbstractSchemaObject> getSameValueSchemas() {
+            return {};
+        }
+
+        #! Records that the schema refers back to itself for the same value; called by SchemaCircle::mark()
+        /** @param name the name of the schema in its document, or an empty text if it has none
+
+            @since RestSchemaValidator 2.27
+        */
+        final setOnCircle(string name) {
+            AbstractRestSchemaValidator::checkNotPublished(self, "mark the schema");
+            SandboxManager::checkSharedObjectChange(self, "mark the schema");
+            on_circle = name;
+        }
+
+        #! Returns @ref True if the schema refers back to itself for the same value
+        /** @since RestSchemaValidator 2.27
+        */
+        final bool isOnCircle() {
+            return exists on_circle;
+        }
+
+        #! Returns the name of a schema that refers back to itself for the same value, if it has one
+        /** @since RestSchemaValidator 2.27
+        */
+        final *string getCircleName() {
+            return on_circle.val() ? on_circle : NOTHING;
+        }
+
+        #! Records that the check of a value has come to this schema; called first by each method that checks a value
+        /** @param method the method, and whatever makes a second call of it for the same value another one
+
+            @return an object to hold until the method returns, or @ref nothing if the schema is on no circle
+
+            @throw INVALID-REFERENCE the check has come back to the schema for the same value; see
+            SchemaCircle::refuse()
+
+            @since RestSchemaValidator 2.27
+        */
+        final *SchemaVisit enterCheck(string method) {
+            return exists on_circle ? SchemaVisit::enter(self, SchemaVisit::Checks, method) : NOTHING;
+        }
+
+        #! Records that a value is made as a \c "not" sees it, in which the alternatives are checked anew
+        /** @return an object to hold until the method returns, or @ref nothing if the schema is on no circle
+
+            @throw INVALID-REFERENCE this has come back to the schema for the same value; see SchemaCircle::refuse()
+
+            @since RestSchemaValidator 2.27
+        */
+        final *SchemaVisit enterNotValue() {
+            return exists on_circle ? SchemaVisit::enter(self, SchemaVisit::NotValues, "") : NOTHING;
+        }
+
         #! Returns the validation constraints of the schema for its data type
         /** @return the constraints of the schema that its data type enforces and describes, including the number
             of properties of objects, if any
@@ -2324,6 +2412,266 @@ public namespace RestSchemaValidator {
         */
         abstract AbstractDataField getField(string name, *string desc, bool required = True, *object rest,
             auto default_value);
+    }
+
+    #! The schemas that a thread has met for the value that it checks, while a method that checks the value runs
+    /** The check of a schema that refers back to itself for the same value ends when it comes back to the schema.  Each
+        object adds what its method has met, and its destructor restores what was there before.
+
+        Nothing has been met for a part of the value, such as an element or a property.  A single value that an array
+        schema takes as a list with one element is its own element: the array schema takes it once only, and the other
+        schemas can be met again for the element.
+
+        @since RestSchemaValidator 2.27
+    */
+    public class SchemaVisit {
+        public {
+            #! The schemas that check the value
+            const Checks = "checks";
+
+            #! The schemas that make the value of a \c "not"
+            const NotValues = "not";
+
+            #! The array schemas that have taken the value as a list with one element
+            const Arrays = "arrays";
+        }
+
+        private:internal {
+            *hash<string, hash<string, bool>> before = visited_schemas;
+        }
+
+        private:internal constructor(*hash<string, hash<string, bool>> now) {
+            visited_schemas = now;
+        }
+
+        destructor() {
+            visited_schemas = before;
+        }
+
+        #! Records a schema that is on a circle; called by AbstractSchemaObject::enterCheck() and enterNotValue()
+        /** @param schema the schema
+            @param kind @ref Checks or @ref NotValues; the checks that are made for the value of a \c "not" are others
+            @param method what makes a second visit another one
+
+            @throw INVALID-REFERENCE the schema has been met; see SchemaCircle::refuse()
+        */
+        static SchemaVisit enter(AbstractSchemaObject schema, string kind, string method) {
+            string key = method + get_object_unique_hash(schema);
+            if (visited_schemas{kind}{key}) {
+                SchemaCircle::refuse(schema);
+            }
+            hash<string, hash<string, bool>> now = visited_schemas ?? {};
+            if (kind == NotValues) {
+                remove now{Checks};
+            }
+            now{kind} = (now{kind} ?? {}) + {key: True};
+            return new SchemaVisit(now);
+        }
+
+        #! Begins with a part of the value
+        /** @return an object to hold until the parts are checked, or @ref nothing if nothing has been met
+        */
+        static *SchemaVisit enterPart() {
+            return visited_schemas ? new SchemaVisit() : NOTHING;
+        }
+
+        #! Begins with a single value that an array schema takes as a list with one element
+        static SchemaVisit wrap(AbstractSchemaBaseValidator schema) {
+            hash<string, hash<string, bool>> now = {};
+            now{Arrays} = (visited_schemas{Arrays} ?? {}) + {get_object_unique_hash(schema): True};
+            return new SchemaVisit(now);
+        }
+
+        #! Begins with the element of such a list where the caller knows the array schemas that have taken the value
+        /** @return an object to hold until the element is done, or @ref nothing if nothing else has been met
+        */
+        static *SchemaVisit enterSingleElement() {
+            *hash<string, hash<string, bool>> now = visited_schemas{(Arrays,)};
+            return visited_schemas.size() > now.size() ? new SchemaVisit(now) : NOTHING;
+        }
+
+        #! Returns @ref True if the array schema has taken the value that this thread checks as a list with one element
+        static bool isWrapping(AbstractSchemaBaseValidator schema) {
+            return visited_schemas{Arrays} ? (visited_schemas{Arrays}{get_object_unique_hash(schema)} ?? False) : False;
+        }
+    }
+
+    #! Finds schemas that refer back to themselves for the same value through \c allOf, \c oneOf or \c anyOf
+    /** The check of such a schema would begin again and again.  The document can be used, and also the schema with a
+        value that is decided before the check comes back to it; another value is refused.  A schema that refers back
+        to itself for a part of a value, as a tree does, is not one of them.  A \c not decides for itself, see
+        @ref NotSchemaCheck.
+
+        @since RestSchemaValidator 2.27
+    */
+    public class SchemaCircle {
+        private:internal {
+            # the order in which the schemas are found, and the first open one that each of them leads to
+            hash<string, int> found = {};
+            hash<string, int> first = {};
+            hash<string, bool> open = {};
+            list<string> open_list = ();
+            hash<string, bool> on_circle = {};
+        }
+
+        #! Marks the schemas of a document that refer back to themselves for the same value, when the document is read
+        /** A value whose check comes back to one of them is refused with \c INVALID-REFERENCE; a schema that only
+            leads to one is not marked.  Each schema is visited once, without a recursion of this method.
+
+            @param named the schemas of the document by their names, which the error uses.  A circle needs a reference
+            to one of them, so that they lead to all other schemas on one
+        */
+        static mark(*hash<string, AbstractSchemaObject> named) {
+            # most schemas of a document are not composed of others
+            list<AbstractSchemaObject> todo = ();
+            foreach AbstractSchemaObject schema in (named ? named.values() : ()) {
+                if (schema.getSameValueSchemas()) {
+                    push todo, schema;
+                }
+            }
+            SchemaCircle circle();
+            circle.search(todo);
+            hash<string, bool> found = circle.on_circle;
+            if (!found) {
+                return;
+            }
+            foreach hash<auto> i in (named.pairIterator()) {
+                if (remove found{get_object_unique_hash(i.value)}) {
+                    i.value.setOnCircle(i.key);
+                }
+            }
+            # the schemas without a name are reached from the given ones
+            hash<string, bool> seen = {};
+            while (found && todo) {
+                AbstractSchemaObject schema = pop todo;
+                string key = get_object_unique_hash(schema);
+                if (seen{key}) {
+                    continue;
+                }
+                seen{key} = True;
+                if (remove found{key}) {
+                    schema.setOnCircle("");
+                }
+                todo += schema.getSameValueSchemas().values();
+            }
+        }
+
+        private:internal search(list<AbstractSchemaObject> schemas) {
+            foreach AbstractSchemaObject start in (schemas) {
+                if (found.hasKey(get_object_unique_hash(start))) {
+                    continue;
+                }
+                list<auto> path = ();
+                push path, enter(start);
+                while (path) {
+                    hash<auto> current = pop path;
+                    if (current.next < current.members.size()) {
+                        AbstractSchemaObject member = current.members[current.next++];
+                        push path, current;
+                        string key = get_object_unique_hash(member);
+                        if (!found.hasKey(key)) {
+                            push path, enter(member);
+                        } else if (open{key}) {
+                            first{current.key} = min(first{current.key}, found{key});
+                            if (key == current.key) {
+                                on_circle{key} = True;
+                            }
+                        }
+                        continue;
+                    }
+                    if (path) {
+                        string parent = path.last().key;
+                        first{parent} = min(first{parent}, first{current.key});
+                    }
+                    if (first{current.key} == found{current.key}) {
+                        # the schemas found since then that are still open lead to each other
+                        bool several = open_list.last() != current.key;
+                        while (True) {
+                            string key = pop open_list;
+                            remove open{key};
+                            if (several) {
+                                on_circle{key} = True;
+                            }
+                            if (key == current.key) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        #! Refuses a value whose check has come back to a schema on a circle
+        /** @param schema the schema
+
+            @throw INVALID-REFERENCE always; the error has the shortest way back to the schema, or to the next one with
+            a name, and in \c arg the key \c schema_circle with it
+        */
+        static nothing refuse(AbstractSchemaObject schema) {
+            string way = SchemaCircle::getWay(SchemaCircle::getNamed(schema));
+            throw "INVALID-REFERENCE", sprintf("a value cannot be checked, as the schema document has an error: a "
+                "schema refers back to itself for the same value: %s", way), {"schema_circle": way};
+        }
+
+        #! Returns if an error is one of refuse()
+        /** An alternative that raises it does not refuse the value: it is not known if it accepts it, so that the error
+            must be raised again
+        */
+        static bool isRefusal(hash<ExceptionInfo> ex) {
+            return ex.err == "INVALID-REFERENCE" && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("schema_circle");
+        }
+
+        private:internal hash<auto> enter(AbstractSchemaObject schema) {
+            string key = get_object_unique_hash(schema);
+            int number = found.size();
+            found{key} = number;
+            first{key} = number;
+            open{key} = True;
+            push open_list, key;
+            return {"key": key, "members": schema.getSameValueSchemas().values(), "next": 0};
+        }
+
+        #! Returns the schema, or the next one with a name that it leads to, as a circle needs a reference to one
+        private:internal static AbstractSchemaObject getNamed(AbstractSchemaObject schema) {
+            list<AbstractSchemaObject> todo = (schema,);
+            hash<string, bool> seen = {};
+            for (int i = 0; i < todo.size(); ++i) {
+                if (todo[i].getCircleName()) {
+                    return todo[i];
+                }
+                string key = get_object_unique_hash(todo[i]);
+                if (!seen{key}) {
+                    seen{key} = True;
+                    todo += todo[i].getSameValueSchemas().values();
+                }
+            }
+            return schema;
+        }
+
+        #! Returns the shortest way back to a schema, or from it to a circle, if it is a copy of one on it
+        private:internal static string getWay(AbstractSchemaObject schema) {
+            string start = get_object_unique_hash(schema);
+            string name = schema.getCircleName() ?? "(" + schema.name + ")";
+            list<auto> todo = ();
+            push todo, {"schema": schema, "way": name};
+            hash<string, bool> seen = {};
+            string way = name;
+            for (int i = 0; i < todo.size(); ++i) {
+                foreach hash<auto> member in (todo[i].schema.getSameValueSchemas().pairIterator()) {
+                    string key = get_object_unique_hash(member.value);
+                    *string member_name = member.value.getCircleName();
+                    way = todo[i].way + " -> " + member.key + (member_name ? " -> " + member_name : "");
+                    if (key == start) {
+                        return way + (member_name ? "" : " -> " + name);
+                    }
+                    if (!seen{key}) {
+                        seen{key} = True;
+                        push todo, {"schema": member.value, "way": way};
+                    }
+                }
+            }
+            return way;
+        }
     }
 
     #! Decides if a value matches the schema of a \c not
@@ -3493,7 +3841,12 @@ public namespace RestSchemaValidator {
         }
 
         #! Called for the error of an alternative
+        /** @throw INVALID-REFERENCE the error is one of @ref SchemaCircle::refuse(), which decides nothing
+        */
         addError(hash<ExceptionInfo> ex) {
+            if (SchemaCircle::isRefusal(ex)) {
+                throw ex.err, ex.desc, ex.arg;
+            }
             if (not_value) {
                 not_value.setUndecided();
             }
