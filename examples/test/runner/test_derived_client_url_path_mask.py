@@ -105,6 +105,7 @@ CONSTRUCTOR_CALLS = {
     "DataStreamClientIo::addDefaultHeaders": "sets an option",
     "DataStreamClientIo::setProtocol": "sets an option",
     "RestClientIo::getDefaultHeaders": "returns options",
+    "RestClientIo::replaceCustomAuthHeader": "lets the next token replace the Authorization header; sets a member",
     "BedrockRestConnection::getControlPlaneUrl": "computes a URL",
     # BedrockEndpointRestClientIo::createControl(), which the scan follows
     "RestClientIo::getConnectionManager": "returns the connection manager",

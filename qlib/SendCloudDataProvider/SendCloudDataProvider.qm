@@ -36,8 +36,10 @@
 %requires Logger >= 1.12
 
 module SendCloudDataProvider {
-    # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
-    domains = "PROCESS_CONTROL";
+    # the module registers process-wide functionality (data provider factories, types, apps or callbacks); THREAD_CONTROL
+    # for its own code that defers thread cancellation (defer_thread_cancel()), so that the threads that wait for a
+    # client that another thread makes are released also if that thread is cancelled
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
     version = "1.8";
     desc = "User module providing a data provider API for SendCloud shipping automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
@@ -726,6 +728,9 @@ printf("Created parcel: %d\n", result.id);
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
     - threads that use another server of the service at the same time share one client for it
     - a refused login with another server of the service is reported with the error text of the service
+    - declares the \c THREAD_CONTROL domain in its module header, so that the threads that wait for such a client are
+      released also if the thread that makes it is cancelled, for a caller restricted with
+      @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" as well
 
     @subsection sendclouddataproviderv1_7 SendCloudDataProvider v1.7
     - the event for returns compares the complete list with the states that are known, as a return has no time of its

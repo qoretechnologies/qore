@@ -211,7 +211,8 @@ class LaterHeaderStepClient inherits HeaderStepClient {
 
 #! A client whose token can be made older: it renews a refused token only if it has had it for a minute
 class AgingUpdateClientIo inherits RestClientIo::RestClientIo {
-    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo::RestClientIo(opts, mgr) {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr)
+            : RestClientIo::RestClientIo(opts, mgr) {
     }
 
     ageToken() {
