@@ -11414,13 +11414,16 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         if (!shared) {
             replace(old_client, new_client, stop_old);
         }
-        if (!shared || new_client !== old_client) {
-            # also a copy has a client of its own from now on
-            holder_id = get_object_unique_hash(self);
-        }
-        client = new_client;
+        # one step: a thread that is cancelled here leaves the new client with the call that stops it
+        defer_thread_cancel(sub () {
+            if (!shared || new_client !== old_client) {
+                # also a copy has a client of its own from now on
+                holder_id = get_object_unique_hash(self);
+            }
+            client = new_client;
+            takeStopCall();
+        });
         remove old_client;
-        takeStopCall();
         # with the rights of the provider: the new client connects only where the sandbox of the provider may
         if (client.isOpen()) {
             info("WebSocketClientDataProvider: new WebSocket client is already connected");

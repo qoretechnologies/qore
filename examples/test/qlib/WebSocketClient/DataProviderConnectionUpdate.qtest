@@ -11,6 +11,9 @@
 
 %exec-class DataProviderConnectionUpdateTest
 
+#! The limit of a wait that ends at once if the test passes
+const HangGuard = 60s;
+
 #! A client that does not connect
 class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
     public {
@@ -20,6 +23,9 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
         bool fail = False;
         #! the client is connected
         bool open = False;
+        #! gets the ID of the thread that asks for the call that stops the client; the thread waits for \c go then
+        *Queue asked;
+        Counter go(1);
     }
 
     constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {
@@ -32,6 +38,14 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
 
     bool isOpen() {
         return open;
+    }
+
+    code<nothing()> getStopCall() {
+        if (asked) {
+            asked.push(gettid());
+            go.waitForZero(HangGuard);
+        }
+        return WebSocketClientWithSerialization::getStopCall();
     }
 
     disconnect() {
@@ -84,6 +98,7 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         addTestCase("update", \updateTest());
         addTestCase("the new client connects once", \connectTest());
         addTestCase("a client that cannot be disconnected", \failedDisconnectTest());
+        addTestCase("the thread of the change is cancelled", \cancelledTest());
         set_return_value(main());
     }
 
@@ -139,6 +154,33 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
             assertEq(0, first.getObserverCount(), label);
             assertEq(count, third.getObserverCount(), label);
         }
+    }
+
+    #! A thread that is cancelled when the new client is set leaves it with the call that disconnects it
+    cancelledTest() {
+        OfflineClient first();
+        TestProvider provider(first);
+        OfflineClient second();
+        second.asked = new Queue();
+        Queue ended();
+        background sub () {
+            try {
+                provider.updateConnectionObjects(second, second);
+            } catch () {
+                # the cancellation may be raised after the step
+            }
+            clear_thread_cancel();
+            ended.push(True);
+        }();
+        int tid = second.asked.get(HangGuard);
+        cancel_thread(tid, "test");
+        second.go.dec();
+        ended.get(HangGuard);
+        assertTrue(provider.current() === second);
+        assertEq(1, first.disconnects);
+        assertEq(0, second.disconnects);
+        delete provider;
+        assertEq(1, second.disconnects);
     }
 
     #! A provider changes its connection, also when its client has no observer
