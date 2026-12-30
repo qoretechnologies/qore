@@ -129,13 +129,14 @@ int64 program_thread_count_exceptions(ExceptionSink& xsink) {
 /** @throw std::bad_alloc if memory cannot be allocated
 */
 static QoreHashNode* pth_event_error_hash(const QoreException& e, const QoreReceiverLocationView& view) {
-    ReferenceHolder<QoreHashNode> h(e.makeExceptionObjectWithoutChainForReceiver(view), nullptr);
-    qore_hash_private* ph = qore_hash_private::get(**h);
+    // the values can hold the last references to objects: the argument given to restricted code can have copies of
+    // lists and hashes whose owner has replaced an object meanwhile; an exception of its destructor is reported
+    ExceptionSink xsink;
+    ReferenceHolder<QoreHashNode> h(e.makeExceptionObjectWithoutChainForReceiver(view), &xsink);
     for (const char* key : {"err", "desc", "arg"}) {
-        // a key without a value needs no scan
-        if (needs_scan(h->getKeyValue(key))) {
-            // the exception still holds the value, so releasing this reference runs no destructor
-            ph->setKeyValueIntern(key, QoreValue());
+        // an opaque reference to an object needs no garbage-collection scan, but holds the object as well
+        if (qore_return_release_observable(h->getKeyValue(key))) {
+            h->setKeyValue(key, QoreValue(), &xsink);
         }
     }
     return h.release();

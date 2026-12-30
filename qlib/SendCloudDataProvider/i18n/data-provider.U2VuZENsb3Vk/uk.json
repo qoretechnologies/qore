@@ -2592,8 +2592,8 @@
           "message": "Спрацьовувати при зміні статусу посилки"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.desc": {
-          "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Спрацьовує щоразу, коли змінюється статус посилки SendCloud. Інтервал опитування налаштовується; мінімальний інтервал застосовується відповідно до лімітів API SendCloud."
+          "source": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time is only noted. A parcel whose time of change cannot be read is left out and logged. An event that was not completely delivered before a restart comes again. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Спрацьовує щоразу, коли змінюється статус посилки SendCloud. Посилка, знайдена вперше, лише записується. Посилка, час зміни якої неможливо прочитати, пропускається й заноситься до журналу. Подія, яку не було повністю доставлено до перезапуску, надходить знову. Інтервал опитування налаштовується; мінімальний інтервал застосовується відповідно до лімітів API SendCloud."
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2612,12 +2612,12 @@
           "message": "Дата початку"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Повідомляти лише про події після цієї дати"
+          "source": "Only report events at or after this date",
+          "message": "Повідомляти лише про події починаючи з цієї дати"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Повідомляти лише про події починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
@@ -2628,8 +2628,8 @@
           "message": "Спрацьовувати при створенні або оновленні повернення"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
-          "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Спрацьовує щоразу, коли в SendCloud створюється або оновлюється запис повернення. Інтервал опитування налаштовується; мінімальний інтервал застосовується відповідно до лімітів API SendCloud."
+          "source": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The returns that are there at the first look are not reported; at most 10,000 returns can be watched. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Спрацьовує, коли в SendCloud створюється повернення або змінюється його статус, доставка чи відшкодування. Про повернення, наявні під час першого опитування, не повідомляється; можна відстежувати щонайбільше 10 000 повернень. Інтервал опитування налаштовується; мінімальний інтервал застосовується відповідно до лімітів API SendCloud."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2642,18 +2642,6 @@
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum `30`, default `60`)",
           "message": "Інтервал опитування в секундах (мінімум `30`, за замовчуванням `60`)"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Дата початку"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Повідомляти лише про події після цієї дати"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         }
       }
     }

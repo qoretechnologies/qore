@@ -1,0 +1,87 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ExceptionOriginLib.qm - module of exception-origin-call.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module ExceptionOriginLib {
+    version = "1.0";
+    desc = "a module whose code runs for restricted code";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        ExceptionOriginLib::initThreadCall();
+    };
+}
+
+#! the module's namespace
+public namespace ExceptionOriginLib {
+#! a capability of this module
+our *code own_origin;
+
+#! the error of createSystemThreadCall() with an exception origin capability as its callback
+our *string thread_call_error;
+
+#! makes a system thread capability of an exception origin capability, which only a module that is loaded can try
+sub initThreadCall() {
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+    code origin = SandboxManager::createExceptionOriginCall(*string sub (hash<ExceptionInfo> ex) { return ex.err; });
+    own_origin = origin_desc();
+    try {
+        code made = SandboxManager::createSystemThreadCall(origin);
+        delete made;
+    } catch (hash<ExceptionInfo> ex) {
+        thread_call_error = ex.err + ": " + ex.desc;
+    }
+%endif
+}
+
+#! returns the error of initThreadCall()
+public *string sub getThreadCallError() {
+    return thread_call_error;
+}
+
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+#! makes a capability that gives the text of an error
+code sub origin_desc() {
+    return SandboxManager::createExceptionOriginCall(*string sub (hash<ExceptionInfo> ex) { return ex.desc; });
+}
+%endif
+
+#! raises an error of the module
+public sub lib_fail(string desc) {
+    throw "LIB-ERR", desc;
+}
+
+#! returns the text of an error of the module as its catch block and as its capability gets it
+public hash<auto> sub lib_ask(string desc) {
+    hash<auto> rv = {};
+    try {
+        lib_fail(desc);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.caught = ex.desc;
+    }
+    try {
+        lib_fail(desc);
+    } catch () {
+        rv.given = own_origin();
+    }
+    return rv;
+}
+
+#! calls the code given
+public auto sub lib_apply(code c) {
+    return c();
+}
+
+#! calls the code given in a catch block of the module
+public auto sub lib_apply_in_catch(code c) {
+    try {
+        throw "LIB-ERR", "library";
+    } catch (hash<ExceptionInfo> ex) {
+        return c();
+    }
+}
+}

@@ -43,7 +43,7 @@ module AnthropicDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.5.4";
+    version = "1.5.5";
     desc = "user module providing a data provider API for Anthropic Claude services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -666,6 +666,10 @@ if (result.tool_calls) {
     - \c error - stream error
 
     @section anthropicdataprovider_relnotes Release Notes
+
+    @subsection anthropicdataprovider_v1_5_5 AnthropicDataProvider v1.5.5
+    - the action sessions of the \c create-message action cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @subsection anthropicdataprovider_v1_5_4 AnthropicDataProvider v1.5.4
     - the \c messages of each request in a batch are required; before, the form of the action did not show it, and the

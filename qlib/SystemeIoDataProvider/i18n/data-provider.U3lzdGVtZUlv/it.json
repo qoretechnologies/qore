@@ -1464,12 +1464,12 @@
           "message": "Data di inizio"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Segnala solo gli eventi successivi a questa data"
+          "source": "Only report events at or after this date",
+          "message": "Segnala solo gli eventi a partire da questa data"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Segnala solo gli eventi successivi a questa data/ora. Se non indicata, si parte da adesso."
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
@@ -1480,8 +1480,8 @@
           "message": "Attiva quando viene creato un nuovo tag"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Si attiva quando viene creato un nuovo tag in Systeme.io"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Si attiva quando viene creato un nuovo tag in Systeme.io. I tag presenti alla prima interrogazione non vengono segnalati; si possono monitorare al massimo 10.000 tag."
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1494,18 +1494,6 @@
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 60)",
           "message": "Intervallo di polling in secondi (minimo 60)"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Data di inizio"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Segnala solo gli eventi successivi a questa data"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Segnala solo gli eventi successivi a questa data/ora. Se non indicata, si parte da adesso."
         }
       }
     }

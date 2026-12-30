@@ -7,9 +7,10 @@ gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::callerAppId
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::cancelRestriction
 getter frozen-on-publish+code lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::getLogger async-io-controller-logger
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::submit
+gate - lib/CallReferenceNode.cpp ExceptionOriginCallReference::dispatchValue
 gate - lib/CallReferenceNode.cpp qore_bind_sandbox_call_intern
+gate - lib/CallReferenceNode.cpp qore_check_capability_creation
 gate - lib/CallReferenceNode.cpp qore_create_system_thread_call
-gate - lib/CallReferenceNode.cpp qore_create_trusted_build_call
 gate - lib/ConstantList.cpp ConstantInitProgramHelper::readerIsRestricted  # decides only whether the read of a constant may run its initializer in another Program, which error the reader gets and whether a failure is kept for later reads
 gate - lib/ExceptionSink.cpp qore_code_origin_sandboxed
 gate - lib/Function.cpp check_sandbox_restricted_builtin
@@ -674,6 +675,7 @@ gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionMana
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAsyncRaceStepHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAttemptFailedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
+entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCloseRecordedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCreationClaimedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleCreationHook
 entry data-only qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleSlotWaitMs http-client-single-slot-wait
@@ -1033,6 +1035,7 @@ gate - qlib/WebSocketClient.qm WebSocketClient::isOwnersOwnCall  # whose thread 
 gate - qlib/WebSocketClient.qm WebSocketClient::noteCallLimit  # decides whose time limit ends the connection; the call context stays with this connection
 gate - qlib/WebSocketClient.qm WebSocketClient::runInitialDrain  # leaves the first frames of a lent client to the owner's delivery; no value of a caller is kept
 gate - qlib/WebSocketClient.qm WebSocketClient::startEventLoop  # through runInitialDrain(): the owner of a lent client gets its first frames
+gate - qlib/WebSocketClient.qm WebSocketClientWaitForMessageDataProvider::copy  # refuses a copy by code that a sandbox restricts
 gate - qlib/WebSocketClient.qm WebSocketConnectionObject::startPollConnect
 gate - qlib/WebSocketHandler.qm WebSocketHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 getter handed-out-live:f+code qlib/YamlTagHandler.qm GlobalTagRegistryHolder::get yaml-tag-handlers

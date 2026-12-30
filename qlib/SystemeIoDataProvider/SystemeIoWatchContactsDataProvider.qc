@@ -61,9 +61,11 @@ public class SystemeIoWatchContactsDataProvider inherits SystemeIoWatchDataProvi
     }
 
     list<hash<auto>> fetchRecords(date since) {
+        # a contact of exactly this time can be left out by the service, so contacts are requested from a second
+        # earlier; the ones that are too early are left out by the base class
         return doPaginatedGet("contacts", {
             "order": "desc",
-            "registeredAfter": format_date("YYYY-MM-DDTHH:mm:SSZ", since),
+            "registeredAfter": gmtime(since - 1s).format("YYYY-MM-DDTHH:mm:SS") + "Z",
         });
     }
 
