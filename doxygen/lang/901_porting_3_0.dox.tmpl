@@ -2379,6 +2379,22 @@
     room in its field, such as <tt>1.0 / 3</tt> in 12 bytes, raises \c FIELD-INPUT-ERROR unless a number format is
     given; see @ref fixedlengthnumericvalues "Numeric Field Values" (issue #10419).
 
+    @par Numeric OpenAPI Cookies
+    The @ref openapi3intro "OpenApi3" client and server raise \c SCHEMA-VALIDATION-ERROR for cookie integers outside
+    the signed 64-bit range and numbers that overflow a floating-point value (issue #10355).
+
+    @par Query Array Separators
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" keep \c %2C in string items. Use literal commas
+    between CSV items. Numeric, boolean and date items still accept escaped commas as CSV separators.
+    An integer array with \c pipeDelimited rejects \c 1,2. Use \c 1%7C2. For Swagger \c collectionFormat
+    \c multi, use <tt>?m=1&amp;m=2</tt> for integers. The form <tt>?m=1,2</tt> is refused (issue #10355).
+
+    @par Data Provider Path Parameters
+    OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it
+    previously raised \c INVALID-REQUEST. Object properties must be non-null scalars. Empty arrays and objects in
+    simple style raise \c INVALID-REQUEST. SwaggerDataProvider uses the declared \c collectionFormat for path arrays
+    (issue #10355).
+
     @par Swagger Path and Query Parameters Must Be Values of Their Type
     A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
     type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with

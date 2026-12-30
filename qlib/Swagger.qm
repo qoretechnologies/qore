@@ -1068,6 +1068,23 @@ public class ParameterGroup inherits ObjectBase {
     the calling code gives; resolve such a reference with a schema built from its document
 */
 public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator {
+    #! An empty separator means one value per occurrence of the name.
+    private static hash<string, string> querySeparators(PathItemObject pio, OperationObject op, hash<UriQueryInfo> h,
+            bool writing = False) {
+        hash<string, string> rv = {};
+        foreach string name in (keys h.params) {
+            *AbstractSwaggerParameterObject p = op.parameters{name} ?? pio.parameters{name};
+            if (p instanceof TypedParameter && p.inLoc == "query" && cast<TypedParameter>(p).type == "array") {
+                TypedParameter param = cast<TypedParameter>(p);
+                string sep = form_separator(param.collectionFormat) ?? "";
+                if (writing || sep != "," || !acceptsEncodedComma(param.items)) {
+                    rv{name} = sep;
+                }
+            }
+        }
+        return rv;
+    }
+
     private:internal {
         #! The external references that the document itself names, also in the files of its external references,
         #! and whether the code that created the schema may read local files (qore#6980): only they are read, and
@@ -2496,6 +2513,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         if (multipart) {
             if (op.formData && (select op.formData.pairIterator(), cast<TypedParameter>($1.value).type == "array")) {
@@ -2899,6 +2917,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         # perform validation
         hash<string, bool> mime_types = {};
@@ -2923,7 +2942,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # rebuild URI query after processing
         if (h.params) {
             string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
-            rv.uri_path = make_uri_query(cast<hash<UriQueryInfo>>(h), query_arg_separator);
+            rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
         }
 
         if (!body && !(exists body && mime_types && !(select keys mime_types, MimeDataTypes{$1})
