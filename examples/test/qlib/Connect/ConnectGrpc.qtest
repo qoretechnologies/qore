@@ -899,7 +899,7 @@ class ConnectGrpcTest inherits QUnit::Test {
             "logger": new Logger("test", LoggerLevel::getLevelFatal()),
         });
         server.setDefaultHandler("dual", handler);
-        int p = server.addListener(<HttpServer::HttpListenerOptionInfo>{"service": 0}).port;
+        int p = server.addListener(<HttpServer::HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit server.stop();
 
         HTTPClient client({"url": "http://127.0.0.1:" + p});

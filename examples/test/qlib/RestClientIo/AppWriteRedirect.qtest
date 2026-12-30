@@ -4,6 +4,7 @@
 
 %modern
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 %requires DataProvider
 %requires HttpClientStreamingIo
 %requires HttpServer
