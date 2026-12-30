@@ -366,6 +366,25 @@ class TestFileTimeTest inherits QUnit::Test {
         Dir dir();
         dir.chdir(tmp.path);
         assertEq(("file",), dir.list(), "the check leaves no file behind");
+        *string saved_path;
+        bool path_changed = False;
+        on_exit {
+            if (path_changed) {
+                if (exists saved_path) {
+                    setenv("PATH", saved_path);
+                } else {
+                    unsetenv("PATH");
+                }
+            }
+        }
+        if (!relative && PlatformOS == "Darwin" && is_executable("/usr/bin/touch")) {
+            # macOS CI prepends Homebrew coreutils/gnubin to PATH, shadowing BSD /usr/bin/touch
+            saved_path = getenv("PATH");
+            setenv("PATH", "/usr/bin:" + (saved_path ?? "/bin"));
+            path_changed = True;
+            relative = TestFileTime::relative_file_times(tmp.path);
+            assertEq(("file",), dir.list(), "the check leaves no file behind with /usr/bin/touch");
+        }
         if (!relative) {
             testSkip("the touch(1) in the PATH does not move times relative to their own (GNU, busybox)");
         }
