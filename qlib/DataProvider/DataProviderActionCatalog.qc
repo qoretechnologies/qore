@@ -1503,7 +1503,7 @@ AbstractDataProviderType output_type = action.output_type;
     When an application's objects are being published outside the catalog mutex, concurrent writers for that
     application wait until the publication finishes, except when waiting would risk deadlock (an enclosing catalog-lock
     owner, a nested publication, or a module load context), in which case \c SANDBOX-REGISTRATION-BUSY is thrown and
-    can be retried.
+    can be retried.  registerPendingAppAction() does not wait when it defers the registration.
     Every decision on where the code of a registration runs uses Qore::SandboxManager::isSandboxed(), so a
     registration that code restricted with parse options (ex: @ref Qore::PO_NO_UNCONTROLLED_APIS
     "PO_NO_UNCONTROLLED_APIS") makes is deferred as for any code that no sandbox governs, and its callbacks, which run
@@ -2177,6 +2177,9 @@ public class DataProviderActionCatalog {
         #! Test hook run by a publishing thread after its walk, before it takes the catalog lock again (DEBUG builds
         #! only; qore#6947); see dbgSetPublicationHooks()
         static *code dbg_publication_end_hook;
+        #! the test hook of a thread that runs the pending actions of an app (DEBUG builds only); see
+        #! dbgSetPendingActionsHook()
+        static *code dbg_pending_actions_hook;
 
         #! Test hook run by a thread that publishes a batch of output types, before it takes the lock of the owner of
         #! a group, with the app and the owner (DEBUG builds only; qore#6947); see dbgSetPublicationOwnerHook()
@@ -2503,6 +2506,11 @@ public class DataProviderActionCatalog {
         a stop of the thread that runs it and a failure that cannot be recorded are handled as for
         registerPendingApp(), and so is a failure of the initialization of the module that registers it
 
+        A call that defers \a init does not wait while another thread registers the application or an action of it.  If
+        that thread registers the same action, its action is the one in the catalog, and \a init is not run after that
+        (since %DataProvider 3.75)
+
+        @throw APP-ERROR the action is already registered or pending
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -2541,7 +2549,11 @@ public class DataProviderActionCatalog {
             DataProviderActionCatalog::unlockCatalog();
         }
 
-        DataProviderActionCatalog::waitForPublication(app, needs_lock);
+        # no wait for a publication of the app in progress: only the pending entry is stored, which the publication
+        # does not read.  A registration of the action and a removal of the app remove it when they change the catalog
+        # after their own wait, so it counts as made before the publication; the rollback of the module that made it
+        # removes it without a wait (see removeRegistrant()).  A module that is being loaded could not wait here (see
+        # waitForPublication())
         if (app_actionmap{app}{action}) {
             throw "APP-ERROR", sprintf("Application %y action %y is already registered", app, action);
         }
@@ -6305,6 +6317,66 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
     }
 
+    #! Removes the actions of an app that a module registered for later; lck is held
+    private:internal static removePendingActionsOf(string app, string path) {
+        foreach string action in (keys initactionmap{app}) {
+            if ((initactionmap{app}{action}.module_context ?? "") == path) {
+                DataProviderActionCatalog::removePendingAction(app, action);
+                # a failure that is kept for the action stays (see reportInitializationFailure())
+                DataProviderActionCatalog::clearSuccessfulInitializationState(app, action, True);
+            }
+        }
+    }
+
+    #! Takes a pending action out of initactionmap to run it; returns nothing if it is not there or not selected
+    /** In one section of lck: another thread can take the action to run it, too, or remove it and register it for later
+        again
+    */
+    private:internal static *hash<auto> takePendingAction(string app, string action, int filter) {
+%ifdef QoreDebug
+        DataProviderActionCatalog::runPendingActionsHook(app, action);
+%endif
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
+        *hash<auto> h = initactionmap{app}{action};
+        if (h && DataProviderActionCatalog::selects(filter, h)) {
+            remove initactionmap{app}{action};
+            return h;
+        }
+    }
+
+    #! Removes the entry of an app from initactionmap after its actions ran, if no other is pending
+    private:internal static removeEmptyPendingActions(string app) {
+        if (initactionmap{app} || !exists initactionmap{app}) {
+            return;
+        }
+%ifdef QoreDebug
+        DataProviderActionCatalog::runPendingActionsHook(app);
+%endif
+        # a stop of the thread is not raised here: the registrations are complete
+        defer_thread_cancel(\DataProviderActionCatalog::removeEmptyPendingActionsIntern(), app);
+    }
+
+    #! Removes the entry of an app from initactionmap if no action is pending; see removeEmptyPendingActions()
+    private:internal static removeEmptyPendingActionsIntern(string app) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
+        # tested again with lck held: another thread can have registered an action for later since
+        if (!initactionmap{app}) {
+            remove initactionmap{app};
+        }
+    }
+
     #! Removes a pending action entry from initactionmap and drops the app entry if empty; lck is held
     /** The pending registration removed is released when lck is released (see keepUntilUnlocked())
     */
@@ -9921,14 +9993,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
             }
         }
-        # the registrations that the module made for later
-        foreach string action in (keys initactionmap{name}) {
-            if ((initactionmap{name}{action}.module_context ?? "") == path) {
-                DataProviderActionCatalog::removePendingAction(name, action);
-                # a failure that is kept for the action stays (see reportInitializationFailure())
-                DataProviderActionCatalog::clearSuccessfulInitializationState(name, action, True);
-            }
-        }
+        DataProviderActionCatalog::removePendingActionsOf(name, path);
         # the pending registrations of the module that ran already and failed: the actions are not expected any more,
         # unless another module registered them for later again; the failures stay (see reportInitializationFailure())
         foreach string action in (keys expected_initialization_map{name}) {
@@ -10446,23 +10511,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (what & InitPendingActions) {
             foreach string act in (keys initactionmap{app}) {
-                *hash<auto> h = initactionmap{app}{act};
-                if (h && DataProviderActionCatalog::selects(filter, h)) {
-                    remove initactionmap{app}{act};
+                if (*hash<auto> h = DataProviderActionCatalog::takePendingAction(app, act, filter)) {
                     DataProviderActionCatalog::doInit(h);
                 }
             }
-            if (!initactionmap{app}) {
-                remove initactionmap{app};
-            }
+            DataProviderActionCatalog::removeEmptyPendingActions(app);
         } else if (what & InitPendingAction) {
-            *hash<auto> h = initactionmap{app}{action};
-            if (h && DataProviderActionCatalog::selects(filter, h)) {
-                remove initactionmap{app}{action};
+            if (*hash<auto> h = DataProviderActionCatalog::takePendingAction(app, action, filter)) {
                 DataProviderActionCatalog::doInit(h);
-                if (!initactionmap{app}) {
-                    remove initactionmap{app};
-                }
+                DataProviderActionCatalog::removeEmptyPendingActions(app);
             }
         }
         if (what & InitLazyActions) {
@@ -11220,6 +11277,30 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         dbg_publication_wait_hook = wait_hook;
         dbg_publication_end_hook = end_hook;
+    }
+
+    #! Test hook of the run of pending actions; pass @ref nothing to remove it (DEBUG builds only)
+    /** @param hook called by the thread that runs the pending actions of an app, each time before it takes the catalog
+        lock: with the app and the action to take that action, and with the app alone to remove the app's empty entry
+        after the last action
+
+        For tests that change the pending actions at that time, without waiting for a time
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    static dbgSetPendingActionsHook(*code hook) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        dbg_pending_actions_hook = hook;
+    }
+
+    #! Runs the test hook of the run of pending actions (see dbgSetPendingActionsHook())
+    private:internal static runPendingActionsHook(string app, *string action) {
+        # read once: another thread can remove it
+        *code hook = dbg_pending_actions_hook;
+        if (hook) {
+            call_function(hook, app, action);
+        }
     }
 
     #! Test hook of a catalog worker that a stop ended; pass @ref nothing to remove it (DEBUG builds only; qore#9682)
@@ -12216,8 +12297,21 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return registrant;
     }
 
-    #! Removes what a module whose load failed registered for an app, if the app is registered
+    #! Removes what a module whose load failed registered for an app
     private:internal static removeRegistrant(string app, string path) {
+        {
+            # a module is not recorded as a contributor if it registered an action for later before the app was in the
+            # catalog, also while the app was published for the first time, or if the app is dynamic.  A pending action
+            # is not published, so this waits for no publication
+            bool needs_lock = !lck.lockOwner();
+            if (needs_lock) {
+                lck.lock();
+            }
+            on_exit if (needs_lock) {
+                DataProviderActionCatalog::unlockCatalog();
+            }
+            DataProviderActionCatalog::removePendingActionsOf(app, path);
+        }
         if (exists (*int serial = app_serials{app})) {
             DataProviderActionCatalog::rollbackContributor(app, serial, path);
         }

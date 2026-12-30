@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.74";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2603,6 +2603,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_75 DataProvider v3.75
+    - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()
+      "DataProviderActionCatalog::registerPendingAppAction()" does not wait for, or fail because of, a registration of
+      the app or of one of its actions in another thread when it defers the initialization
+    - actions that a module registered for later are removed when the load of the module fails, also if their app is not
+      registered, is dynamic, or was registered in another thread during the load; they stayed until the next read of
+      the app
 
     @section dataprovider_v3_74 DataProvider v3.74
     - the list of applications and actions that could not be initialized is kept by the code of the host and of
