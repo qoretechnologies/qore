@@ -290,7 +290,9 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return items;
     }
 
-    #! Returns the entries after the current cursor, the first answer that has one since the start; see fetchWatchItems()
+    #! Returns the entries after the current cursor
+    /** @return the entries of the first answer that has one since the start; see fetchWatchItems()
+    */
     private:internal list<auto> readJournal() {
         int look_secs = get_epoch_seconds(now_us());
         if (!restored && !exists start_secs) {
