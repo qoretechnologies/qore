@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as a qcc executable
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%exec-class FramelessCallFramesTest
+
+#! A frame number of get_local_vars() and set_local_var_value() selects the same call in every mode (qore#10307)
+/** A fast path can make a call without a frame on the stack of local variables.  The lookup counted only the frames
+    that exist, so in ir, jit and tiered mode a number selected a call further out, whose variables were shown or
+    changed.  A frame that is such a call, or that is past one, now raises AOT-FRAME-ERROR.
+
+    The AST interpreter gives every call a frame, so each line of another mode must be its line, or the start of it up to
+    AOT-FRAME-ERROR.  A line for a set variable shows the marks of all calls after it, so that a change of another call
+    shows as well.
+*/
+class FramelessCallFramesTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string prefix;
+        string worker = get_script_dir() + "/frameless-call-frames.q";
+
+        const FrameError = "AOT-FRAME-ERROR";
+    }
+
+    constructor() : QUnit::Test("FramelessCallFrames", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir)
+            + " FRAMELESS_CALLS_CODE=" + quote(get_script_dir() + "/frameless-call-frames-code.q") + " ";
+        addTestCase("the AST interpreter gives every call a frame", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT", \aotTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private list<string> runMode(string mode, string env = "") {
+        return ExecModeHarness::run(prefix + env + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode + " "
+            + quote(worker), ExecModeHarness::NativeCheck::None).split("\n");
+    }
+
+    #! checks the lines of a mode against those of the AST interpreter; returns the number of refused lookups by title
+    private hash<string, int> check(string mode, list<string> ast, list<string> lines) {
+        assertEq(ast.size(), lines.size(), mode + ": number of lines");
+        hash<string, int> refused = {};
+        foreach string line in (lines) {
+            string expected = ast[$#];
+            string title = (line =~ x/^(\w+) /)[0];
+            if (line !~ /AOT-FRAME-ERROR/) {
+                assertEq(expected, line, mode);
+                continue;
+            }
+            ++refused{title};
+            if (line =~ / read /) {
+                # the frames before the refused one are those of the AST interpreter
+                string start = line.substr(0, line.find(FrameError));
+                assertEq(start, expected.substr(0, start.size()), mode + ": " + line);
+            } else {
+                # the refused lookup changed no variable: the marks are those of the case after an unknown variable
+                assertFalse(line =~ /changed/, mode + ": " + line);
+            }
+        }
+        return refused;
+    }
+
+    astTest() {
+        list<string> ast = runMode("ast");
+        # three Programs, eleven cases, one line for reading and seven for setting
+        assertEq(3 * 11 * 8, ast.size());
+        assertFalse(ast.join("\n") =~ /AOT-FRAME-ERROR/);
+        foreach string title in (("script", "plain", "debugger")) {
+            assertRegex("(?m)^" + title + " read plain: \\.,plain3,\\.,plain1,", ast.join("\n"));
+            assertRegex("(?m)^" + title + " read nested: \\.,\\.,nested1,nested2,", ast.join("\n"));
+            assertRegex("(?m)^" + title + " read recursion: \\.,\\.,\\.,\\.,\\.,recursion,", ast.join("\n"));
+            assertRegex("(?m)^" + title + " set 3 nested: set changed nested2$", ast.join("\n"));
+            assertRegex("(?m)^" + title + " set 4 nested: set nested1 changed$", ast.join("\n"));
+            assertRegex("(?m)^" + title + " set 2 nested: UNKNOWN-VARIABLE nested1 nested2$", ast.join("\n"));
+        }
+    }
+
+    modesTest() {
+        list<string> ast = runMode("ast");
+        hash<string, string> modes = {
+            "ir": "QORE_IR_THRESHOLD=1 ",
+            "jit": "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 ",
+            "tiered": "",
+        };
+        foreach hash<auto> i in (modes.pairIterator()) {
+            list<string> lookups = runMode(i.key, i.value);
+            hash<string, int> refused = check(i.key, ast, lookups);
+            # a Program that allows the debugger has a frame for every call
+            foreach string title in (("script", "debugger")) {
+                assertEq((), (select lookups, $1 =~ /AOT-FRAME-ERROR/ && $1.split(" ")[0] == title),
+                    i.key + ": " + title);
+            }
+            # the control of the test: there are calls without a frame in the other one
+            if (i.key != "tiered") {
+                assertGt(10, refused.plain ?? 0, i.key);
+            }
+        }
+    }
+
+    aotTest() {
+        if (!qcc_bin) {
+            testSkip("no qcc");
+        }
+        list<string> ast = runMode("ast");
+        TmpDir tmp("qore-frameless-call-frames-");
+        string exe = tmp.path + DirSep + "frameless-call-frames";
+        ExecModeHarness::run_any(prefix + quote(qcc_bin) + " -o " + quote(exe) + " " + quote(worker));
+        hash<string, int> refused = check("qcc", ast,
+            ExecModeHarness::run_any(prefix + quote(exe) + " -b").split("\n"));
+        assertGt(10, refused.script ?? 0);
+    }
+}

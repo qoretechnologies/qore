@@ -13285,34 +13285,34 @@ bool ProgramThreadCountContextHelper::isFirstThreadLocalProgramData(const Thread
     return !ch;
 }
 
-//! Raises AOT-FRAME-ERROR if a frame from the current one to the given one is a call of AOT-compiled code without one
-/** A call that AOT-compiled code makes directly to native code of user code pushes no frame on the stack of local
-    variables, as the callee keeps its local variables in native code (issue #5890); counted on that stack, the frame
-    would be another call's.  Each call of user code has an entry on the thread's call stack, and that of such a call
-    has a type of its own (qore_is_aot_native_call_frame()), so the frames are matched with the entries, the newest
-    first, from that of the caller of get_local_vars() or set_local_var_value() (below the entry of the builtin
-    function itself, if it has one).
+//! Raises AOT-FRAME-ERROR if a frame from the current one to the given one is a call without a frame of its own
+/** A fast path can make a call of user code without a frame on the stack of local variables, as the callee keeps its
+    local variables in its own storage: a direct call of native code (JIT or AOT-compiled; issue #5890), a fast call of
+    a method, and a call that the IR interpreter inlines (qore#10307); counted on that stack, the frame would be another
+    call's.  Each call of user code has an entry on the thread's call stack, and that of such a call has a type of its
+    own (QoreInternalStackLocation::hasLocalVarFrame()), so the frames are matched with the entries, the newest first,
+    from that of the caller of get_local_vars() or set_local_var_value().
 
-    The match ends where a frame can have no entry of its own, so that no frame is matched with the entry of another:
-    - at the first entry that is not one of a call of user code: the frame of top-level code (of a Program run with
-      Program::run() as well) and of an expression evaluated with Program::evalExpression() has none
-    - after the entry of a call made from another Program, which getContextFrame() can count with a frame of the
-      called Program that has no entry, that of the context that entered the Program on the thread first (init_tlpd);
-      the entry gives the Program of the caller (getProgram()), and a direct call of AOT-compiled code is made in its
-      own Program
+    The entries of calls of builtin functions and of calls of code of other languages have no frame and are skipped.
+    Frames without an entry are those of top-level code, of Program::evalExpression(), and of a default value of a
+    closure's parameter.  They are counted with the contexts of the thread: an entry gives the Program of the caller
+    (getProgram()), so where it changes, the match continues with the context that the thread was in then, whose first
+    frame has a known number.  In between, a frame without an entry makes the match look at entries of calls past the
+    requested frame, which can only raise the exception for a frame that could be found, and never miss a call without
+    a frame.
 
-    The frames from there on are not checked.  The check is made here only, so that calls cost nothing for it.
+    The match ends at the start of the thread.  The check is made here only, so that calls cost nothing for it.
 
     The match also gives the location where the requested frame runs (\a frame_loc): that of the entry of the call
     that the frame makes, or, for frame 0, that of the entry of the builtin function, or the runtime location if it
-    has none; it is not known (nullptr) for a frame past the end of the match.
+    has none.  It is only given up to the first call that is made from another Program or by a builtin function, and is
+    not known (nullptr) for a frame past it.
 
-    @param pgm the Program of the code that calls the builtin function
     @param frame_loc set to the location where the frame runs, or nullptr if it is not known
 
     @return 0 if OK, -1 if an exception was raised
 */
-static int check_aot_native_frames(ThreadData* td, QoreProgram* pgm, int frame, ExceptionSink* xsink,
+int ProgramThreadCountContextHelper::checkFramelessCalls(ThreadData* td, int frame, ExceptionSink* xsink,
         const QoreProgramLocation*& frame_loc) {
     frame_loc = nullptr;
     const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
@@ -13326,37 +13326,72 @@ static int check_aot_native_frames(ThreadData* td, QoreProgram* pgm, int frame, 
             loc = loc->getNext();
         }
     }
-    for (int i = 0; i <= frame; ++i, loc = loc->getNext()) {
-        if (i == frame) {
-            frame_loc = run_loc;
-        }
-        if (!loc || loc->getCallType() != CT_USER) {
-            break;
-        }
-        // the location where the caller (frame i + 1) runs: that of the call, or, for a call that a builtin function
-        // made (as call_function() does), that of the call of the outermost builtin function of the chain of builtin
-        // calls below it, which the caller made; the location of a call that a builtin function makes is that of
-        // builtin code, which would make the code of the caller look interpreted (qore#8030)
-        run_loc = &loc->getLocation();
-        for (const QoreStackLocation* bloc = loc->getNext(); bloc && bloc->getCallType() == CT_BUILTIN;
-                bloc = bloc->getNext()) {
-            run_loc = &bloc->getLocation();
-        }
-        if (qore_is_aot_native_call_frame(loc)) {
-            if (i == frame) {
-                xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that AOT-compiled code made "
-                    "directly to native code, which has no frame of its own: its local variables cannot be accessed",
-                    i, loc->getCallName().c_str());
-            } else {
-                xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that AOT-compiled code made "
-                    "directly to native code, which has no frame of its own: frame %d cannot be found", i,
-                    loc->getCallName().c_str(), frame);
+    if (!frame) {
+        frame_loc = run_loc;
+    }
+    // true as long as the location where a frame runs is known
+    bool loc_known = true;
+    // the context that the entries belong to, its Program, and the frames in it up to the one that it left
+    const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx;
+    const QoreProgram* pgm = td->current_pgm;
+    int frame_count = td->tlpd->lvstack.getFrameCount();
+    // the number of the context's first frame, and of the frame of the next entry of a call of user code
+    int ctx_frame = 0;
+    int i = 0;
+    for (; loc && i <= frame && loc->getCallType() != CT_NEWTHREAD; loc = loc->getNext()) {
+        const QoreInternalStackLocation* entry = loc->getCallType() == CT_USER
+            ? dynamic_cast<const QoreInternalStackLocation*>(loc) : nullptr;
+        if (entry) {
+            if (!entry->hasLocalVarFrame()) {
+                if (i == frame) {
+                    xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that was made directly to "
+                        "compiled code, which has no frame of its own: its local variables cannot be accessed", i,
+                        loc->getCallName().c_str());
+                } else {
+                    xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that was made directly to "
+                        "compiled code, which has no frame of its own: frame %d cannot be found", i,
+                        loc->getCallName().c_str(), frame);
+                }
+                return -1;
             }
-            return -1;
+            // the location where the caller (the next frame) runs: that of the call, or, for a call that a builtin
+            // function made (as call_function() does), that of the call of the outermost builtin function of the chain
+            // of builtin calls below it, which the caller made; the location of a call that a builtin function makes
+            // is that of builtin code, which would make the code of the caller look interpreted (qore#8030)
+            run_loc = &loc->getLocation();
+            for (const QoreStackLocation* bloc = loc->getNext(); bloc && bloc->getCallType() == CT_BUILTIN;
+                    bloc = bloc->getNext()) {
+                run_loc = &bloc->getLocation();
+            }
+            ++i;
+        } else {
+            loc_known = false;
         }
-        // a call made from another Program
-        if (loc->getProgram() != pgm) {
-            break;
+        // the code that made the call runs in another Program: go to the context where the thread was in it
+        const QoreProgram* caller_pgm = loc->getProgram();
+        if (caller_pgm && caller_pgm != pgm) {
+            loc_known = false;
+            const ProgramThreadCountContextHelper* wch = ch;
+            while (wch && wch->old_pgm != caller_pgm) {
+                wch = wch->old_ctx;
+            }
+            // an entry of a Program that the thread is in no context of says nothing about the contexts
+            if (wch) {
+                while (true) {
+                    ctx_frame += frame_count - ch->save_frameCount + (ch->init_tlpd ? 1 : 0);
+                    frame_count = ch->old_frameCount;
+                    const bool found = ch == wch;
+                    ch = ch->old_ctx;
+                    if (found) {
+                        break;
+                    }
+                }
+                pgm = caller_pgm;
+                i = ctx_frame;
+            }
+        }
+        if (loc_known && i == frame) {
+            frame_loc = run_loc;
         }
     }
     return 0;
@@ -13372,10 +13407,9 @@ ThreadLocalProgramData* ProgramThreadCountContextHelper::getContextFrame(int& fr
         return nullptr;
 
     ThreadData* td = thread_data.get();
-    // the frames of calls that AOT-compiled code makes directly are checked once the frame was found or found missing
+    // the calls without a frame of their own are checked once the frame was found or found missing
     // without an exception, so that a frame in or past a Program that does not allow debugging raises DEBUGGING
     const int requested_frame = frame;
-    QoreProgram* const current_pgm = td->current_pgm;
     ThreadLocalProgramData* tlpd = td->tlpd;
     int frameCount = tlpd->lvstack.getFrameCount();
     const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx;
@@ -13418,7 +13452,7 @@ ThreadLocalProgramData* ProgramThreadCountContextHelper::getContextFrame(int& fr
             printd(5, "ProgramThreadCountContextHelper::getContextFrame(): frame:%d ch:%p tlpd:%p\n",
                 frame, ch, tlpd);
             const QoreProgramLocation* frame_loc;
-            check_aot_native_frames(td, current_pgm, requested_frame, xsink, frame_loc);
+            checkFramelessCalls(td, requested_frame, xsink, frame_loc);
             return nullptr;
         }
         printd(5, "ProgramThreadCountContextHelper::getContextFrame() L: frame:%d ch:%p tlpd:%p (%d/%d) pgm:%p " \
@@ -13427,7 +13461,7 @@ ThreadLocalProgramData* ProgramThreadCountContextHelper::getContextFrame(int& fr
     }
     const QoreProgramLocation* frame_loc;
     if (!pgm->checkAllowDebugging(xsink)
-            || check_aot_native_frames(td, current_pgm, requested_frame, xsink, frame_loc)) {
+            || checkFramelessCalls(td, requested_frame, xsink, frame_loc)) {
         return nullptr;
     }
     if (aot_code) {
