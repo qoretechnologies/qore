@@ -209,7 +209,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
                 }
                 return response.body;
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, method)) {
                     continue;
                 }
                 throw "EASYPOST-API-ERROR", buildApiErrorDesc(ex, path), buildApiErrorArg(ex, path);
@@ -258,9 +258,10 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
         is made at most @ref MaxIoRetries times.  Nothing is retried, and there is no wait, while
         @ref DataProvider::DataProviderRetryUtil::retriesSuppressed() "retries are suppressed".
     */
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
