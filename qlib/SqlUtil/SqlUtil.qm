@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.40";
+    version = "3.41";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_41 SqlUtil v3.41
+    - qualified column references in join conditions and queries now resolve aliases starting with an underscore
+      (such as \c _o.b), reject unknown underscore-prefixed aliases with \c COLUMN-ERROR, and resolve both the SQL
+      identifier and column type metadata from the same table when a literal dotted column name and a table alias
+      collide (<a href="https://github.com/qoretechnologies/qore/issues/9785">issue 9785</a>)
 
     @section sqlutilv3_40 SqlUtil v3.40
     - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
