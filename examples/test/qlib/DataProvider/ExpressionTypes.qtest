@@ -138,8 +138,10 @@ class ExpressionTypesTest inherits QUnit::Test {
         assertEq("number", ExpressionTypes::getType(<DataProviderExpression>{"exp": "+", "args": (1, 2.5n)})
             .getName());
         assertEq("int", ExpressionTypes::getType(DataProvider::parseDpqlExpression("7 / 2")).getName());
-        assertEq("int", ExpressionTypes::getType(DataProvider::parseDpqlExpression("7.5 % 2")).getName(),
-            "the remainder is an integer");
+        assertEq("float", ExpressionTypes::getType(DataProvider::parseDpqlExpression("7.5 % 2")).getName(),
+            "the remainder of a float is a float");
+        assertEq("int", ExpressionTypes::getType(DataProvider::parseDpqlExpression("7 % 2")).getName(),
+            "the remainder of integers is an integer");
         assertEq("string", ExpressionTypes::getType(DataProvider::parseDpqlExpression("\"a\" + 1 + 2.5"))
             .getName(), "a string joined with numbers, from left to right");
         assertEq("int", ExpressionTypes::getType(<DataProviderExpression>{"exp": "PLUS", "args": (1, 2)})
@@ -311,8 +313,9 @@ class ExpressionTypesTest inherits QUnit::Test {
         assertEq("number", ExpressionTypes::getArithmeticResultKind("*", "float", "number"));
         assertEq("number", ExpressionTypes::getArithmeticResultKind("/", "numeric", "number"));
         assertEq("numeric", ExpressionTypes::getArithmeticResultKind("+", "numeric", "float"));
-        assertEq("int", ExpressionTypes::getArithmeticResultKind("mod", "int", "float"));
-        assertEq("int", ExpressionTypes::getArithmeticResultKind("mod", "float", "float"));
+        assertEq("int", ExpressionTypes::getArithmeticResultKind("mod", "int", "int"));
+        assertEq("float", ExpressionTypes::getArithmeticResultKind("mod", "int", "float"));
+        assertEq("float", ExpressionTypes::getArithmeticResultKind("mod", "float", "float"));
         assertEq("number", ExpressionTypes::getArithmeticResultKind("mod", "int", "number"));
         assertEq("number", ExpressionTypes::getArithmeticResultKind("mod", "number", "numeric"));
         assertEq("numeric", ExpressionTypes::getArithmeticResultKind("mod", "numeric", "float"));
