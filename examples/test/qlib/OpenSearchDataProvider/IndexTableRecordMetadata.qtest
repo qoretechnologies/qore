@@ -183,7 +183,7 @@ class SearchEngineMockHandler inherits AbstractHttpRequestHandler {
 
     private *string findMetadataField(hash<auto> doc) {
         foreach string k in (keys doc) {
-            if (SearchIndexBulkUtil::MetadataFields{k}) {
+            if (k == "_id" || SearchIndexBulkUtil::ReadOnlyMetadataFields{k}) {
                 return k;
             }
         }
@@ -242,14 +242,14 @@ class IndexTableRecordMetadataTest inherits QUnit::Test {
 
     openSearchTests() {
         OpenSearchIndexTableDataProvider dp(rest, "my-index", {
-            "mappings": {"properties": {"title": {"type": "text"}}},
+            "mappings": {"properties": {"title": {"type": "text"}, "_doc_count": {"type": "integer"}}},
         });
         runProviderChecks(dp);
     }
 
     elasticSearchTests() {
         ElasticSearchIndexTableDataProvider dp(rest, "my-index", {
-            "mappings": {"properties": {"title": {"type": "text"}}},
+            "mappings": {"properties": {"title": {"type": "text"}, "_doc_count": {"type": "integer"}}},
         });
         runProviderChecks(dp);
     }
@@ -293,52 +293,52 @@ class IndexTableRecordMetadataTest inherits QUnit::Test {
         assertThrows("CREATE-RECORD-ERROR", "PATH-ERROR", \dp.createRecord(), ({"_id": "..", "title": "bad"},));
         assertEq(req_count, handler.requests.size());
 
-        # 6. createRecord without _id + read-only metadata fields -> POST <index>/_doc, metadata stripped
-        hash<auto> auto_rec = dp.createRecord({
-            "title": "auto-id",
-            "_score": 1.5,
-            "_index": "other-index",
-            "_version": 3,
-            "_seq_no": 10,
-            "_primary_term": 1,
-        });
+        # 6. createRecord preserves writable _doc_count (both with and without _id)
+        hash<auto> preagg_id = dp.createRecord({"_id": "p1", "_doc_count": 20, "title": "preagg"});
+        assertEq({"_id": "p1", "_doc_count": 20, "title": "preagg"}, preagg_id);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("PUT", last.method);
+        assertEq("/my-index/_create/p1", last.path);
+        assertEq({"_doc_count": 20, "title": "preagg"}, last.body);
+
+        hash<auto> auto_rec = dp.createRecord({"title": "auto-id", "_doc_count": 5});
         assertEq("auto-1", auto_rec._id);
-        assertEq({"_id": "auto-1", "title": "auto-id"}, auto_rec);
+        assertEq({"_id": "auto-1", "title": "auto-id", "_doc_count": 5}, auto_rec);
         last = handler.requests[handler.requests.size() - 1];
         assertEq("POST", last.method);
         assertEq("/my-index/_doc", last.path);
-        assertEq({"title": "auto-id"}, last.body);
+        assertEq({"title": "auto-id", "_doc_count": 5}, last.body);
 
-        # 7. Softstring _id (int) + _score stripped
-        hash<auto> int_rec = dp.createRecord({"_id": 42, "_score": 2.5, "title": "numeric-id"});
+        # 7. Softstring _id (int)
+        hash<auto> int_rec = dp.createRecord({"_id": 42, "title": "numeric-id"});
         assertEq({"_id": "42", "title": "numeric-id"}, int_rec);
         last = handler.requests[handler.requests.size() - 1];
         assertEq("PUT", last.method);
         assertEq("/my-index/_create/42", last.path);
         assertEq({"title": "numeric-id"}, last.body);
 
-        # 8. upsertRecord strips _id and read-only metadata from bulk body
-        string up = dp.upsertRecord({"_id": "u1", "_score": 3.0, "_seq_no": 7, "title": "upserted"});
+        # 8. upsertRecord preserves _doc_count and keeps _id in bulk action metadata only
+        string up = dp.upsertRecord({"_id": "u1", "_doc_count": 12, "title": "upserted"});
         assertEq("inserted", up);
         last = handler.requests[handler.requests.size() - 1];
         assertEq("index", last.bulk_ops[0].action);
         assertEq("u1", last.bulk_ops[0].meta._id);
-        assertEq({"title": "upserted"}, last.bulk_ops[0].doc);
+        assertEq({"_doc_count": 12, "title": "upserted"}, last.bulk_ops[0].doc);
 
-        # 9. createRecordsBulk with _id defaults to "create" action and strips metadata
+        # 9. createRecordsBulk with _id defaults to "create" action and preserves _doc_count in body & result
         hash<auto> bulk_res = dp.createRecordsBulk({
             "_id": ("b1", "b2"),
-            "_score": (1.0, 2.0),
+            "_doc_count": (10, 20),
             "title": ("t1", "t2"),
         });
-        assertEq({"_id": ("b1", "b2"), "title": ("t1", "t2")}, bulk_res);
+        assertEq({"_id": ("b1", "b2"), "_doc_count": (10, 20), "title": ("t1", "t2")}, bulk_res);
         last = handler.requests[handler.requests.size() - 1];
         assertEq("create", last.bulk_ops[0].action);
         assertEq("b1", last.bulk_ops[0].meta._id);
-        assertEq({"title": "t1"}, last.bulk_ops[0].doc);
+        assertEq({"_doc_count": 10, "title": "t1"}, last.bulk_ops[0].doc);
         assertEq("create", last.bulk_ops[1].action);
         assertEq("b2", last.bulk_ops[1].meta._id);
-        assertEq({"title": "t2"}, last.bulk_ops[1].doc);
+        assertEq({"_doc_count": 20, "title": "t2"}, last.bulk_ops[1].doc);
 
         # 10. createRecordsBulk with existing _id fails with DUPLICATE-RECORD (default "create" action)
         assertThrows("DUPLICATE-RECORD", \dp.createRecordsBulk(), ({
@@ -355,27 +355,60 @@ class IndexTableRecordMetadataTest inherits QUnit::Test {
         last = handler.requests[handler.requests.size() - 1];
         assertEq("index", last.bulk_ops[0].action);
 
-        # 12. createRecordsBulk without _id defaults to "index" and strips _score
+        # 12. createRecordsBulk without _id defaults to "index" and preserves _doc_count
         hash<auto> bulk_no_id = dp.createRecordsBulk({
-            "_score": (0.5, 0.9),
+            "_doc_count": (3, 4),
             "title": ("n1", "n2"),
         });
         assertEq(("n1", "n2"), bulk_no_id.title);
-        assertFalse(bulk_no_id.hasKey("_score"));
+        assertEq((3, 4), bulk_no_id._doc_count);
         last = handler.requests[handler.requests.size() - 1];
         assertEq("index", last.bulk_ops[0].action);
-        assertEq({"title": "n1"}, last.bulk_ops[0].doc);
+        assertEq({"_doc_count": 3, "title": "n1"}, last.bulk_ops[0].doc);
 
-        # 13. updateRecords strips _id and read-only metadata from the doc payload
+        # 13. upsertRecordsBulk preserves _doc_count
+        list<string> up_bulk = dp.upsertRecordsBulk({
+            "_id": ("u1", "u2"),
+            "_doc_count": (15, 25),
+            "title": ("up1", "up2"),
+        });
+        assertEq(("updated", "inserted"), up_bulk);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq({"_doc_count": 15, "title": "up1"}, last.bulk_ops[0].doc);
+        assertEq({"_doc_count": 25, "title": "up2"}, last.bulk_ops[1].doc);
+
+        # 14. updateRecords preserves _doc_count in the doc payload
         int updated = dp.updateRecords({
             "title": "updated-title",
-            "_id": "u1",
-            "_score": 9.9,
+            "_doc_count": 30,
         }, {"_id": "u1"});
         assertEq(1, updated);
         last = handler.requests[handler.requests.size() - 1];
         assertEq("POST", last.method);
         assertEq("/my-index/_update/u1", last.path);
-        assertEq({"doc": {"title": "updated-title"}}, last.body);
+        assertEq({"doc": {"title": "updated-title", "_doc_count": 30}}, last.body);
+
+        # 15. Read-only metadata fields are rejected (never silently dropped) without sending an HTTP request
+        req_count = handler.requests.size();
+        foreach string meta in (keys SearchIndexBulkUtil::ReadOnlyMetadataFields) {
+            assertThrows("CREATE-RECORD-ERROR", "INVALID-DOCUMENT-FIELD", \dp.createRecord(),
+                ({"_id": "ro-" + meta, "title": "x", meta: "bad"},));
+        }
+        assertThrows("INVALID-DOCUMENT-FIELD", "_score", \dp.upsertRecord(),
+            ({"_id": "u1", "_score": 3.0, "title": "bad"},));
+        assertThrows("CREATE-RECORD-ERROR", "INVALID-DOCUMENT-FIELD", \dp.createRecordsBulk(),
+            ({"_id": ("x1",), "_score": (1.0,), "title": ("bad",)},));
+        assertThrows("INVALID-DOCUMENT-FIELD", "_index", \dp.upsertRecordsBulk(),
+            ({"_id": ("x1",), "_index": ("other",), "title": ("bad",)},));
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-DOCUMENT-FIELD", \dp.updateRecords(),
+            ({"title": "bad", "_score": 9.9}, {"_id": "u1"}));
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-DOCUMENT-FIELD", \dp.updateRecords(),
+            ({"title": "bad", "_id": "u1"}, {"_id": "u1"}));
+        assertEq(req_count, handler.requests.size());
+
+        # 16. op_type option description documents default "create" when _id is specified
+        string op_desc = dp.getInfo().create_options.op_type.desc;
+        assertRegex("defaults to `create`", op_desc);
+        assertFalse(op_desc =~ /defaults to `index`/);
     }
 }

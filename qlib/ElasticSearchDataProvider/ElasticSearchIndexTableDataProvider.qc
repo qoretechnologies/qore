@@ -84,10 +84,11 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
                     "display_name": "Create operation type",
                     "short_desc": "Create or index the document",
                     "type": AbstractDataProviderTypeMap."string",
-                    "desc": "Set to create or only index the document if it does not already exist (put if absent). If a "
-                        "document with the specified `_id` already exists, the indexing operation will fail. Same as "
-                        "using the `<index>/_create` endpoint. Valid values: `index`, `create`. If document id is "
-                        "specified, it defaults to `index`. Otherwise, it defaults to `create`",
+                    "desc": "Controls whether creating a document with an explicit `_id` fails if it already exists "
+                        "(`create`) or overwrites it (`index`). Valid values: `create`, `index`. When `_id` is "
+                        "specified, it defaults to `create` (using `<index>/_create/<id>` and raising "
+                        "`DUPLICATE-RECORD` on HTTP 409); set to `index` to overwrite an existing document with the "
+                        "same `_id`",
                     "allowed_values": (
                         <AllowedValueInfo>{
                             "value": "index",
@@ -411,10 +412,14 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
         this call
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
-        hash<auto> doc = SearchIndexBulkUtil::prepareDocumentRecord(set).doc;
+        hash<auto> prep = SearchIndexBulkUtil::prepareDocumentRecord(set);
+        if (exists prep.id) {
+            throw "INVALID-DOCUMENT-FIELD", "field \"_id\" is a metadata field and cannot be updated inside a "
+                "document body";
+        }
         # NOTE: this call will throw an exception if the update operation fails
         rest.restPost(getDocUriPath("_update", where_cond, "update", search_options,
-            ElasticSearchDocumentUpdateDataProvider::QueryArgs), {"doc": doc});
+            ElasticSearchDocumentUpdateDataProvider::QueryArgs), {"doc": prep.doc});
         return 1;
     }
 

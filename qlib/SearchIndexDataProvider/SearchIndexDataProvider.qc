@@ -167,9 +167,11 @@ public const AbstractDataProviderType SoftBoolDataProviderStringType = AbstractD
 #! Common NDJSON helpers for search-index bulk APIs
 public class SearchIndexBulkUtil {
     public {
-        #! Document metadata fields that cannot be included inside a document body in OpenSearch or Elasticsearch
-        const hash<string, bool> MetadataFields = {
-            "_id": True,
+        #! Read-only document metadata fields that cannot be included inside a document body in OpenSearch or Elasticsearch
+        /** Writable metadata fields such as \c _doc_count are intentionally excluded so they are preserved in
+            document writes and returned records.  \c _id is handled separately as the document identifier.
+        */
+        const hash<string, bool> ReadOnlyMetadataFields = {
             "_score": True,
             "_index": True,
             "_type": True,
@@ -183,22 +185,28 @@ public class SearchIndexBulkUtil {
             "_meta": True,
             "_size": True,
             "_tier": True,
-            "_doc_count": True,
         };
     }
 
-    #! Separates the document ID and strips read-only engine metadata fields from a record hash
-    /** @param rec input record hash (may include \c _id, \c _score, or other read-only metadata fields)
+    #! Separates the document ID and rejects read-only engine metadata fields in a record hash
+    /** @param rec input record hash (may include \c _id and writable fields such as \c _doc_count)
+        @param error_code exception error code raised if a read-only metadata field is present in \a rec
         @return hash with keys:
         - \c id (*string): stringified \c _id value if present and not @ref nothing
-        - \c doc (hash<auto>): document body with \c _id and all read-only metadata fields removed
+        - \c doc (hash<auto>): document body with \c _id removed and all writable fields (including \c _doc_count)
+          preserved
+
+        @throw INVALID-DOCUMENT-FIELD (or \a error_code) if \a rec contains a read-only engine metadata field
     */
-    static public hash<auto> prepareDocumentRecord(hash<auto> rec) {
+    static public hash<auto> prepareDocumentRecord(hash<auto> rec, string error_code = "INVALID-DOCUMENT-FIELD") {
         hash<auto!> doc = {} + rec;
         *auto raw_id = remove doc._id;
         *string doc_id = exists raw_id ? string(raw_id) : NOTHING;
-        foreach string meta_key in (keys MetadataFields) {
-            remove doc{meta_key};
+        foreach string key in (keys doc) {
+            if (ReadOnlyMetadataFields{key}) {
+                throw error_code, sprintf("field %y is a read-only metadata field and cannot be written inside a "
+                    "document", key);
+            }
         }
         return {
             "id": doc_id,
@@ -367,7 +375,7 @@ public class SearchIndexBulkOperation inherits DataProvider::AbstractDataProvide
         list<auto> items = writeBlock(records);
         hash<auto!> written = {"_id": (map $1._id, items)};
         foreach string field in (keys records) {
-            if (!SearchIndexBulkUtil::MetadataFields{field}) {
+            if (field != "_id") {
                 written{field} = records{field}.typeCode() == NT_LIST ? records{field}
                     : AbstractDataProcessor::repeatValue(records{field}, items.size());
             }
