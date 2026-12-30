@@ -196,6 +196,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     /** Custom fields belong inside \c payload. A search result can also contain read-only fields such as
         \c score, which cannot be written to a point.
 
+        @param rec the fields to write
         @param update when set, only the vector and payload can change
 
         @throw QDRANT-CREATE-ERROR a field would be lost when writing the point

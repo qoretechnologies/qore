@@ -183,7 +183,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         addTestCase("compiled program", \testCompiledProgram());
         addTestCase("no leak under valgrind", \testValgrind());
         addTestCase("compiled guard of deleted objects and freed containers", \testCompiledGuard());
-        addTestCase("compiled guard keeps the cleanup slots of its fast path", \testCompiledGuardCleanupSlots());
+        addTestCase("compiled call with a weakly assigned local", \testWeakLocalCall());
 
         set_return_value(main());
     }
@@ -241,7 +241,9 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         string out = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe, src));
         assertTrue(is_file(exe), out);
         list<string> guards = (map $1, out.split("\n"), $1 =~ /live-value guard/);
-        assertEq(1, (select guards, $1 =~ /'weak_call'/).size(), "the read of a weakly assigned local is checked: "
+        # the type of a local assigned with := is not known: its call goes through the runtime, which checks the value
+        # (see testWeakLocalCall())
+        assertEq(0, (select guards, $1 =~ /'weak_call'/).size(), "the call with a weakly assigned local has no guard: "
             + out);
         assertEq(0, (select guards, $1 =~ /'fresh_call'/).size(), "a list that the function makes is not checked");
         # any reference to an object can see it deleted
@@ -255,13 +257,12 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "QORE_JIT_TIMING=1").out));
     }
 
-    #! the argument's cleanup slot of the fast path of a compiled guard is optimized away (qore#7850)
-    /** The slot of the read of a weakly assigned local that no closure uses is not given to the call: the call that the
-        guard sends through the runtime (an argument that fails the check) takes no slots, and the function releases
-        the value after either call.  The read of one that a closure uses too owns the value, so its slot is given: the
-        call through the runtime is given a slot of its own, not the slot of the fast path.
+    #! the call with a local assigned with := goes through the runtime, which checks the value, and never to the
+    #! function's fast entry (qore#7850)
+    /** The slot of the read of a weakly assigned local that no closure uses is not given to the call: the function
+        releases the value after the call.  The read of one that a closure uses too owns the value, so its slot is given.
     */
-    testCompiledGuardCleanupSlots() {
+    testWeakLocalCall() {
         TmpDir tmp("qore-weak-object-soft-list-slots-");
         string src = tmp.path + DirSep + "slots.q";
         File f();
@@ -285,18 +286,13 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         assertRegex("call i64 @qore_rt_call_direct_aot\\(", body,
             "the call with a weakly assigned local through the runtime takes no cleanup slots");
         assertFalse(body =~ /_consume_args/, "the call is not given the slot of a weakly assigned local: " + body);
-        assertFalse(body =~ /%cleanup[0-9]* = alloca/, "the slot of the weakly assigned local is optimized away: "
-            + body);
+        assertFalse(body =~ /@size_of_[^\n]*_fast_/, "the call never goes to the function's fast entry: " + body);
 
-        # the slot of the read that owns the value is given: the call through the runtime takes a copy of the slot
+        # the slot of the read that owns the value is given
         body = getOptimizedFunction(out, "closure_loop");
-        assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\([^\\n]*%aot_fallback_arg_cleanups", body,
-            "the call through the runtime is given the copies of the cleanup slots");
-        *list<*string> arg = (body =~ x/store i64 (%[^ ,]+), ptr %aot_fallback_arg_cleanup,/);
-        assertTrue(exists arg[0], "the copy of the slot holds the argument: " + body);
-        # the function has the slots of other values, such as the list assigned
-        assertFalse(regex(body, "store i64 " + arg[0] + ", ptr %cleanup[0-9]*,|" + arg[0]
-            + " = load i64, ptr %cleanup[0-9]*,"), "the cleanup slot of the argument is optimized away: " + body);
+        assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\(", body,
+            "the call through the runtime is given the slot of a read that owns the value");
+        assertFalse(body =~ /@size_of_[^\n]*_fast_/, "the call never goes to the function's fast entry: " + body);
 
         assertEq("6 8", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
             "QORE_JIT_TIMING=1").out));

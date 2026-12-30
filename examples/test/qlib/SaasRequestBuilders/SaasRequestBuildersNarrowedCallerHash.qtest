@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires json
 %requires UnleashedDataProvider
 %requires WooCommerceDataProvider
 %requires InstantlyDataProvider
@@ -74,8 +75,9 @@ class TestInstantlyCampaignCompleted
         push events, {"event_id": event_id, "data": data_};
     }
 
+    #! handles a delivery with the secret of the webhook, as the service sends it
     handle(hash<auto> payload) {
-        handleWebhookEvent(payload);
+        handleWebhookEvent({"hdr": {SecretHeader: "webhook-secret"}, "body": make_json(payload)}, "webhook-secret");
     }
 }
 

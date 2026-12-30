@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.14";
+    version = "1.15";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -299,6 +299,10 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_15 ProviderIndexUtil v1.15
+    - @ref ProviderIndexUtil::ProviderIndexUtil::addActionToCache() keeps actions whose option types exceed the
+      tree description limit by sharing one type table for those options
 
     @section providerindexutil_v1_14 ProviderIndexUtil v1.14
     - indexed actions, connection options, nested data provider options, and type/field metadata now restore

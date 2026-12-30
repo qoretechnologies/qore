@@ -189,12 +189,20 @@ bool CaseNode::hasPendingValue() const {
     return n && !n->hasValue();
 }
 
+bool CaseNode::isValueReleasedByProgram() const {
+    const QoreDeferredCaseValueNode* n = get_deferred_case_value(val);
+    return n && n->hasValue() && QoreDeferredCaseValueNode::canHoldObject(n->getValueOrExp());
+}
+
 // start and end line are set later
 SwitchStatement::SwitchStatement(CaseNode *f) : AbstractStatement(-1, -1), head(f), tail(f),
     deflt(f->isDefault() ? f : nullptr) {
 }
 
 SwitchStatement::~SwitchStatement() {
+    if (commit_deleted) {
+        *commit_deleted = true;
+    }
     if (commit_pgm) {
         // the parse is rolled back, or its Program is deleted before the commit
         qore_program_private::get(*commit_pgm)->removeDeferredSwitch(commit_key);
@@ -648,7 +656,7 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
             if (!w->val.isNothing() && qore_program_private::get(*parse_context.pgm)->defersCaseValues()) {
                 // the expression can use a constant of this parse: the commit computes the value after the constants
                 // (commitCaseValues())
-                QoreDeferredCaseValueNode* n = new QoreDeferredCaseValueNode(w->loc, w->val);
+                QoreDeferredCaseValueNode* n = new QoreDeferredCaseValueNode(w->loc, w->val, parse_context.pgm);
                 w->val = n;
                 n->setParseInfo(parse_context);
                 deferred = true;
@@ -656,8 +664,16 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
                 ValueEvalOptimizedRefHolder se(w->val, &xsink);
                 if (!xsink) {
                     QoreValue nv = se.takeReferencedValue();
-                    w->val.discard(nullptr);
-                    w->val = nv;
+                    if (QoreDeferredCaseValueNode::canHoldObject(nv)) {
+                        // the Program releases the value while its code can still run
+                        QoreDeferredCaseValueNode* n = new QoreDeferredCaseValueNode(w->loc, w->val, parse_context.pgm);
+                        w->val = n;
+                        n->setParseInfo(parse_context);
+                        n->setValue(nv, &xsink);
+                    } else {
+                        w->val.discard(nullptr);
+                        w->val = nv;
+                    }
                     qore_program_private::get(*parse_context.pgm)->addPendingCaseValue(w);
                 } else if (!clear_aot_pending_constant(xsink)) {
                     qore_program_private::addParseException(parse_context.pgm, xsink);
@@ -683,8 +699,9 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
             // a case value that qcc evaluates when the case is matched, as it has a date literal without a zone (see
             // above), is not a value; two that are the same such literal are a duplicate in any zone, as the
             // interpreter, which evaluates them here, reports it (qore#8045)
-            if (w->isCaseNode() && cw->isCaseNode() && w->val.isValue() && cw->val.isValue()) {
-                bool duplicate = qore_switch_case_equal(w->val, cw->val, &xsink);
+            if (w->isCaseNode() && cw->isCaseNode() && w->getValue().isValue()
+                    && cw->getValue().isValue()) {
+                bool duplicate = qore_switch_case_equal(w->getValue(), cw->getValue(), &xsink);
                 if (xsink) {
                     qore_program_private::addParseException(parse_context.pgm, xsink);
                     if (!err) {
@@ -781,7 +798,22 @@ void SwitchStatement::commitCaseValues(QoreProgram* pgm) {
     // a case that qcc leaves to the run (see clear_aot_pending_constant())
     bool pending = false;
     ExceptionSink xsink;
+    // the code of an evaluation can release the code that the statement is in (ex: a closure that only the initializer
+    // of a constant holds)
+    bool deleted = false;
     {
+        struct DeletedHelper {
+            SwitchStatement& s;
+            const bool& deleted;
+            DeletedHelper(SwitchStatement& s, bool& deleted) : s(s), deleted(deleted) {
+                s.commit_deleted = &deleted;
+            }
+            ~DeletedHelper() {
+                if (!deleted) {
+                    s.commit_deleted = nullptr;
+                }
+            }
+        } deleted_helper(*this, deleted);
         // the expressions are evaluated with the parse options of the statement, as the initializer of a constant is
         // with those of the code that declares it (ConstantEntry::parseCommitRuntimeInit())
         SourceValueInitParseOptionsHelper init_po(pwo.parse_options);
@@ -794,8 +826,17 @@ void SwitchStatement::commitCaseValues(QoreProgram* pgm) {
                 continue;
             }
             deferred.push_back(w);
+            const QoreProgramLocation* case_loc = w->loc;
             {
-                ValueEvalOptimizedRefHolder v(w->val, &xsink);
+                // the node is kept while it evaluates its expression
+                ValueHolder node(w->val.refSelf(), &xsink);
+                ValueEvalOptimizedRefHolder v(*node, &xsink);
+            }
+            if (deleted) {
+                if (xsink) {
+                    qore_program_private::addParseException(pgm, xsink, case_loc);
+                }
+                return;
             }
             if (!xsink) {
                 continue;
@@ -805,7 +846,7 @@ void SwitchStatement::commitCaseValues(QoreProgram* pgm) {
                 continue;
             }
             qore_module_load_mark_user_code_ran();
-            qore_program_private::addParseException(pgm, xsink, w->loc);
+            qore_program_private::addParseException(pgm, xsink, case_loc);
             err = true;
         }
     }
@@ -919,6 +960,12 @@ QoreValue QoreDeferredCaseValueNode::evalImpl(bool& needs_deref, ExceptionSink* 
         if (*xsink) {
             return QoreValue();
         }
+        // recorded before the value is published; once the Program has released its case values, nothing could release
+        // the value while a destructor can run: it is the caller's then
+        if (canHoldObject(*v) && !qore_program_private::get(*pgm)->addCaseValue(this)) {
+            needs_deref = true;
+            return v.takeReferencedValue();
+        }
         nv.reset(new QoreValue(v.takeReferencedValue()));
     }
     QoreValue* published = nullptr;
@@ -928,6 +975,52 @@ QoreValue QoreDeferredCaseValueNode::evalImpl(bool& needs_deref, ExceptionSink* 
     // the code of the evaluation or another thread has published a value: the case has one value
     nv->discard(xsink);
     return *published;
+}
+
+bool QoreDeferredCaseValueNode::canHoldObject(const QoreValue& v) {
+    if (!v.needsRef()) {
+        return false;
+    }
+    switch (v.getType()) {
+        case NT_STRING:
+        case NT_NUMBER:
+        case NT_DATE:
+        case NT_BINARY:
+            return false;
+        default:
+            return true;
+    }
+}
+
+void QoreDeferredCaseValueNode::setValue(QoreValue v, ExceptionSink* xsink) {
+    assert(!hasValue());
+    if (!qore_program_private::get(*pgm)->addCaseValue(this)) {
+        // the Program has released its case values: the expression is evaluated when the case is matched
+        v.discard(xsink);
+        return;
+    }
+    value.store(new QoreValue(v), std::memory_order_release);
+}
+
+QoreValue QoreDeferredCaseValueNode::takeValue() const {
+    QoreValue rv;
+    if (QoreValue* v = value.load(std::memory_order_acquire)) {
+        std::swap(rv, *v);
+    }
+    return rv;
+}
+
+void QoreDeferredCaseValueNode::discardValue(ExceptionSink* xsink) {
+    if (value_key) {
+        qore_program_private::get(*pgm)->removeCaseValue(this);
+    }
+    if (QoreValue* v = value.exchange(nullptr, std::memory_order_acq_rel)) {
+        // the code of the case can be deleted while the Program runs (ex: with an expression that is evaluated once):
+        // the destructor of an object that only the value holds runs then, and its exception is reported here
+        ExceptionSink own_xsink;
+        v->discard(xsink ? xsink : &own_xsink);
+        delete v;
+    }
 }
 
 CaseNodeWithOperator::~CaseNodeWithOperator() {

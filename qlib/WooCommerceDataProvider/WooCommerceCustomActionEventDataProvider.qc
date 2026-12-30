@@ -51,34 +51,36 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         return getEnrichmentResource();
     }
 
-    #! Handle incoming webhook events - enriches custom action payloads with full resource data
-    private handleWebhookEvent(hash<auto> payload) {
-        # Ignore WooCommerce ping/verification callbacks
-        if (payload.hasKey("webhook_id") && !payload.hasKey("id")) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring ping for webhook_id %y",
-                payload.webhook_id);
-            return;
-        }
-
+    #! Handles the content of a delivery whose signature is right: enriches it with the full resource data
+    private handleVerifiedEvent(hash<auto> payload) {
         string event_type = getEventType();
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s custom action event", event_type);
+        log(LoggerLevel::DEBUG, "handleVerifiedEvent: received %s custom action event", event_type);
 
         # Custom action payloads: {"action": "...", "arg": <id>}
         auto arg = payload.arg;
-        if (!arg || arg == 0) {
-            # Non-scalar argument or missing - cannot enrich
-            log(LoggerLevel::WARN, "handleWebhookEvent: cannot enrich %s - arg is %y", event_type, arg);
+        # only a number can be the ID of a resource; the argument itself is data of the shop, which must not be in the
+        # log
+        int id = arg.typeCode() == NT_INT || (arg.typeCode() == NT_STRING && regex(arg, "^[0-9]{1,18}\\z"))
+            ? arg.toInt()
+            : 0;
+        if (id <= 0) {
+            log(LoggerLevel::WARN, "handleVerifiedEvent: cannot enrich %s: the argument has the type %y and no ID",
+                event_type, arg.type());
             return;
         }
 
         # Fetch full resource data
         hash<auto> full_data;
         try {
-            # the argument comes from the webhook payload; the REST client sends request paths verbatim
-            full_data = doGet(sprintf("%s/%s", getEnrichmentResource(), encode_url(string(arg), True)));
+            full_data = doGet(sprintf("%s/%d", getEnrichmentResource(), id));
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "handleWebhookEvent: error enriching %s/%s: %s",
-                getEnrichmentResource(), string(arg), http_get_masked_exception_string(ex));
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                rethrow;
+            }
+            # no error for the service: it does not send the delivery again, and it can turn off a webhook whose
+            # deliveries fail
+            log(LoggerLevel::ERROR, "handleVerifiedEvent: error enriching %s/%d: %s",
+                getEnrichmentResource(), id, http_get_masked_exception_string(ex));
             return;
         }
 

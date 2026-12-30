@@ -30,7 +30,7 @@
 
 %requires Logger >= 1.12
 %requires HttpServerUtil >= 1.26
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.11
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
 %requires reflection
@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.23.1";
+    version = "1.24";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -295,6 +295,9 @@ module HttpServerAsyncIo {
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_24 Version 1.24
+    - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it
 
     @subsection httpserverasyncio_v1_23_1 Version 1.23.1
     - an HTTP/1.1 WebSocket is closed with the code 1011 if messages are left when the thread that processes them as the
@@ -588,6 +591,9 @@ public namespace HttpServerAsyncIo {
 
         #! Response headers (for HTTP/2 responses sent through h2op)
         *hash<auto> hdr;
+
+        #! Suppress ERROR logging if sending this response fails due to peer close (EPIPE/ECONNRESET) (qore#10277)
+        bool suppress_send_error_log = False;
 
         #! Response body (for HTTP/2 responses sent through h2op)
         *data body;

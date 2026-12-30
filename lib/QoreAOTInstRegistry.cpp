@@ -317,7 +317,8 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::MapOffsetFloat, {G::Base}, true},
     {O::MapSquareInt, {G::Base}, true},
     {O::MapSquareFloat, {G::Base}, true},
-    {O::MapHashKeyValue, {G::MapHashKey}},
+    // the list, and optionally an empty list with the declared type of the values
+    {O::MapHashKeyValue, {G::MapHashKey}, false, -1, 1, 2},
     {O::MapHashKeyInt, {G::MapHashKey}},
     {O::MapHashKeyOffsetInt, {G::MapHashKey}},
     {O::MapHashKeyScaleInt, {G::MapHashKey}},
@@ -526,7 +527,7 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::ListSetCommonType, {G::Base, G::TypedBase}},
     {O::HashSetKeyValueFold, {G::Base}},
     {O::HashSetCommonType, {G::Base}},
-    {O::ListSetScannedType, {G::Base, G::TypedBase}, false, -1, 1, 2},
+    {O::ListSetScannedType, {G::Base, G::TypedBase}, false, -1, 1, 3},
     {O::ListAppendElement, {G::Base, G::TypedBase}},
     {O::CheckCancelEvery, {G::Base}},
     {O::CheckRangeBound, {G::Base}},

@@ -7122,7 +7122,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return the action definition for the given application name and action; throws an exception if the app is not
         registered
 
-        @throw APP-ERROR the given application is not registered
+        @throw APP-ACTION-ERROR the given application is not registered
         @throw ACTION-ERROR the given action is not registered
 
         @see getAppAction()

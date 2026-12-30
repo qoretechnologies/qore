@@ -185,6 +185,22 @@ released (`thread_local_vars_finalizing()`), and global variables refuse it once
 The bounds count stores only: a release takes as long as the code that it runs. For governed code the sandbox's time
 limits apply: a thread's budgets cover its teardown, and the governed code that a Program's deletion runs shares one
 budget of each limit of its sandboxes (`QoreProgramDeletionBudgetScope`, see `design/program-teardown-lifetime.md`).
+Outside a Program deletion and outside a running call of its sandbox, releasing a governed object starts an
+object-release `QoreProgramDeletionBudgetScope` lazily via a 1-pointer `QoreObjectReleaseBudgetGuard` at the outermost
+governed object in `qore_object_private::doDeleteIntern()` and per governed subtree in `RObject::deleteOrDefer()`,
+ending after its member cleanup and any deferred deletions it triggers. Only destructor budgets
+(`QoreObjectDestructorBudgets`) are recorded per sandbox owner in that scope, while host objects and ordinary calls into
+sandboxes from host destructors remain independent. For restricted sandboxes (default), remaining governed destructors
+are skipped once the budget expires. For uncontrolled sandboxes (`setUncontrolledApiPolicy(True)`), destructors of
+existing objects are never skipped (straight-line cleanup runs; loops/waits stop once the budget is over, and total
+post-expiry work scales with existing object count as bounded by the memory limit); one further budget (same
+limit, owned by `QoreSandboxCallBudget::cleanup_budget`) is granted once per outermost call, release, or Program
+deletion (also usable if sandboxed code catches `SANDBOX-TIMEOUT` and invokes a host callback that re-enters the
+sandbox, keeping total time within two limits), and once that second budget expires (or if it cannot be allocated),
+new objects whose class hierarchy has a destructor and a governed class (construction, `copy()`, deserialization),
+thread starts from code governed by that sandbox, and host-to-sandbox calls are refused with `SANDBOX-TIMEOUT`
+(reported once per expired budget by budget identity; host classes starting threads for their own work continue
+normally).
 
 ## Thread limit
 

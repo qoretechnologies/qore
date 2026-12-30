@@ -5,3 +5,4 @@
 %requires OwnedMethodModule
 
 printf("%d\n", OwnedMethodModule::value(2));
+printf("%d\n", OwnedMethodModule::valueBeside(2));

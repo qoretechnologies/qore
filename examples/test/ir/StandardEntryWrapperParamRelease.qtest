@@ -95,13 +95,17 @@ float sub half(float v) {
 bool sub negate(bool b) {
     return !b;
 }
-# a self-recursive call whose arguments the fast entry cannot take directly: the code of the fast entry calls the
-# function again through its standard entry
+# a self-recursive call whose arguments the fast entry cannot take directly (the type of an object that a call returns
+# is not proven, so the call binds its arguments): the code of the fast entry calls the function again through its
+# standard entry
+*object sub same_object(*object o) {
+    return o;
+}
 int sub rec_opt(*object o, *int n) {
     if (!n) {
         return o ? 1 : 0;
     }
-    return rec_opt(o, n - 1) + 10;
+    return rec_opt(same_object(o), n - 1) + 10;
 }
 # the real references of an object, which a library with debugging gives
 int sub rrefs(object o) {

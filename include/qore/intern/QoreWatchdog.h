@@ -81,6 +81,21 @@ public:
     */
     DLLLOCAL virtual void fireEvent() = 0;
 
+    //! Called for each scheduled event in the parent just before a fork(), with the watchdog lock held
+    /** For what the child cannot read any more, such as the CPU time of the parent's threads; must take no lock and
+        allocate nothing
+    */
+    DLLLOCAL virtual void beforeFork() {
+    }
+
+    //! Called for each scheduled event in a child created with fork(), with the watchdog lock held
+    /** Called before the watchdog thread is started again; must take no lock and allocate nothing
+
+        @param tid the TID of the forking thread, the only one that exists in the child
+    */
+    DLLLOCAL virtual void afterFork(int tid) {
+    }
+
     //! Returns true while the event is in the watchdog's event map; the watchdog lock must be held
     DLLLOCAL bool isScheduled() const {
         return scheduled;
@@ -158,9 +173,13 @@ public:
     //! Stops the thread; called by qore_cleanup()
     DLLLOCAL void stop();
 
+    //! Acquires the lock before a fork() and calls QoreTimedEvent::beforeFork() for the scheduled events
+    DLLLOCAL void prepareFork();
+
     //! Starts the thread in a child created with fork() if events are scheduled
-    /** Also drops the references of the events that the parent's watchdog had handled but not fired yet when the
-        process forked: their requests are made again by the threads that they were for, if those exist in the child
+    /** Calls QoreTimedEvent::afterFork() for the scheduled events first.  Also drops the references of the events that
+        the parent's watchdog had handled but not fired yet when the process forked: their requests are made again by
+        the threads that they were for, if those exist in the child
         (only the forking thread does; see qore_cancel_after_fork())
     */
     DLLLOCAL void afterFork();

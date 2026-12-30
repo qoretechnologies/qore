@@ -526,6 +526,19 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         Qore::AsyncIoController::flushCallbacks();
     }
 
+    #! Waits for the callbacks of the host, and for those of sandboxed code with one of the given owners
+    /** For the end of an object of the host: a callback of a sandbox that has nothing to do with the object and can
+        take any time is not waited for; see
+        @ref Qore::AsyncIoController::flushHostCallbacks() "AsyncIoController::flushHostCallbacks()"
+
+        @param owners the owner identifiers of the operations and timers of the object
+
+        @since %AsyncSocketIo 3.11
+    */
+    flushHostCallbacks(*softlist<string> owners) {
+        Qore::AsyncIoController::flushHostCallbacks(owners: owners);
+    }
+
     #! Waits for in-flight callbacks tagged with @a owner to drain
     /** Narrowed-scope companion to @ref flushCallbacks() that only waits for callbacks
         whose operations were submitted with the matching @a owner.  Safe to call from

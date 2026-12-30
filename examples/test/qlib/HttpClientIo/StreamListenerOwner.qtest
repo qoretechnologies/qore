@@ -1,0 +1,445 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestCertificates.qm
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%append-module-path "${SCRIPT_DIR}/stream-listener-owner"
+%requires LentRegistrarLibrary
+
+%exec-class StreamListenerOwnerTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! Reports for each call whether a sandbox governs it, whether it has a time limit, and its thread
+class ReportingListener {
+    public {
+        Queue calls();
+
+        #! run in each call, with the number of the call
+        *code<nothing(int)> hook;
+    }
+
+    private {
+        Sequence number(1);
+    }
+
+    notifyIo() {
+        int call = number.next();
+        calls.push({
+            "sandboxed": SandboxManager::isSandboxed(),
+            "limited": exists get_call_context().timeLimitRemainingUs(),
+            "tid": gettid(),
+        });
+        if (hook) {
+            hook(call);
+        }
+    }
+}
+
+#! A class of a %Program that does the work of the library itself
+class OwnRegistrar inherits LentRegistrar {
+    private nothing makeOwned(string what) {
+        HttpClientConnectionView view = stream.getConnectionView();
+        if (view.getProtocol() == "h2") {
+            view.registerStreamListener(stream.getStreamId(), listener);
+        } else {
+            view.registerStreamNotifyAndListener(stream.getStreamId(), listener);
+        }
+    }
+}
+
+#! answers a request for "/held-<n>" only when the test releases this one
+class HoldHandler inherits AbstractHttpRequestHandler {
+    private {
+        hash<string, Counter> held;
+    }
+
+    #! Returns the path of a request to hold and the counter that releases it
+    synchronized list<auto> hold() {
+        # the server gives the path without the first slash
+        string path = "held-" + held.size();
+        held{path} = new Counter(1);
+        return ("/" + path, held{path});
+    }
+
+    private synchronized *Counter getHeld(string path) {
+        return held{path};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (*Counter release = getHeld(cx.url.path)) {
+            release.waitForZero(60s);
+        }
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! The owner of a stream listener decides whose workers call it, not the code in whose call it is registered
+class StreamListenerOwnerTest inherits QUnit::Test {
+    private {
+        #! what a call of a listener of the host reports, and one of sandboxed code
+        const Host = {"sandboxed": False, "limited": False};
+
+        HttpServer server;
+        HoldHandler handler();
+        hash<string, string> urls;
+    }
+
+    constructor() : Test("StreamListenerOwner", "1.0", \ARGV) {
+        foreach string protocol in ("h2", "h3") {
+            addTestCase(protocol + ": the listener of a lent object is called for its owner", \lentTest(),
+                (protocol,));
+            addTestCase(protocol + ": data that was there before is delivered for the owner", \pendingTest(),
+                (protocol,));
+            addTestCase(protocol + ": a listener that sandboxed code registers is called in its sandbox",
+                \borrowerTest(), (protocol,));
+            addTestCase(protocol + ": sandboxed code gains nothing by a lent object", \gainTest(), (protocol,));
+            addTestCase(protocol + ": a sandboxed owner's listener stays in a sandbox", \sandboxedOwnerTest(),
+                (protocol,));
+            addTestCase(protocol + ": the owner's listener replaces one of sandboxed code during its call",
+                \ownerReplacesTest(), (protocol,));
+            addTestCase(protocol + ": sandboxed code replaces the owner's listener during its call",
+                \borrowerReplacesTest(), (protocol,));
+            addTestCase(protocol + ": sandboxed code gets no new time by replacing the owner's listener",
+                \noNewTimeTest(), (protocol,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("hold", handler);
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        try {
+            urls.h3 = sprintf("https://127.0.0.1:%d", server.addQuicListener(info).port);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cases with HTTP/3 are skipped
+            if (m_options.verbose > 0) {
+                printf("QUIC listener not available: %s: %s\n", ex.err, ex.desc);
+            }
+        }
+        info.http_version = "2.0";
+        info.enable_h3 = False;
+        urls.h2 = sprintf("https://127.0.0.1:%d", server.addListener(info).port);
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Returns a %Program whose function call_it() calls code in a sandbox
+    private static Program getSandbox(*int limit) {
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        if (limit) {
+            sandbox.setWallTimeLimit(limit);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sandbox);
+        p.parse("auto sub call_it(code c) { return c(); }\n"
+            "sub lend(object lent, object stream, object listener) { lent.registerFor(stream, listener); }\n"
+            "sub lend_for_nobody(object lent, object stream, object listener) { "
+            "lent.registerForNobody(stream, listener); }\n"
+            "sub lend_call(object lent, code c) { lent.callFor(sub () { c(); }); }\n"
+            "class SandboxListener { public { code report; } constructor(code c) { report = c; } "
+            "notifyIo() { report(gettid()); } }\n"
+            "object sub get_listener(code c) { return new SandboxListener(c); }", "sandbox");
+        return p;
+    }
+
+    #! Calls code in the sandbox with a stream of its own, whose request the server holds
+    private withStream(string protocol, Program p, code<nothing(HttpClientStreamHandle, code)> run) {
+        if (!urls{protocol}) {
+            testSkip("QUIC listener not available");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+        HttpClientStreamHandle stream;
+        (string path, Counter release) = handler.hold();
+        p.callFunction("call_it", sub () {
+            stream = mgr.acquireStream(urls{protocol});
+            stream.submitAsync("GET", path);
+        });
+        object poll_op = stream.getConnection().getPollOperation();
+        string id = stream.getStreamId().toString();
+        code<nothing()> notify = sub () {
+            call_object_method(poll_op, "onStreamData", id);
+        };
+        on_exit {
+            # the request ends before the manager is closed
+            release.dec();
+            mgr.closeAll();
+        }
+        run(stream, notify);
+    }
+
+    #! Makes a notification in a thread of its own, as the controller does
+    private static nothing notifyInThread(code<nothing()> notify) {
+        Queue done();
+        background sub () {
+            on_exit done.push(True);
+            notify();
+        }();
+        done.get(HangGuard);
+    }
+
+    #! Checks a call: a listener of the host is called by the notifying thread itself, one of a sandbox never
+    /** @param running the ID of the thread that made the call before, if that call can still be running: it then makes
+        this one as well
+    */
+    private checkCall(bool sandboxed, code<nothing()> notify, Queue calls, string what, *int running) {
+        Queue go();
+        Queue tids();
+        background sub () {
+            tids.push(gettid());
+            notify();
+            # another thread does not get the ID of this one before the call was made
+            go.get(HangGuard);
+        }();
+        on_exit go.push(True);
+        int tid = tids.get(HangGuard);
+        hash<auto> call = calls.get(HangGuard);
+        assertEq(sandboxed, call.sandboxed, what);
+        assertEq(!sandboxed, call.tid == tid || (exists running && call.tid == running),
+            what + ": called by the notifying thread" + (exists running ? " or the one of the call before" : ""));
+    }
+
+    private lentTest(string protocol) {
+        const int Limit = 10000;
+        LentRegistrar lent();
+        ReportingListener listener();
+        Program p = getSandbox(Limit);
+        withStream(protocol, p, sub (HttpClientStreamHandle stream, code notify) {
+            # a notification during a call is served after it, in the same way
+            Queue again();
+            listener.hook = sub (int call) {
+                if (call == 1) {
+                    notifyInThread(notify);
+                    again.push(True);
+                }
+            };
+            on_exit remove listener.hook;
+            p.callFunction("lend", lent, stream, listener);
+            notifyInThread(notify);
+            assertEq(Host, listener.calls.get(HangGuard) - "tid", "the first call");
+            assertTrue(again.get(HangGuard));
+            assertEq(Host, listener.calls.get(HangGuard) - "tid", "the call for a notification during the first one");
+            # the borrower was stopped
+            p.getSandboxManager().requestInterrupt();
+            checkCall(False, notify, listener.calls, "a call after the borrower was stopped");
+        });
+    }
+
+    private pendingTest(string protocol) {
+        LentRegistrar lent();
+        ReportingListener listener();
+        Program p = getSandbox(10000);
+        withStream(protocol, p, sub (HttpClientStreamHandle stream, code notify) {
+            notifyInThread(notify);
+            p.callFunction("lend", lent, stream, listener);
+            hash<auto> call = listener.calls.get(HangGuard);
+            assertEq(Host, call - "tid", "the call for the data that was there");
+            assertNeq(gettid(), call.tid, "not called in the call of the borrower");
+            # the task of the controller that made the call reports it before the call has ended
+            checkCall(False, notify, listener.calls, "the next call", call.tid);
+        });
+    }
+
+    private borrowerTest(string protocol) {
+        ReportingListener listener();
+        Program p = getSandbox();
+        withStream(protocol, p, sub (HttpClientStreamHandle stream, code notify) {
+            p.callFunction("call_it", sub () {
+                register_listener(stream, listener);
+            });
+            checkCall(True, notify, listener.calls, "a call for a listener of the host's class");
+        });
+    }
+
+    private gainTest(string protocol) {
+        LentRegistrar lent();
+        ReportingListener listener();
+        Program p = getSandbox();
+        Queue reports();
+        code report = sub (int tid) { reports.push({"sandboxed": SandboxManager::isSandboxed(), "tid": tid}); };
+        withStream(protocol, p, sub (HttpClientStreamHandle stream, code notify) {
+            # with a listener that the sandboxed code made
+            object own = p.callFunction("get_listener", report);
+            p.callFunction("lend", lent, stream, own);
+            checkCall(True, notify, reports, "a listener of sandboxed code that a lent object registers");
+
+            # with an object of the host's class that was made in a call of the sandboxed code
+            ReportingListener made = p.callFunction("call_it", object sub () { return new ReportingListener(); });
+            p.callFunction("lend", lent, stream, made);
+            checkCall(True, notify, made.calls, "a listener that was made for sandboxed code");
+
+            # with code of the sandbox that is called while the object works for its owner
+            ReportingListener called();
+            p.callFunction("lend_call", lent, sub () {
+                register_listener(stream, called);
+            });
+            checkCall(True, notify, called.calls, "a listener that code of the sandbox registers");
+
+            # with an object whose class is not the one of a library
+            ReportingListener program();
+            p.callFunction("lend", new OwnRegistrar(), stream, program);
+            checkCall(True, notify, program.calls, "a listener that the code of a Program registers");
+
+            # with library code in a trusted build that does not register it for the owner
+            ReportingListener nobody();
+            p.callFunction("lend_for_nobody", lent, stream, nobody);
+            checkCall(True, notify, nobody.calls, "a listener that is not registered for an owner");
+
+            # with an object of a class of the sandboxed code that was made before it had a sandbox
+            Program late(PO_NEW_STYLE);
+            late.parse("class LateListener { public { code report; } constructor(code c) { report = c; } "
+                "notifyIo() { report(gettid()); } }\n"
+                "object sub get_listener(code c) { return new LateListener(c); }", "late");
+            object early = late.callFunction("get_listener", report);
+            late.setSandboxManager(new SandboxManager());
+            p.callFunction("lend", lent, stream, early);
+            checkCall(True, notify, reports, "a listener of a class of sandboxed code");
+            # that listener goes before the Program of its class
+            p.callFunction("lend", lent, stream, listener);
+        });
+    }
+
+    #! The rest of the calls goes to the host, also after the time limit or the end of the sandboxed code
+    private ownerReplacesTest(string protocol) {
+        foreach string how in (("no limit", "limit", "stopped")) {
+            LentRegistrar lent();
+            ReportingListener borrowed();
+            ReportingListener listener();
+            Program p = getSandbox(how == "limit" ? 1000 : NOTHING);
+            withStream(protocol, p, sub (HttpClientStreamHandle stream, code notify) {
+                Queue go();
+                borrowed.hook = sub (int call) { go.get(HangGuard); };
+                on_exit remove borrowed.hook;
+                p.callFunction("call_it", sub () { register_listener(stream, borrowed); });
+                notifyInThread(notify);
+                hash<auto> first = borrowed.calls.get(HangGuard);
+                assertTrue(first.sandboxed, how);
+                {
+                    # with a limit, the call of the replaced listener ends when its time has passed
+                    on_exit if (how != "limit") {
+                        go.push(True);
+                    }
+                    p.callFunction("lend", lent, stream, listener);
+                    notifyInThread(notify);
+                    if (how == "stopped") {
+                        p.getSandboxManager().requestInterrupt();
+                    }
+                }
+                hash<auto> call = listener.calls.get(HangGuard);
+                assertEq(Host, call - "tid", how + ": the call for the notification during the other one");
+                assertNeq(first.tid, call.tid, how + ": not where the listener of sandboxed code was called");
+                # after the end of that call, the notifying thread makes the calls again
+                AsyncIoController::flushCallbacks();
+                notifyInThread(notify);
+                assertEq(Host, listener.calls.get(HangGuard) - "tid", how + ": the next call");
+                assertEq(0, borrowed.calls.size(), how);
+            });
+        }
+    }
+
+    #! The rest of the calls goes to a worker for sandboxed code, in the sandbox and with its limit
+    private borrowerReplacesTest(string protocol) {
+        LentRegistrar lent();
+        Program p = getSandbox(10000);
+        foreach bool host_class in ((True, False)) {
+            string what = host_class ? "a class of the host" : "a class of the sandbox";
+            ReportingListener listener();
+            ReportingListener borrowed();
+            object replacement = host_class
+                ? borrowed
+                : p.callFunction("get_listener", sub (int tid) { borrowed.notifyIo(); });
+            withStream(protocol, p, sub (HttpClientStreamHandle stream, code notify) {
+                p.callFunction("lend", lent, stream, listener);
+                Queue go();
+                listener.hook = sub (int call) { go.get(HangGuard); };
+                on_exit remove listener.hook;
+                Queue done();
+                background sub () {
+                    on_exit done.push(True);
+                    notify();
+                }();
+                hash<auto> first = listener.calls.get(HangGuard);
+                assertEq(Host, first - "tid", what);
+                {
+                    on_exit go.push(True);
+                    p.callFunction("call_it", sub () { register_listener(stream, replacement); });
+                    notifyInThread(notify);
+                }
+                hash<auto> call = borrowed.calls.get(HangGuard);
+                assertEq({"sandboxed": True, "limited": True}, call - "tid", what);
+                assertNeq(first.tid, call.tid, what + ": not on the thread of the host");
+                assertTrue(done.get(HangGuard));
+                assertEq(0, listener.calls.size(), what);
+            });
+        }
+    }
+
+    #! The call that is left from a notification of limited code has the time that was left for that code
+    private noNewTimeTest(string protocol) {
+        LentRegistrar lent();
+        ReportingListener listener();
+        ReportingListener borrowed();
+        Program p = getSandbox(20000);
+        Queue times();
+        borrowed.hook = sub (int call) { times.push(get_call_context().timeLimitRemainingUs()); };
+        on_exit remove borrowed.hook;
+        withStream(protocol, p, sub (HttpClientStreamHandle stream, code notify) {
+            p.callFunction("lend", lent, stream, listener);
+            Queue go();
+            listener.hook = sub (int call) { go.get(HangGuard); };
+            on_exit remove listener.hook;
+            background notify();
+            listener.calls.get(HangGuard);
+            int left;
+            {
+                on_exit go.push(True);
+                p.callFunction("call_it", sub () {
+                    # a part of the time passes
+                    usleep(500ms);
+                    register_listener(stream, borrowed);
+                    left = get_call_context().timeLimitRemainingUs();
+                    notify();
+                });
+            }
+            assertEq({"sandboxed": True, "limited": True}, borrowed.calls.get(HangGuard) - "tid");
+            assertLe(left, times.get(HangGuard), "the time that was left");
+            # a notification of the host is served as before
+            AsyncIoController::flushCallbacks();
+            checkCall(True, notify, borrowed.calls, "the next call");
+        });
+    }
+
+    #! An object of a sandboxed owner that is lent to another sandbox: the callback never runs without a sandbox
+    private sandboxedOwnerTest(string protocol) {
+        Program owner = getSandbox();
+        Program borrower = getSandbox();
+        LentRegistrar lent = owner.callFunction("call_it", object sub () { return new LentRegistrar(); });
+        ReportingListener listener = owner.callFunction("call_it", object sub () { return new ReportingListener(); });
+        withStream(protocol, borrower, sub (HttpClientStreamHandle stream, code notify) {
+            borrower.callFunction("lend", lent, stream, listener);
+            checkCall(True, notify, listener.calls, "a listener of a sandboxed owner");
+        });
+    }
+}

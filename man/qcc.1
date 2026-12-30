@@ -191,9 +191,11 @@ Compile for an LLVM target triple instead of the native host target.
 Show supported target architectures and exit.
 .TP
 .BR \-e ", " \-\-entry =\fIfunction\fP
-Set the Qore function called by the generated C++ \fBmain()\fP in one-shot
-multi-source executable mode or \fB.qo\fP link mode.
-The default is \fBmain\fP.
+Function that starts an executable built from multiple sources or linked from
+\fB.qo\fP objects. Without it, the class that a source names with
+\fB%exec-class\fP is created, or \fBmain\fP() is called if there is none.
+Rejected for single scripts, modules and \fB\-c\fP; give it when the objects
+are linked.
 .SS "Metadata and Debug Information"
 .TP
 .B \-\-include\-source

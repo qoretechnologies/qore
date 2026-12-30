@@ -34,7 +34,7 @@
 %no-child-restrictions
 
 module DebugProgramControl {
-    version = "0.3.2";
+    version = "0.3.3";
     desc = "user module providing common debug server stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -90,6 +90,10 @@ module DebugProgramControl {
     \c hits, each with its \c id, \c description, and \c old and \c new values, each with its \c type, its \c text
     and, for a small value, its serialized \c value (see
     @ref DebugProgramControl::DebugProgramControl::describeDataBreakpointValue() "describeDataBreakpointValue()").
+
+    @subsection dc_v0_3_3 v0.3.3
+    - a subclass can handle the end of the run of a program with
+      @ref DebugProgramControl::DebugProgramControl::programRunEnded() "programRunEnded()"
 
     @subsection dc_v0_3_2 v0.3.2
     - a command of a stopped thread whose result cannot be sent, as it holds an object, is answered with an error; the
@@ -755,9 +759,23 @@ public namespace DebugProgramControl {
             Counter started(1);
             DebugProgramControl::withLock(startedLock, sub () { launchingPrograms{pgm_id} = started; });
             on_error programEntered(pgm_id);
-            int tid = background runAndDetach(pgm);
+            int tid = background runLaunched(pgm);
             waitForProgramEntry(started);
             return tid;
+        }
+
+        #! Runs a program in the thread that launchProgram() started for it
+        private:internal *int runLaunched(Program pgm) {
+            int pgm_id = pgm.getProgram().getProgramId();
+            # the thread writes an exception that ends the program when its code has ended, and releases its resources
+            # after that.  Set after the run, as the program can have the resources of the thread released.  The end is
+            # reported for a cancelled thread as well
+            on_exit defer_thread_cancel(sub () {
+                set_thread_resource(nothing sub () {
+                    defer_thread_cancel(sub () { programRunEnded(pgm_id); });
+                });
+            });
+            return runAndDetach(pgm);
         }
 
         #! Waits until the thread of a program started by launchProgram() has entered its code
@@ -823,6 +841,20 @@ public namespace DebugProgramControl {
         */
         private waitForProgramThreads(Program pgm) {
             pgm.waitForThreads();
+        }
+
+        #! Called when the run of a program has ended, at the end of the thread that was started for it
+        /** All threads of the program have ended, also those that had just been started when its main code ended, and
+            the program is no longer debugged.  If the program ended with an exception, the exception has been
+            written to \c stderr.  An exception raised here is written there as well.
+
+            This implementation does nothing.
+
+            @param pgm_id the ID of the program
+
+            @since DebugProgramControl 0.3.3
+        */
+        private nothing programRunEnded(int pgm_id) {
         }
 
         #! Ends a debugged program

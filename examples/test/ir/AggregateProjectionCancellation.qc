@@ -35,6 +35,10 @@ hash<string, hash<string, hash<string, int>>> sub wrapRows(hash<string, hash<str
 int sub consume(hash<string, int> row) {
     return row.right;
 }
+# the parameters take a value of any type, so the calls of the arguments can be left out with the hash
+hash<auto> sub wrapAny(auto row, auto unused) {
+    return {\"row\": row, \"unused\": unused};
+}
 int sub deep() {
     return wrapRows(wrapRow(makeRow(7, 8, 9), makeRow(10, 11, 12)),
         wrapRow(makeRow(13, 14, 15), makeRow(16, 17, 18))).rows.row.middle;
@@ -56,6 +60,9 @@ int sub chosen(bool left) {
 int sub indexed(int i) {
     return makeValues(50, 51, 52)[i];
 }
+int sub anyArguments() {
+    return wrapAny(makeRow(4, 5, 6), makeRow(1, 1, 1)).row.left;
+}
 int sub discarded() {
     makeRow(1, 2, 3);
     return 60;
@@ -68,12 +75,12 @@ int sub combo(int i) {
     return row.left + row.right + other.middle + makeValues(50, 51, 52)[i] + makeRow(1, 2, 3).middle
         + wrapRow(makeRow(4, 5, 6), makeRow(1, 1, 1)).row.left + consume(makeRow(0, 0, 3));
 }
-printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored(), chosen(True), chosen(False),
-    indexed(2), discarded(), combo(1));
+printf(\"%d %d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored(), chosen(True), chosen(False),
+    indexed(2), discarded(), combo(1), anyArguments());
 ";
 
         #! the program's output
-        const Expected = "8 3 7 42 31 41 52 60 133\n";
+        const Expected = "8 3 7 42 31 41 52 60 133 4\n";
 
         const CopyOperations = (
             "IR fresh aggregate argument copy elision",

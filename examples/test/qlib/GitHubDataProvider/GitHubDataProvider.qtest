@@ -58,6 +58,9 @@ class FakeGitHubRestClient inherits GitHubRestClient::GitHubRestClientIo {
 
         #! Used when the response queue is empty
         hash<auto> default_response = {"body": {}, "headers": {}};
+
+        #! The secret of the last hook that was registered
+        *string secret;
     }
 
     constructor() : GitHubRestClientIo({"token": "fake"}) {
@@ -96,6 +99,9 @@ class FakeGitHubRestClient inherits GitHubRestClient::GitHubRestClientIo {
     }
 
     hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        if (body.config.secret) {
+            secret = body.config.secret;
+        }
         return record("POST", path, body, hdr);
     }
 
@@ -166,17 +172,12 @@ class TestGitHubIssueEventProvider inherits GitHubDataProvider::GitHubNewIssueDa
 
     #! Delivers a webhook request, as the webhook endpoint would
     deliver(hash<auto> request) {
-        handleWebhookEvent(request);
+        handleWebhookEvent(request, secret());
     }
 
     #! Returns the secret the hook was registered with
-    *string secret() {
-        return webhook_secret;
-    }
-
-    #! Returns the ID of the hook created on the repository
-    *int hookId() {
-        return hook_id;
+    string secret() {
+        return cast<FakeGitHubRestClient>(rest).secret;
     }
 
     #! Records what would have been reported to observers
@@ -198,12 +199,11 @@ class TestGitHubBranchEventProvider inherits GitHubDataProvider::GitHubNewBranch
 
     constructor(*GitHubRestClient::GitHubRestClientIo rest, *hash<auto> options)
             : GitHubNewBranchDataProvider(rest, options) {
-        # the deliveries under test are built with a known secret rather than registered with GitHub
-        webhook_secret = "branch-secret";
     }
 
     deliver(hash<auto> request) {
-        handleWebhookEvent(request);
+        # the deliveries under test are built with a known secret rather than registered with GitHub
+        handleWebhookEvent(request, "branch-secret");
     }
 
     notifyObservers(string event_id, hash<auto> data) {
@@ -660,7 +660,6 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         # could be verified
         assertRegex("^[0-9a-f]{64}$", sent.config.secret, "a hook is registered with a generated secret");
         assertEq(sent.config.secret, p.secret());
-        assertEq(4242, p.hookId());
 
         p.stopEvents();
         assertEq("DELETE", rest.last().method);

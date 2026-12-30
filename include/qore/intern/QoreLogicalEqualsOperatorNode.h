@@ -77,6 +77,17 @@ public:
         return pfunc != nullptr;
     }
 
+    //! returns NT_INT or NT_FLOAT if parse initialization specialized the comparison to int or float, NT_NOTHING otherwise
+    DLLLOCAL qore_type_t getNumericSpecialization() const {
+        if (pfunc == &QoreLogicalEqualsOperatorNode::bigIntSoftEqual) {
+            return NT_INT;
+        }
+        if (pfunc == &QoreLogicalEqualsOperatorNode::floatSoftEqual) {
+            return NT_FLOAT;
+        }
+        return NT_NOTHING;
+    }
+
     DLLLOCAL static bool softEqual(const QoreValue& l, const QoreValue& r, ExceptionSink *xsink);
     DLLLOCAL static bool softEqualLexical(const QoreValue& l, const QoreValue& r, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);

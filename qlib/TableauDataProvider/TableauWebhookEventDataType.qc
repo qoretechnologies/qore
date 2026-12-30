@@ -63,8 +63,9 @@ public class TableauWebhookEventDataType inherits HashDataType {
             "created_at": {
                 "type": DateOrNothingType,
                 "display_name": "Created at",
-                "short_desc": "When the event occurred",
-                "desc": "When the event occurred",
+                "short_desc": "When the refresh job or the datasource was created",
+                "desc": "For extract refreshes, the time when the refresh job was created, not when it started, "
+                    "succeeded, or failed. For a new datasource, the time when it was created.",
             },
         };
     }

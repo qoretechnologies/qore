@@ -94,6 +94,17 @@ auto sub s11(*list<int> x, bool ok) { return take 2, (select x, ok); }
 auto sub s12(*int x, bool ok) { return take 2, (select x, ok); }
 auto sub s13(list<int> x, bool ok) { ListIterator<int> i(x); return take 2, (select i, ok); }
 auto sub s14(list<int> x, bool ok) { auto i = new ListIterator<int>(x); return take 2, (select i, ok); }
+# select over a list of selectors: an index outside the list gives no value; the call as the first bound keeps the
+# selectors from being applied before the iteration, and it is made once each time
+our int calls = 0;
+int sub zero() { ++calls; return 0; }
+auto sub s15(list<int> x, bool ok) { return select x[0..3, 0], ok; }
+auto sub s16(list<union<int, string>> x, bool ok) { return select x[zero()..2, 0], ok; }
+auto sub s17(list<union<int, string>> x, bool ok) { return select x[zero()..1, 0], ok; }
+auto sub s18(list<union<int, string>> x, bool ok) { return select (take 4, x[zero()..2, 0]), ok; }
+auto sub s19(list<union<int, string>> x, bool ok) { return select x, ok; }
+auto sub s20(list<union<Item, int>> x, bool ok) { return select x, ok; }
+auto sub s21(list<union<int, Item>> x) { return select x, True; }
 stream("s1", \s1(), 5);
 stream("s2", \s2(), 5);
 stream("s3", \s3(), 5);
@@ -109,6 +120,21 @@ stream("s12 no value", \s12(), NOTHING);
 stream("s12 int", \s12(), 5);
 stream("s13 iterator", \s13(), (1, 2, 3));
 stream("s14 untyped iterator", \s14(), (1, 2, 3));
+stream("s15 selectors", \s15(), (1, 2, 3));
+stream("s16 selectors", \s16(), (1, "a"));
+printf("s16 calls: %d\n", calls);
+stream("s17 selectors in range", \s17(), (1, "a"));
+printf("s17 calls: %d\n", calls);
+stream("s18 stream of selectors", \s18(), (1, "a"));
+printf("s18 calls: %d\n", calls);
+stream("s19 list", \s19(), (1, "a"));
+Item deleted();
+list<union<Item, int>> with_deleted = (deleted, 1);
+list<union<int, Item>> with_refused = (1, deleted);
+delete deleted;
+stream("s20 deleted object", \s20(), with_deleted);
+# the element type of the list refuses the deleted object
+show("s21 refused object", \s21(), with_refused);
 ';
 
         const Expected = 'c1 5: list<*int> [1, null]
@@ -161,6 +187,22 @@ s13 iterator True: list<int> 2
 s13 iterator False: list<int> 0
 s14 untyped iterator True: list<int> 2
 s14 untyped iterator False: list<int> 0
+s15 selectors True: list<*int> 5
+s15 selectors False: list<*int> 0
+s16 selectors True: list<*union<int, string>> 4
+s16 selectors False: list<*union<int, string>> 0
+s16 calls: 6
+s17 selectors in range True: list<*union<int, string>> 3
+s17 selectors in range False: list<*union<int, string>> 0
+s17 calls: 12
+s18 stream of selectors True: list<*union<int, string>> 4
+s18 stream of selectors False: list<*union<int, string>> 0
+s18 calls: 18
+s19 list True: list<union<int, string>> 2
+s19 list False: list<union<int, string>> 0
+s20 deleted object True: list<union<object<Item>, int>> 2
+s20 deleted object False: list<union<object<Item>, int>> 0
+s21 refused object: RUNTIME-TYPE-ERROR
 ';
 
         #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes

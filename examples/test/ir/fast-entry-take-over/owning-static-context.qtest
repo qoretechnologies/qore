@@ -96,11 +96,26 @@ class OwningStaticContextTest inherits QUnit::Test {
             + "dtor param-recv\n"
             + "dtor param-recv-unsafe\n"
             + "param-recv=41:41\n"
-            + "threads=7150,7250,7350,7450\n"
+            + "threads=19150,19350,19550,19750\n"
             + "restricted-po=1\n"
             + "restricted-fs=INVALID-FUNCTION-ACCESS\n"
             + "before-del=42\n"
-            + "after-del=PROGRAM-ERROR\n";
+            + "after-del=PROGRAM-ERROR\n"
+            + "hand-over scalar=inv1:14\n"
+            + "dtor hand-over\n"
+            + "hand-over obj=inv1:15\n"
+            + "dtor hand-over-throw\n"
+            + "hand-over obj-throw=inv1:caught:DTOR-ERR:hand-over-throw\n"
+            + "sf_throw released\n"
+            + "dtor hand-over-body\n"
+            + "hand-over body-throw=inv1:caught:SF-THROW:boom\n"
+            + "hand-over div-ok=inv1:20\n"
+            + "hand-over div-zero=inv1:caught:DIVISION-BY-ZERO\n"
+            + "hand-over po=inv1:po=0\n"
+            + "hand-over auto-elem=inv1:16\n"
+            + "dtor hand-over-recv\n"
+            + "dtor hand-over-recv-unsafe\n"
+            + "hand-over param-recv=41:41\n";
     }
 
     testModes() {
@@ -138,61 +153,71 @@ class OwningStaticContextTest inherits QUnit::Test {
         assertEq(0, rc, "qcc -O3: " + out);
         string ir = ReadOnlyFile::readTextFile(ir_path);
 
-        # 1. Scalar-arg call to FinalStatic::sf() omits qore_rt_try_enter_native_method_v1 while using .own.10
+        # the calls that give a temporary to a parameter with a declared type bind it and call no owning entry
+        foreach string name in (("FinalStatic___static_sf", "Box__consume")) {
+            assertTrue(ir.regex("(?m)^define [^@\\n]*@\"?" + name + "_"), name + "() is in the dump");
+        }
+        assertFalse(ir =~ /call [^@\n]*@"?(FinalStatic___static_sf|Box__consume)_[^ ("]*\.own\./,
+            "the calls with temporaries for typed parameters bind them");
+
+        # 1. Scalar-arg call to FinalStatic::hsf() omits qore_rt_try_enter_native_method_v1 while using .own.110
         list<string> scalar_bodies = codeBodies(
-            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__testScalarCall_[^\n]*\n[\s\S]*?)^\}/gm);
-        assertTrue(scalar_bodies.size() > 0, "found Invoker::testScalarCall in IR");
+            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__handOverScalar_[^\n]*\n[\s\S]*?)^\}/gm);
+        assertTrue(scalar_bodies.size() > 0, "found Invoker::handOverScalar in IR");
         foreach string body in (scalar_bodies) {
-            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
-                "testScalarCall calls owning entry FinalStatic::sf.own.10");
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_hsf_[^ ("]*\.own\.110"?\(/,
+                "handOverScalar calls owning entry FinalStatic::hsf.own.110");
             assertFalse(body =~ /qore_rt_try_enter_native_method_v1/,
-                "testScalarCall omits qore_rt_try_enter_native_method_v1");
+                "handOverScalar omits qore_rt_try_enter_native_method_v1");
             assertFalse(body =~ /qore_rt_leave_native_method_v1/,
-                "testScalarCall omits qore_rt_leave_native_method_v1");
+                "handOverScalar omits qore_rt_leave_native_method_v1");
         }
 
-        # 2. Object-arg call to the SAME FinalStatic::sf() keeps qore_rt_try_enter_native_method_v1
+        # 2. Object-arg call to the SAME FinalStatic::hsf() keeps qore_rt_try_enter_native_method_v1
         list<string> obj_bodies = codeBodies(
-            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__testObjectCall_[^\n]*\n[\s\S]*?)^\}/gm);
-        assertTrue(obj_bodies.size() > 0, "found Invoker::testObjectCall in IR");
+            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__handOverObject_[^\n]*\n[\s\S]*?)^\}/gm);
+        assertTrue(obj_bodies.size() > 0, "found Invoker::handOverObject in IR");
         foreach string body in (obj_bodies) {
-            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
-                "testObjectCall calls owning entry FinalStatic::sf.own.10");
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_hsf_[^ ("]*\.own\.110"?\(/,
+                "handOverObject calls owning entry FinalStatic::hsf.own.110");
             assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
-                "testObjectCall keeps qore_rt_try_enter_native_method_v1 for non-scalar temporary");
+                "handOverObject keeps qore_rt_try_enter_native_method_v1 for non-scalar temporary");
         }
 
-        # 3. Throwing division body FinalStatic::sf_div() calls owning entry AND keeps qore_rt_try_enter_native_method_v1
+        # 3. Throwing division body FinalStatic::hsf_div() calls owning entry AND keeps
+        # qore_rt_try_enter_native_method_v1
         list<string> div_bodies = codeBodies(
-            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__testDivThrow_[^\n]*\n[\s\S]*?)^\}/gm);
-        assertTrue(div_bodies.size() > 0, "found Invoker::testDivThrow in IR");
+            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__handOverDivThrow_[^\n]*\n[\s\S]*?)^\}/gm);
+        assertTrue(div_bodies.size() > 0, "found Invoker::handOverDivThrow in IR");
         foreach string body in (div_bodies) {
-            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_div_[^ ("]*\.own\.10"?\(/,
-                "testDivThrow calls owning entry FinalStatic::sf_div.own.10");
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_hsf_div_[^ ("]*\.own\.110"?\(/,
+                "handOverDivThrow calls owning entry FinalStatic::hsf_div.own.110");
             assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
-                "testDivThrow keeps qore_rt_try_enter_native_method_v1 for throwing body");
+                "handOverDivThrow keeps qore_rt_try_enter_native_method_v1 for throwing body");
         }
 
-        # 4. Context-observing body FinalStatic::sf_po() calls owning entry AND keeps qore_rt_try_enter_native_method_v1
+        # 4. Context-observing body FinalStatic::hsf_po() calls owning entry AND keeps
+        # qore_rt_try_enter_native_method_v1
         list<string> po_bodies = codeBodies(
-            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__testParseOptions_[^\n]*\n[\s\S]*?)^\}/gm);
-        assertTrue(po_bodies.size() > 0, "found Invoker::testParseOptions in IR");
+            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__handOverParseOptions_[^\n]*\n[\s\S]*?)^\}/gm);
+        assertTrue(po_bodies.size() > 0, "found Invoker::handOverParseOptions in IR");
         foreach string body in (po_bodies) {
-            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_po_[^ ("]*\.own\.1"?\(/,
-                "testParseOptions calls owning entry FinalStatic::sf_po.own.1");
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_hsf_po_[^ ("]*\.own\.11"?\(/,
+                "handOverParseOptions calls owning entry FinalStatic::hsf_po.own.11");
             assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
-                "testParseOptions keeps qore_rt_try_enter_native_method_v1 for context-observing body");
+                "handOverParseOptions keeps qore_rt_try_enter_native_method_v1 for context-observing body");
         }
 
-        # 5. Unproven auto-element MakeList call FinalStatic::sf((0, get_auto_val()), 6) calls .own.10 AND keeps context
+        # 5. Unproven auto-element MakeList call FinalStatic::hsf((0, get_auto_val()), KL, i) calls .own.110 AND keeps
+        # context
         list<string> auto_bodies = codeBodies(
-            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__testAutoElemCall_[^\n]*\n[\s\S]*?)^\}/gm);
-        assertTrue(auto_bodies.size() > 0, "found Invoker::testAutoElemCall in IR");
+            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*Invoker__handOverAutoElem_[^\n]*\n[\s\S]*?)^\}/gm);
+        assertTrue(auto_bodies.size() > 0, "found Invoker::handOverAutoElem in IR");
         foreach string body in (auto_bodies) {
-            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
-                "testAutoElemCall calls owning entry FinalStatic::sf.own.10");
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_hsf_[^ ("]*\.own\.110"?\(/,
+                "handOverAutoElem calls owning entry FinalStatic::hsf.own.110");
             assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
-                "testAutoElemCall keeps qore_rt_try_enter_native_method_v1 for non-scalar-proven element");
+                "handOverAutoElem keeps qore_rt_try_enter_native_method_v1 for non-scalar-proven element");
         }
 
         # 6. Varargs extra-arg call FinalStatic::sf1((1, 2), new Tracer(...)) routes through consume_args binder
@@ -206,15 +231,15 @@ class OwningStaticContextTest inherits QUnit::Test {
                 "testExtraArg routes through consume_args runtime binder");
         }
 
-        # 7. Parameterized receiver call Box<int>::consume() calls owning entry AND enters native method context
+        # 7. Parameterized receiver call Box<int>::consumeBeside() calls owning entry AND enters native method context
         list<string> param_bodies = codeBodies(
-            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*testParameterizedReceiver[^\n]*\n[\s\S]*?)^\}/gm);
-        assertTrue(param_bodies.size() > 0, "found testParameterizedReceiver in IR");
+            ir =~ x/^(define [^\n@]*@"?[^ ("\n]*handOverParameterizedReceiver[^\n]*\n[\s\S]*?)^\}/gm);
+        assertTrue(param_bodies.size() > 0, "found handOverParameterizedReceiver in IR");
         foreach string body in (param_bodies) {
-            assertTrue(body =~ /call [^@\n]*@"?Box__consume_[^ ("]*\.own\.1"?\(/,
-                "testParameterizedReceiver calls owning entry Box::consume.own.1");
+            assertTrue(body =~ /call [^@\n]*@"?Box__consumeBeside_[^ ("]*\.own\.11"?\(/,
+                "handOverParameterizedReceiver calls owning entry Box::consumeBeside.own.11");
             assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
-                "testParameterizedReceiver enters qore_rt_try_enter_native_method_v1");
+                "handOverParameterizedReceiver enters qore_rt_try_enter_native_method_v1");
         }
     }
 
@@ -225,23 +250,25 @@ class OwningStaticContextTest inherits QUnit::Test {
         {
             File f();
             f.open2(rsrc, O_CREAT | O_WRONLY | O_TRUNC);
+            # the constant list has a proven type, so that the calls hand their temporaries over to the fast entries
             f.write("%modern\n%no-filesystem\n"
+                + "const list<auto> KL = (1, 2);\n"
                 + "final class Restricted {\n"
-                + "    static int check(list<auto> l) {\n"
+                + "    static int check(any a, list<auto> l) {\n"
                 + "        l = ();\n"
                 + "        return (get_parse_options() & PO_NO_FILESYSTEM) ? 1 : 0;\n"
                 + "    }\n"
-                + "    static int probeFs(list<auto> l) {\n"
+                + "    static int probeFs(any a, list<auto> l) {\n"
                 + "        l = ();\n"
                 + "        return call_function('is_dir', '/') ? 1 : 0;\n"
                 + "    }\n"
                 + "}\n"
                 + "int sub run_check(int x) {\n"
-                + "    return Restricted::check((x, 2));\n"
+                + "    return Restricted::check((x, 2), KL);\n"
                 + "}\n"
                 + "string sub run_fs(int x) {\n"
                 + "    try {\n"
-                + "        Restricted::probeFs((x, 2));\n"
+                + "        Restricted::probeFs((x, 2), KL);\n"
                 + "        return 'allowed';\n"
                 + "    } catch (hash<ExceptionInfo> ex) {\n"
                 + "        return ex.err;\n"
@@ -269,8 +296,8 @@ class OwningStaticContextTest inherits QUnit::Test {
                     ir =~ x/^(define [^\n@]*@"?[^ ("\n]*run_check[^\n]*\n[\s\S]*?)^\}/gm);
                 assertTrue(check_bodies.size() > 0, "found run_check in restricted IR");
                 foreach string body in (check_bodies) {
-                    assertTrue(body =~ /call [^@\n]*@"?Restricted___static_check_[^ ("]*\.own\.1"?\(/,
-                        "restricted run_check calls owning entry Restricted::check.own.1");
+                    assertTrue(body =~ /call [^@\n]*@"?Restricted___static_check_[^ ("]*\.own\.11"?\(/,
+                        "restricted run_check calls owning entry Restricted::check.own.11");
                     assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
                         "restricted run_check keeps qore_rt_try_enter_native_method_v1");
                 }
@@ -300,13 +327,14 @@ class OwningStaticContextTest inherits QUnit::Test {
                 + "    license = \"MIT\";\n"
                 + "}\n"
                 + "public namespace OwningCtxMod {\n"
+                + "    const list<auto> KL = (1, 2);\n"
                 + "    public class ModTracer {\n"
                 + "        private { int x; }\n"
                 + "        constructor() { x = 1; }\n"
                 + "        destructor() { x = 0; }\n"
                 + "    }\n"
                 + "    public final class ModStatic {\n"
-                + "        static int sf_mod(list<auto> l, int i) {\n"
+                + "        static int sf_mod(any a, list<auto> l, int i) {\n"
                 + "            l = ();\n"
                 + "            try {\n"
                 + "                call_function(\"is_dir\", \"/\");\n"
@@ -317,13 +345,13 @@ class OwningStaticContextTest inherits QUnit::Test {
                 + "        }\n"
                 + "    }\n"
                 + "    public class ModBase {\n"
-                + "        int take(list<auto> l) {\n"
+                + "        int take(any a, list<auto> l) {\n"
                 + "            l = ();\n"
                 + "            return 11;\n"
                 + "        }\n"
                 + "    }\n"
                 + "    public string sub run_from_module(code cb) {\n"
-                + "        int mod_res = ModStatic::sf_mod((0, new ModTracer()), 5);\n"
+                + "        int mod_res = ModStatic::sf_mod((0, new ModTracer()), KL, 5);\n"
                 + "        int host_po = cb();\n"
                 + "        int after_po = 0;\n"
                 + "        try {\n"
@@ -335,7 +363,7 @@ class OwningStaticContextTest inherits QUnit::Test {
                 + "    }\n"
                 + "    public string sub call_take(ModBase b) {\n"
                 + "        try {\n"
-                + "            return string(b.take((0, new ModTracer())));\n"
+                + "            return string(b.take((0, new ModTracer()), KL));\n"
                 + "        } catch (hash<ExceptionInfo> ex) {\n"
                 + "            return ex.err;\n"
                 + "        }\n"
@@ -348,19 +376,20 @@ class OwningStaticContextTest inherits QUnit::Test {
             f.open2(drv_src, O_CREAT | O_WRONLY | O_TRUNC);
             f.write("%modern\n%no-child-restrictions\n"
                 + "%requires OwningCtxMod\n"
+                + "const list<auto> HostKL = (1, 2);\n"
                 + "class HostTracer {\n"
                 + "    private { int x; }\n"
                 + "    constructor() { x = 1; }\n"
                 + "    destructor() { x = 0; }\n"
                 + "}\n"
                 + "final class HostStatic {\n"
-                + "    static int sf_po(list<auto> l) {\n"
+                + "    static int sf_po(any a, list<auto> l) {\n"
                 + "        l = ();\n"
                 + "        return (get_parse_options() & PO_NO_FILESYSTEM) ? 1 : 0;\n"
                 + "    }\n"
                 + "}\n"
                 + "int sub host_cb() {\n"
-                + "    return HostStatic::sf_po((0, new HostTracer()));\n"
+                + "    return HostStatic::sf_po((0, new HostTracer()), HostKL);\n"
                 + "}\n"
                 + "string sub test_override() {\n"
                 + "    Program rp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);\n"
@@ -403,8 +432,8 @@ class OwningStaticContextTest inherits QUnit::Test {
             mod_ir =~ x/^(define [^\n@]*@"?[^ ("\n]*run_from_module[^\n]*\n[\s\S]*?)^\}/gm);
         assertTrue(mod_bodies.size() > 0, "found run_from_module in module IR");
         foreach string body in (mod_bodies) {
-            assertTrue(body =~ /call [^@\n]*@"?[^ ("\n]*ModStatic___static_sf_mod_[^ ("]*\.own\.10"?\(/,
-                "module run_from_module calls owning entry ModStatic::sf_mod.own.10");
+            assertTrue(body =~ /call [^@\n]*@"?[^ ("\n]*ModStatic___static_sf_mod_[^ ("]*\.own\.110"?\(/,
+                "module run_from_module calls owning entry ModStatic::sf_mod.own.110");
             assertTrue(body =~ /call [^@\n]*@qore_rt_try_enter_native_method_v1\(/,
                 "module run_from_module calls qore_rt_try_enter_native_method_v1");
         }

@@ -30,6 +30,8 @@ class AotArgReleaseFrameTest inherits QUnit::Test {
         #! the output of the AST interpreter
         const Expected = "rel a [\"Rec::destructor\", \"take\", \"case_other_module\"]\n"
             "other module: 1\n"
+            "rel o [\"Rec::destructor\", \"take_object\", \"case_object_parameter\"]\n"
+            "object parameter: 1\n"
             "rel r++ [\"Rec::destructor\", \"recurse\", \"recurse\", \"recurse\", \"case_recursive\"]\n"
             "rel r+ [\"Rec::destructor\", \"recurse\", \"recurse\", \"case_recursive\"]\n"
             "rel r [\"Rec::destructor\", \"recurse\", \"case_recursive\"]\n"
@@ -87,7 +89,8 @@ class AotArgReleaseFrameTest inherits QUnit::Test {
                     env(mod_dir), qcc_bin, opt, qmod, sourceModuleDir(), name));
                 assertTrue(is_file(qmod), sprintf("%s: qcc compiles %s: %s", opt, name, out));
                 if (name == "ArgFrameUser") {
-                    # the case of another module is a native call of its fast entry
+                    # the case of another module is a native call of its fast entry: the parameter of take() is auto,
+                    # which takes a new object without a check of its type (a parameter with a type does not)
                     assertNeq(-1, out.find("qore_rt_try_get_cross_module_fast_entry"),
                         sprintf("%s: %s calls ArgFrameMod::take() natively", opt, name));
                 }

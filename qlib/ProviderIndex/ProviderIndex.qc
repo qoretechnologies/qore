@@ -1784,7 +1784,21 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         hash<auto> rv;
         rv{key} = base;
         if (type !== AbstractDataProviderTypeMap{base}) {
-            rv{key + "_info"} = signature_keys.replace(type.getInfo());
+            hash<DataTypeInfo> info;
+            try {
+                info = type.getInfo();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "DATA-TYPE-INFO-ERROR") {
+                    rethrow;
+                }
+                # A graph already has stable keys. Renaming just its unique_key members would
+                # separate them from the corresponding type_ref and table keys.
+                hash<DataTypeGraphInfo> graph = type.getInfoGraph();
+                graph.type.type_graph = graph.types;
+                rv{key + "_info"} = graph.type;
+                return rv;
+            }
+            rv{key + "_info"} = signature_keys.replace(info);
         }
         return rv;
     }

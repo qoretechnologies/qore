@@ -33,14 +33,14 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.7
+%requires HttpServerUtil >= 1.30
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) Logger >= 1.12
 %requires reflection
 
 module RestHandler {
-    version = "1.25";
+    version = "1.29";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -362,6 +362,7 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     the arguments also when it has a declared name, with the value of the body where the query parameter of that
     name was withheld (an argument of the path of that name is not given then).  A schema validator of a restricted
     %Program is hosted code as the REST classes are: it parses the request without its credentials.
+    A body that is read late is checked with the same values as other bodies.
     The filter applies to the REST classes that the base class dispatches; a handler class of restricted code that
     overrides @ref RestHandler::RestHandler::handleRequest() "handleRequest()" gets what the HTTP server gives it.  The
     trusted code of a subclass of the REST handler gets the raw request with
@@ -568,6 +569,23 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_29 RestHandler v1.29
+    - a class can inherit another HTTP request handler and a @ref RestHandler::RestHandler "RestHandler" in any order:
+      a persistent session serves the same requests on its thread, and the handler gets the same socket and the same
+      treatment whatever the order of its parent classes
+
+    @section rh_1_28 RestHandler v1.28
+    - a request whose body is read after the dispatch is validated with its credentials if the REST class gets the
+      request without them (see @ref rest_request_credentials): a request with a required cookie parameter, for
+      example, was refused with status 400 (Bad Request).  The class still gets no credentials, and no answer about
+      the body quotes them
+
+    @section rh_1_27 RestHandler v1.27
+    - the header parameters of a request whose body is read after the dispatch, such as a chunked HTTP/1.1 body, are
+      validated with the body as they were received: a header parameter whose value is a document, such as a JSON
+      document in an OpenAPI 3 \c content declaration, was refused with status 400 (Bad Request) or had another value
+      in the validation
 
     @section rh_1_25 RestHandler v1.25
     - a REST class that is called directly and without arguments takes them from the message with the field \c action if
@@ -880,6 +898,12 @@ thread_local *list<*hash<auto>> rest_stream_body_info;
     RestHandler::handleExternalRequest() from its \c path argument), so that getRestClassArgs() decides where an
     argument came from with the query that the arguments were parsed from, never with a request context, which can
     be filtered already or come from another request
+
+    RestHandler::handleRequest() also records the header of the request as received (\c received_hdr) and with the
+    values of the schema validator (\c parsed_hdr), and the path that it parsed (\c parsed_path) of the raw request
+    target (\c raw_path); RestHandler::getRestClassContext() adds the names of the header fields and of the query
+    parameters that it withheld from a REST class (\c withheld), and those of the header fields that it did not give
+    as they were (\c changed).  They are for RestHandler::processRequestBody()
 */
 thread_local *list<hash<auto>> rest_query_args;
 
@@ -890,6 +914,85 @@ thread_local *list<hash<auto>> rest_query_args;
     \c cx.query_log_mask automatically re-masks.
 */
 thread_local *list<hash<auto>> rest_masked_args_cache;
+
+#! The number of the requests that REST handlers dispatch on the thread, one in the other
+/** Not public: only the outermost request chooses the classes for the thread that it runs on (see
+    @ref rest_check_session_code()); a request that code of it makes, also with RestHandler::handleExternalRequest(), is
+    a part of it
+*/
+thread_local int rest_request_depth;
+
+#! The outermost request on the thread and the classes chosen for it (see @ref rest_check_session_code())
+/** Not public: made for each request by RestHandler::handleRequest()
+*/
+class RestSessionCall {
+    public {
+        #! the handler of the request
+        RestHandler handler;
+        #! the handler's schema validator if it is of a restricted %Program
+        *AbstractRestSchemaValidator validator;
+        #! the classes chosen for the request until now
+        list<AbstractRestClass> classes = ();
+        #! the names that led to them (see rest_get_session_name())
+        string path = "";
+        #! True if the first one of these names is that of a class registered with the handler
+        bool registered = False;
+        #! True once the object chosen for the request has returned a stream handler for it
+        bool has_stream = False;
+        #! how many choices of an object have not been made: one for the request, and one for each lookup of a class
+        #! below another class; a request that ends without its choice, or a lookup without a result, leaves its own
+        int open_choices = 1;
+        #! True from right before the handler dispatches the request until its dispatchRequest() has started
+        bool dispatching = False;
+    }
+
+    constructor(RestHandler handler, *AbstractRestSchemaValidator validator) {
+        self.handler = handler;
+        self.validator = validator;
+    }
+}
+
+thread_local *RestSessionCall rest_session_call;
+
+#! The calls that the handlers of the requests on the thread have noted, the innermost last
+/** Not public: no code outside of the module gets such an object; an outermost request has no value in the list
+    (see AbstractHttpRequestHandler::enterSessionCall())
+*/
+thread_local *list<*object> rest_session_calls;
+
+#! Returns the innermost of these calls; nothing if there is none, or for an outermost request
+*object sub rest_get_noted_call() {
+    return rest_session_calls ? rest_session_calls[rest_session_calls.size() - 1] : NOTHING;
+}
+
+#! Notes that an object is to be chosen for the outermost request on the thread, or that one was chosen
+nothing sub rest_note_session_choice(bool chosen) {
+    if (rest_request_depth == 1 && rest_session_call) {
+        rest_session_call.open_choices += chosen ? -1 : 1;
+    }
+}
+
+#! Notes that a handler dispatches a request; only the dispatch of the outermost request on the thread makes its choice
+/** A class can inherit the handler class and dispatch with an object of its own: this is a choice more
+*/
+nothing sub rest_note_session_dispatch(RestHandler handler) {
+    if (rest_request_depth != 1 || !rest_session_call) {
+        return;
+    }
+    if (rest_session_call.dispatching && handler === rest_session_call.handler) {
+        rest_session_call.dispatching = False;
+    } else {
+        rest_note_session_choice(False);
+    }
+}
+
+#! Returns a name in the path of a request as it is compared for persistent sessions
+/** Not public: with a \c "/" before it, so that an empty name counts, and in hexadecimal, so that a name can have any
+    character or byte
+*/
+string sub rest_get_session_name(string name) {
+    return "/" + name.toHex();
+}
 
 string sub rest_get_masked_args_log_string(RestHandler rh, *hash<auto> cx, *hash<auto> args) {
     if (rest_masked_args_cache) {
@@ -1599,6 +1702,8 @@ public namespace RestHandler {
         private {
             RestHandler::AbstractRestStreamRequestHandler stream;
             bool deserialized;
+            #! True if the handler's persistence is that of another owner's request, which this stream does not end
+            bool keep_session = False;
         }
 
         #! creates the object with the given attributes
@@ -1614,6 +1719,8 @@ public namespace RestHandler {
                     handler.notifyClosed(c);
                     handler.setPersistent();
                 }
+            } else {
+                keep_session = HttpServer::AbstractHttpRequestHandler::isSessionOfOther(handler);
             }
 
             # set timeout if applicable
@@ -1644,7 +1751,7 @@ public namespace RestHandler {
 
         #! destroys the object and updates the request handler about the status of the persistent connection
         destructor() {
-            if (handler.isPersistent() && !stream.isPersistent()) {
+            if (!keep_session && handler.isPersistent() && !stream.isPersistent()) {
                 handler.notifyClosed();
                 handler.setPersistent(False);
             }
@@ -1746,8 +1853,86 @@ public namespace RestHandler {
             "code": 500,
             "body": sprintf("the REST request is refused: %s of a restricted Program would get the connection's socket; "
                 "a trusted handler that hands its requests to code that is not trusted calls "
-                "HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() in its constructor", obj.className()),
+                "HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() in its constructor",
+                get_class_name(obj)),
             "close": True,
+        };
+    }
+
+    #! Returns the response that refuses the outermost request on the thread if a class cannot serve it there; nothing if it can
+    /** The thread of a persistent session serves only the requests of the owners that opened the session; the class of
+        another owner can still be chosen there if a class was replaced or removed after the server decided about the
+        thread (see AbstractHttpRequestHandler::allowSessionCode()).  A schema validator of a restricted %Program
+        chooses the path, so it counts as the classes do as soon as a class is chosen.
+
+        @param cls the class that was chosen, before any code of it runs; no value before a method is called
+        @param name the name in the path that the class was chosen for
+        @param registered @ref True "True" if a class is registered under this name
+    */
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_code(*AbstractRestClass cls, string name = "",
+            bool registered = False) {
+        if (rest_request_depth != 1 || !rest_session_call) {
+            if (cls) {
+                HttpServer::AbstractHttpRequestHandler::noteSessionCall(rest_get_noted_call(), (cls,));
+            }
+            return;
+        }
+        if (cls) {
+            if (!rest_session_call.classes) {
+                rest_session_call.registered = registered;
+            }
+            rest_session_call.classes += (cls,);
+            rest_session_call.path += rest_get_session_name(name);
+            rest_note_session_choice(True);
+        }
+        list<auto> objects = rest_session_call.classes && rest_session_call.validator
+            ? rest_session_call.classes + (rest_session_call.validator,)
+            : rest_session_call.classes;
+        if (HttpServer::AbstractHttpRequestHandler::allowSessionCode(rest_session_call.handler, objects, !cls,
+                rest_session_call.path, rest_session_call.registered)) {
+            return;
+        }
+        rest_session_call.handler.logInfo("the request is refused: the code that would serve it is not that of the "
+            "persistent session of the connection");
+        return rest_make_session_refusal(503, "the request was not executed; send it again on another connection");
+    }
+
+    #! Returns the response that refuses the outermost request on the thread if a stream cannot serve it, if so
+    /** The method that returned the stream handler has run, so the client is not told to send the request again (see
+        AbstractHttpRequestHandler::allowSessionStream())
+
+        The stream handler is that of the request only if the object chosen for the request returned it; that of any
+        other object, which code called for the request has dispatched, gets no persistence if it is another owner's
+
+        @param cls the object that returned the stream handler
+        @param stream the stream handler, before any method of it is called
+    */
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_stream(AbstractRestClass cls,
+            AbstractRestStreamRequestHandler stream) {
+        if (rest_request_depth != 1 || !rest_session_call) {
+            HttpServer::AbstractHttpRequestHandler::noteSessionCall(rest_get_noted_call(), (stream,));
+            return;
+        }
+        if (!rest_session_call.open_choices
+                && cls === (rest_session_call.classes.last() ?? rest_session_call.handler)) {
+            rest_session_call.has_stream = True;
+        }
+        if (HttpServer::AbstractHttpRequestHandler::allowSessionStream(rest_session_call.handler, stream,
+                rest_session_call.path)) {
+            return;
+        }
+        rest_session_call.handler.logInfo("the request is refused: the stream handler that would serve it is not of an "
+            "owner of the persistent session of the connection");
+        return rest_make_session_refusal(409, "the request was refused after a part of it was executed");
+    }
+
+    #! Returns the response to a request that the thread of a persistent session does not serve
+    hash<HttpServer::HttpHandlerResponseInfo> sub rest_make_session_refusal(int code, string text) {
+        return <HttpServer::HttpHandlerResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": text,
+            "raw_response": True,
         };
     }
 
@@ -1913,6 +2098,18 @@ public namespace RestHandler {
             return cls && class_hash{name} === cls ? cls : NOTHING;
         }
 
+        #! Returns True if the object was added to a REST class with @ref addClass() under the given name
+        /** For the code of @ref RestHandler, which cannot call a private method of a REST class that is no handler.  It
+            tells only that, and gives out no object, as any class that inherits this one can call it for any REST class
+
+            @param cls the REST class that can have the other one
+            @param name the name of the other one
+            @param sub_class the object that @ref class_hash of \a cls has under the name
+        */
+        private static bool isAddedClass(AbstractRestClass cls, string name, AbstractRestClass sub_class) {
+            return cls.rest_classes{name} === sub_class;
+        }
+
         #! Returns the classes that were added with @ref addClass() and are in service
         /** Private, as the objects belong to the code that added them; a class that inherits this one can call it, also
             one of a sandboxed %Program, and gets no more than @ref class_hash has
@@ -2017,8 +2214,21 @@ public namespace RestHandler {
             This method first looks for a static subclass added with @ref addClass(), and then if no match is found
             calls @ref subClassImpl() for a potential dynamic lookup.
 
-            @note it's recommended to reimplement subClassImpl() instead of this method to leave the static subclass
-            lookup in place
+            @note
+            - it's recommended to reimplement subClassImpl() instead of this method to leave the static subclass
+              lookup in place
+            - the thread of a persistent session belongs to the class registered with addClass() under the name in the
+              path (see @ref HttpServer::AbstractHttpRequestHandler::isSessionCode()
+              "AbstractHttpRequestHandler::isSessionCode()"): if this method returns a class of another owner in its
+              place, or for a name that no class is registered under, the persistence that the request sets is not
+              granted, and on the thread of a session the request is answered with \c 503
+            - a class that an overridden handleRequest() hands the request to counts as the code of the class that does
+              it.  Code that gives out the classes of different owners in this way lets their requests on one connection
+              share the thread of a session, and it is responsible for keeping them apart
+            - a stream handler of another owner that a class returns is an owner of the session that it opens, which
+              has only the requests for the path of the class and the paths below it (see
+              @ref HttpServer::AbstractHttpRequestHandler::setPersistent()
+              "AbstractHttpRequestHandler::setPersistent()")
          */
         *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
             # NOTE: the comparison of getServedClass(), written out as this runs for each segment of a request's path: a
@@ -2047,11 +2257,18 @@ public namespace RestHandler {
             - A class that is returned runs under the sandbox of the object that returns it and under that of its own
               object.  Code that must know the %Program that it runs for must not rely on
               @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
+            - see the note of subClass() about classes of different owners and the thread of a persistent session
          */
         *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
         }
 
         #! this method is called by the RestHandler class to match the right object with incoming requests
+        /** @note a class that overrides this method and hands a request to another class than the one registered under
+            the name in the path is responsible for keeping the classes of different owners apart: the thread of a
+            persistent session belongs to the registered class (see the note of subClass()).  A stream handler of
+            another owner that a method of the other class returns is served, but the persistence that it sets is not
+            granted; on the thread of a session it is compared as any other.
+        */
         hash<HttpServer::HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh,
                 Socket s, *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
             if (!args && cx.body.typeCode() == NT_HASH) {
@@ -2072,6 +2289,8 @@ public namespace RestHandler {
                 cx += {
                     "arg_path": cl,
                 };
+                # ends when a class was found (see rest_check_session_code())
+                rest_note_session_choice(False);
                 *AbstractRestClass cls = subClass(cname, cx, args);
                 if (!cls) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
@@ -2079,6 +2298,9 @@ public namespace RestHandler {
                     if (!cl && (!args.action || !rh.usesActionArgument())) {
                         string mname = (mn == "options" ? mn : sprintf("%s%s%s", mn, cname[0].upr(), cname[1..]));
                         if (RestActions::isAction(self, mname, rh)) {
+                            if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code()) {
+                                return refused;
+                            }
                             return cast<hash<HttpHandlerResponseInfo>>(dispatch(rh, mname, args, cx));
                         }
                     }
@@ -2088,6 +2310,12 @@ public namespace RestHandler {
                             rest_get_masked_args_log_string(rh, cx, args));
                     }
                     return unknownSubClassError(cname, cx, args);
+                }
+
+                # decided before any code of the class runs
+                if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code(cls, cname,
+                        exists getServedClass(cname))) {
+                    return refused;
                 }
 
                 # INVARIANT: arguments of a log message are masked and formatted only if it will be logged
@@ -2113,6 +2341,9 @@ public namespace RestHandler {
             if (rh.isLogDebugEnabled()) {
                 rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
                     rest_get_masked_args_log_string(rh, cx, args));
+            }
+            if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code()) {
+                return refused;
             }
             return dispatchStream(listener, rh, s, mn, args, cx);
         }
@@ -2338,6 +2569,10 @@ public namespace RestHandler {
                 }
                 rethrow;
             }
+            # decided before any method of the stream handler is called, also streamError() below
+            if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_stream(self, rsh)) {
+                return refused;
+            }
             try {
                 # For HTTP/2/3 with Connect protocol streaming (content-type
                 # application/connect+*), the body was pre-read and saved in
@@ -2429,13 +2664,13 @@ public namespace RestHandler {
                     if (!brk) {
                         if (!hl) {
                             return cast<hash<HttpHandlerResponseInfo>>(RestHandler::make501("REST class %y (%s) does "
-                                "not implement method %y", name(), self.className(),
+                                "not implement method %y", name(), get_class_name(self),
                                 cx.orig_method ? cx.orig_method : mn));
                         }
 
                         string ml = foldl $1 + "," + $2, hl;
                         string desc = sprintf("HTTP method %s is unimplemented in REST class %y (%s::%s())",
-                            cx.hdr.method, name(), self.className(), mn);
+                            cx.hdr.method, name(), get_class_name(self), mn);
                         if (cx.orig_method)
                             desc += sprintf(" REST action method %y", cx.orig_method);
                         desc += sprintf(", available methods: %s", ml);
@@ -2570,13 +2805,30 @@ public namespace RestHandler {
             hash<string, bool> logs_by_itself();
             #! more keys of the request context that the REST classes get; see setRestContextKeys()
             *list<string> rest_context_keys;
+            #! True once the constructor has given the check of the persistent sessions to the server's base class
+            /** Until then no request is dispatched, also if the constructor of another parent class of a subclass has
+                given the object to a server
+            */
+            bool rest_ready = False;
+
+            #! the answer until then
+            const NotReadyText = "the request was not executed; the handler is not ready";
+        }
+
+        #! Returns the objects whose code a handler runs; see getHostedRestObjects()
+        /** Static, with the handler as an argument, for the same reasons as checkSessionOwners()
+
+            @throw RUNTIME-CAST-ERROR the handler does not give access to its RestHandler: it cannot be decided
+        */
+        private:internal static list<object> getHostedObjectsOf(object handler) {
+            return cast<RestHandler>(handler).getHostedRestObjects();
         }
 
         #! Returns the REST classes and the schema validator of the handler, whose code it runs (qore#7305, qore#9161)
         /** A REST class or a schema validator of a sandboxed Program makes the handler's code get the socket of its
             HTTP/1.x request (see @ref httpserver_handler_socket)
         */
-        private list<object> hostedObjects() {
+        private:internal list<object> getHostedRestObjects() {
             *hash<string, AbstractRestClass> classes = getServedClasses();
             return (classes ? classes.values() : ()) + (validator ? (validator,) : ());
         }
@@ -2591,9 +2843,11 @@ public namespace RestHandler {
         constructor(*HttpServer::AbstractAuthenticator auth)
                 : HttpServer::AbstractHttpRequestHandler(auth, True) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = new NullRestSchemaValidator();
+            rest_ready = True;
         }
 
         #! create the object optionally with the given HttpServer::AbstractAuthenticator and schema validator
@@ -2606,9 +2860,11 @@ public namespace RestHandler {
                 RestSchemaValidator::AbstractRestSchemaValidator validator)
                 : HttpServer::AbstractHttpRequestHandler(auth, True) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = validator;
+            rest_ready = True;
         }
 
         #! create the object optionally with the given Logger and authenticator
@@ -2622,9 +2878,11 @@ public namespace RestHandler {
         constructor(Logger::LoggerInterface logger, *HttpServer::AbstractAuthenticator auth)
                 : HttpServer::AbstractHttpRequestHandler(auth, True), LoggerWrapper(logger) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = new NullRestSchemaValidator(logger);
+            rest_ready = True;
         }
 
         #! create the object with the given Logger, authenticator, and schema validator
@@ -2638,11 +2896,13 @@ public namespace RestHandler {
                 RestSchemaValidator::AbstractRestSchemaValidator validator)
                 : HttpServer::AbstractHttpRequestHandler(auth, True), LoggerWrapper(logger) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             # the validator logs into the handler's logger in the handler's view of it, as it can be a schema that
             # other code shares or that is published and immutable (runInValidatorView(); qore#6947)
             self.validator = validator;
+            rest_ready = True;
         }
 
         #! Returns @ref True for body streaming with Connect or DataStream protocols
@@ -2733,6 +2993,21 @@ public namespace RestHandler {
             return validator;
         }
 
+        #! Notes that the handler serves a request that the code of the request on the thread makes; see
+        #! AbstractHttpRequestHandler::enterSessionCall()
+        private:internal *object beginNestedRequest() {
+            *object rv = AbstractHttpRequestHandler::enterSessionCall();
+            if (rv) {
+                # restricted code of the handler or of its schema validator serves the call as the classes do
+                foreach *object obj in ((self, validator)) {
+                    if (exists obj && AbstractHttpRequestHandler::objectIsRestricted(obj)) {
+                        AbstractHttpRequestHandler::noteSessionCall(rv, (obj,));
+                    }
+                }
+            }
+            return rv;
+        }
+
         #! processes REST API calls outside the HTTP server
         /** Requests will be dispatched to REST classes registered with this object
 
@@ -2760,6 +3035,19 @@ public namespace RestHandler {
             @since %RestHandler 1.2
          */
         auto handleExternalRequest(string method, string path, *hash<auto> body, hash<auto> cx = {}) {
+            if (!rest_ready) {
+                throw "REST-ERROR", NotReadyText, 503;
+            }
+            # a part of the request on the thread, if any, and never the outermost request of a server's dispatch
+            rest_request_depth += 2;
+            on_exit rest_request_depth -= 2;
+            *object session_call = beginNestedRequest();
+            push rest_session_calls, session_call;
+            on_exit {
+                pop rest_session_calls;
+                delete session_call;
+            }
+
             if (!Methods{method}) {
                 throw "UNKNOWN-REST-METHOD", sprintf("unsupported HTTP method %y given in REST call %y; known "
                     "methods: %y", method, RestHandler::pathWithoutQuery(path), Methods), 400;
@@ -2893,6 +3181,8 @@ public namespace RestHandler {
                     }
                 }
                 rcls = c;
+                # noted before any code of the class runs
+                AbstractHttpRequestHandler::noteSessionCall(session_call, (c,));
             }
 
             # dummy HttpListenerInterface object
@@ -2940,6 +3230,31 @@ public namespace RestHandler {
                 *data b) {
             #logDebug("REST DBG: cx: %Y", cx);
             #logDebug("REST DBG: hdr: %Y", hdr);
+            if (!rest_ready) {
+                return AbstractHttpRequestHandler::makeResponse(503, NotReadyText);
+            }
+
+            # only the outermost request on the thread chooses the classes for it (see rest_check_session_code())
+            bool outermost = !rest_request_depth;
+            ++rest_request_depth;
+            on_exit --rest_request_depth;
+            *object session_call = outermost ? NOTHING : beginNestedRequest();
+            push rest_session_calls, session_call;
+            on_exit {
+                pop rest_session_calls;
+                delete session_call;
+            }
+            if (outermost) {
+                rest_session_call = new RestSessionCall(self,
+                    AbstractHttpRequestHandler::objectIsRestricted(validator) ? validator : NOTHING);
+            }
+            on_exit if (outermost) {
+                on_exit remove rest_session_call;
+                # said on every exit: the session that the request opened is not that of a stream
+                if (!rest_session_call.has_stream) {
+                    AbstractHttpRequestHandler::allowSessionStream(self);
+                }
+            }
 
             auto body = b;
 
@@ -2956,6 +3271,8 @@ public namespace RestHandler {
             bool encoded_path = exists cx.raw_path;
             string path = getRequestPath(cx);
 
+            # the schema validator replaces the text of header parameters with their values in "hdr"
+            hash<auto> received_hdr = hdr;
             hash<RestRequestServerInfo> req;
             try {
                 if (body && isLogDebugEnabled()) {
@@ -3068,16 +3385,13 @@ public namespace RestHandler {
             if (ah.method =~ /^\//)
                 splice ah.method, 0, 1;
 
-            # get class chain
-            *list<string> cl;
+            # combine continuous "/" chars into a single one
             if (ah.method.val()) {
-                # combine continuous "/" chars into a single one
                 ah.method =~ s/\/\/+/\//g;
-                cl = ah.method.split("/");
-                if (encoded_path) {
-                    cl = map decode_url($1), cl;
-                }
             }
+
+            # get class chain
+            *list<string> cl = RestHandler::getClassPath(ah.method, encoded_path);
 
             # make a hash of "accept" values
             hash<auto> aih;
@@ -3122,7 +3436,16 @@ public namespace RestHandler {
                 # @ref rest_request_credentials), and so do all of them if the handler asks for it; the HTTP
                 # server's dispatch makes the raw request current
                 # the names of the arguments parsed from the query of the request target (qore#9161)
-                push rest_query_args, {"handler": self, "names": RestHandler::getQueryNames(ah.params)};
+                push rest_query_args, {
+                    "handler": self,
+                    "names": RestHandler::getQueryNames(ah.params),
+                    "received_hdr": received_hdr,
+                    "parsed_hdr": hdr,
+                    "parsed_path": path,
+                    "raw_path": cx.raw_path,
+                    "withheld": {},
+                    "changed": {},
+                };
                 on_exit pop rest_query_args;
                 push rest_masked_args_cache, {"handler": self, "valid": False};
                 on_exit pop rest_masked_args_cache;
@@ -3150,6 +3473,9 @@ public namespace RestHandler {
                 }
                 push rest_stream_body_info, stream_body_info;
                 on_exit pop rest_stream_body_info;
+                if (outermost) {
+                    rest_session_call.dispatching = True;
+                }
                 rv = dispatchRequest(listener, s, cl, mn, path, rcx, args);
             } catch (hash<ExceptionInfo> ex) {
                 string desc = !cx.debug
@@ -3313,6 +3639,7 @@ public namespace RestHandler {
         */
         final hash<auto> getRestClassContext(hash<auto> cx) {
             hash<HttpFilteredRequestInfo> filtered = filterRequestForHandler(cx, cx.hdr ?? {});
+            noteWithheld(filtered.withheld, RestHandler::getChangedFields(cx.hdr ?? {}, filtered.hdr));
             hash<auto> rcx = filtered.cx;
             # the handler's keys and the keys that the handler names: plain data only, never the server's objects or a
             # value that is or holds an object or code (qore#7303)
@@ -3435,8 +3762,18 @@ public namespace RestHandler {
         }
 
         #! Dispatches the request and returns the response
+        /** @note a class that overrides this method and dispatches a request without calling this one chooses the
+            object that serves the request itself: a stream handler of another owner that this object returns is
+            served, but the persistence that it sets is not granted (see
+            @ref HttpServer::AbstractHttpRequestHandler::setPersistent()
+            "AbstractHttpRequestHandler::setPersistent()")
+        */
         private hash<HttpHandlerResponseInfo> dispatchRequest(HttpListenerInterface listener, Socket s,
                 *list<string> class_list, string method_name, string path, hash<auto> cx, *hash<auto> args) {
+            if (!rest_ready) {
+                return RestHandler::makeResponse(503, NotReadyText);
+            }
+            rest_note_session_dispatch(self);
             AbstractRestClass rcls;
 
             # get initial class
@@ -3447,6 +3784,7 @@ public namespace RestHandler {
 
             if (!cls.val()) {
                 rcls = self;
+                rest_note_session_choice(True);
             } else {
                 *AbstractRestClass c = subClass(cls, cx, args);
                 if (!c) {
@@ -3457,6 +3795,7 @@ public namespace RestHandler {
                         if (RestActions::isAction(self, mname, self)) {
                             rcls = self;
                             method_name = mname;
+                            rest_note_session_choice(True);
                         }
                     }
 
@@ -3465,6 +3804,11 @@ public namespace RestHandler {
                     }
                 } else {
                     rcls = c;
+                    # decided before any code of the class runs
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code(c, cls,
+                            exists getServedClass(cls))) {
+                        return refused;
+                    }
                 }
             }
 
@@ -3543,11 +3887,8 @@ public namespace RestHandler {
             @since RestHandler 1.6.7
         */
         *hash<HttpHandlerResponseInfo> processRequestBody(reference<hash<auto>> cx, data body) {
-            hash<auto> hdr = cx.hdr;
             try {
-                cx.body = runInValidatorView(hash<RestRequestServerInfo> sub () {
-                    return parseRequestWithValidator(cx, hdr.method, getRequestPath(cx), body, \hdr);
-                }).body;
+                cx.body = parseLateBody(cx, body);
             } catch (hash<ExceptionInfo> ex) {
                 if (isLogDebugEnabled()) {
                     logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
@@ -3559,6 +3900,196 @@ public namespace RestHandler {
                 rethrow;
             }
             cx."orig-request-body" = body;
+        }
+
+        #! Returns the deserialized message body of a request whose body was read after the dispatch
+        /** If fields or query parameters of the request were withheld from the REST class, the request is parsed with
+            them, and refused if that parse fails.  The REST class can get the text of the error, so the request is
+            then parsed again as the class has it, only to compare the errors: if both are the same, the error is
+            given as it is, otherwise with a text that quotes nothing of the request.
+
+            private:internal, so that it cannot clash with a method of a subclass
+
+            @param cx the request context of the REST class
+            @param body the message body as received
+
+            @return the deserialized message body
+        */
+        private:internal auto parseLateBody(hash<auto> cx, data body) {
+            hash<auto> hdr = getHeaderToParse(cx.hdr);
+            string path = getRequestPath(cx);
+            *hash<auto> whole = getWholeRequest(cx, hdr, path);
+            if (!whole) {
+                return parseBodyWithHeader(cx, hdr, path, body);
+            }
+            string err = "";
+            string desc = "";
+            try {
+                return parseBodyWithHeader(whole.cx, whole.hdr, whole.path, body);
+            } catch (hash<ExceptionInfo> ex) {
+                if (isLogDebugEnabled()) {
+                    logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
+                }
+                err = ex.err;
+                desc = ex.desc;
+            }
+            try {
+                parseBodyWithHeader(cx, hdr, path, body);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == err && ex.desc == desc) {
+                    rethrow;
+                }
+            }
+            throw err, "the message body is not valid for the request";
+        }
+
+        #! Parses a request with the schema validator and returns the deserialized message body
+        private:internal auto parseBodyWithHeader(hash<auto> cx, hash<auto> received, string path, data body) {
+            hash<auto> hdr = received;
+            return runInValidatorView(hash<RestRequestServerInfo> sub () {
+                return parseRequestWithValidator(cx, hdr.method, path, body, \hdr);
+            }).body;
+        }
+
+        #! Returns the entry of the request that this handler dispatches on the thread, if any
+        /** @return the entry; @ref nothing outside a dispatch and in an internal call (handleExternalRequest())
+        */
+        private:internal *hash<auto> getDispatchEntry() {
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    return rest_query_args[i].received_hdr ? rest_query_args[i] : NOTHING;
+                }
+            }
+        }
+
+        #! Notes what the request filter withheld from a REST class of the request dispatched on the thread
+        /** The names are added to those noted before, as a request that is filtered again has less to withhold
+
+            @param names the names as in @ref HttpServer::HttpFilteredRequestInfo::withheld
+            @param changed the names from getChangedFields()
+        */
+        private:internal noteWithheld(list<string> names, list<string> changed) {
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    if (rest_query_args[i].received_hdr) {
+                        foreach string name in (names) {
+                            rest_query_args[i].withheld{name} = True;
+                        }
+                        foreach string name in (changed) {
+                            rest_query_args[i].changed{name} = True;
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+
+        #! Returns the names in lower case of the fields that a REST class does not get as they are, also those under
+        #! \c "headers"
+        /** @param hdr the header fields
+            @param given the fields that the class gets
+        */
+        private:internal static list<string> getChangedFields(hash<auto> hdr, hash<auto> given) {
+            list<string> rv = ();
+            foreach hash<auto> i in (hdr.pairIterator()) {
+                if (i.key == "headers" && i.value.typeCode() == NT_HASH && given.headers.typeCode() == NT_HASH) {
+                    rv += RestHandler::getChangedFields(i.value, given.headers);
+                } else if (!given.hasKey(i.key) || given{i.key} !== i.value) {
+                    rv += i.key.lwr();
+                }
+            }
+            return rv;
+        }
+
+        #! Returns the request with what was withheld from the REST class, for the schema validator only
+        /** Only if the context still has the method and the path that the REST class got, so that the validator
+            accepted the same fields for the same operation before the dispatch
+
+            @param cx the request context of the REST class
+            @param hdr the header to parse without the withheld fields
+            @param path the path of the context
+
+            @return the keys \c cx, \c hdr and \c path, or @ref nothing if nothing was withheld or if the context is
+            for another request
+        */
+        private:internal *hash<auto> getWholeRequest(hash<auto> cx, hash<auto> hdr, string path) {
+            *hash<auto> entry = getDispatchEntry();
+            if (!entry.withheld || hdr.method !== entry.received_hdr.method) {
+                return;
+            }
+            hash<auto> target = exists entry.raw_path ? {"raw_path": entry.raw_path} : {};
+            if (path != withholdQueryCredentials(target, entry.parsed_path)) {
+                return;
+            }
+            return {
+                "cx": cx + target,
+                "hdr": RestHandler::addWithheldFields(hdr, entry.received_hdr, entry.withheld),
+                "path": entry.parsed_path,
+            };
+        }
+
+        #! Returns header fields with the withheld ones as received, also under \c "headers"
+        /** The top level and "headers" are taken separately: a field that the REST class set at both is given as it is,
+            and one that it set at only one of them is added at the other as received.  The names are compared without
+            regard to case
+        */
+        private:internal static hash<auto> addWithheldFields(hash<auto> current, hash<auto> received,
+                hash<auto> withheld) {
+            hash<string, bool> names = (map {$1.lwr(): True}, keys current) ?? {};
+            hash<auto!> rv = current;
+            foreach hash<auto> i in (received.pairIterator()) {
+                if (i.key == "headers" && i.value.typeCode() == NT_HASH && current.headers.typeCode() == NT_HASH) {
+                    rv.headers = RestHandler::addWithheldFields(current.headers, i.value, withheld);
+                } else if (withheld{i.key.lwr()} && !names{i.key.lwr()}) {
+                    rv{i.key} = i.value;
+                }
+            }
+            return rv;
+        }
+
+        #! Returns the header of the request that is dispatched on the thread for the schema validator, which parses it
+        #! a second time with a body that was read after the dispatch
+        /** The fields that the first parse changed are given as received: a value cannot be parsed again.  A field that
+            other code changed after that is given as it is, and so is each field that the REST class
+            did not get as it was.
+
+            private:internal, so that it cannot clash with a method of a subclass
+
+            @param hdr the header in the request context
+
+            @return the header to parse
+        */
+        private:internal hash<auto> getHeaderToParse(hash<auto> hdr) {
+            *hash<auto> entry = getDispatchEntry();
+            return entry
+                ? RestHandler::restoreFields(hdr, entry.parsed_hdr, entry.received_hdr, entry.changed)
+                : hdr;
+        }
+
+        #! Returns header fields with those as received that still have the value that the schema validator gave them
+        /** The fields under \c "headers" are restored in the same way; a field that the validator added is removed
+
+            @param current the fields to return
+            @param parsed the fields after the first parse
+            @param received the fields before it
+            @param changed the names in lower case of the fields that are given as they are
+
+            @return the fields of \a current with the received values
+        */
+        private:internal static hash<auto> restoreFields(hash<auto> current, hash<auto> parsed, hash<auto> received,
+                hash<auto> changed) {
+            hash<auto!> rv = {};
+            foreach hash<auto> i in (current.pairIterator()) {
+                if (i.key == "headers" && i.value.typeCode() == NT_HASH && parsed.headers.typeCode() == NT_HASH) {
+                    rv{i.key} = RestHandler::restoreFields(i.value, parsed.headers, received.headers ?? {},
+                        changed);
+                } else if (changed{i.key.lwr()} || !parsed.hasKey(i.key) || parsed{i.key} !== i.value) {
+                    rv{i.key} = i.value;
+                } else if (received.hasKey(i.key)) {
+                    rv{i.key} = received{i.key};
+                }
+            }
+            return rv;
         }
 
         #! Returns @ref True "True" if the given error code is an error processing a request body or query
@@ -3610,6 +4141,117 @@ public namespace RestHandler {
         private:internal static string pathWithoutQuery(string path) {
             int i = path.find("?");
             return i == -1 ? path : path.substr(0, i);
+        }
+
+        #! Returns the names of the classes in the path of a request, for its dispatch and for servesSessionOwners()
+        /** @param path the path without its query and without a leading \c "/"
+            @param encoded @ref True "True" if the names in the path are percent-encoded
+
+            @return the names; the first one is empty if the path starts with another \c "/": the handler itself serves
+            an empty name and goes on with the names after it
+        */
+        private:internal static *list<string> getClassPath(*string path, bool encoded) {
+            if (!path.val()) {
+                return;
+            }
+            # combine continuous "/" chars into a single one
+            path =~ s/\/\/+/\//g;
+            list<string> rv = path.split("/");
+            return encoded ? (map decode_url($1), rv) : rv;
+        }
+
+        #! Returns the registered subclass of a REST class; no code of the class runs
+        /** A class that is stored in \c class_hash directly does not serve requests, so it does not count here either
+
+            @throw REST-ERROR the class is of a restricted %Program and has no \c class_hash member that can be read
+            without running a \c memberGate() method of the class
+        */
+        private:internal static *AbstractRestClass getRegisteredClass(AbstractRestClass cls, string name) {
+            if (SandboxManager::isFromRestrictedProgram(cls) && !inlist("class_hash", keys cls)) {
+                throw "REST-ERROR", sprintf("the REST class of class %y has no list of its classes",
+                    get_class_name(cls));
+            }
+            # the public list has the object; it counts only if the class of the lists says that it was added
+            *AbstractRestClass sub_class = cls.class_hash{name};
+            return sub_class && AbstractRestClass::isAddedClass(cls, name, sub_class) ? sub_class : NOTHING;
+        }
+
+        #! The check of a handler for its persistent sessions; see servesSessionOwners()
+        /** Static, with the handler as an argument, so that a copy of a handler is asked for its own classes.  The
+            method that it calls is private:internal: no method of a subclass, or of another parent class of it, is
+            called in its place.
+
+            @throw RUNTIME-CAST-ERROR the handler does not give access to its RestHandler: it cannot be decided
+        */
+        private:internal static bool checkSessionOwners(object handler, hash<auto> cx, string key) {
+            return cast<RestHandler>(handler).servesSessionOwners(cx, key);
+        }
+
+        #! Returns @ref True if the REST classes on the path of a request are of the owners of a persistent session
+        /** The classes are those registered with addClass(), of which no method is called.  What a method of a REST
+            class returns (subClass(), subClassImpl()) is not known here; the dispatch of the request compares it.
+
+            The schema validator of a restricted %Program chooses the path that a request is dispatched with, so the
+            classes are not known before: if the handler is of another %Program, persistence that its requests set is
+            not granted, and ends once the response has been sent.
+
+            See @ref HttpServer::AbstractHttpRequestHandler::servesSession()
+            "AbstractHttpRequestHandler::servesSession()"
+
+            @param cx the context of the request, with its \c raw_path and \c root_path
+            @param key the key of the owners of the session
+
+            @return @ref True if the owners of the classes on the path are exactly those of the key and the path is one
+            of the session, if a stream opened it; for a handler without registered classes, if the key names no other
+            owner of a class
+
+            @throw REST-ERROR it cannot be decided which classes serve the request
+            @throw HTTP-SERVER-ERROR the %Program of a class or of the handler is not known
+        */
+        private:internal bool servesSessionOwners(hash<auto> cx, string key) {
+            # only the handler's own code can serve the request, whatever path a schema validator gives; the path
+            # matters only for the session of a stream that a class returned which is not registered
+            if (!class_hash && AbstractHttpRequestHandler::sessionCodeMatches(self, (), key, "")) {
+                return True;
+            }
+            string path = getRequestPath(cx);
+            # a validator of restricted code can give the dispatch any path; the handler's own code decides about it
+            if (AbstractHttpRequestHandler::objectIsRestricted(validator)) {
+                *int id = SandboxManager::getSandboxedProgramId(self);
+                if (!exists id || id != SandboxManager::getSandboxedProgramId(validator)) {
+                    throw "REST-ERROR", "the schema validator is of a restricted Program, which gives the path";
+                }
+            }
+            # as the schema validators do: the base path is removed from the absolute path
+            string base = runInValidatorView(string sub () { return validator.getBasePath(); });
+            if (!path.startsWith("/")) {
+                path = "/" + path;
+            }
+            if (base.val() && base != "/" && path.startsWith(base)) {
+                splice path, 0, base.length();
+            }
+            *string method = parse_uri_query(path).method;
+            if (method.startsWith("/")) {
+                splice method, 0, 1;
+            }
+            *list<string> names = RestHandler::getClassPath(method, exists cx.raw_path);
+            # as in the dispatch, the handler serves an empty first name itself and goes on with the names after it
+            if (names && !names[0].val()) {
+                shift names;
+            }
+            list<AbstractRestClass> classes = ();
+            AbstractRestClass cls = self;
+            foreach string name in (names) {
+                *AbstractRestClass next = RestHandler::getRegisteredClass(cls, name);
+                if (!next) {
+                    break;
+                }
+                cls = next;
+                classes += (cls,);
+            }
+            string class_path = (foldl $1 + $2, (map rest_get_session_name($1), names)) ?? "";
+            return AbstractHttpRequestHandler::sessionCodeMatches(self, classes, key, class_path,
+                classes.size() > 0);
         }
 
         #! Returns the path of the request relative to the root path of the handler, with any query arguments

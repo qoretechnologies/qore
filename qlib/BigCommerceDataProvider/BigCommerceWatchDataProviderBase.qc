@@ -155,7 +155,7 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
     /** The addresses have no date, and the API can neither filter nor sort them, so every look reads all of them
 
         @throw WATCH-LIST-ERROR the list is not complete, or there are more than
-        @ref AbstractTimestampWatchDataProvider::MaxUndatedIds "MaxUndatedIds" addresses
+        \c MaxUndatedIds addresses
     */
     private list<hash<auto>> fetchCustomerAddresses() {
         list<hash<auto>> rv = ();

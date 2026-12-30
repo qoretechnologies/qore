@@ -8739,25 +8739,25 @@ public class DpqlTest inherits QUnit::Test {
             "big": 1e20n,
         };
         # float literals with number fields: the same result as the number literal would give
-        assertEq(2125n * 1.19n, evalDpql("@price * 1.19", rec));
+        assertEq(2528.75n, evalDpql("@price * 1.19", rec));
         assertEq("2528.75", evalDpql("@price * 1.19", rec).toString());
         assertEq(NT_NUMBER, evalDpql("@price * 1.19", rec).typeCode());
-        assertEq(2125n * 1.19n, evalDpql("1.19 * @price", rec));
-        assertEq(0.1n + 0.2n, evalDpql("@tenth + 0.2", rec));
+        assertEq(2528.75n, evalDpql("1.19 * @price", rec));
+        assertEq(0.3n, evalDpql("@tenth + 0.2", rec));
         assertEq("0.3", evalDpql("@tenth + 0.2", rec).toString());
-        assertEq(2125n - 0.01n, evalDpql("@price - 0.01", rec));
-        assertEq(2125n / 1.19n, evalDpql("@price / 1.19", rec));
-        assertEq(-2125n * 1.19n, evalDpql("@neg * 1.19", rec));
+        assertEq(2124.99n, evalDpql("@price - 0.01", rec));
+        assertEq(1785.7142857142857142857142857142857143n, evalDpql("@price / 1.19", rec));
+        assertEq(-2528.75n, evalDpql("@neg * 1.19", rec));
         assertEq(0n, evalDpql("@zero * 1.19", rec));
-        assertEq(1e-20n * 1.19n, evalDpql("@tiny * 1.19", rec));
-        assertEq(1e20n * 1.19n, evalDpql("@big * 1.19", rec));
+        assertEq(1.19e-20n, evalDpql("@tiny * 1.19", rec));
+        assertEq(1.19e20n, evalDpql("@big * 1.19", rec));
         # several operands: each float is converted when it meets a number
-        assertEq(2125n * 1.19n * 2n, evalDpql("@price * 1.19 * 2", rec));
-        assertEq(2125n + 0.1n + 0.2n, evalDpql("@price + 0.1 + 0.2", rec));
+        assertEq(5057.5n, evalDpql("@price * 1.19 * 2", rec));
+        assertEq(2125.3n, evalDpql("@price + 0.1 + 0.2", rec));
         # a float field with a number field
-        assertEq(2125n * 1.19n, evalDpql("@float_rate * @price", rec));
+        assertEq(2528.75n, evalDpql("@float_rate * @price", rec));
         # a float divided by a number
-        assertEq(1.19n / 2125n, evalDpql("@float_rate / @price", rec));
+        assertEq(0.00056n, evalDpql("@float_rate / @price", rec));
 
         # comparisons
         assertTrue(evalDpql("@rate == 1.19", rec));
@@ -8772,8 +8772,12 @@ public class DpqlTest inherits QUnit::Test {
         assertTrue(evalDpql("@rate between 1.19 and 1.2", rec));
         assertTrue(evalDpql("@rate in (1.19, 2.5)", rec));
         assertFalse(evalDpql("@rate not in (1.19, 2.5)", rec));
-        # numbers are binary values: 2125n * 1.19n is not the number 2528.75n, so the float result is compared
-        # with the same number expression
+        assertTrue(evalDpql("@price * 1.19 == 2528.75", rec));
+        assertTrue(evalDpql("toNumber(0.01) * 400 == 4"));
+        assertTrue(evalDpql("@tenth + 0.2 in (0.3, 0.4)", rec));
+        assertEq(1, evalDpql("ceil(@tenth * 10)", rec));
+        assertEq(-400, evalDpql("toInt(toNumber(0.01) * -400 / 0.01)"));
+        assertEq(1.5n, evalDpql("toNumber(5.5) % 2"));
         assertTrue(evalDpql("@price * 1.19 == @price * @rate", rec));
         assertEq(NOTHING, evalDpql("nullif(@rate, 1.19)", rec));
         # toNumber() converts a float the same way

@@ -225,7 +225,7 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
         std::string const_key;
         if (expected_hash_decl && keys[i].getType() == NT_STRING
                 && !QoreHashKeyHelper::getConstKey(keys[i], const_key)) {
-            const HashDeclMemberInfo* m = typed_hash_decl_private::get(*expected_hash_decl)->findMember(
+            const HashDeclMemberInfo* m = typed_hash_decl_private::get(*expected_hash_decl)->parseFindMember(
                 const_key.c_str());
             if (m) {
                 expected_value_type = m->getTypeInfo();

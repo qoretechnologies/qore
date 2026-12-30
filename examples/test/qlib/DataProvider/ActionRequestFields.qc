@@ -246,17 +246,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         /** These are no failure, but they are shown with every run.  A trigger that uses such an option,
             and one that does not exist any more, is a failure until it is removed from this list
         */
-        const OpenTriggerOptions = {
-            # nothing registers a webhook for these triggers yet, so they get no events
-            "Tableau": {
-                "datasource-created": ("poll_interval",),
-                "datasource-deleted": ("poll_interval",),
-                "datasource-refresh-failed": ("poll_interval",),
-                "datasource-refresh-started": ("poll_interval",),
-                "datasource-refresh-succeeded": ("poll_interval",),
-                "datasource-updated": ("poll_interval",),
-            },
-        };
+        const OpenTriggerOptions = {};
 
         #! The kinds of failures, with their meaning
         const Failures = {

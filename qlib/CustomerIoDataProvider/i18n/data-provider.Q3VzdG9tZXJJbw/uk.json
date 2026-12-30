@@ -2452,8 +2452,8 @@
           "message": "Відстежувати події надсилання електронних листів"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc2VudA.desc": {
-          "source": "Receive a notification when an email is sent via Customer.io.",
-          "message": "Отримувати сповіщення, коли електронний лист надіслано через Customer.io."
+          "source": "Receive a notification when an email is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли електронний лист надіслано через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.display_name": {
           "source": "Watch email delivered",
@@ -2464,8 +2464,8 @@
           "message": "Відстежувати події доставлення електронних листів"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.desc": {
-          "source": "Receive a notification when an email is delivered via Customer.io.",
-          "message": "Отримувати сповіщення про доставлення електронного листа через Customer.io."
+          "source": "Receive a notification when an email is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення про доставлення електронного листа через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.display_name": {
           "source": "Watch email opened",
@@ -2476,8 +2476,8 @@
           "message": "Відстежувати події відкриття електронних листів"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.desc": {
-          "source": "Receive a notification when an email is opened via Customer.io.",
-          "message": "Отримувати сповіщення, коли електронний лист відкрито в Customer.io."
+          "source": "Receive a notification when an email is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли електронний лист відкрито в Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.display_name": {
           "source": "Watch email clicked",
@@ -2488,8 +2488,8 @@
           "message": "Відстежувати події натискання посилань в електронних листах"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in an email is clicked via Customer.io.",
-          "message": "Отримувати сповіщення, коли в Customer.io здійснюється перехід за посиланням в електронному листі."
+          "source": "Receive a notification when a link in an email is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли в Customer.io здійснюється перехід за посиланням в електронному листі. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.display_name": {
           "source": "Watch email bounced",
@@ -2500,8 +2500,8 @@
           "message": "Відстежувати події повернення електронних листів"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.desc": {
-          "source": "Receive a notification when an email bounces via Customer.io.",
-          "message": "Отримувати сповіщення, коли електронний лист повертається через помилку доставлення в Customer.io."
+          "source": "Receive a notification when an email bounces via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли електронний лист повертається через помилку доставлення в Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.display_name": {
           "source": "Watch email dropped",
@@ -2512,8 +2512,8 @@
           "message": "Відстежувати події відхилення електронних листів"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.desc": {
-          "source": "Receive a notification when an email is dropped by Customer.io.",
-          "message": "Отримувати сповіщення, коли електронний лист відхилено Customer.io."
+          "source": "Receive a notification when an email is dropped by Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли електронний лист відхилено Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.display_name": {
           "source": "Watch email spammed",
@@ -2524,8 +2524,8 @@
           "message": "Відстежувати події позначення електронних листів як спам"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.desc": {
-          "source": "Receive a notification when an email is marked as spam via Customer.io.",
-          "message": "Отримувати сповіщення, коли електронний лист позначено як спам через Customer.io."
+          "source": "Receive a notification when an email is marked as spam via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли електронний лист позначено як спам через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch email unsubscribed",
@@ -2536,8 +2536,8 @@
           "message": "Відстежувати події скасування підписки на електронні листи"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io.",
-          "message": "Отримувати сповіщення, коли одержувач скасовує підписку через електронний лист із Customer.io."
+          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли одержувач скасовує підписку через електронний лист із Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.display_name": {
           "source": "Watch SMS sent",
@@ -2548,8 +2548,8 @@
           "message": "Відстежувати події відправлення SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.desc": {
-          "source": "Receive a notification when an SMS message is sent via Customer.io.",
-          "message": "Отримувати сповіщення, коли SMS-повідомлення надіслано через Customer.io."
+          "source": "Receive a notification when an SMS message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли SMS-повідомлення надіслано через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.display_name": {
           "source": "Watch SMS delivered",
@@ -2560,8 +2560,8 @@
           "message": "Відстежувати події доставлення SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.desc": {
-          "source": "Receive a notification when an SMS message is delivered via Customer.io.",
-          "message": "Отримувати сповіщення про доставлення SMS-повідомлення через Customer.io."
+          "source": "Receive a notification when an SMS message is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення про доставлення SMS-повідомлення через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.display_name": {
           "source": "Watch SMS failed",
@@ -2572,8 +2572,8 @@
           "message": "Відстежувати події помилок надсилання SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.desc": {
-          "source": "Receive a notification when an SMS message fails to send via Customer.io.",
-          "message": "Отримувати сповіщення, коли сталася помилка надсилання SMS-повідомлення через Customer.io."
+          "source": "Receive a notification when an SMS message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли сталася помилка надсилання SMS-повідомлення через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.display_name": {
           "source": "Watch SMS clicked",
@@ -2584,8 +2584,8 @@
           "message": "Відстежувати події переходів за посиланнями в SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.desc": {
-          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io.",
-          "message": "Отримувати сповіщення, коли в Customer.io здійснюється перехід за посиланням в SMS-повідомленні."
+          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли в Customer.io здійснюється перехід за посиланням в SMS-повідомленні. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.display_name": {
           "source": "Watch push sent",
@@ -2596,8 +2596,8 @@
           "message": "Відстежувати події відправлення push-сповіщень"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.desc": {
-          "source": "Receive a notification when a push notification is sent via Customer.io.",
-          "message": "Отримувати сповіщення, коли push-сповіщення надіслано через Customer.io."
+          "source": "Receive a notification when a push notification is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли push-сповіщення надіслано через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.display_name": {
           "source": "Watch push delivered",
@@ -2608,8 +2608,8 @@
           "message": "Відстежувати події доставки push-сповіщень"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.desc": {
-          "source": "Receive a notification when a push notification is delivered via Customer.io.",
-          "message": "Отримувати сповіщення, коли push-сповіщення доставлено через Customer.io."
+          "source": "Receive a notification when a push notification is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли push-сповіщення доставлено через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.display_name": {
           "source": "Watch push opened",
@@ -2620,8 +2620,8 @@
           "message": "Відстежувати події відкриття push-сповіщень"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.desc": {
-          "source": "Receive a notification when a push notification is opened via Customer.io.",
-          "message": "Отримувати сповіщення, коли push-сповіщення відкрито через Customer.io."
+          "source": "Receive a notification when a push notification is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли push-сповіщення відкрито через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.display_name": {
           "source": "Watch push failed",
@@ -2632,8 +2632,8 @@
           "message": "Відстежувати події збоїв push-сповіщень"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.desc": {
-          "source": "Receive a notification when a push notification fails to send via Customer.io.",
-          "message": "Отримувати сповіщення, коли push-сповіщення не вдалося надіслати через Customer.io."
+          "source": "Receive a notification when a push notification fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли push-сповіщення не вдалося надіслати через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.display_name": {
           "source": "Watch Slack sent",
@@ -2644,8 +2644,8 @@
           "message": "Відстежувати події відправлення в Slack"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.desc": {
-          "source": "Receive a notification when a Slack message is sent via Customer.io.",
-          "message": "Отримувати сповіщення, коли повідомлення Slack надіслано через Customer.io."
+          "source": "Receive a notification when a Slack message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли повідомлення Slack надіслано через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.display_name": {
           "source": "Watch Slack clicked",
@@ -2656,8 +2656,8 @@
           "message": "Відстежувати події переходів у Slack"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io.",
-          "message": "Отримувати сповіщення, коли в повідомленні Slack перейшли за посиланням через Customer.io."
+          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли в повідомленні Slack перейшли за посиланням через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.display_name": {
           "source": "Watch Slack failed",
@@ -2668,8 +2668,8 @@
           "message": "Відстежувати події збоїв надсилання в Slack"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.desc": {
-          "source": "Receive a notification when a Slack message fails to send via Customer.io.",
-          "message": "Отримувати сповіщення, коли повідомлення Slack не вдалося надіслати через Customer.io."
+          "source": "Receive a notification when a Slack message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли повідомлення Slack не вдалося надіслати через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.display_name": {
           "source": "Watch subscribed",
@@ -2680,8 +2680,8 @@
           "message": "Відстежувати події підписки клієнта"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.desc": {
-          "source": "Receive a notification when a customer subscribes via Customer.io.",
-          "message": "Отримувати сповіщення, коли клієнт оформлює підписку через Customer.io."
+          "source": "Receive a notification when a customer subscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли клієнт оформлює підписку через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch unsubscribed",
@@ -2692,8 +2692,8 @@
           "message": "Відстежувати події скасування підписки клієнтом"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a customer unsubscribes via Customer.io.",
-          "message": "Отримувати сповіщення, коли клієнт скасовує підписку через Customer.io."
+          "source": "Receive a notification when a customer unsubscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Отримувати сповіщення, коли клієнт скасовує підписку через Customer.io. Customer.io показує ключ, яким підписує свої доставки, лише на власних сторінках, тому підпис не перевіряється; адреса, яка отримує доставки, випадкова й нова під час кожного запуску."
         }
       }
     }

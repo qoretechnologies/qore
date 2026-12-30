@@ -170,7 +170,8 @@ class TokenSignerSettingsTest inherits QUnit::Test {
                 "resetHttp2Stream", "resetQuicStream", "setAlpnProtocols", "setHttp2ConnectProtocolEnabled",
                 "setHttp2Enabled", "setHttp2InputStreamSendBound", "setHttp2MaxRequestBodySize", "setHttp2Settings",
                 "setHttp2StreamPriority", "setHttp2StreamSendLimit", "setHttp3ConnectProtocolEnabled",
-                "setHttpFastExtraHeaders", "setHttpFastRoutes", "setMaxChunkedBodySize", "setMaxHeaderSize",
+                "setHttpFastExtraHeaders", "setHttpFastRoutes", "setKeepOpenOnPeerEof", "setMaxChunkedBodySize",
+                "setMaxHeaderSize",
                 "setMaxLineSize", "setQuicInputStreamSendBound", "setQuicStreamSendLimit", "setRecvTimeout",
                 "setSendTimeout", "setSourceHostLookup", "setUserTimeout",
                 # these cannot be read, and the class documentation says that a signed request does not use them

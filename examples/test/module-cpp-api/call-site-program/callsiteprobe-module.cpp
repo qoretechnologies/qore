@@ -37,10 +37,15 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 //! the namespace of the module, copied into each Program that loads it
@@ -264,6 +269,145 @@ QoreValue f_teardown_seen(const void* ptr, const QoreListNode* args, RuntimeConf
 #endif
 }
 
+#ifdef _QORE_HAS_PROGRAM_LOST_SANDBOX
+//! the Program that keepProgram() keeps with a dependency reference, also once it is deleted, and what
+//! recordSandbox() recorded for it
+std::mutex kept_lock;
+QoreProgram* kept_pgm = nullptr;
+std::vector<std::pair<std::string, int64>> kept_records;
+#endif
+
+//! keeps the memory of a Program for recordSandbox(), or none (no argument), and forgets what was recorded
+QoreValue f_keep_program(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef _QORE_HAS_PROGRAM_LOST_SANDBOX
+    QoreProgram* pgm = nullptr;
+    if (const QoreObject* obj = get_param_value(args, 0).getType() == NT_OBJECT
+            ? get_param_value(args, 0).get<const QoreObject>() : nullptr) {
+        ReferenceHolder<QoreProgram> p(static_cast<QoreProgram*>(const_cast<QoreObject*>(obj)
+            ->getReferencedPrivateData(CID_PROGRAM, xsink)), xsink);
+        if (!p) {
+            if (!*xsink) {
+                xsink->raiseException("CALL-SITE-PROBE-ERROR", "the Program object has been deleted");
+            }
+            return QoreValue();
+        }
+        pgm = *p;
+        pgm->depRef();
+    }
+    {
+        std::lock_guard<std::mutex> guard(kept_lock);
+        std::swap(pgm, kept_pgm);
+        kept_records.clear();
+    }
+    if (pgm) {
+        pgm->depDeref();
+    }
+#else
+    xsink->raiseException("CALL-SITE-PROBE-ERROR", "the Qore library has no qore_program_lost_sandbox()");
+#endif
+    return QoreValue();
+}
+
+//! removes the sandbox of its own from the kept Program
+QoreValue f_remove_sandbox(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef _QORE_HAS_PROGRAM_LOST_SANDBOX
+    std::lock_guard<std::mutex> guard(kept_lock);
+    if (kept_pgm) {
+        kept_pgm->setSandboxManager(nullptr);
+    }
+#endif
+    return QoreValue();
+}
+
+//! records under the name in the argument which sandboxes the kept Program has now: a bit mask (1: its own, 2: that of
+//! its creator, 4: the policy of its creator, 8: it lost its sandbox)
+QoreValue f_record_sandbox(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef _QORE_HAS_PROGRAM_LOST_SANDBOX
+    std::lock_guard<std::mutex> guard(kept_lock);
+    if (kept_pgm) {
+        QoreSandboxManagerHelper own(kept_pgm);
+        QoreSandboxManager* policy = nullptr;
+        SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(kept_pgm, &policy));
+        SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+        kept_records.emplace_back(get_param_value(args, 0).get<const QoreStringNode>()->c_str(), (own ? 1 : 0)
+            | (*creator ? 2 : 0) | (*creator_policy ? 4 : 0) | (qore_program_lost_sandbox(kept_pgm) ? 8 : 0));
+    }
+#endif
+    return QoreValue();
+}
+
+//! returns what recordSandbox() recorded, as a hash of the masks by name
+QoreValue f_sandbox_records(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+#ifdef _QORE_HAS_PROGRAM_LOST_SANDBOX
+    std::lock_guard<std::mutex> guard(kept_lock);
+    for (auto& i : kept_records) {
+        rv->setKeyValue(i.first.c_str(), i.second, xsink);
+    }
+#endif
+    return rv.release();
+}
+
+//! the state of waitForCancel(): whether its cancel callback is registered, and how often one was called
+std::mutex cancel_lock;
+std::condition_variable cancel_cond;
+bool cancel_registered = false;
+int64 cancel_calls = 0;
+constexpr auto CancelWait = std::chrono::seconds(60);
+
+//! waits, as a blocking operation of a module does, until the cancel callback that it registers is called
+/** The callback is registered with the sandbox manager of the kept Program (keepProgram()), which the caller does not
+    change meanwhile.  Returns false if that Program has none, or if nothing cancels the wait
+*/
+QoreValue f_wait_for_cancel(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm = nullptr;
+#ifdef _QORE_HAS_PROGRAM_LOST_SANDBOX
+    {
+        std::lock_guard<std::mutex> guard(kept_lock);
+        pgm = kept_pgm;
+    }
+#endif
+    if (!pgm) {
+        return false;
+    }
+    QoreSandboxManagerHelper sm(pgm);
+    if (!sm) {
+        return false;
+    }
+    std::unique_lock<std::mutex> guard(cancel_lock);
+    const int64 before = cancel_calls;
+    sm->registerCancelCallback(&cancel_calls, []() {
+        std::lock_guard<std::mutex> cb_guard(cancel_lock);
+        ++cancel_calls;
+        cancel_cond.notify_all();
+        return true;
+    });
+    cancel_registered = true;
+    cancel_cond.notify_all();
+    const bool cancelled = cancel_cond.wait_for(guard, CancelWait, [before]() {
+        return cancel_calls != before;
+    });
+    cancel_registered = false;
+    guard.unlock();
+    sm->unregisterCancelCallback(&cancel_calls);
+    return cancelled;
+}
+
+//! waits until waitForCancel() waits in another thread; returns false if it does not
+QoreValue f_wait_cancel_registered(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::unique_lock<std::mutex> guard(cancel_lock);
+    return cancel_cond.wait_for(guard, CancelWait, []() {
+        return cancel_registered;
+    });
+}
+
+//! returns how often a cancel callback of waitForCancel() was called
+QoreValue f_cancel_calls(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> guard(cancel_lock);
+    return cancel_calls;
+}
+
 //! the private data of a CtorProbe object: what its constructor reported
 class CtorProbeData : public AbstractPrivateData {
 public:
@@ -339,6 +483,17 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
         2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG, "no_policy");
     ProbeNs.addBuiltinVariant(nullptr, "watchTeardown", f_watch_teardown, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
         1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    ProbeNs.addBuiltinVariant(nullptr, "keepProgram", f_keep_program, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1,
+        objectOrNothingTypeInfo, QORE_PARAM_NO_ARG, "p");
+    ProbeNs.addBuiltinVariant(nullptr, "removeSandbox", f_remove_sandbox, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "recordSandbox", f_record_sandbox, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
+        1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
+    ProbeNs.addBuiltinVariant(nullptr, "sandboxRecords", f_sandbox_records, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "waitForCancel", f_wait_for_cancel, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "waitCancelRegistered", f_wait_cancel_registered, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "cancelCalls", f_cancel_calls, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "teardownSeen", f_teardown_seen, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "lentStateSerialization", f_lent_state_serialization, QCF_CONSTANT,
         QDOM_DEFAULT, boolTypeInfo);

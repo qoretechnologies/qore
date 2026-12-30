@@ -311,7 +311,11 @@ class ExpressionTypesTest inherits QUnit::Test {
         assertEq("number", ExpressionTypes::getArithmeticResultKind("*", "float", "number"));
         assertEq("number", ExpressionTypes::getArithmeticResultKind("/", "numeric", "number"));
         assertEq("numeric", ExpressionTypes::getArithmeticResultKind("+", "numeric", "float"));
-        assertEq("int", ExpressionTypes::getArithmeticResultKind("mod", "numeric", "float"));
+        assertEq("int", ExpressionTypes::getArithmeticResultKind("mod", "int", "float"));
+        assertEq("int", ExpressionTypes::getArithmeticResultKind("mod", "float", "float"));
+        assertEq("number", ExpressionTypes::getArithmeticResultKind("mod", "int", "number"));
+        assertEq("number", ExpressionTypes::getArithmeticResultKind("mod", "number", "numeric"));
+        assertEq("numeric", ExpressionTypes::getArithmeticResultKind("mod", "numeric", "float"));
         assertNothing(ExpressionTypes::getArithmeticResultKind("mod", "string", "int"));
         assertNothing(ExpressionTypes::getKindType("numeric"), "more than one type");
         assertEq("float", ExpressionTypes::getKindType("float").getName());

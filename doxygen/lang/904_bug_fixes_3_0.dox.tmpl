@@ -7,6 +7,8 @@
 
     @section bug_fixes_3_0_language Language and Parsing
 
+    - The parser accepts line breaks and comments inside the angle brackets of
+      @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.
@@ -362,6 +364,8 @@
       @ref member_initialization; issue #6411)
     - a module blacklisted with @ref Qore::qore_add_module_to_blacklist() "qore_add_module_to_blacklist()" is also
       refused when it is a @ref separated_modules "separated module", however it is loaded (issue #6450)
+    - @ref exec-class "%exec-class" accepts the name of a class with its namespace path, which raised
+      \c CLASS-NOT-FOUND (issue #10439)
     - a line that starts with an unknown parse directive, such as <tt>%%require mymod</tt>, gives an error that names it
       and suggests the closest parse directive, instead of "syntax error, unexpected identifier", and a directive name
       with more after it (<tt>%%requires-x</tt>) is an unknown directive, not a directive with an argument (see
@@ -940,10 +944,13 @@
       second stream raises an exception
     - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
       thread, or a method of the stream that it uses, calls it in the middle of a call
+    - a stream in memory or of a file raises \c STREAM-IN-USE-ERROR if it is called while another call of it runs, for
+      example by two transform streams that use it in two threads
     - the line iterators give their current line only in the thread that created them, as documented
     - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
       data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",
-      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"
+      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"; a transform stream that has been closed also
+      refuses a write of no data
     - the \c write() method of the stream of a transfer of an @ref Qore::FtpClient "FtpClient" object can use the methods
       of that object that do not need its connection; the others raise \c FTP-IN-USE-ERROR
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
@@ -1128,6 +1135,10 @@
       "thread resources" saved; use a global variable for a value that handlers share
     - a thread that a @ref signal_handling "signal handler" starts leaves signals to their handlers like every other
       thread, where a signal whose handler was set later could end the process
+    - a @ref signal_handling "signal handler" that is set in a child process that native code created with \c fork(),
+      or in a child of that process, is called, where the signal could end the child
+      (@ref signal_handler_native_fork "handlers in such a child"; <a
+      href="https://github.com/qoretechnologies/qore/issues/10415">issue 10415</a>)
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
       (@ref signal_handler_object_deletion "deleting objects in signal handlers"; <a
@@ -1676,6 +1687,8 @@
 
     @section bug_fixes_3_0_http HTTP, Sockets and Network Clients
 
+    - @ref Qore::Socket::shutdown() "Socket::shutdown()" works while another thread uses the socket, whose call it ends,
+      instead of waiting for that call
     - @ref restclientintro "RestClient" can log in at the server of \c oauth2_alt_token_url with
       \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
       exception (@ref restclientv2_41 "RestClient 2.41"; #10235).
@@ -1808,9 +1821,9 @@
       reused connection, and raises \c HTTP1-CONNECTION-CLOSED for a request that is not idempotent; a \c 408 on a
       reused connection is not returned as the answer to the request
     - a TLS @ref Qore::Socket "Socket" stays open when a write fails because the peer closed the connection, so the
-      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), and
-      \c SOCKET-SSL-ERROR for a network failure has the error number as its argument; such a connection is closed
-      without a TLS \c close_notify alert
+      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE
+      "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), \c SOCKET-SSL-ERROR for a network failure has the error number as
+      its argument, and such a connection is closed without a TLS \c close_notify alert
     - fixed @ref Qore::Socket::readServerSentEvent() "Socket::readServerSentEvent()" with a content encoding
       returning only the first event of a compressed stream and rejecting the \c deflate, \c x-deflate, \c x-gzip and
       \c x-bzip2 HTTP content codings
@@ -2425,9 +2438,9 @@
       names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions() "FileLocationHandler::FileLocationHandler::checkOptions()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - conditions of updates and deletes with many nested parts are checked faster
-    - fixed an update that was lost although it reported success if it followed a search with a \c limit on the same
-      datasource and the object of the search was kept: the search now ends with its last record; see
-      @ref dbdataprovider_v2_23 "DbDataProvider v2.23"
+    - fixed updates that were lost although they reported success when they followed a search on the same datasource
+      that was still open or whose object was kept: the end of the search commits them; see
+      @ref dbdataprovider_search_transactions "Searches and Transactions"
       (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
 
     @section bug_fixes_3_0_modules Standard Modules
@@ -2532,6 +2545,10 @@
       deletions from code with any functional-domain restriction on shared objects that this %Program did not create;
       writes and update scopes inside an unsandboxed user module's own methods stay allowed, as a module decides what
       its callers may change (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>)
+    - releasing a sandboxed object shares one @ref sandbox_program_deletion_limit "time budget" per sandbox across its
+      destructors; under @ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)",
+      existing destructors are never skipped, one further budget is granted, and post-expiry governed object creation,
+      governed thread starts, and host-to-sandbox calls are refused (<a href="https://github.com/qoretechnologies/qore/issues/9788">issue 9788</a>)
     - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
       parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
       with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the

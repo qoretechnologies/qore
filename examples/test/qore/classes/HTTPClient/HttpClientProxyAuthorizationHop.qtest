@@ -1,0 +1,580 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS, HTTP/2 and HTTP/3 connections, CONNECT tunnels and WebSocket handshakes
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A Proxy-Authorization header field that the caller gives is sent only in a request to a proxy: a plain http
+    request through a configured proxy; it is left out of a request to a server reached directly, through a CONNECT
+    tunnel or over HTTP/3, also after a redirect.  The client's own proxy login is sent to the proxy as before.  All
+    credentials are fake.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires RestClientIo
+%requires json
+%requires FsUtil
+%requires ../../../TestConnectionCount.qm
+%requires ../../../TestCertificates.qm
+%requires ../../../ServiceTlsTestPki.qm
+
+%include ../TestConnectProxy.qc
+
+%exec-class HttpClientProxyAuthorizationHopTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! Records the header fields of every request; "/r/to/<scheme>/<port>" redirects to "/r/done" on that port
+/** "/r/back/<https port>/<http port>" redirects to the https port, which redirects to "/r/done" on the http port
+*/
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<hash<auto>> requests = ();
+        Mutex m();
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            requests += {
+                "port": cx."socket-info".port,
+                "path": cx.raw_path,
+                "hdr": cx.hdr ?? hdr,
+                "http2": cx."header-info".http2 ?? False,
+                "http3": cx."header-info".http3 ?? False,
+            };
+        }
+        *list<*string> to = (cx.raw_path =~ x/^\/r\/to\/(https?)\/([0-9]+)$/);
+        if (to) {
+            return makeResponse({"Location": sprintf("%s://127.0.0.1:%s/r/done", to[0], to[1])}, 307, binary());
+        }
+        to = (cx.raw_path =~ x/^\/r\/back\/([0-9]+)\/([0-9]+)$/);
+        if (to) {
+            return makeResponse({"Location": sprintf("https://127.0.0.1:%s/r/to/http/%s", to[0], to[1])}, 307,
+                binary());
+        }
+        return makeResponse({"Content-Type": "application/json"}, 200, binary(make_json({"ok": True})));
+    }
+}
+
+#! Records the request header fields of each WebSocket connection
+class RecordingConnection inherits WebSocketConnection {
+    private {
+        Queue results;
+        hash<auto> cx;
+        hash<auto> hdr;
+    }
+
+    constructor(WebSocketHandler handler, Queue results, hash<auto> cx, hash<auto> hdr)
+            : WebSocketConnection(handler) {
+        self.results = results;
+        self.cx = cx;
+        self.hdr = hdr;
+    }
+
+    registered() {
+        results.push({
+            "hdr": hdr,
+            "port": cx."socket-info".port,
+            "http2": cx."header-info".http2 ?? False,
+            "http3": cx."header-info".http3 ?? False,
+        });
+    }
+}
+
+class RecordingWsHandler inherits WebSocketHandler {
+    public {
+        #! the record of each connection
+        Queue results();
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {"heartbeat": 3600}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new RecordingConnection(self, results, cx, hdr);
+    }
+}
+
+#! A client whose URL can be changed, as a subclass does before a reconnect
+class UrlChangingClient inherits WebSocketClient {
+    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+    }
+
+    changeUrl(string u) {
+        url = u;
+        string http_url = u;
+        http_url =~ s/^ws/http/;
+        http_opts.url = http_url;
+    }
+}
+
+class HttpClientProxyAuthorizationHopTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler rec();
+        RecordingWsHandler ws();
+        int plain_port;
+        #! another plain listener: another origin
+        int plain_port2;
+        int tls_port;
+        #! another TLS listener: another origin
+        int tls_port2;
+        #! the PKI of the TLS listeners whose certificates the clients verify, as a redirect to another origin is
+        #! verified; not created without the openssl executable
+        *ServiceTlsPki pki;
+        TmpDir tmp();
+        #! two TLS listeners of two origins with certificates of the PKI
+        int vtls_port;
+        int vtls_port2;
+        string pass = "FAKEPW186" + get_random_string(8);
+    }
+
+    constructor() : QUnit::Test("HttpClientProxyAuthorizationHop", "1.0") {
+        addTestCase("plain HTTP/1.1 direct and after a redirect", \directTest(), (False, "1.1"));
+        addTestCase("the names that are Proxy-Authorization", \nameTest());
+        addTestCase("TLS HTTP/1.1 direct and after a redirect", \directTest(), (True, "1.1"));
+        addTestCase("TLS HTTP/2 direct and after a redirect", \directTest(), (True, "2.0"));
+        addTestCase("TLS HTTP/3 direct and after a redirect", \directTest(), (True, "3.0"));
+        addTestCase("other cases of the name", \caseTest());
+        addTestCase("HTTP/1.1 CONNECT tunnel, two requests", \tunnelTest(), ("1.1",));
+        addTestCase("HTTP/2 CONNECT tunnel, two requests", \tunnelTest(), ("2.0",));
+        addTestCase("plain request through a proxy: the proxy gets the field", \plainProxyTest());
+        addTestCase("plain request through a proxy: the caller's field instead of the client's own login",
+            \ownLoginPlainTest());
+        addTestCase("redirect from http to https through a proxy", \httpToHttpsProxyTest());
+        addTestCase("redirects from http to https and back through a proxy, HTTP/1.1", \proxyAndBackTest(),
+            ("1.1",));
+        addTestCase("redirects from http to https and back through a proxy, HTTP/2", \proxyAndBackTest(),
+            ("2.0",));
+        addTestCase("HTTP/3 with a proxy option", \http3WithProxyTest());
+        addTestCase("RestClientIo over HTTP/3", \restClientIoHttp3Test());
+        addTestCase("WebSocketClient subclass, plain", \webSocketTest(), (False, "1.1"));
+        addTestCase("WebSocketClient subclass, TLS HTTP/2", \webSocketTest(), (True, "2.0"));
+        addTestCase("WebSocketClient subclass, TLS HTTP/3", \webSocketTest(), (True, "3.0"));
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        server.setHandler("rec", "/r", NOTHING, rec);
+        server.setDefaultHandler("ws", ws);
+        plain_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        plain_port2 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        foreach int i in (1, 2) {
+            int p = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+            }).port;
+            if (i == 1) {
+                tls_port = p;
+            } else {
+                tls_port2 = p;
+            }
+        }
+        if (!ServiceTlsPki::unavailable()) {
+            pki = new ServiceTlsPki(tmp.path);
+            foreach int i in (1, 2) {
+                int p = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(pki.localhost_cert),
+                    "key": new SSLPrivateKey(pki.localhost_key),
+                    "http_version": "auto",
+                }).port;
+                if (i == 1) {
+                    vtls_port = p;
+                } else {
+                    vtls_port2 = p;
+                }
+            }
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    setUp() {
+        rec.clear();
+        while (!ws.results.empty()) {
+            ws.results.get();
+        }
+    }
+
+    #! returns the names of the fields that are Proxy-Authorization in any case
+    private static list<string> proxyAuthNames(hash<auto> hdr) {
+        return map $1, keys hdr, $1 =~ /^proxy-authorization$/i;
+    }
+
+    #! checks that no field and no value of a request carries the caller's proxy credentials
+    private checkNone(hash<auto> hdr, string label) {
+        assertEq((), proxyAuthNames(hdr), label + ": no Proxy-Authorization field");
+        assertEq(-1, sprintf("%y", hdr).find(pass), label + ": the credential is in no field");
+    }
+
+    private string fakeAuth(string tag) {
+        return "Basic " + make_base64_string(tag + ":" + pass);
+    }
+
+    nameTest() {
+        foreach string name in (("Proxy-Authorization", "proxy-authorization", "PROXY-AUTHORIZATION")) {
+            assertTrue(HTTPClient::isProxyAuthorizationHeader(name), name);
+        }
+        foreach string name in (("Authorization", "Proxy-Authorization-Hint", "X-Proxy-Authorization",
+                "Proxy-Authenticate", "")) {
+            assertFalse(HTTPClient::isProxyAuthorizationHeader(name), name);
+        }
+    }
+
+    directTest(bool tls, string ver) {
+        if (tls && !pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+        string scheme = tls ? "https" : "http";
+        # the TLS listeners whose certificates the client verifies, as the target of the redirect is another origin
+        int p1 = tls ? vtls_port : plain_port;
+        int p2 = tls ? vtls_port2 : plain_port2;
+        hash<auto> opts = {
+            "url": sprintf("%s://127.0.0.1:%d", scheme, p1),
+            "http_version": ver,
+            "timeout": HangGuard,
+            "max_redirects": 5,
+        };
+        if (tls) {
+            opts.ssl_ca_file = pki.ca_file;
+        }
+        HTTPClient hc(opts);
+        on_exit hc.disconnect();
+        hash<auto> info;
+        hash<auto> r = hc.send(NOTHING, "GET", sprintf("/r/to/%s/%d", scheme, p2),
+            {"Proxy-Authorization": fakeAuth("direct"), "X-Id": "direct"}, False, \info);
+        assertEq(200, r.status_code, "the redirect was followed");
+        list<hash<auto>> reqs = rec.getRequests();
+        assertEq(2, reqs.size(), "the origin and the target of the redirect each got one request");
+        assertEq(p1, reqs[0].port, "the first request went to the origin");
+        assertEq(p2, reqs[1].port, "the second request went to the target of the redirect");
+        foreach hash<auto> q in (reqs) {
+            string label = sprintf("request %d (port %d)", $#, q.port);
+            assertEq("direct", q.hdr."x-id", label + ": another field is sent");
+            assertEq(ver == "2.0", q.http2, label + ": HTTP/2");
+            assertEq(ver == "3.0", q.http3, label + ": HTTP/3");
+            checkNone(q.hdr, label);
+        }
+    }
+
+    caseTest() {
+        foreach list<auto> row in ((False, "1.1"), (True, "2.0"), (True, "3.0")) {
+            bool tls = row[0];
+            string ver = row[1];
+            HTTPClient hc({
+                "url": sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", tls ? tls_port : plain_port),
+                "http_version": ver,
+                "ssl_verify_cert": False,
+                "timeout": HangGuard,
+            });
+            on_exit hc.disconnect();
+            foreach string name in (("proxy-authorization", "PROXY-AUTHORIZATION")) {
+                rec.clear();
+                string label = sprintf("%s %s", ver, name);
+                hash<auto> r = hc.send(NOTHING, "GET", "/r/done", {
+                    name: fakeAuth("case"),
+                    # names that are not Proxy-Authorization: sent as given
+                    "Proxy-Authorization-Hint": "hint",
+                    "X-Proxy-Authorization": "x-value",
+                });
+                assertEq(200, r.status_code, label);
+                list<hash<auto>> reqs = rec.getRequests();
+                assertEq(1, reqs.size(), label + ": one request");
+                checkNone(reqs[0].hdr, label);
+                assertEq("hint", reqs[0].hdr."proxy-authorization-hint", label + ": a longer name is sent");
+                assertEq("x-value", reqs[0].hdr."x-proxy-authorization", label + ": a prefixed name is sent");
+            }
+        }
+    }
+
+    tunnelTest(string ver) {
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        string login = "proxyuser:" + pass + "-own";
+        HTTPClient hc({
+            "url": sprintf("https://127.0.0.1:%d", tls_port),
+            "proxy": sprintf("http://%s@127.0.0.1:%d", login, proxy.getPort()),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit hc.disconnect();
+        foreach int i in (1, 2) {
+            hash<auto> r = hc.send(NOTHING, "GET", "/r/done",
+                {"Proxy-Authorization": fakeAuth("tunnel"), "X-Id": "tunnel-" + i});
+            assertEq(200, r.status_code, sprintf("request %d", i));
+        }
+        list<hash<auto>> reqs = rec.getRequests();
+        assertEq(2, reqs.size(), "the server got both requests");
+        foreach hash<auto> q in (reqs) {
+            string label = sprintf("request %d in the tunnel", $# + 1);
+            assertEq("tunnel-" + ($# + 1), q.hdr."x-id", label + ": another field is sent");
+            assertEq(ver == "2.0", q.http2, label + ": HTTP/2");
+            checkNone(q.hdr, label);
+        }
+        list<hash<auto>> preqs = proxy.getRequests();
+        assertEq(1, preqs.size(), "one CONNECT request: the second request used the tunnel");
+        assertRegex("^CONNECT 127\\.0\\.0\\.1:" + tls_port + " ", preqs[0].line, "the CONNECT request");
+        # the client's own login is sent in the CONNECT request as before, never the caller's field
+        assertEq("Basic " + make_base64_string(login), preqs[0]."proxy-authorization",
+            "the client's own proxy login in the CONNECT request");
+    }
+
+    plainProxyTest() {
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", plain_port),
+            "proxy": sprintf("http://127.0.0.1:%d", proxy.getPort()),
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_redirects": 5,
+        });
+        on_exit hc.disconnect();
+        string auth = fakeAuth("plain");
+        hash<auto> r = hc.send(NOTHING, "GET", sprintf("/r/to/http/%d", plain_port2),
+            {"Proxy-Authorization": auth, "X-Id": "plain"});
+        assertEq(200, r.status_code, "the redirect was followed through the proxy");
+        list<hash<auto>> preqs = proxy.getRequests();
+        assertEq(2, preqs.size(), "the proxy got both requests");
+        assertRegex(sprintf("^GET http://127\\.0\\.0\\.1:%d/r/to/http/%d ", plain_port, plain_port2), preqs[0].line,
+            "the first request through the proxy");
+        assertRegex(sprintf("^GET http://127\\.0\\.0\\.1:%d/r/done ", plain_port2), preqs[1].line,
+            "the request after the redirect through the proxy");
+        # each request goes to the proxy itself, so it carries the caller's credentials for the proxy
+        assertEq(auth, preqs[0]."proxy-authorization", "the proxy got the caller's field");
+        assertEq(auth, preqs[1]."proxy-authorization", "the proxy got the caller's field after the redirect");
+    }
+
+    ownLoginPlainTest() {
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        string login = "proxyuser:" + pass + "-own";
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", plain_port),
+            "proxy": sprintf("http://%s@127.0.0.1:%d", login, proxy.getPort()),
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit hc.disconnect();
+        # without a field of the caller's, the client's own login
+        hash<auto> r = hc.send(NOTHING, "GET", "/r/done", {"X-Id": "own"});
+        assertEq(200, r.status_code, "own login");
+        # with one, in any case, the caller's field instead of it: the proxy never gets two
+        foreach string name in (("Proxy-Authorization", "proxy-authorization")) {
+            r = hc.send(NOTHING, "GET", "/r/done", {name: fakeAuth("caller"), "X-Id": name});
+            assertEq(200, r.status_code, name);
+        }
+        list<hash<auto>> preqs = proxy.getRequests();
+        assertEq(3, preqs.size(), "the proxy got every request");
+        assertEq("Basic " + make_base64_string(login), preqs[0]."proxy-authorization", "the client's own login");
+        assertEq(1, preqs[0].proxy_auth_count, "one field with the client's own login");
+        foreach hash<auto> q in (preqs[1..]) {
+            string label = sprintf("request %d", $# + 2);
+            assertEq(1, q.proxy_auth_count, label + ": one Proxy-Authorization field");
+            assertEq(fakeAuth("caller"), q."proxy-authorization", label + ": the caller's field");
+        }
+    }
+
+    httpToHttpsProxyTest() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+        # a listener whose certificate the client verifies, as a redirect to another origin is verified
+        int vport = vtls_port;
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", plain_port),
+            "proxy": sprintf("http://127.0.0.1:%d", proxy.getPort()),
+            "ssl_ca_file": pki.ca_file,
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_redirects": 5,
+        });
+        on_exit hc.disconnect();
+        string auth = fakeAuth("upgrade");
+        hash<auto> r = hc.send(NOTHING, "GET", sprintf("/r/to/https/%d", vport),
+            {"Proxy-Authorization": auth, "X-Id": "upgrade"});
+        assertEq(200, r.status_code, "the redirect to https was followed through the proxy");
+        list<hash<auto>> preqs = proxy.getRequests();
+        assertEq(2, preqs.size(), "the plain request and the CONNECT request");
+        assertRegex(sprintf("^GET http://127\\.0\\.0\\.1:%d/r/to/https/%d ", plain_port, vport), preqs[0].line,
+            "the plain request through the proxy");
+        assertEq(auth, preqs[0]."proxy-authorization", "the proxy got the caller's field with the plain request");
+        assertRegex(sprintf("^CONNECT 127\\.0\\.0\\.1:%d ", vport), preqs[1].line, "the CONNECT request");
+        assertNothing(preqs[1]."proxy-authorization", "the CONNECT request carries no field of the caller's");
+        list<hash<auto>> reqs = rec.getRequests();
+        assertEq(2, reqs.size(), "both servers got their request");
+        assertEq(vport, reqs[1].port, "the request in the tunnel went to the https listener");
+        assertEq("upgrade", reqs[1].hdr."x-id", "the request in the tunnel: another field is sent");
+        checkNone(reqs[1].hdr, "the request in the tunnel");
+    }
+
+    #! a request that goes to the proxy, then through a tunnel, then to the proxy again
+    proxyAndBackTest(string ver) {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", plain_port),
+            "http_version": ver,
+            "proxy": sprintf("http://127.0.0.1:%d", proxy.getPort()),
+            "ssl_ca_file": pki.ca_file,
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_redirects": 5,
+        });
+        on_exit hc.disconnect();
+        string auth = fakeAuth("back");
+        # the last request goes to the origin of the first one, then to a third origin
+        foreach int last in (plain_port, plain_port2) {
+            string label = last == plain_port ? "back to the first origin" : "on to a third origin";
+            rec.clear();
+            int before = proxy.getRequests().size();
+            hash<auto> r = hc.send(NOTHING, "GET", sprintf("/r/back/%d/%d", vtls_port, last),
+                {"Proxy-Authorization": auth, "X-Id": "back"});
+            assertEq(200, r.status_code, label + ": both redirects were followed");
+            list<hash<auto>> reqs = rec.getRequests();
+            assertEq((plain_port, vtls_port, last), (map $1.port, reqs), label + ": the servers, in order");
+            assertEq(ver == "2.0", reqs[1].http2, label + ": the protocol in the tunnel");
+            assertEq("back", reqs[1].hdr."x-id", label + ": another field is sent in the tunnel");
+            checkNone(reqs[1].hdr, label + ": the request in the tunnel");
+            # the proxy gets the field with each plain request, and with no CONNECT request
+            list<hash<auto>> preqs = proxy.getRequests();
+            splice preqs, 0, before;
+            list<hash<auto>> plain = select preqs, $1.line =~ /^GET http:/;
+            assertEq((auth, auth), (map $1."proxy-authorization", plain), label + ": the plain requests");
+            assertEq((), (map $1, preqs, $1.line =~ /^CONNECT / && exists $1."proxy-authorization"),
+                label + ": no CONNECT request carries the field");
+            assertEq(2, plain.size(), label + ": two requests went to the proxy itself");
+        }
+        assertGe(1, (select proxy.getRequests(), $1.line =~ /^CONNECT /).size(), "a tunnel was made");
+    }
+
+    #! HTTP/3 does not go through a proxy: the request is refused, and nothing is sent to the server or the proxy
+    http3WithProxyTest() {
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        HTTPClient hc({
+            "url": sprintf("https://127.0.0.1:%d", tls_port),
+            "http_version": "3.0",
+            "proxy": sprintf("http://127.0.0.1:%d", proxy.getPort()),
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit hc.disconnect();
+        assertThrows("HTTPCLIENT-PROXY-ERROR", \hc.send(), (NOTHING, "GET", "/r/done",
+            {"Proxy-Authorization": fakeAuth("h3proxy")}));
+        assertEq((), rec.getRequests(), "the server got no request");
+        assertEq((), proxy.getRequests(), "the proxy got no request");
+    }
+
+    restClientIoHttp3Test() {
+        RestClientIo rest({
+            "url": sprintf("https://127.0.0.1:%d", tls_port),
+            "http_version": "3.0",
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "data": "json",
+        });
+        on_exit rest.close();
+        foreach string name in (("Proxy-Authorization", "proxy-authorization")) {
+            rec.clear();
+            rest.restGet("/r/done", {name: fakeAuth("rest"), "X-Id": "rest"});
+            list<hash<auto>> reqs = rec.getRequests();
+            assertEq(1, reqs.size(), name + ": one request");
+            assertTrue(reqs[0].http3, name + ": HTTP/3");
+            assertEq("rest", reqs[0].hdr."x-id", name + ": another field is sent");
+            checkNone(reqs[0].hdr, name);
+        }
+    }
+
+    webSocketTest(bool tls, string ver) {
+        string scheme = tls ? "wss" : "ws";
+        int p1 = tls ? tls_port : plain_port;
+        int p2 = tls ? tls_port2 : plain_port2;
+        UrlChangingClient wsc(sub (*data msg) {}, {
+            "url": sprintf("%s://127.0.0.1:%d/path", scheme, p1),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "headers": {
+                "Proxy-Authorization": fakeAuth("ws"),
+                "X-Plain": "plain-value",
+            },
+        });
+        on_exit wsc.disconnect();
+        foreach int p in (p1, p2) {
+            if (p == p2) {
+                wsc.changeUrl(sprintf("%s://127.0.0.1:%d/path", scheme, p2));
+            }
+            wsc.connect();
+            hash<auto> r = ws.results.get(HangGuard);
+            wsc.disconnect();
+            string label = sprintf("handshake with port %d", p);
+            assertEq(p, r.port, label + ": the listener reached");
+            assertEq("plain-value", r.hdr."x-plain", label + ": another field is sent");
+            assertEq(ver == "2.0", r.http2, label + ": HTTP/2");
+            assertEq(ver == "3.0", r.http3, label + ": HTTP/3");
+            checkNone(r.hdr, label);
+        }
+    }
+}

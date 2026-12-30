@@ -29,6 +29,7 @@ class ClosedOutputStreamTest inherits QUnit::Test {
     constructor() : Test("ClosedOutputStream", "1.0", \ARGV) {
         addTestCase("HTTPClient", \httpTest());
         addTestCase("Socket", \socketTest());
+        addTestCase("a write without data", \emptyTest());
         set_return_value(main());
     }
 
@@ -84,5 +85,19 @@ class ClosedOutputStreamTest inherits QUnit::Test {
             assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \c2.readHTTPChunkedBodyToOutputStream(), (os, 60s),
                 label + " chunked");
         }
+    }
+
+    emptyTest() {
+        foreach OutputStream os in (getClosed()) {
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.write(), binary(), os.className());
+        }
+        # it changes nothing in an open stream
+        BinaryOutputStream inner();
+        TransformOutputStream os(inner, get_compressor(COMPRESSION_ALG_ZLIB));
+        os.write(binary());
+        os.write(binary(Text));
+        os.write(binary());
+        os.close();
+        assertEq(binary(Text), uncompress_to_binary(inner.getData()));
     }
 }

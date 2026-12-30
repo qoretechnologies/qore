@@ -116,7 +116,7 @@ class TestShipNotify inherits ShipStationShipNotifyEventDataProvider {
     }
 
     webhook(hash<auto> payload) {
-        handleWebhookEvent(payload);
+        handleWebhookEvent(payload, state.start() ?? 1);
     }
 }
 

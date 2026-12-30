@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.26";
+    version = "2.27";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_27 Version 2.27
+    - a stream is ended at once if its close timer is refused as the sandbox of the handler has too many timers
 
     @section websockethandler_v2_26 Version 2.26
     - added the \c asyncapi_perspective option (and optional perspective parameter on
@@ -3371,15 +3374,16 @@ class WebSocketStreamProcessor {
             } catch (hash<ExceptionInfo> ex) {
                 # at the end of the process, the work of the module cleanup cannot add timers after its deadline
                 # (see @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the stream is ended
-                # at once, as without a close timeout (qore#7027)
-                if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
+                # at once, as without a close timeout (qore#7027); also if the sandbox of the handler has too many
+                # timers
+                if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR" && ex.err != "SANDBOX-QUEUE-LIMIT") {
                     rethrow;
                 }
                 refused = ex;
             }
         }
         if (refused) {
-            logDebug("H2/H3 WebSocket close timer not armed at the end of the process: %s",
+            logDebug("H2/H3 WebSocket close timer not armed: %s",
                 log_get_masked_exception_summary(refused));
             endStream(ctx);
             markClosedOnce();

@@ -14,7 +14,7 @@
 
 %exec-class DpqlLevelsPart1
 
-#! Runs part 1 of 4 of the cases of DpqlLevelsBase
+#! Runs part 1 of 6 of the cases of DpqlLevelsBase
 class DpqlLevelsPart1 inherits DpqlLevelsBase {
     constructor() : DpqlLevelsBase("DpqlLevelsPart1", 1) {
     }

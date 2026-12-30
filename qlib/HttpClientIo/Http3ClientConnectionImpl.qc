@@ -367,6 +367,15 @@ public class Http3ClientConnection inherits HttpClientConnection {
         poll_op.registerStreamNotifyAndListener(stream_id, listener);
     }
 
+    #! Removes the listener of a stream; see @ref HttpClientConnectionView::removeStreamListener()
+    /** @param stream_id the QUIC stream ID
+
+        @since HttpClientIo 1.47
+    */
+    removeStreamListener(int stream_id) {
+        poll_op.removeStreamListener(stream_id);
+    }
+
     #! Records on the stream's frame state that the application sends its WebSocket close frame itself
     /** See
         @ref Qore::Http3ClientPollOperationBase::markFrameStateCloseSent() "Http3ClientPollOperationBase::markFrameStateCloseSent()"

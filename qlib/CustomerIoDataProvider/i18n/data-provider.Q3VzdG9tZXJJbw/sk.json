@@ -2452,8 +2452,8 @@
           "message": "Sledovať udalosti odoslania e-mailu"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc2VudA.desc": {
-          "source": "Receive a notification when an email is sent via Customer.io.",
-          "message": "Prijať oznámenie, keď je e-mail odoslaný cez Customer.io."
+          "source": "Receive a notification when an email is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď je e-mail odoslaný cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.display_name": {
           "source": "Watch email delivered",
@@ -2464,8 +2464,8 @@
           "message": "Sledovať udalosti doručenia e-mailu"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.desc": {
-          "source": "Receive a notification when an email is delivered via Customer.io.",
-          "message": "Prijať oznámenie, keď je e-mail doručený cez Customer.io."
+          "source": "Receive a notification when an email is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď je e-mail doručený cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.display_name": {
           "source": "Watch email opened",
@@ -2476,8 +2476,8 @@
           "message": "Sledovať udalosti otvorenia e-mailu"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.desc": {
-          "source": "Receive a notification when an email is opened via Customer.io.",
-          "message": "Prijať oznámenie, keď je e-mail otvorený cez Customer.io."
+          "source": "Receive a notification when an email is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď je e-mail otvorený cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.display_name": {
           "source": "Watch email clicked",
@@ -2488,8 +2488,8 @@
           "message": "Sledovať udalosti kliknutia na e-mail"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in an email is clicked via Customer.io.",
-          "message": "Prijať oznámenie, keď dôjde ku kliknutiu na odkaz v e-maile cez Customer.io."
+          "source": "Receive a notification when a link in an email is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď dôjde ku kliknutiu na odkaz v e-maile cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.display_name": {
           "source": "Watch email bounced",
@@ -2500,8 +2500,8 @@
           "message": "Sledovať udalosti vrátenia e-mailu"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.desc": {
-          "source": "Receive a notification when an email bounces via Customer.io.",
-          "message": "Prijať oznámenie, keď sa e-mail vráti ako nedoručiteľný cez Customer.io."
+          "source": "Receive a notification when an email bounces via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď sa e-mail vráti ako nedoručiteľný cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.display_name": {
           "source": "Watch email dropped",
@@ -2512,8 +2512,8 @@
           "message": "Sledovať udalosti zahodenia e-mailu"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.desc": {
-          "source": "Receive a notification when an email is dropped by Customer.io.",
-          "message": "Prijať oznámenie, keď Customer.io zahodí e-mail."
+          "source": "Receive a notification when an email is dropped by Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď Customer.io zahodí e-mail. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.display_name": {
           "source": "Watch email spammed",
@@ -2524,8 +2524,8 @@
           "message": "Sledovať udalosti označenia e-mailu ako spam"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.desc": {
-          "source": "Receive a notification when an email is marked as spam via Customer.io.",
-          "message": "Prijať oznámenie, keď je e-mail označený ako spam cez Customer.io."
+          "source": "Receive a notification when an email is marked as spam via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď je e-mail označený ako spam cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch email unsubscribed",
@@ -2536,8 +2536,8 @@
           "message": "Sledovať udalosti odhlásenia z e-mailu"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io.",
-          "message": "Prijať oznámenie, keď sa príjemca odhlási prostredníctvom e-mailu z Customer.io."
+          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď sa príjemca odhlási prostredníctvom e-mailu z Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.display_name": {
           "source": "Watch SMS sent",
@@ -2548,8 +2548,8 @@
           "message": "Sledovať udalosti odoslania SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.desc": {
-          "source": "Receive a notification when an SMS message is sent via Customer.io.",
-          "message": "Prijať oznámenie, keď je SMS správa odoslaná cez Customer.io."
+          "source": "Receive a notification when an SMS message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď je SMS správa odoslaná cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.display_name": {
           "source": "Watch SMS delivered",
@@ -2560,8 +2560,8 @@
           "message": "Sledovať udalosti doručenia SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.desc": {
-          "source": "Receive a notification when an SMS message is delivered via Customer.io.",
-          "message": "Prijať oznámenie, keď je SMS správa doručená cez Customer.io."
+          "source": "Receive a notification when an SMS message is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď je SMS správa doručená cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.display_name": {
           "source": "Watch SMS failed",
@@ -2572,8 +2572,8 @@
           "message": "Sledovať udalosti zlyhania SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.desc": {
-          "source": "Receive a notification when an SMS message fails to send via Customer.io.",
-          "message": "Prijať oznámenie, keď zlyhá odoslanie SMS správy cez Customer.io."
+          "source": "Receive a notification when an SMS message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď zlyhá odoslanie SMS správy cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.display_name": {
           "source": "Watch SMS clicked",
@@ -2584,8 +2584,8 @@
           "message": "Sledovať udalosti kliknutia na SMS"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.desc": {
-          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io.",
-          "message": "Prijať oznámenie, keď dôjde ku kliknutiu na odkaz v SMS správe cez Customer.io."
+          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijať oznámenie, keď dôjde ku kliknutiu na odkaz v SMS správe cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.display_name": {
           "source": "Watch push sent",
@@ -2596,8 +2596,8 @@
           "message": "Sledovať udalosti odoslania push notifikácie"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.desc": {
-          "source": "Receive a notification when a push notification is sent via Customer.io.",
-          "message": "Prijatie oznámenia po odoslaní push notifikácie cez Customer.io."
+          "source": "Receive a notification when a push notification is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia po odoslaní push notifikácie cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.display_name": {
           "source": "Watch push delivered",
@@ -2608,8 +2608,8 @@
           "message": "Sledovať udalosti doručenia push notifikácie"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.desc": {
-          "source": "Receive a notification when a push notification is delivered via Customer.io.",
-          "message": "Prijatie oznámenia po doručení push notifikácie cez Customer.io."
+          "source": "Receive a notification when a push notification is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia po doručení push notifikácie cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.display_name": {
           "source": "Watch push opened",
@@ -2620,8 +2620,8 @@
           "message": "Sledovať udalosti otvorenia push notifikácie"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.desc": {
-          "source": "Receive a notification when a push notification is opened via Customer.io.",
-          "message": "Prijatie oznámenia po otvorení push notifikácie cez Customer.io."
+          "source": "Receive a notification when a push notification is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia po otvorení push notifikácie cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.display_name": {
           "source": "Watch push failed",
@@ -2632,8 +2632,8 @@
           "message": "Sledovať udalosti zlyhania push notifikácie"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.desc": {
-          "source": "Receive a notification when a push notification fails to send via Customer.io.",
-          "message": "Prijatie oznámenia, keď sa nepodarí odoslať push notifikáciu cez Customer.io."
+          "source": "Receive a notification when a push notification fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia, keď sa nepodarí odoslať push notifikáciu cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.display_name": {
           "source": "Watch Slack sent",
@@ -2644,8 +2644,8 @@
           "message": "Sledovať udalosti odoslania v Slacku"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.desc": {
-          "source": "Receive a notification when a Slack message is sent via Customer.io.",
-          "message": "Prijatie oznámenia po odoslaní správy Slack cez Customer.io."
+          "source": "Receive a notification when a Slack message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia po odoslaní správy Slack cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.display_name": {
           "source": "Watch Slack clicked",
@@ -2656,8 +2656,8 @@
           "message": "Sledovať udalosti kliknutia v Slacku"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io.",
-          "message": "Prijatie oznámenia po kliknutí na odkaz v správe Slack cez Customer.io."
+          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia po kliknutí na odkaz v správe Slack cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.display_name": {
           "source": "Watch Slack failed",
@@ -2668,8 +2668,8 @@
           "message": "Sledovať udalosti zlyhania Slacku"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.desc": {
-          "source": "Receive a notification when a Slack message fails to send via Customer.io.",
-          "message": "Prijatie oznámenia, keď sa nepodarí odoslať správu Slack cez Customer.io."
+          "source": "Receive a notification when a Slack message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia, keď sa nepodarí odoslať správu Slack cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.display_name": {
           "source": "Watch subscribed",
@@ -2680,8 +2680,8 @@
           "message": "Sledovať udalosti prihlásenia zákazníka na odber"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.desc": {
-          "source": "Receive a notification when a customer subscribes via Customer.io.",
-          "message": "Prijatie oznámenia, keď sa zákazník prihlási na odber cez Customer.io."
+          "source": "Receive a notification when a customer subscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia, keď sa zákazník prihlási na odber cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch unsubscribed",
@@ -2692,8 +2692,8 @@
           "message": "Sledovať udalosti odhlásenia zákazníka z odberu"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a customer unsubscribes via Customer.io.",
-          "message": "Prijatie oznámenia, keď sa zákazník odhlási z odberu cez Customer.io."
+          "source": "Receive a notification when a customer unsubscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Prijatie oznámenia, keď sa zákazník odhlási z odberu cez Customer.io. Kľúč, ktorým Customer.io podpisuje svoje doručenia, zobrazuje iba na vlastných stránkach, a preto sa podpis nekontroluje; adresa, ktorá doručenia prijíma, je náhodná a pri každom spustení nová."
         }
       }
     }

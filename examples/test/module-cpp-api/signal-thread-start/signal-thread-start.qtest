@@ -1,0 +1,278 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - signal handlers in a child of a native fork() that emptied its signal mask
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SignalThreadStartTest
+
+#! Tests a signal handler that starts the signal thread in a child that native code created with fork() (issue #10415)
+/** Such a child has no signal thread; it is started for the first handler.  Native code can also have emptied the
+    signal mask of the child: the thread that sets the handler must block the signals again, or it takes the signal,
+    whose default action ends the process.
+
+    Each child returns the number of the first check that failed, or 0; -1 means that a signal ended it.
+*/
+class SignalThreadStartTest inherits QUnit::Test {
+    #! the maximum time to wait for a signal; only used up if a check fails
+    const HangGuard = 60s;
+
+    constructor() : Test("SignalThreadStartTest", "1.0", \ARGV) {
+        addTestCase("handlers in a child without a signal mask", \handlerTest());
+        addTestCase("a handler that the child has from its parent", \inheritedTest());
+        addTestCase("a child that calls Qore's fork()", \secondForkTest());
+        addTestCase("the signal mask of the child", \maskTest());
+        addTestCase("a signal that a module manages", \moduleTest());
+        addTestCase("the signal thread cannot be started", \failedStartTest());
+        addTestCase("a process with a signal thread", \ordinaryTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # QUnit's own handler, which writes the stacks of the threads: the children start without a handler
+        remove_signal_handler(SIGUSR1);
+    }
+
+    #! runs the code in a child of the C library's fork()
+    private assertChild(code c, string msg) {
+        if (!Option::HAVE_FORK || !Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("no fork() or no signal handling");
+        }
+        assertEq(0, cpp_api_fork_and_call(c), msg);
+    }
+
+    handlerTest() {
+        # handlers for two signals: the first starts the signal thread; each signal comes twice
+        assertChild(int sub () {
+            cpp_api_signal_mask(());
+            Queue q();
+            set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+            set_signal_handler(SIGUSR2, sub (int sig) { q.push(sig); });
+            int check = 0;
+            foreach int sig in (SIGUSR1, SIGUSR2, SIGUSR1, SIGUSR2) {
+                ++check;
+                kill(getpid(), sig);
+                if (q.get(HangGuard) != sig) {
+                    return check;
+                }
+            }
+            return 0;
+        }, "the handlers run");
+
+        # a thread that is started after the handler has been set leaves the signal to the handler
+        assertChild(int sub () {
+            cpp_api_signal_mask(());
+            Queue q();
+            set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+            Queue masks();
+            background sub () { masks.push(cpp_api_signal_mask()); }();
+            list<int> mask = masks.get(HangGuard);
+            if (!inlist(SIGUSR1, mask)) {
+                return 1;
+            }
+            kill(getpid(), SIGUSR1);
+            return q.get(HangGuard) == SIGUSR1 ? 0 : 2;
+        }, "a thread that is started later");
+    }
+
+    inheritedTest() {
+        # the child has the handler of the parent, but no thread that runs it, until it sets a handler: the same signal
+        # or another one
+        Queue inherited();
+        set_signal_handler(SIGUSR1, sub (int sig) { inherited.push(sig); });
+        on_exit remove_signal_handler(SIGUSR1);
+        assertChild(int sub () {
+            cpp_api_signal_mask(());
+            Queue q();
+            set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+            kill(getpid(), SIGUSR1);
+            if (q.get(HangGuard) != SIGUSR1) {
+                return 1;
+            }
+            return inherited.empty() ? 0 : 2;
+        }, "the handler is replaced");
+        assertChild(int sub () {
+            cpp_api_signal_mask(());
+            set_signal_handler(SIGUSR2, sub (int sig) {});
+            kill(getpid(), SIGUSR1);
+            return inherited.get(HangGuard) == SIGUSR1 ? 0 : 1;
+        }, "a handler for another signal");
+    }
+
+    secondForkTest() {
+        # the child has no signal thread and no blocked signal; fork() starts no thread in it or in its own child, so
+        # the first handler of each blocks the signals and starts the thread
+        assertChild(int sub () {
+            cpp_api_signal_mask(());
+            int pid = fork();
+            int rc = SignalThreadStartTest::checkFirstHandler(());
+            if (!pid) {
+                exit(rc);
+            }
+            if (rc) {
+                return rc;
+            }
+            return cpp_api_wait_child(pid) ? 10 : 0;
+        }, "both processes after the second fork()");
+
+        # as a daemon: the child of the child goes on
+        assertChild(int sub () {
+            set_signal_handler(SIGUSR2, sub (int sig) {});
+            int pid = fork();
+            if (!pid) {
+                Queue q();
+                set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+                kill(getpid(), SIGUSR1);
+                exit(q.get(HangGuard) == SIGUSR1 ? 0 : 1);
+            }
+            return cpp_api_wait_child(pid);
+        }, "a second fork() after the first handler");
+
+        # fork() stops the signal thread and starts it again: a handler that was set before is called in both processes
+        assertChild(int sub () {
+            Queue q();
+            set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+            int pid = fork();
+            kill(getpid(), SIGUSR1);
+            int rc = q.get(HangGuard) == SIGUSR1 ? 0 : 1;
+            if (!pid) {
+                exit(rc);
+            }
+            if (rc) {
+                return rc;
+            }
+            return cpp_api_wait_child(pid) ? 10 : 0;
+        }, "a handler that was set before the second fork()");
+    }
+
+    #! sets the first handler of a process and sends it the signal; returns 0 if all is well
+    static int checkFirstHandler(list<int> mask) {
+        if (cpp_api_signal_mask() != mask) {
+            return 1;
+        }
+        Queue q();
+        set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+        kill(getpid(), SIGUSR1);
+        return q.get(HangGuard) == SIGUSR1 ? 0 : 2;
+    }
+
+    maskTest() {
+        list<int> normal = cpp_api_signal_mask();
+        assertTrue(inlist(SIGUSR1, normal), "the signals are blocked in the parent");
+
+        # the same signals as in the parent are blocked, and stay blocked when the handler is removed
+        assertChild(int sub () {
+            cpp_api_signal_mask(());
+            if (cpp_api_signal_mask()) {
+                return 1;
+            }
+            set_signal_handler(SIGUSR1, sub (int sig) {});
+            if (cpp_api_signal_mask() != normal) {
+                return 2;
+            }
+            remove_signal_handler(SIGUSR1);
+            return cpp_api_signal_mask() == normal ? 0 : 3;
+        }, "the mask with a handler");
+
+        # a signal that the thread has blocked itself stays blocked
+        assertFalse(inlist(SIGCHLD, normal), "SIGCHLD is not blocked in the parent");
+        assertChild(int sub () {
+            cpp_api_signal_mask(SIGCHLD);
+            set_signal_handler(SIGUSR1, sub (int sig) {});
+            return cpp_api_signal_mask() == sort(normal + SIGCHLD) ? 0 : 1;
+        }, "another blocked signal");
+
+        # a child whose mask was left alone keeps it
+        assertChild(int sub () {
+            set_signal_handler(SIGUSR1, sub (int sig) {});
+            return cpp_api_signal_mask() == normal ? 0 : 1;
+        }, "the mask of the parent");
+    }
+
+    moduleTest() {
+        # a module that manages a signal gets it: it is not blocked when a handler of another signal is set
+        list<int> normal = cpp_api_signal_mask();
+        assertChild(int sub () {
+            cpp_api_manage_signal(SIGUSR2, True);
+            cpp_api_signal_mask(());
+            set_signal_handler(SIGUSR1, sub (int sig) {});
+            return cpp_api_signal_mask() == (select normal, $1 != SIGUSR2) ? 0 : 1;
+        }, "a signal of a module");
+
+        # it is blocked again once the module has released it
+        assertChild(int sub () {
+            cpp_api_manage_signal(SIGUSR2, True);
+            cpp_api_manage_signal(SIGUSR2, False);
+            cpp_api_signal_mask(());
+            set_signal_handler(SIGUSR1, sub (int sig) {});
+            return cpp_api_signal_mask() == normal ? 0 : 1;
+        }, "a signal that a module has released");
+    }
+
+    failedStartTest() {
+%ifndef QoreDebug
+        testSkip("needs a debug build of Qore");
+%else
+        # no handler is set, and the mask is as before; the next call starts the thread
+        assertChild(int sub () {
+            cpp_api_signal_mask(SIGCHLD);
+            dbg_signal_fail_thread_starts(1);
+            Queue q();
+            try {
+                set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+                return 1;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "THREAD-CREATION-FAILURE") {
+                    return 2;
+                }
+            }
+            if (cpp_api_signal_mask() != (SIGCHLD,)) {
+                return 3;
+            }
+            if (dbg_signal_handler_set(SIGUSR1)) {
+                return 4;
+            }
+            set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+            kill(getpid(), SIGUSR1);
+            return q.get(HangGuard) == SIGUSR1 ? 0 : 5;
+        }, "a failed start");
+%endif
+    }
+
+    ordinaryTest() {
+        if (!Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("no signal handling");
+        }
+        # the signal thread runs: the mask of the calling thread is not touched
+        list<int> normal = cpp_api_signal_mask();
+        Queue q();
+        set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+        on_exit remove_signal_handler(SIGUSR1);
+        assertEq(normal, cpp_api_signal_mask(), "with a handler");
+        kill(getpid(), SIGUSR1);
+        assertEq(SIGUSR1, q.get(HangGuard), "the handler runs");
+        remove_signal_handler(SIGUSR1);
+        assertEq(normal, cpp_api_signal_mask(), "without the handler");
+
+        Queue masks();
+        background sub () {
+            cpp_api_signal_mask(SIGCHLD);
+            set_signal_handler(SIGUSR2, sub (int sig) {});
+            remove_signal_handler(SIGUSR2);
+            masks.push(cpp_api_signal_mask());
+        }();
+        assertEq((SIGCHLD,), masks.get(HangGuard), "a mask that a thread has set itself");
+
+        foreach int sig in (-1, 0, 100000) {
+            assertThrows("SIGNAL-MASK-ERROR", \cpp_api_signal_mask(), sig);
+        }
+        assertEq(normal, cpp_api_signal_mask(), "after invalid signal numbers");
+    }
+}

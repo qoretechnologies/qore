@@ -195,11 +195,9 @@ public:
     }
 
     DLLLOCAL const char* getSignatureText() const {
-        // Lazy build — populated on first request.  The AOT deserialization
-        // path skips the eager build in setupFromAOTMetadata because most
-        // of the 656 k variants' signature text is never queried at
-        // runtime.  Source-parse paths still build eagerly via resolve(),
-        // so they short-circuit through the empty-check below.
+        // made by resolve(), which the parse of a source and the loader of an AOT binary call for each signature (the
+        // reader of an AOT closure makes it when it reads the closure); made here for a signature that is not
+        // resolved yet
         if (str.empty() && (!typeList.empty() || varargs)) {
             addAbstractParameterSignature(str);
         }
@@ -454,6 +452,23 @@ struct QoreNamedArgBinding {
     bool runtime_names = false;
 };
 
+//! marks the resolution of the signatures and hashdecls of an AOT binary by its loader in the current thread
+/** The Programs that import a module share the variants of its functions and methods and its hashdecls, so the loader
+    resolves their signatures (QoreFunction::resolveLoadedSignatures(), QoreFunction::resolvePendingSignatures()) and
+    initializes the hashdecls (typed_hash_decl_private::parseInit()) while it loads the module; a debug build asserts
+    that no other code does
+*/
+class QoreAOTLoadSignatureResolveHelper {
+public:
+#ifdef DEBUG
+    DLLLOCAL QoreAOTLoadSignatureResolveHelper();
+    DLLLOCAL ~QoreAOTLoadSignatureResolveHelper();
+
+    //! returns true if the loader of an AOT binary resolves signatures in the current thread
+    DLLLOCAL static bool active();
+#endif
+};
+
 class UserSignatureTypeParamContextHelper {
 public:
     DLLLOCAL UserSignatureTypeParamContextHelper(const UserSignature* sig);
@@ -701,6 +716,12 @@ protected:
     type_vec_t type_param_default_types;
     type_vec_t type_param_bound_types;
 
+#ifdef DEBUG
+    //! set for the signature of a function or method read from an AOT binary: its loader resolves it (see
+    //! QoreAOTLoadSignatureResolveHelper)
+    bool aot_load_resolve = false;
+#endif
+
     const QoreProgramLocation* loc;
 
     DLLLOCAL int pushParam(BarewordNode* b, bool needs_types, bool bare_refs);
@@ -880,6 +901,13 @@ public:
         @return 0 for OK, -1 if an exception was raised; the result is the same on later calls
     */
     DLLLOCAL int resolveTypes();
+
+#ifdef DEBUG
+    //! marks the signature of a function or method read from an AOT binary, which its loader resolves
+    DLLLOCAL void setAOTLoadResolve() {
+        aot_load_resolve = true;
+    }
+#endif
 
     // documented in AbstractFunctionSignature
     DLLLOCAL virtual bool addAbstractSignatureKey(std::string& str) const {
@@ -3992,6 +4020,25 @@ public:
     */
     DLLLOCAL void resolvePendingSignatures(qore_ns_private* ns = nullptr);
 
+    //! resolves the types of the signatures of all variants of a plain function loaded from an AOT binary
+    /** Called by the AOT loader for each plain function that it creates, once the functions of all of its binaries
+        are read and indexed and before anything reads their types (a default value, a member default, a source
+        parsed with the binaries), with the function's namespace as the context: the defaults and bounds of the type
+        parameters name the declarations of the function's own namespace
+
+        @return 0 for OK, -1 if a type cannot be resolved
+    */
+    DLLLOCAL int resolveLoadedTypes(qore_ns_private* ns);
+
+    //! resolves the signatures of all variants of a plain function loaded from an AOT binary
+    /** Called by the AOT loader for each plain function that it creates in the last phase of the load, after
+        resolveLoadedTypes(), with the function's namespace as the context, as resolvePendingSignatures() is: the
+        importers of the module share the variants, and so no importer completes a signature
+
+        @return 0 for OK, -1 if a signature cannot be resolved
+    */
+    DLLLOCAL int resolveLoadedSignatures(qore_ns_private* ns);
+
     DLLLOCAL AbstractFunctionSignature* getUniqueSignature() const {
         return vlist.singular() ? first()->getSignature() : 0;
     }
@@ -4109,6 +4156,13 @@ public:
     }
 
     DLLLOCAL void parseCommit();
+
+    //! commits the variants that the AOT loader added to a plain function, without resolving their signatures
+    /** The loader resolves them later in the function's namespace (resolveLoadedTypes(), resolveLoadedSignatures());
+        whether the variants have the same return type is decided from the return types read from the binary
+    */
+    DLLLOCAL void parseCommitLoaded();
+
     DLLLOCAL void parseRollback();
 
     DLLLOCAL const QoreTypeInfo* getUniqueReturnTypeInfo() const {
@@ -4739,8 +4793,9 @@ private:
 //! Holds the Programs whose code is read without running it, so that their teardowns do not free it meanwhile
 /** A batch JIT compile collects the code of the root function's callees and of their callees
     (collectBatchCallees()), and the IR interpreter's effect analysis walks the same callees
-    (refineInterpreterEffectSummary()); their Programs free that code with their namespaces when they are deleted, also
-    while another thread reads it.  Each Program reached is held (qore_program_private::tryHoldForCompile()), which its
+    (refineInterpreterEffectSummary()), as its analysis of a call reads the callee's body
+    (qore_ir_call_known_to_take_no_arg_over(), interpreterCalleeBodyIsContextFree()); their Programs free that
+    code with their namespaces when they are deleted, also while another thread reads it.  Each Program reached is held (qore_program_private::tryHoldForCompile()), which its
     teardown waits for without the hold being visible to its code (qore#5874).  A Program that its teardown has marked
     (UserVariantBase::pgmDeleted(), or qore_program_private::ptid, which refuses the hold) is not held, and its code is
     not read: the function is called through the call path, which refuses the call (qore#5822).  The root function's

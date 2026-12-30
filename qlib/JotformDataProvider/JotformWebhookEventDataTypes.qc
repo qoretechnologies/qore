@@ -76,8 +76,8 @@ public class JotformSubmissionWebhookEventDataType inherits HashDataType {
             "rawRequest": {
                 "type": AutoHashOrNothingType,
                 "display_name": "Raw request",
-                "short_desc": "The raw webhook request data",
-                "desc": "The complete raw request data sent by JotForm webhook",
+                "short_desc": "The submission as the API returns it",
+                "desc": "The complete submission as the JotForm API returns it",
             },
         };
     }
@@ -173,8 +173,8 @@ public class JotformPaymentWebhookEventDataType inherits HashDataType {
             "rawRequest": {
                 "type": AutoHashOrNothingType,
                 "display_name": "Raw request",
-                "short_desc": "The raw webhook request data",
-                "desc": "The complete raw request data sent by JotForm webhook",
+                "short_desc": "The submission as the API returns it",
+                "desc": "The complete submission as the JotForm API returns it",
             },
         };
     }

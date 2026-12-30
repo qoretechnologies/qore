@@ -3780,6 +3780,31 @@ DLLLOCAL int q_check_http_fields(const HeaderRange& headers, bool request, Excep
 DLLLOCAL int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
         const char* err, ExceptionSink* xsink);
 
+//! The server that receives an HTTP request from a client request builder
+enum class QoreHttpHop {
+    //! a proxy: a plain \c http request sent through a configured proxy, in absolute-form
+    Proxy,
+    //! any other server: the server of the request's origin, contacted directly or through a tunnel
+    Server,
+};
+
+//! returns true if a header field name is \c Proxy-Authorization, without regard to case and with every character
+//! other than a letter or a digit read as \c "-" (ex: \c Proxy_Authorization)
+DLLLOCAL bool q_http_is_proxy_authorization(const char* name, size_t name_len);
+
+//! returns true if a header field that the caller gives is not sent to the given server
+/** The caller's \c Proxy-Authorization field carries credentials for a proxy, and it is sent only to a proxy: never
+    to a server contacted directly, through a tunnel or after a redirect.  The name is compared without regard to case
+    and with every character other than a letter or a digit read as \c "-" (ex: \c Proxy_Authorization), as a server
+    that maps such characters to \c "-" reads it.  A field that is left out is named in a trace message of a debug
+    build (printd()), never its value.
+*/
+DLLLOCAL bool q_http_caller_field_not_sent(const char* name, size_t name_len, QoreHttpHop hop);
+
+//! returns a copy of the caller's header fields without the fields that q_http_caller_field_not_sent() leaves out
+//! for the server, or nullptr if no field is left out
+DLLLOCAL QoreHashNode* q_http_caller_fields_for(const QoreHashNode* headers, QoreHttpHop hop, ExceptionSink* xsink);
+
 //! checks the fields of an HTTP trailer section to be sent, with their values converted to strings as written and
 //! checked as text in their encoding (q_check_http_string())
 /** @see q_check_http_trailer_field()
