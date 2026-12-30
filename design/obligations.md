@@ -36,13 +36,17 @@ a further due warning raises OBLIGATION-LIMIT. A plan update and its resulting e
 Closed rows and processed receipt IDs have independent FIFO retention limits. Neither eviction removes unread events.
 A caller that wants long-lived deduplication must use new identities after expiry. Event IDs are JSON tuples with
 scope, obligation, nominal occurrence, version and revision. Unmatched reports use scope, obligation and receipt ID.
-Reading consumes the events. Process exit loses all state. Persistent storage, recovery and delivery acknowledgments
+An earlier report that leaves the status unchanged emits the same status with a new revision and closes the
+displaced winner's event. Reading consumes the events. Process exit loses all state. Persistent storage, recovery and
+delivery acknowledgments
 remain separate work.
 
 ## Worker lifetime
 
 The worker holds the clock and store. It has no reference to the monitor. The monitor owns the thread ID and joins
-on stop or destruction. A generation counter closes the gap between checking the store and entering a wait.
+on stop or destruction. A failed start joins and clears the worker before propagating the error. A separate
+mutex protects publication of the worker to callers that wake it. A generation counter closes the gap between checking
+the store and entering a wait.
 A full queue waits for consumption. An idle worker waits for a schedule change. With a future deadline the worker
 sleeps at most 60 elapsed seconds before checking wall time again. Every exit unregisters the clock waiter, including
 cancellation. No observer runs under the store mutex. Consumers handle the returned events in their own code.

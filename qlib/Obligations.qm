@@ -24,7 +24,7 @@
 
 %modern
 %requires DataProvider
-%requires WorkCalendar
+%requires WorkCalendar >= 1.0
 %requires json
 
 module Obligations {
@@ -71,6 +71,10 @@ module Obligations {
     |Competing reports|Earliest delivery wins, then smallest ID. A losing report is unmatched.
     |Newer plan moving a warning into the future|Withdraw an outstanding warning.
     |Cancellation|Use a higher version. Reports for a cancelled occurrence are unmatched.
+
+    A better report that keeps the same delivery status emits that status again. Its closes
+    field identifies the event for the displaced winner. Only a change from late to on time
+    or from overdue to on time produces a correction.
 
     Calls take effect in store order. If evaluation wins a tie with an on-time report,
     the corrected event closes the overdue event. Replaying a retained arrival ID does nothing.
@@ -350,8 +354,7 @@ public namespace Obligations {
                 "obligation": r.info.obligation, "occurrence": r.info.occurrence, "version": r.info.version,
                 "revision": r.revision, "due": r.info.due, "warned": r.warned, "closes": r.active,
                 "arrived": a.arrived, "arrival_id": a.id});
-            state.rows{k}.active = kind == ObligationEventKind::Overdue || kind == ObligationEventKind::Late
-                ? id : NOTHING;
+            state.rows{k}.active = kind == ObligationEventKind::Overdue || a !== NOTHING ? id : NOTHING;
         }
 
         private closeRow(string k) {
@@ -413,6 +416,8 @@ public namespace Obligations {
                     (r.warned ? ObligationEventKind::Corrected : ObligationEventKind::OnTime), now, a);
             } else if (r.winner.arrived > r.info.due && a.arrived <= r.info.due) {
                 emit(k, ObligationEventKind::Corrected, now, a);
+            } else {
+                emit(k, a.arrived > r.info.due ? ObligationEventKind::Late : ObligationEventKind::OnTime, now, a);
             }
         }
 
@@ -673,6 +678,7 @@ public namespace Obligations {
             AbstractClock clock;
             AbstractObligationStore store;
             Mutex lifecycle();
+            Mutex publication();
             *ObligationWorker worker;
             *int tid;
         }
@@ -691,7 +697,11 @@ public namespace Obligations {
         }
 
         private wake() {
-            *ObligationWorker w = worker;
+            *ObligationWorker w;
+            {
+                AutoLock al(publication);
+                w = worker;
+            }
             if (w) {
                 w.notify();
             }
@@ -737,11 +747,26 @@ public namespace Obligations {
             AutoLock al(lifecycle);
             if (tid === NOTHING) {
                 ObligationWorker w(clock, store);
-                worker = w;
+                on_error defer_thread_cancel(sub () { joinWorker(w); });
+                {
+                    AutoLock publish(publication);
+                    worker = w;
+                }
                 tid = background w.loop();
                 w.awaitStart();
                 w.check();
             }
+        }
+
+        # Called with lifecycle held, including on an interrupted or failed start.
+        private joinWorker(ObligationWorker w) {
+            if (tid !== NOTHING) {
+                w.notify(True);
+                thread_join(tid);
+                tid = NOTHING;
+            }
+            AutoLock al(publication);
+            worker = NOTHING;
         }
 
         #! Stop and join the worker if running
@@ -749,10 +774,7 @@ public namespace Obligations {
             AutoLock al(lifecycle);
             if (tid !== NOTHING) {
                 ObligationWorker w = worker;
-                w.notify(True);
-                thread_join(tid);
-                tid = NOTHING;
-                worker = NOTHING;
+                defer_thread_cancel(sub () { joinWorker(w); });
                 w.check();
             }
         }
