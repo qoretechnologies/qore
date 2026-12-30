@@ -67,6 +67,7 @@ class ExtractionActionTest inherits QUnit::Test {
     constructor() : Test("Extraction action", "1.0", \ARGV) {
         addTestCase("published custom schema option", \indexTest());
         addTestCase("shipment extraction through the action", \shipmentTest());
+        addTestCase("nested shipment columns with mixed validation", \nestedTest());
         set_return_value(main());
     }
 
@@ -90,6 +91,29 @@ class ExtractionActionTest inherits QUnit::Test {
         assertRegex("integer", indexed.options.custom_schema.desc);
         assertTrue(exists indexed.options.custom_schema.type_info);
         assertTrue(inlist("invoice", map $1.value, indexed.options.schema_template.allowed_values));
+    }
+
+    nestedTest() {
+        ShipmentModel handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("shipment-model", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(App, Action);
+        hash<auto> opts = {"llm_mode": "http", "llm_url": sprintf("http://127.0.0.1:%d", port),
+            "llm_model": "shipment", "text_field": "body", "max_retries": 0, "custom_schema": Schema};
+        hash<auto> args = opts;
+        args.text_field = "document.body";
+        AbstractDataProcessor proc = DataProviderActionCatalog::getDataProviderForAction(action, \args);
+        hash<auto> result = proc.processRecordsBulk({
+            "id": (1, 2, 3), "document": ({"body": "SHIP"}, {"body": "MISSING"}, {"body": "SHIP"}),
+        });
+        assertEq((1, 2, 3), result.id);
+        assertEq((True, False, True), result._extraction_valid);
+        assertEq(3, result._extraction_errors.size());
+        assertNothing(result._extraction_errors[0]);
+        assertNothing(result._extraction_errors[2]);
+        assertRegex("reference", result._extraction_errors[1].join(" "));
     }
 
     shipmentTest() {
