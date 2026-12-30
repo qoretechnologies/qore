@@ -11011,17 +11011,18 @@ void AsyncIoControllerPriv::setTimerCallback(ResolvedCallReferenceNode* cb, Exce
         return;
     }
     // the options of the code that sets the callback, which it runs with (qore#6208); the old ones are released
-    // after the lock, as their references to Programs can be the last ones
+    // after the lock, as their references to Programs can be the last ones, and so is the old callback: the last
+    // reference to a closure releases its captured values, whose destructors can use the controller
     AsyncIoRuntimeOptions po = cb ? std::make_shared<const QoreThreadRuntimeParseOptions>(
         QoreThreadRuntimeParseOptions::capture()) : AsyncIoRuntimeOptions();
     {
         AutoLocker al(m);
-        if (timer_callback) {
-            timer_callback->deref(xsink);
-        }
         // Takes ownership of the caller's reference
-        timer_callback = cb;
+        std::swap(timer_callback, cb);
         timer_callback_po.swap(po);
+    }
+    if (cb) {
+        cb->deref(xsink);
     }
 }
 
@@ -12997,6 +12998,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     // released, as closing a socket can run its destructor and other code that must not run under the controller lock
     std::vector<IoThreadContext::PendingSocketCancel::PendingClose> exit_closes;
     std::vector<AsyncOpCompletion*> exit_completions;
+    // the sockets registered with the event loop: released after the lock, as the last reference to a socket object
+    // runs its destructor
+    decltype(t.registered_sockets) exit_registered_sockets;
     // the kept submissions in exit_cancel_pinfos that a Cancel command canceled, by index, with the command's module
     // cleanup delegation
     std::vector<std::pair<size_t, bool>> exit_canceled_submits;
@@ -13038,7 +13042,6 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 if (kit != op_to_sock_hash.end()) {
                     clearSocketRouteIfOwner(kit->second, sock_obj, t.thread_idx);
                 }
-                sock_obj->deref(xsink);
             }
         }
         // the event loop outlives this run of the thread: its registrations are removed (the descriptors are still
@@ -13057,7 +13060,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         if (*xsink) {
             xsink->clear();
         }
-        t.registered_sockets.clear();
+        exit_registered_sockets.swap(t.registered_sockets);
         t.registered_hashes.clear();
         t.registered_events.clear();
         t.registered_fds.clear();
@@ -13299,21 +13302,13 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     pending_cmd.completion->deref();
                     pending_cmd.completion = nullptr;
                 }
-                // Clean up refcounted fields from ContinuePollResult commands
-                if (pending_cmd.cmd == IoCommand::ContinuePollResult) {
-                    if (pending_cmd.continue_poll_result) {
-                        pending_cmd.continue_poll_result->deref(xsink);
-                        pending_cmd.continue_poll_result = nullptr;
-                    }
-                    if (pending_cmd.continue_poll_ex) {
-                        pending_cmd.continue_poll_ex->deref(xsink);
-                        pending_cmd.continue_poll_ex = nullptr;
-                    }
-                    // the exception kept for onComplete() is released off this thread and outside the lock, with
-                    // the abandoned commands below (see cleanupAbandonedCommand(); qore#9181)
-                    if (pending_cmd.continue_poll_op_ex) {
-                        abandoned_cmds.push_back(std::move(pending_cmd));
-                    }
+                // the poll info and the exceptions of a ContinuePollResult command can hold the last references to
+                // objects with destructors: they are released outside the lock, with the abandoned commands below,
+                // the exception kept for onComplete() also off this thread (see cleanupAbandonedCommand(); qore#9181)
+                if (pending_cmd.cmd == IoCommand::ContinuePollResult
+                        && (pending_cmd.continue_poll_result || pending_cmd.continue_poll_ex
+                            || pending_cmd.continue_poll_op_ex)) {
+                    abandoned_cmds.push_back(std::move(pending_cmd));
                 }
             }
 
@@ -13409,6 +13404,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     }
     for (auto& cmd : abandoned_cmds) {
         cleanupAbandonedCommand(cmd, xsink);
+    }
+    for (auto& [op_id, sock_obj] : exit_registered_sockets) {
+        if (sock_obj) {
+            sock_obj->deref(xsink);
+        }
     }
     for (size_t i = t.quit_batch_start; i < t.quit_batch.size(); ++i) {
         if (t.quit_batch[i].cmd == IoCommand::CancelTimer) {

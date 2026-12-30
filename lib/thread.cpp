@@ -11984,6 +11984,11 @@ struct QoreModuleCleanupWork : public QoreForkHandler {
         return *state;
     }
 };
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held: the first command of the module cleanup can be made with the lock of a poll operation held (see
+// design/fork-handlers.md)
+[[maybe_unused]] QoreModuleCleanupWork& module_cleanup_work_init = QoreModuleCleanupWork::get();
 }
 
 void qore_module_cleanup_work_begin() {

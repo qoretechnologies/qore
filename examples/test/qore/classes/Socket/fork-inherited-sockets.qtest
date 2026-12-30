@@ -467,9 +467,7 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
         bool answered;
         while (!answered) {
             # the operation reads and writes only in its own steps
-            while (!conn.client.isDataAvailable(0)) {
-                step(op);
-            }
+            runOperation(op, bool sub () { return conn.client.isDataAvailable(0); });
             hash<auto> f = client.readFrame(Deadline);
             if (f.type == FrameRstStream || f.type == FrameGoaway) {
                 frames += f.type;

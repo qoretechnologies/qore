@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-timeout: 120
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires ../../../../TestInterpreter.qm
+%requires ../../../../ExecModeHarness.qm
+
+%exec-class TimerCallbackReleaseTest
+
+#! A timer callback that is replaced is released without the lock of the async I/O controller (issue #10143)
+/** The last reference to a closure releases its captured values, so a destructor can run there that uses the
+    controller; the worker, which runs in every execution mode, would wait for the lock forever if it were held.  The
+    time limit of the test ends the worker then, as it is in the process group of the test.
+*/
+class TimerCallbackReleaseTest inherits QUnit::Test {
+    public {
+        #! the expected output of the worker; see timer-callback-release-worker.q
+        const Expected = (
+            "set",
+            "destroyed: first: True",
+            "replaced",
+            "destroyed: second: True",
+            "replaced again",
+            "fired",
+        );
+    }
+
+    constructor() : Test("TimerCallbackReleaseTest", "1.0") {
+        addTestCase("a destructor of a captured object uses the controller", \modesTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        string worker = get_script_dir() + "/timer-callback-release-worker.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("'%s' -b --exec-mode=%s '%s'",
+                TestInterpreter::qore_interpreter(), mode, worker), ExecModeHarness::NativeCheck::Jit);
+            list<string> lines = (map $1, out.split("\n"), $1.val());
+            assertEq(Expected, lines, mode);
+        }
+    }
+}

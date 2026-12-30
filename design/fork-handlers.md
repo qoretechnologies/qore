@@ -73,7 +73,7 @@ cannot deadlock with a thread that keeps to the order.
 | 110 | the thread counter of the signal manager (`QSM.tcount`): no handler of its own, the handler of the signal manager takes and releases it | with rank 100 | nothing registered |
 | 150 | JIT compile lock (`QoreJIT::compile_mutex`) | TRY | JIT caches, JIT queue, type caches, environment |
 | 200 | async I/O controller singleton | ACQUIRE | Program cleanup callbacks |
-| 210 | the stripes of the locks of the poll operations (`poll_op_stripes`: 64 for the operations with a C++ poll operation and 64 for the others, qore#10143); the deletion of an operation takes the lock of its controller (one per controller, not registered) with one held | ACQUIRE | the locks that the holders of a controller's lock take: thread counters, thread list, leaf locks |
+| 210 | the stripes of the locks of the poll operations (`poll_op_stripes`: 64 for the operations with a C++ poll operation and 64 for the others, qore#10143); the deletion of an operation takes the lock of its controller (one per controller, not registered) with one held | ACQUIRE | the locks that the holders of a controller's lock take: thread counters, the exit admission gate, thread list, condition waker and stack lock (it can start the I/O threads), leaf locks; no value that can have a destructor is released with it held |
 | 300 | AOT module state | ACQUIRE | condition waker, thread list |
 | 310 | plugin registry | ACQUIRE | thread list (cancellation checks), environment |
 | 320 | time zone manager (`QTZM`) | ACQUIRE | thread list (cancellation checks) |
