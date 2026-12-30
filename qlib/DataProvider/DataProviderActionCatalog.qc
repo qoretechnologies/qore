@@ -8608,10 +8608,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     && (!DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::stopPending())) {
                 return;
             }
-            # the failure is raised again to every later reader of the action, also to restricted code: only its
-            # error, description and argument are retained, as plain data, as the catalog's other failure records
-            # are; a failure that a registration retains under the catalog lock was copied before it was taken
-            # (plain) (qore#9682)
+            # the failure is raised again to every later reader of the action that no sandbox governs, also to code
+            # that only parse options restrict (see throwOptionsFailure()): only its error, description and argument
+            # are retained, as plain data, as the catalog's other failure records are; a failure that a registration
+            # retains under the catalog lock was copied before it was taken (plain) (qore#9682)
             hash<ExceptionInfo> retained = FailureCopyError;
             retained = plain ? ex : DataProviderSandboxState::toPlainFailure(ex);
             # released after the lock (see setOptionsGeneration())
@@ -11149,8 +11149,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Runs a job on the current thread, a catalog worker or a host thread that runs it for one
     /** The reader is code that may not publish what it builds, as sandboxed code is: it gets the failure, which the
         code of the job (host code) raised, with its error, description and argument as plain data, as every later
-        reader of a retained failure does; its location, call stack and chained exception are not kept, and the original
-        is released without ending the worker (see runForFailure()) (qore#9682)
+        reader of a retained failure that no sandbox governs does; its location, call stack and chained exception are
+        not kept, and the original is released without ending the worker (see runForFailure()) (qore#9682)
 
         @return the result for the reader of the job, or @ref NOTHING if a stop of this thread (the host cancelled or
         interrupted it) ended the job
@@ -11706,8 +11706,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if a failure of a job is a stop of the catalog worker's thread: a cancellation or an interrupt
     /** Only one that is pending is (see stopPending()): a callback can raise an error with the name of a stop itself,
-        which its reader gets as the callback's error, as every later reader does (see retainOptionsFailure()).  Its
-        error code is compared with \c ===, which calls no code of the value
+        which its reader gets as the callback's error, as every later reader that no sandbox governs does (see
+        retainOptionsFailure()).  Its error code is compared with \c ===, which calls no code of the value
     */
     private:internal static bool isWorkerStop(hash<ExceptionInfo> failure) {
         return (failure.err === "THREAD-CANCELLED" || failure.err === "PROGRAM-INTERRUPTED")

@@ -2613,7 +2613,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" for the
       applications that it may use, in an \c ACTION-OUTPUT-TYPE-ERROR exception, and in the report of a discovery that
       it seals, which names every failure in its scope
-    - a failed call for an action's options is reported only to its caller (see
+    - code that a sandbox governs gets the error of a failed call for an action's options only for its own call (see
       @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
     - only the code of the host and of modules changes the catalog's revision:
       @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
