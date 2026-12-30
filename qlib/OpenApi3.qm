@@ -553,6 +553,7 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 
 
     @section openapi3_1_21 OpenApi3 v1.21
+    - object values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
     - OpenAPI 3.1 lists of types accept each listed type and publish their union. Parameter text is tried in
       declaration order using JSON spellings for numbers and booleans (issue #10388).
 
@@ -10409,9 +10410,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     }
 
     #! Refuses an object if the schema of the \c "not" accepts it, where a text in the object that decides it is not known
-    /** The text is not known if an alternative of a composition converts the value, as the converted value is dropped.
-        When it is kept (<a href="https://github.com/qoretechnologies/qore/issues/10341">issue 10341</a>), the text is known
-        and this method can go.
+    /** A raw binary value can still have unknown text even after an alternative has converted the dates.
     */
     private checkUnknownNot(bool serialize, bool request, string path, string method, string name, hash<auto> v,
             hash<auto> value, *NotSchemaValue not_value) {
@@ -10475,12 +10474,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (budget) {
             budget.useAlternative(ValueCheckAccess::Counted, start, value);
         }
-        # the members of a composition check an object without converting it, but they have the formats of received dates
-        return serialize && value.typeCode() == NT_HASH
-            ? getOwnNotValue(serialize, value, before)
-            : getOwnNotValue(serialize, getAlternativeValue(serialize, anyOf, getAlternativeValue(serialize, oneOf,
-                getMemberValue(serialize, 0, value, before), before + {"member": NOTHING}),
-                before + {"member": NOTHING}), before);
+        # The enclosing schema checks the merged properties of an allOf object once.
+        if (value.typeCode() != NT_HASH || !serialize) {
+            value = getMemberValue(serialize, 0, value, before);
+        }
+        hash<auto> alternative_info = before + {"member": NOTHING};
+        value = getAlternativeValue(serialize, oneOf, value, alternative_info);
+        value = getAlternativeValue(serialize, anyOf, value, alternative_info);
+        return getOwnNotValue(serialize, value, before);
     }
 
     #! Returns a value as the members of the \c "allOf" send it one after the other, beginning with the given one
@@ -10659,15 +10660,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             int matches = 0;
+            hash<auto> accepted;
             list<string> matched_schemas;
             NotSchemaAlternatives alternatives(not_value);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
-            # only this check uses the values that an alternative converts
-            *bool unsent = NotSchemaCheck::setUnsent(True);
-            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (oneOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -10685,6 +10684,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                         \test_value, NOTHING, True);
                     if (alternatives.isClear()) {
+                        accepted = test_value;
                         ++matches;
                         matched_schemas += schema.name;
                     }
@@ -10705,6 +10705,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y matches multiple oneOf schemas "
                     "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
             }
+            if (matches) {
+                value = accepted;
+            }
         }
 
         # check "anyOf" schemas, if any - value must match at least one schema
@@ -10717,9 +10720,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
-            # only this check uses the values that an alternative converts
-            *bool unsent = NotSchemaCheck::setUnsent(True);
-            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (anyOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -10732,6 +10732,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                         \test_value, NOTHING, True);
                     if (alternatives.isClear()) {
+                        value = test_value;
                         matched = True;
                         break;
                     }
