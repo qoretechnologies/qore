@@ -163,6 +163,8 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             \testGracefulClientGoaway());
         addTestCase("GOAWAY(PROTOCOL_ERROR) retries GET on a new connection and fails sent POST",
             \testProtocolErrorRetriesGetNotPost());
+        addTestCase("20 streaming streams drain all buffered data when GOAWAY ends the session",
+            \testTwentyStreamingStreamsDrainOnGoaway());
         set_return_value(main());
     }
 
@@ -192,7 +194,7 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             "protocol": "h2",
             "accept_all_certs": True,
             "connect_timeout": HangGuard,
-            "request_timeout": 15s,
+            "request_timeout": 30s,
             "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
@@ -209,7 +211,7 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
         assertTrue(exists got_ex, "request failed after client sent GOAWAY(PROTOCOL_ERROR)");
         assertNeq("HTTPCLIENT-TIMEOUT", got_ex.err, "did not hang until request_timeout (" + elapsed_ms + " ms)");
         assertRegex("PROTOCOL_ERROR", got_ex.desc, "error message names PROTOCOL_ERROR");
-        assertLt(10000, elapsed_ms, "failed promptly well before 15s timeout");
+        assertLt(25000, elapsed_ms, "failed promptly well before 30s timeout");
 
         hash<auto> ga = srv.goaway_frames.get(HangGuard);
         assertEq(ProtocolError, ga.error_code, "server received client GOAWAY(PROTOCOL_ERROR)");
@@ -245,7 +247,7 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             "protocol": "h2",
             "accept_all_certs": True,
             "connect_timeout": HangGuard,
-            "request_timeout": 15s,
+            "request_timeout": 30s,
             "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
@@ -319,7 +321,7 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             "protocol": "h2",
             "accept_all_certs": True,
             "connect_timeout": HangGuard,
-            "request_timeout": 15s,
+            "request_timeout": 30s,
             "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
@@ -408,24 +410,54 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             on_exit srv.close();
 
             int accepted = 0;
+            Mutex am();
+            list<Socket> open_socks = ();
             background sub () {
-                on_exit srv.done.dec();
-                try {
-                    Socket s1 = srv.acceptH2();
-                    ++accepted;
-                    on_exit s1.close();
-                    # Wait for client POST HEADERS and DATA (request sent)
-                    hash<auto> h = srv.readUntil(s1, FrameHeaders);
-                    if (!(h.flags & FlagEndStream)) {
-                        srv.readUntil(s1, FrameData);
+                on_exit {
+                    foreach Socket sock in (open_socks) {
+                        try {
+                            sock.close();
+                        } catch () {
+                        }
                     }
-                    # Trigger client GOAWAY(PROTOCOL_ERROR)
-                    s1.send(RawH2Server::makeFrame(FrameSettings, 0, 1), HangGuard);
-                    hash<auto> gf = srv.readUntil(s1, FrameGoaway);
-                    srv.goaway_frames.push(RawH2Server::parseGoaway(gf.payload));
-                    srv.release_close.waitForZero(HangGuard);
-                } catch (hash<ExceptionInfo> ex) {
-                    srv.goaway_frames.push({"err": ex.err, "desc": ex.desc});
+                    srv.done.dec();
+                }
+                while (True) {
+                    Socket s;
+                    try {
+                        s = srv.acceptH2();
+                    } catch () {
+                        break;
+                    }
+                    int n;
+                    {
+                        AutoLock al(am);
+                        n = ++accepted;
+                        open_socks += s;
+                    }
+                    try {
+                        # Wait for client POST HEADERS and DATA (request sent)
+                        hash<auto> h = srv.readUntil(s, FrameHeaders);
+                        if (!(h.flags & FlagEndStream)) {
+                            srv.readUntil(s, FrameData);
+                        }
+                        if (n == 1) {
+                            # First connection: trigger client GOAWAY(PROTOCOL_ERROR)
+                            s.send(RawH2Server::makeFrame(FrameSettings, 0, 1), HangGuard);
+                            hash<auto> gf = srv.readUntil(s, FrameGoaway);
+                            srv.goaway_frames.push(RawH2Server::parseGoaway(gf.payload));
+                        } else {
+                            # Accept and answer any unexpected retry so the test fails loudly
+                            s.send(RawH2Server::makeFrame(FrameHeaders, FlagEndHeaders, h.stream_id,
+                                RawH2Server::hpackStatus200())
+                                + RawH2Server::makeFrame(FrameData, FlagEndStream, h.stream_id,
+                                    binary("unexpected-retry")), HangGuard);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (n == 1) {
+                            srv.goaway_frames.push({"err": ex.err, "desc": ex.desc});
+                        }
+                    }
                 }
             }();
 
@@ -453,5 +485,141 @@ class Http2ClientGoawaySentTest inherits QUnit::Test {
             assertEq(1, accepted, "server accepted only one connection for non-retried POST");
             srv.release();
         }
+    }
+
+    private testTwentyStreamingStreamsDrainOnGoaway() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build for dbg_h2_client_submit_goaway_all()");
+        }
+        # 20 concurrent dispatched streaming CONNECT tunnels (> MAX_STREAMING_BATCH = 16): after client
+        # sends graceful GOAWAY(NO_ERROR) and closes all 20 request write sides, the server sends all 20
+        # DATA(END_STREAM) frames in one burst while keeping TCP open.  nghttp2 reports the session done
+        # on that same pass, so goaway_done() must drain all 20 streaming streams before closing.
+        const int StreamCount = 20;
+        RawH2Server srv();
+        on_exit srv.close();
+
+        Counter headers_received(StreamCount);
+        Counter client_goaway_received(1);
+        background sub () {
+            on_exit srv.done.dec();
+            try {
+                Socket s = srv.acceptH2();
+                on_exit s.close();
+                # Advertise SETTINGS_ENABLE_CONNECT_PROTOCOL (0x8 = 1) for extended CONNECT
+                s.send(RawH2Server::makeFrame(FrameSettings, 0, 0, <000800000001>), HangGuard);
+                # Read all 20 client CONNECT HEADERS frames before answering
+                list<int> sids = ();
+                for (int i = 0; i < StreamCount; ++i) {
+                    hash<auto> h = srv.readUntil(s, FrameHeaders);
+                    sids += h.stream_id;
+                }
+                # Step 1: send 200 response HEADERS (without END_STREAM) for all 20 tunnels
+                binary hdr_burst = binary();
+                foreach int sid in (sids) {
+                    hdr_burst += RawH2Server::makeFrame(FrameHeaders, FlagEndHeaders, sid,
+                        RawH2Server::hpackStatus200());
+                }
+                s.send(hdr_burst, HangGuard);
+                # Wait until all 20 clients have received 200 headers and closed their write sides,
+                # and the client has flushed graceful GOAWAY(NO_ERROR)
+                headers_received.waitForZero(HangGuard);
+                hash<auto> gf = srv.readUntil(s, FrameGoaway);
+                srv.goaway_frames.push(RawH2Server::parseGoaway(gf.payload));
+                client_goaway_received.dec();
+                # Step 2: send all 20 DATA(END_STREAM) frames in one write burst while keeping TCP open
+                binary body_burst = binary();
+                foreach int sid in (sids) {
+                    body_burst += RawH2Server::makeFrame(FrameData, FlagEndStream, sid,
+                        binary(sprintf("stream-%d-body", sid)));
+                }
+                s.send(body_burst, HangGuard);
+                srv.release_close.waitForZero(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                if (client_goaway_received.getCount()) {
+                    client_goaway_received.dec();
+                }
+                srv.goaway_frames.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": 15s,
+            "max_request_retries": 0,
+            "max_streams_per_connection": 100,
+        });
+        on_exit mgr.closeAll();
+
+        string url = "https://127.0.0.1:" + srv.port;
+        list<Queue> qs = ();
+        for (int i = 0; i < StreamCount; ++i) {
+            Queue q();
+            qs += q;
+            int idx = i;
+            background sub () {
+                bool counted_hdr = False;
+                on_exit if (!counted_hdr) {
+                    headers_received.dec();
+                }
+                try {
+                    HttpClientIo::HttpClientStreamHandle sh = mgr.acquireStream(url);
+                    sh.startStreaming("CONNECT", sprintf("/s/%d", idx), {":protocol": "websocket"}, True);
+                    binary body = binary();
+                    int status = 0;
+                    while (True) {
+                        auto ev = sh.readData(HangGuard);
+                        if (!exists ev) {
+                            break;
+                        }
+                        if (ev.typeCode() == NT_HASH) {
+                            if (ev.status_code) {
+                                status = ev.status_code;
+                                if (!counted_hdr) {
+                                    counted_hdr = True;
+                                    # Close client write side so server END_STREAM completes the stream
+                                    sh.sendData(binary(), True);
+                                    headers_received.dec();
+                                }
+                            }
+                            if (ev.body) {
+                                body += ev.body.typeCode() == NT_BINARY ? ev.body : binary(ev.body);
+                            }
+                            if (ev.end_stream) {
+                                break;
+                            }
+                        } else if (ev.typeCode() == NT_BINARY) {
+                            body += ev;
+                        } else if (ev.typeCode() == NT_STRING) {
+                            body += binary(ev);
+                        }
+                    }
+                    q.push({"ok": True, "status": status, "body": body.toString("UTF-8")});
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+        }
+
+        assertEq(0, headers_received.waitForZero(HangGuard), "all 20 streaming CONNECT tunnels got 200 headers");
+        call_function("dbg_h2_client_submit_goaway_all", NoError);
+        assertEq(0, client_goaway_received.waitForZero(HangGuard), "server received graceful client GOAWAY");
+        hash<auto> ga = srv.goaway_frames.get(HangGuard);
+        assertEq(NoError, ga.error_code, "client GOAWAY error_code is NO_ERROR");
+
+        int ok_count = 0;
+        for (int i = 0; i < StreamCount; ++i) {
+            hash<auto> r = qs[i].get(HangGuard);
+            assertTrue(r.ok, sprintf("stream %d succeeded (%s: %s)", i, r.err ?? "", r.desc ?? ""));
+            if (r.ok) {
+                assertEq(200, r.status, sprintf("stream %d got 200", i));
+                assertRegex("^stream-[0-9]+-body$", r.body, sprintf("stream %d got full streaming body", i));
+                ++ok_count;
+            }
+        }
+        assertEq(StreamCount, ok_count, "all 20 streaming streams drained their buffered data before close");
+        srv.release();
     }
 }

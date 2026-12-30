@@ -27279,10 +27279,12 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
     };
 
     // after a GOAWAY (received from the peer or sent by the client), the connection ends once the session is done
-    // (RFC 9113 section 6.8): nghttp2 still finishes streams accepted before a graceful GOAWAY, and wants neither
-    // read nor write once every accepted stream has ended or immediately after flushing a connection-error GOAWAY
+    // (RFC 9113 section 6.8) and no buffered streaming body data remains to drain: nghttp2 still finishes streams
+    // accepted before a graceful GOAWAY, and wants neither read nor write once every accepted stream has ended or
+    // immediately after flushing a connection-error GOAWAY
     auto goaway_done = [&]() -> bool {
-        return h2_session->isSessionDone();
+        int32_t pending_streaming_id = 0;
+        return h2_session->isSessionDone() && !h2_session->hasStreamingData(pending_streaming_id);
     };
 
     // Check if the socket was closed by another thread (e.g., connection
@@ -27450,7 +27452,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
 #else
                     const bool held = false;
 #endif
-                    while (!held && batch < max_batch
+                    while (!held && (batch < max_batch || h2_session->isSessionDone())
                             && h2_session->hasStreamingData(streaming_id)) {
                         // Take body data from the streaming stream
                         // delivered through the stream's action, whose Channel or Queue reports the consumption (issue #5820)
