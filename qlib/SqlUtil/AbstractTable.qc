@@ -14761,12 +14761,27 @@ Indexes ix = table.getIndexes();
 
         See @ref SqlUtil::ForeignConstraintInfo for field semantics and driver-specific identifier case conventions.
 
+        @par Example:
+        @code{.py}
+Table child(ds, "orders");
+hash<string, hash<ForeignConstraintInfo>> fks = child.describeForeignConstraints();
+foreach hash<auto> entry in (fks.pairIterator()) {
+    hash<ForeignConstraintInfo> fk = entry.value;
+    printf("%s -> %s.%s (key: %s, enforced: %y, validated: %y)\n",
+        fk.name ?? entry.key, fk.target_owner ?? "-", fk.target_table ?? "-",
+        fk.referenced_key ?? "-", fk.enforced, fk.validated);
+    foreach hash<ForeignConstraintColumnPairInfo> pair in (fk.columns) {
+        printf("  %s -> %s\n", pair.source_column, pair.target_column ?? "-");
+    }
+}
+        @endcode
+
         @return a hash keyed by constraint key mapping to @ref SqlUtil::ForeignConstraintInfo
 
         @throw UNSUPPORTED-OPERATION the driver does not support foreign constraint catalog descriptions (for example,
         Sybase)
 
-        @since SqlUtil 3.41
+        @since SqlUtil 3.42
     */
     hash<string, hash<ForeignConstraintInfo>> describeForeignConstraints() {
         l.lock();

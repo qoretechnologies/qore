@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.41";
+    version = "3.42";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -815,6 +815,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+    @section sqlutilv3_42 SqlUtil v3.42
+    - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"
+      (and @ref SqlUtil::ForeignConstraintInfo / @ref SqlUtil::ForeignConstraintColumnPairInfo) to return read-only
+      catalog descriptions of foreign constraints with owners, referenced key names, ordered column pairs, and
+      enforcement/validation metadata (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
     @section sqlutilv3_41 SqlUtil v3.41
     - qualified column references in join conditions and queries now resolve aliases starting with an underscore
       (such as \c _o.b), reject unknown underscore-prefixed aliases with \c COLUMN-ERROR, and resolve both the SQL
@@ -829,10 +835,6 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       operators now parenthesize operands whose precedence can differ (nested arithmetic and mixed arithmetic/concat
       operands, including aliased and numbered-prefix aliases) while leaving simple expressions unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
-    - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"
-      (and @ref SqlUtil::ForeignConstraintInfo / @ref SqlUtil::ForeignConstraintColumnPairInfo) to return read-only
-      catalog descriptions of foreign constraints with owners, referenced key names, ordered column pairs, and
-      enforcement/validation metadata (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
 
     @section sqlutilv3_40 SqlUtil v3.40
     - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
@@ -14938,7 +14940,7 @@ AbstractForeignConstraint ix = fcs.fk_jobs_job_defs;
     }
 
     #! Describes one ordered column pair of a foreign constraint
-    /** @since SqlUtil 3.41
+    /** @since SqlUtil 3.42
     */
     public hashdecl ForeignConstraintColumnPairInfo {
         #! Name of the referencing column on the source table
@@ -14969,7 +14971,7 @@ AbstractForeignConstraint ix = fcs.fk_jobs_job_defs;
           \c pragma \c foreign_key_list; SQLite's catalog does not store foreign constraint names, so \c name is
           @ref nothing while the returned hash key is the synthetic name \c "sqlite_fk_<id>".
 
-        @since SqlUtil 3.41
+        @since SqlUtil 3.42
     */
     public hashdecl ForeignConstraintInfo {
         #! Constraint name as stored in the catalog, or @ref nothing when the catalog has no constraint name (SQLite)
