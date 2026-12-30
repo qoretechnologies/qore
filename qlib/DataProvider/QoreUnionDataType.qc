@@ -44,6 +44,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
 
         #! If an alternative is a union; not set in a type that was deserialized, which is then taken for one that has
         #! such an alternative
+        /** It is set wherever the alternatives are set; a derived class changes them only with setUnionTypes(), as the
+            results of such alternatives are otherwise kept after the call
+        */
         transient *bool nested;
 
         #! The plain types by name; see arePlain()

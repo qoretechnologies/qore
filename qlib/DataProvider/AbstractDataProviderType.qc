@@ -3381,8 +3381,8 @@ sub count_type_part() {
 #! Starts the count of the type descriptions if there is none in this thread
 /** @param type the type that is described
 
-    @return @ref True if the caller must remove \c iroot, \c imap and \c itrunc when it ends, without a call, as a call
-    can fail at the stack limit
+    @return @ref True if the caller must remove \c iroot, \c imap, \c itrunc and \c union_results when it ends, without
+    a call, as a call can fail at the stack limit
 */
 bool sub open_type_parts(AbstractDataProviderType type) {
     if (iroot) {
