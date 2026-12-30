@@ -10271,7 +10271,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
                         method.upr(), path, name, keyword);
                 }
-                value = accepted;
+                if (matches) {
+                    value = accepted;
+                }
             }
         }
 
