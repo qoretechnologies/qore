@@ -30,9 +30,10 @@
 
 %modern
 %no-debugging
+%allow-weak-references
 
 module DebugUtil {
-    version = "0.4";
+    version = "0.4.1";
     desc = "user module providing common debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -46,6 +47,14 @@ module DebugUtil {
     @section debugutilintro Introduction to the DebugUtil Module
 
     The %DebugUtil module provides common functionality for implementing debugger utilities
+
+    @subsection du_v0_4_1 v0.4.1
+    - @ref DebugUtil::DebugOutputCapture "DebugOutputCapture" writes the output to the original stdout or stderr when
+      the object that takes it, given to the constructor, no longer exists
+    - the output is read until the capture is stopped, also if a callback raises an exception or if the original stdout
+      or stderr cannot be written; the end of the capture always restores stdout and stderr
+    - @ref DebugUtil::DebugOutputCapture::flushAndWait() "DebugOutputCapture::flushAndWait()" raises
+      \c OUTPUT-CAPTURE-ERROR in a callback of the capture, where it did not return
 
     @subsection du_v0_4 v0.4
     - the internal cleanup that takes a lock also completes in a thread that is canceled
@@ -1087,6 +1096,106 @@ string text = AbstractDebugControl::formatValue({"a": NOTHING, "b": NULL}); # {a
     }
 
 
+    #! A pipe that stdout or stderr is redirected to by one start of a DebugOutputCapture, with the thread that reads it
+    class CapturedPipe {
+        public {
+            #! "stdout" or "stderr"
+            string category;
+            #! the original file
+            File saved;
+            ReadOnlyFile reader;
+            #! the beginning of the marks
+            binary mark;
+            #! the counters of the marks of flushAndWait() in the pipe, in their order; the counter of a call counts the
+            #! pipes whose output before its mark has not yet been passed
+            Queue waiting();
+            #! set for the pipe of stdout, with the lock of the capture held, when the capture is being stopped
+            bool stopping = False;
+        }
+
+        private:internal {
+            #! stdout or stderr
+            File file;
+            #! open until the end of the capture, for the marks: they can also be written when the file was closed
+            File writer;
+            #! reaches zero when the thread has ended
+            Counter ended(1);
+            #! the ID of the thread while it runs
+            *int tid;
+        }
+
+        constructor(string category, File file, binary mark) {
+            self.category = category;
+            self.file = file;
+            self.mark = mark;
+            # the original is kept with a duplicate of its descriptor: the end of a pipe takes the descriptor of the
+            # file; "/dev/stdout" cannot be opened when stdout is a socket
+            hash<PipeInfo> pipe = File::getPipe();
+            pipe.read.close();
+            # the descriptor of the write end of the pipe becomes a duplicate of the file's descriptor (dup2())
+            pipe.write.redirect(file);
+            saved = pipe.write;
+            pipe = File::getPipe();
+            reader = pipe.read;
+            writer = pipe.write;
+        }
+
+        #! Redirects the file to the pipe
+        redirect() {
+            file.redirect(writer);
+        }
+
+        #! Restores the file and then ends the thread, so that no output is written to the pipe after the stop mark
+        /** If the mark cannot be written, as in a cancelled thread, the thread ends with the last writer of the pipe
+        */
+        finish() {
+            on_exit writer.close();
+            on_exit write(DebugOutputCapture::MarkStop);
+            file.redirect(saved);
+        }
+
+        #! Writes a mark with the given command
+        write(string cmd) {
+            writer.write(mark + binary(cmd));
+        }
+
+        #! Writes a mark of flushAndWait(); the lock of the capture must be held
+        writeWaitMark(string cmd, Counter c) {
+            waiting.push(c);
+            # without the mark, its counter, which is the last one, is not read; with a negative timeout, it is removed
+            # also in a cancelled thread
+            on_error waiting.pop(-1);
+            write(cmd);
+        }
+
+        #! Called by the thread when it begins
+        begin() {
+            tid = gettid();
+        }
+
+        #! Called by the thread when it ends
+        end() {
+            # another thread can have the ID afterwards
+            remove tid;
+            ended.dec();
+        }
+
+        #! Returns True if called in the thread that reads the pipe, as in a callback
+        bool isReader() {
+            return tid === gettid();
+        }
+
+        #! Waits until the thread has ended, if it is not this one, which ends when it reads the mark
+        /** This one stops the capture in a callback, or when it releases the last reference to the receiver, whose
+            destructor stops the capture
+        */
+        waitForEnd() {
+            if (!isReader()) {
+                ended.waitForZero();
+            }
+        }
+    }
+
     #! Captures the standard output and standard error of the process, for sending the output of debugged programs
     /** stdout and stderr are redirected to pipes; a thread for each pipe passes the output that it reads to a
         callback, in complete UTF-8 characters, and can also write it to the original stdout or stderr.
@@ -1127,27 +1236,39 @@ on_exit capture.stop();
             code m_output;
             *code m_flushed;
             bool m_tee;
-            *File m_savedStdout;
-            *File m_savedStderr;
-            *Counter m_forwarders;
-            binary m_mark;
-            #! serializes flushAndWait()
-            Mutex m_waitLock();
-            #! counts the pipes whose output before the mark of flushAndWait() has not yet been passed
-            *Counter m_waiting;
+            #! weak: the capture does not keep the object that takes the output
+            *object m_receiver;
+            #! True if a receiver was given: a destroyed one can be read as no value
+            bool m_hasReceiver = False;
+            #! the pipes of this start of the capture, by category, until stdout and stderr have been restored
+            *hash<string, CapturedPipe> m_pipes;
+            #! held to start and to begin the end of the capture and to write the marks of flush() and flushAndWait(),
+            #! never during a wait for a thread of a pipe
+            Mutex m_lock();
         }
 
         #! Creates the object; call start() to capture the output
-        /** @param output called with the category, \c "stdout" or \c "stderr", and the output, in the thread of the
+        /** An exception of a callback is written to the original stderr, and the next output is passed again.  Output
+            that cannot be written to the original stdout or stderr is dropped there.
+
+            @param output called with the category, \c "stdout" or \c "stderr", and the output, in the thread of the
             pipe
             @param flushed called with the category when the output before a mark of flush() has been passed, in the
             thread of the pipe
             @param tee if @ref True, the output is also written to the original stdout or stderr
+            @param receiver the object whose methods or closures \a output and \a flushed are; it is not kept by them
+            or by this object: when it no longer exists, the callbacks are not called, and the output is written to
+            the original stdout or stderr until stop() is called.  Its destructor can run in the thread of a pipe
         */
-        constructor(code<nothing(string, string)> output, *code<nothing(string)> flushed, bool tee = False) {
+        constructor(code<nothing(string, string)> output, *code<nothing(string)> flushed, bool tee = False,
+                *object receiver) {
             m_output = output;
             m_flushed = flushed;
             m_tee = tee;
+            if (exists receiver) {
+                m_receiver := receiver;
+                m_hasReceiver = True;
+            }
         }
 
         #! Redirects stdout and stderr to the pipes and starts the threads that read them
@@ -1155,80 +1276,147 @@ on_exit capture.stop();
             stderr cannot be duplicated on this platform
         */
         bool start() [dom=PROCESS_CONTROL,TERMINAL_IO] {
-            if (PlatformOS == "Windows" || m_forwarders) {
+            if (PlatformOS == "Windows") {
                 return False;
             }
-            # stdout and stderr are kept with duplicates of their descriptors: the end of a pipe takes the descriptor
-            # of each; "/dev/stdout" cannot be opened when stdout is a socket
-            File saved_out = DebugOutputCapture::duplicate(stdout);
-            File saved_err = DebugOutputCapture::duplicate(stderr);
-            hash<PipeInfo> out_pipe = File::getPipe();
-            hash<PipeInfo> err_pipe = File::getPipe();
-            m_savedStdout = saved_out;
-            m_savedStderr = saved_err;
-            m_mark = binary(MarkPrefix) + binary(get_random_bytes(16).toHex());
-            stdout.redirect(out_pipe.write);
-            stderr.redirect(err_pipe.write);
-            # stdout and stderr are now the only writers of the pipes
-            out_pipe.write.close();
-            err_pipe.write.close();
-            m_forwarders = new Counter(2);
-            background forward(out_pipe.read, "stdout", saved_out);
-            background forward(err_pipe.read, "stderr", saved_err);
+            AutoLock al(m_lock);
+            if (m_pipes) {
+                return False;
+            }
+            binary mark = binary(MarkPrefix) + binary(get_random_bytes(16).toHex());
+            CapturedPipe out("stdout", stdout, mark);
+            CapturedPipe err("stderr", stderr, mark);
+            on_error remove m_pipes;
+            on_error err.finish();
+            on_error out.finish();
+            out.redirect();
+            err.redirect();
+            m_pipes = {"stdout": out, "stderr": err};
+            background forward(out, err.saved);
+            background forward(err, err.saved);
             return True;
         }
 
         #! Returns True if the output is captured
         bool isCapturing() {
-            return exists m_forwarders;
+            return exists m_pipes;
         }
 
         #! Returns the original stdout while the output is captured, otherwise stdout
         File getStdout() [dom=TERMINAL_IO] {
-            return m_savedStdout ?? stdout;
+            *CapturedPipe pipe = m_pipes.stdout;
+            return exists pipe ? pipe.saved : stdout;
         }
 
         #! Returns the original stderr while the output is captured, otherwise stderr
         File getStderr() [dom=TERMINAL_IO] {
-            return m_savedStderr ?? stderr;
+            *CapturedPipe pipe = m_pipes.stderr;
+            return exists pipe ? pipe.saved : stderr;
         }
 
         #! Restores stdout and stderr, after the output written before has been passed to the callback
+        /** Both are restored and the capture has ended also if an exception is raised, as when stdout was closed.
+
+            If another thread is already stopping the capture, returns when the threads of the pipes have ended; in a
+            callback, returns at once then.  In a callback, the call blocks if other threads have filled the pipe, which
+            the thread of the callback reads; it cannot be cancelled then
+        */
         stop() [dom=PROCESS_CONTROL,TERMINAL_IO] {
-            if (!m_forwarders) {
+            *hash<string, CapturedPipe> pipes;
+            bool first;
+            # also in a cancelled thread; no marks of flush() and flushAndWait() are written afterwards
+            defer_thread_cancel(sub () {
+                AutoLock al(m_lock);
+                pipes = m_pipes;
+                if (pipes) {
+                    first = !pipes.stdout.stopping;
+                    pipes.stdout.stopping = True;
+                }
+            });
+            if (!pipes) {
                 return;
             }
-            writeMarks(MarkStop);
-            m_forwarders.waitForZero();
-            stdout.redirect(m_savedStdout);
-            stderr.redirect(m_savedStderr);
-            remove m_forwarders;
-            remove m_savedStdout;
-            remove m_savedStderr;
+            CapturedPipe out = pipes.stdout;
+            CapturedPipe err = pipes.stderr;
+            if (!first) {
+                # the other thread can wait for this one if it is the thread of a pipe
+                if (!out.isReader() && !err.isReader()) {
+                    out.waitForEnd();
+                    err.waitForEnd();
+                }
+                return;
+            }
+            on_exit remove m_pipes;
+            # each pipe is ended by itself, also if the other one raises an exception
+            on_exit err.waitForEnd();
+            on_exit out.waitForEnd();
+            on_exit err.finish();
+            out.finish();
         }
 
         #! Calls the flush callback for each pipe after the output written before has been passed to the callback
-        /** @return @ref True if the marks were written, @ref False if the output is not captured
+        /** @return @ref True if the marks were written, @ref False if the output is not captured or if the
+            capture is being stopped
         */
         bool flush() [dom=TERMINAL_IO] {
-            if (!m_forwarders) {
+            AutoLock al(m_lock);
+            # read once: stop() removes the member without the lock after it has set the flag
+            *hash<string, CapturedPipe> pipes = m_pipes;
+            if (!pipes || pipes.stdout.stopping) {
                 return False;
             }
-            writeMarks(MarkFlush);
+            pipes.stdout.write(MarkFlush);
+            pipes.stderr.write(MarkFlush);
             return True;
         }
 
         #! Returns when the output written before has been passed to the output callback
+        /** Cannot be called in a callback, as the thread of the pipe passes the next output only when the callback has
+            returned; flush() can be called there, but blocks if other threads have filled the pipe
+
+            @throw OUTPUT-CAPTURE-ERROR called in the thread of a pipe, as in a callback
+        */
         flushAndWait() [dom=TERMINAL_IO] {
-            if (!m_forwarders) {
+            *hash<string, CapturedPipe> pipes = m_pipes;
+            if (!pipes) {
                 return;
             }
-            m_waitLock.lock();
-            on_exit m_waitLock.unlock();
+            # before the lock, which a thread can hold that waits for this one to read a full pipe
+            if (pipes.stdout.isReader() || pipes.stderr.isReader()) {
+                throw "OUTPUT-CAPTURE-ERROR", "the output cannot be waited for in a callback of the capture, as the "
+                    "thread that calls it passes the output";
+            }
             Counter waiting(2);
-            m_waiting = waiting;
-            on_exit remove m_waiting;
-            writeMarks(MarkWait);
+            CapturedPipe out;
+            CapturedPipe err;
+            bool stopping;
+            {
+                AutoLock al(m_lock);
+                pipes = m_pipes;
+                if (!pipes) {
+                    return;
+                }
+                out = pipes.stdout;
+                err = pipes.stderr;
+                stopping = out.stopping;
+                if (!stopping) {
+                    out.writeWaitMark(MarkWait, waiting);
+                    err.writeWaitMark(MarkWait, waiting);
+                }
+            }
+            if (stopping) {
+                # the threads end after the output before the marks of stop()
+                out.waitForEnd();
+                err.waitForEnd();
+                return;
+            }
+            waitForOutput(waiting);
+        }
+
+        #! Waits until the output before the marks of a call of flushAndWait() has been passed
+        /** @param waiting reaches zero when the marks of both pipes have been read
+        */
+        private waitForOutput(Counter waiting) {
             waiting.waitForZero();
         }
 
@@ -1269,26 +1457,12 @@ on_exit capture.stop();
             return size;
         }
 
-        #! Returns a new File with a duplicate of the descriptor of the given File
-        private static File duplicate(File f) {
-            hash<PipeInfo> pipe = File::getPipe();
-            pipe.read.close();
-            # the descriptor of the write end of the pipe becomes a duplicate of the given File's descriptor (dup2())
-            pipe.write.redirect(f);
-            return pipe.write;
-        }
-
-        #! Writes a mark with the given command to the pipes
-        private:internal writeMarks(string cmd) {
-            binary mark = m_mark + binary(cmd);
-            stdout.write(mark);
-            stderr.write(mark);
-        }
-
         #! Passes the output read from a pipe to the callback until a stop mark or the end of the input
-        private:internal forward(ReadOnlyFile reader, string category, File saved) {
-            on_exit m_forwarders.dec();
-            binary mark = m_mark;
+        private:internal forward(CapturedPipe pipe, File err) {
+            pipe.begin();
+            on_exit pipe.end();
+            ReadOnlyFile reader = pipe.reader;
+            binary mark = pipe.mark;
             binary pending;
             while (True) {
                 # waits for the next output; the rest of what is available is read with it
@@ -1308,19 +1482,20 @@ on_exit capture.stop();
                     int size = DebugOutputCapture::getOutputSize(pending, mark);
                     # the output before a mark is passed with the end of an incomplete character
                     if (size + mark.size() < pending.size()) {
-                        pass(category, saved, pending.substr(0, size));
+                        pass(pipe, err, pending.substr(0, size));
                         string cmd = pending.substr(size + mark.size(), 1).toString();
                         splice pending, 0, size + mark.size() + 1;
                         switch (cmd) {
                             case MarkStop:
-                                pass(category, saved, pending);
+                                pass(pipe, err, pending);
                                 return;
                             case MarkWait:
-                                m_waiting.dec();
+                                # added before the mark was written
+                                cast<Counter>(pipe.waiting.get()).dec();
                                 break;
                             default:
                                 if (m_flushed) {
-                                    call_function(m_flushed, category);
+                                    notify(err, m_flushed, pipe.category);
                                 }
                                 break;
                         }
@@ -1328,24 +1503,83 @@ on_exit capture.stop();
                     }
                     size = DebugOutputCapture::getCompleteUtf8Size(pending.substr(0, size));
                     if (size) {
-                        pass(category, saved, pending.substr(0, size));
+                        pass(pipe, err, pending.substr(0, size));
                         splice pending, 0, size;
                     }
                     break;
                 }
             }
-            pass(category, saved, pending);
+            pass(pipe, err, pending);
         }
 
-        #! Passes output to the callback and writes it to the original file, if any
-        private:internal pass(string category, File saved, *binary output) {
+        #! Passes output to the callback; written to the original file as well with "tee" or if the receiver is gone
+        private:internal pass(CapturedPipe pipe, File err, *binary output) {
             if (!output) {
                 return;
             }
             if (m_tee) {
-                saved.write(output);
+                DebugOutputCapture::writeOriginal(pipe.saved, output);
             }
-            call_function(m_output, category, output.toString("UTF-8"));
+            if (!notify(err, m_output, pipe.category, output.toString("UTF-8")) && !m_tee) {
+                DebugOutputCapture::writeOriginal(pipe.saved, output);
+            }
+        }
+
+        #! Calls a callback; returns False if its receiver no longer exists
+        /** No exception leaves this method: without a reader of the pipe, the process could not write any more output
+        */
+        private:internal bool notify(File err, code callback, string category, *string output) {
+            try {
+                return callReceiver(callback, category, output);
+            } catch (hash<ExceptionInfo> ex) {
+                DebugOutputCapture::writeOriginal(err, binary(log_get_masked_exception_string(ex) + "\n"));
+            }
+            return True;
+        }
+
+        #! Calls a callback; returns False if its receiver no longer exists
+        private:internal bool callReceiver(code callback, string category, *string output) {
+            # this reference keeps the receiver during the call; it can be the last one when it is released
+            *object receiver = m_receiver;
+            if (m_hasReceiver && DebugOutputCapture::isDestroyed(receiver)) {
+                return False;
+            }
+            try {
+                if (exists output) {
+                    call_function(callback, category, output);
+                } else {
+                    call_function(callback, category);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # deleted before or during the call
+                if (m_hasReceiver && DebugOutputCapture::isDestroyed(receiver)) {
+                    return False;
+                }
+                rethrow;
+            }
+            return True;
+        }
+
+        #! Returns True if the object has been destroyed; a reference to it can still be held
+        private:internal static bool isDestroyed(*object obj) {
+            if (!exists obj) {
+                return True;
+            }
+            try {
+                # any method call raises an exception for a destroyed object
+                return obj.className() == "";
+            } catch () {
+                return True;
+            }
+        }
+
+        #! Writes to the original stdout or stderr; the output is dropped if this is not possible, as if it was closed
+        private:internal static writeOriginal(File saved, binary output) {
+            try {
+                saved.write(output);
+            } catch () {
+                # the thread must go on reading the pipe
+            }
         }
     }
 
