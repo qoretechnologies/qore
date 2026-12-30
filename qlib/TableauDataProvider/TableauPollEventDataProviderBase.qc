@@ -47,7 +47,7 @@ public class TableauPollEventDataProviderBase inherits TableauDataProviderBase,
         };
 
         #! The highest number of records that one look reads; the next look goes on with the newer ones
-        /** @since TableauDataProvider 1.7
+        /** @since TableauDataProvider 1.8
         */
         const MaxLookRecords = 10000;
     }
@@ -153,7 +153,7 @@ public class TableauPollEventDataProviderBase inherits TableauDataProviderBase,
         @return at most @ref MaxLookRecords records. The oldest come first, so that the next look finds the rest. A
         request for example data returns the newest records of the site instead, with one request.
 
-        @since TableauDataProvider 1.7
+        @since TableauDataProvider 1.8
     */
     private list<hash<auto>> fetchCreatedRecords(string path, string result_key, date since) {
         if (AbstractTimestampWatchDataProvider::isExampleRequest()) {

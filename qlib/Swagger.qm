@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.22
+%requires(reexport) RestSchemaValidator >= 2.23
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.28";
+    version = "2.29";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -152,6 +152,11 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_29 Swagger v2.29
+    - an escaped comma in a query array belongs to its item, except in arrays of numbers, booleans and dates; a scalar
+      value beside a query array is kept in a request, and an empty array adds no query parameter
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
 
     @section swagger_2_28 Swagger v2.28
     - the error for a query parameter that is not declared names the declared query parameters only, not those in the

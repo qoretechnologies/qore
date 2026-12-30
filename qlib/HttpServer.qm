@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.40";
+    version = "1.41";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,11 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_41 HttpServer 1.41
+    - a message body that cannot grow for lack of memory raises \c SOCKET-RECV-ERROR as before, now that appending
+      binary data raises \c MEMORY-ALLOCATION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10028">issue 10028</a>)
 
     @section http1_40 HttpServer 1.40
     - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it

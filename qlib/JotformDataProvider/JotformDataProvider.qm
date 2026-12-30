@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.72
 %requires Logger >= 1.12
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
@@ -40,7 +40,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -436,9 +436,11 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
 
     @section jotformdataproviderrelnotes Release Notes
 
-    @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
+    @subsection jotformdataproviderv1_8 JotformDataProvider v1.8
     - with a server that has a queue for deliveries, JotForm gets its answer before the submission is read; it is read
       again later if it cannot be read for a moment
+
+    @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
     - the description of the trigger for a new payment says that it fires for each submission with a payment: the
       payment does not have to be completed
     - fixed the triggers: the webhook of a form is registered as the JotForm API expects it, and it is looked up

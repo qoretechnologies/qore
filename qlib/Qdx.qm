@@ -31,7 +31,7 @@
 %requires astparser
 
 module Qdx {
-    version = "1.2";
+    version = "1.2.1";
     desc    = "module providing support for documentation generation with doxygen";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -65,6 +65,13 @@ module Qdx {
 
     @section qdxrelnotes Release Notes
 
+    @subsection qdx_1_2_1 Qdx v1.2.1
+    - a documentation comment describes only the declaration after it, and not the other declarations on the same line
+      or the declaration on the line after a comment at the end of a line of code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - the parameters of functions and methods are documented in the order of the source, also if a parameter with a
+      default value is followed by others, and with their default values
+
     @subsection qdx_1_2 Qdx v1.2
     - module documentation links the types of the language and of imported modules when they are given without their
       namespace, such as \c LoggerInterface; see the \c --use-namespaces option of \c qdx and
@@ -79,11 +86,6 @@ module Qdx {
       the \c QORE_DOC_NO_CODE_HIGHLIGHT environment variable or the \c QORE_DOCS_NO_CODE_HIGHLIGHT cmake variable
       (<a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
     - render MIME wildcards and URL paths literally in prose, code examples and verbatim blocks
-    - a documentation comment describes only the declaration after it, and not the other declarations on the same line
-      or the declaration on the line after a comment at the end of a line of code
-      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
-    - the parameters of functions and methods are documented in the order of the source, also if a parameter with a
-      default value is followed by others, and with their default values
     - respect conditional parse directives during documentation builds using QORE_DOC_DEFINES
     - added formatted astparser diagnostics for tooling that consumes Qore source
     - added the @ref Qdx::QoreTokenizer "QoreTokenizer" class for the lexical analysis of %Qore code, which tells

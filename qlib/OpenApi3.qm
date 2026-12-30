@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.22
+%requires(reexport) RestSchemaValidator >= 2.23
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.19";
+    version = "1.20";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -551,6 +551,12 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_20 OpenApi3 v1.20
+    - an escaped comma in a query array belongs to its item, except in arrays of numbers, booleans and dates; a scalar
+      value beside a query array is kept in a request, and an empty array adds no query parameter
+    - the values of numeric cookie parameters are checked before they are converted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
 
     @section openapi3_1_19 OpenApi3 v1.19
     - fixed the schema generator for parameters whose name is in the path, with or without the prefix \c P: they are

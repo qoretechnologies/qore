@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.71.1";
+    version = "3.72";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2604,10 +2604,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_71_1 DataProvider v3.71.1
+    @section dataprovider_v3_72 DataProvider v3.72
     - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" starts at the current
       time truncated to the whole second when no start date is given, instead of with microseconds, so that a record
       created in the start second on a service with whole-second timestamps is not dropped
+    - added the key \c delivery_queue to the configuration of
+      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()", for an
+      infrastructure that stores a delivery, answers the service at once, and processes the delivery later, with
+      @ref DataProvider::WebhookReadLimit "WebhookReadLimit",
+      @ref DataProvider::WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()" and
+      @ref DataProvider::WebhookDelivery::getCheckedJson() "WebhookDelivery::getCheckedJson()"
+    - a bracket that is not closed in a DPQL text is named with its place
 
     @section dataprovider_v3_71 DataProvider v3.71
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
@@ -2657,12 +2664,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       such as the address of a webhook out of a text
     - added @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()", which tells if
       the callback of a webhook should raise an error when it cannot read the data of a delivery
-    - added the key \c delivery_queue to the configuration of
-      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()", for an
-      infrastructure that stores a delivery, answers the service at once, and processes the delivery later, with
-      @ref DataProvider::WebhookReadLimit "WebhookReadLimit",
-      @ref DataProvider::WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()" and
-      @ref DataProvider::WebhookDelivery::getCheckedJson() "WebhookDelivery::getCheckedJson()"
     - added the class @ref DataProvider::WebhookTriggerState "WebhookTriggerState" for triggers that can be stopped or
       started again while their start still registers the webhook
     - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook

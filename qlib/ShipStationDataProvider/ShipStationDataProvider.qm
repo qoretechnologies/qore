@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.72
 %requires(reexport) ShipStationRestClient >= 1.2
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +40,7 @@
 module ShipStationDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for ShipStation shipping and logistics services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1086,9 +1086,11 @@ printf("Created order: %d\n", result.orderId);
 
     @section shipstationdataproviderrelnotes Release Notes
 
-    @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
+    @subsection shipstationdataproviderv1_6 ShipStationDataProvider v1.6
     - with a server that has a queue for deliveries, ShipStation gets its answer before the orders or shipments are
       read; they are read again later if they cannot be read for a moment
+
+    @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
     - the log line of a delivery of which some events failed names the orders or shipments; an order or shipment that
       does not have the form of the API is logged and left out, and the others of the delivery have their events
     - the triggers read only orders and shipments of the API that the connection uses; a delivery for which ShipStation

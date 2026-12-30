@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.22";
+    version = "2.23";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,11 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_23 RestSchemaValidator v2.23
+    - query arrays are split at their separators before the items are decoded, so that an escaped separator belongs to
+      its item, and an empty array adds no query parameter
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
 
     @subsection restschemavalidator_2_22 RestSchemaValidator v2.22
     - the limits of numbers and \c multipleOf are compared with all digits of a float; before, a float was rounded to

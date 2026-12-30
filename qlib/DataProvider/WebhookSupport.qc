@@ -181,7 +181,7 @@ hash<auto> info = DataProviderWebhook::createWebhook({
 
         @since
         - %DataProvider 3.67 \c signature_headers
-        - %DataProvider 3.71 \c delivery_queue
+        - %DataProvider 3.72 \c delivery_queue
     */
     static hash<auto> createWebhook(hash<auto> config) {
         if (!webhookCreate) {
@@ -997,7 +997,7 @@ WebhookReadLimit limit();
 hash<auto> response = rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, limit.getRequestOptions());
     @endcode
 
-    @since %DataProvider 3.71
+    @since %DataProvider 3.72
 */
 public class WebhookReadLimit {
     public {
@@ -1476,7 +1476,7 @@ try {
         it is
         @throw SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT a limit of a sandbox is used up: the exception is raised as it is
 
-        @since %DataProvider 3.71
+        @since %DataProvider 3.72
     */
     static throwReadError(hash<ExceptionInfo> ex, string desc, *hash<auto> headers) {
         if (WebhookDelivery::isStop(ex) || ex.err == "WEBHOOK-READ-RETRY") {
@@ -1629,7 +1629,7 @@ try {
 
         @return the object, which has at least one key, or @ref nothing if the raw body is missing or is no such object
 
-        @since %DataProvider 3.71
+        @since %DataProvider 3.72
     */
     static *hash<auto> getCheckedJson(auto request, reference<string> refusal) {
         *data body = request.typeCode() == NT_HASH ? WebhookDelivery::getRawBody(request) : NOTHING;
