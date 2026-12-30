@@ -530,6 +530,8 @@ public:
                 note->host_origin = first_omitted->host_origin;
                 // The suppression note borrows its error code from the head (qore#9943).
                 note->parser_origin = head->parser_origin;
+                // and that its location is what a hash says is known as well
+                note->from_info = first_omitted->from_info;
                 if (dropped_sandboxed) {
                     note->sandboxed = true;
                     note->sandboxed_pgm_id = dropped_pgm_id;
