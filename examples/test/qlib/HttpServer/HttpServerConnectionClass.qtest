@@ -28,8 +28,8 @@
 
 %exec-class HttpServerConnectionClassTest
 
-#! a hang guard only, never a timing assertion
-const HangGuard = 30s;
+#! a hang guard only, never a timing assertion: long enough for a first request under valgrind on a loaded host
+const HangGuard = 120s;
 
 #! the text that a connection object sends when it is registered
 const Greeting = "registered";
@@ -431,6 +431,8 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
             "http_version": getHttpVersion(proto),
             "ssl_verify_cert": False,
             "connect_timeout": HangGuard,
+            # the wait for the answer to the handshake
+            "timeout": HangGuard,
         });
     }
 
@@ -457,6 +459,7 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
                 "url": sprintf("%s://127.0.0.1:%d/conn", proto == "h1" ? "sse" : "sses", port),
                 "http_version": getHttpVersion(proto),
                 "ssl_verify_cert": False,
+                "timeout": HangGuard,
                 # the data of an event is JSON by default
                 "serialization": "json",
             });
