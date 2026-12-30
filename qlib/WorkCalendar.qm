@@ -73,9 +73,9 @@ public namespace WorkCalendar {
 
     #! Configuration for a single region
     public hashdecl WorkCalendarInfo {
-        #! Application identifier
+        #! Nonempty application identifier returned by WorkCalendar::id()
         string id;
-        #! Time zone region, for example Europe/Prague
+        #! Named time zone such as Europe/Prague. File paths are invalid.
         string time_zone;
         #! Distinct ISO weekdays, Monday 1 through Sunday 7
         list<int> weekend = (6, 7);
@@ -108,6 +108,7 @@ public namespace WorkCalendar {
     #! Immutable working calendar for one time zone
     public final class WorkCalendar {
         private:internal {
+            string identifier;
             TimeZone zone;
             TimeZone utc(0);
             hash<string, bool> closed;
@@ -116,12 +117,17 @@ public namespace WorkCalendar {
         }
 
         #! Validates the complete configuration before use
-        /** @throw WORK-CALENDAR-CONFIG invalid region or weekend
+        /** @throw WORK-CALENDAR-CONFIG empty identifier, invalid region or weekend
             @throw WORK-CALENDAR-DAY invalid holiday or extra day
         */
         constructor(hash<WorkCalendarInfo> info) {
-            if (!info.time_zone.size()) {
-                throw "WORK-CALENDAR-CONFIG", "empty time_zone entry";
+            if (!info.id.size()) {
+                throw "WORK-CALENDAR-CONFIG", "empty id entry";
+            }
+            identifier = info.id;
+            # TimeZone accepts paths as well as region names. Only pass named regions.
+            if (info.time_zone !~ /\A[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*\z/) {
+                throw "WORK-CALENDAR-CONFIG", sprintf("unknown time zone '%s'", info.time_zone);
             }
             try {
                 zone = new TimeZone(info.time_zone);
@@ -148,6 +154,11 @@ public namespace WorkCalendar {
                 parseDay(day, "extra day");
                 extra{day} = True;
             }
+        }
+
+        #! Returns the application identifier supplied at construction
+        string id() {
+            return identifier;
         }
 
         #! Returns the civil day of an absolute instant in this region

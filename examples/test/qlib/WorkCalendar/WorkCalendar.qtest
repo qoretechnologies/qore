@@ -16,6 +16,7 @@ class WorkCalendarTest inherits QUnit::Test {
         addTestCase("strict configuration and dates", \invalid());
         addTestCase("gap and overlap endpoints", \boundaries());
         addTestCase("shared calendar and restricted Program", \shared());
+        addTestCase("calendar identifier", \identifier());
         set_return_value(main());
     }
 
@@ -103,6 +104,18 @@ class WorkCalendarTest inherits QUnit::Test {
         }
     }
 
+    identifier() {
+        hash<WorkCalendarInfo> opts = <WorkCalendarInfo>{"id": "", "time_zone": "UTC"};
+        assertThrows("WORK-CALENDAR-CONFIG", sub () { new WorkCalendar(opts); });
+        opts.id = "0";
+        WorkCalendar c(opts);
+        opts.id = "changed";
+        assertEq("0", c.id());
+        WorkCalendar other = c.copy();
+        assertEq("0", other.id());
+        assertEq("test", calendar("Etc/GMT+12").id());
+    }
+
     invalid() {
         WorkCalendar c = calendar("UTC");
         foreach string day in (("2021-02-29", "1900-02-29", "2020-04-31", "2020-13-01", "0000-01-01",
@@ -114,7 +127,10 @@ class WorkCalendarTest inherits QUnit::Test {
         }
         assertThrows("WORK-CALENDAR-DAY", \c.localDay(), (1D,));
         assertThrows("WORK-CALENDAR-CONFIG", "NoSuch/Zone", \calendar(), ("NoSuch/Zone",));
-        assertThrows("WORK-CALENDAR-CONFIG", \calendar(), ("",));
+        foreach string region in (("", "/usr/share/zoneinfo/UTC", "/etc/passwd", "/etc/does-not-exist",
+                "../etc/passwd", "./Europe/Prague", "Europe//Prague", "UTC/", "UTC\n", "UTC" + chr(0))) {
+            assertThrows("WORK-CALENDAR-CONFIG", \calendar(), (region,));
+        }
         hash<WorkCalendarInfo> opts = <WorkCalendarInfo>{"id": "test", "time_zone": "UTC"};
         foreach auto weekend in (((0,), (8,), (6, 6), (1, 2, 3, 4, 5, 6, 7))) {
             opts.weekend = weekend;
