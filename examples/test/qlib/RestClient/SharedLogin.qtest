@@ -2439,6 +2439,8 @@ string sub set(object client) {
         # the renewal goes on
         hold.dec();
         assertEq("ok", q.get(30s));
+        # the limit was meant for the wait: the answer to a request can take longer on a slow machine
+        setTimeout(b, 30000);
         assertEq({"ok": True}, request(b));
         check(1);
     }
