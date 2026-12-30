@@ -2993,6 +2993,12 @@ bool Http2Session::isStreamReset(int32_t stream_id) const {
     return (it != streams.end() && it->second->reset) || bound_ended_streams.count(stream_id);
 }
 
+static void releaseUnreadBodyLocked(Http2StreamInfo& stream) {
+    if (!stream.body.empty()) {
+        std::vector<char>().swap(stream.body);
+    }
+}
+
 void Http2Session::cleanupStream(int32_t stream_id) {
     std::lock_guard<std::recursive_mutex> lg(m);
     auto it = streams.find(stream_id);
@@ -3040,6 +3046,9 @@ void Http2Session::cleanupStream(int32_t stream_id) {
             printd(5, "cleanupStream(%d) keeping the stream until it closes (closed: %d body consumer: %d)\n",
                 stream_id, it->second->state == Http2StreamState::Closed, it->second->body_consumer);
             it->second->handler_done = true;
+            if (!it->second->body_consumer) {
+                releaseUnreadBodyLocked(*it->second);
+            }
             return;
         }
         printd(5, "cleanupStream(%d) removing dispatched stream\n", stream_id);
@@ -3077,10 +3086,14 @@ void Http2Session::releaseStreamBodyConsumer(int32_t stream_id) {
         return;
     }
     it->second->body_consumer = false;
-    // the handler is done with the stream, and it is closed: nothing needs the record any more
-    if (it->second->handler_done && it->second->state == Http2StreamState::Closed) {
-        printd(5, "releaseStreamBodyConsumer(%d) removing the stream\n", stream_id);
-        streams.erase(it);
+    // the handler is done with the stream: remove it if closed, or release any unread buffered body if still open
+    if (it->second->handler_done) {
+        if (it->second->state == Http2StreamState::Closed) {
+            printd(5, "releaseStreamBodyConsumer(%d) removing the stream\n", stream_id);
+            streams.erase(it);
+        } else {
+            releaseUnreadBodyLocked(*it->second);
+        }
     }
 }
 

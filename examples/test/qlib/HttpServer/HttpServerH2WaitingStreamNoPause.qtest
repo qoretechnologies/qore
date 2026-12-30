@@ -1,0 +1,684 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 waiting streaming request must not pause the connection
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class HttpServerH2WaitingStreamNoPauseTest
+
+const ShortWait = 5s;
+const HangGuard = 20s;
+
+class DirectWaitingTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    public {
+        Counter entered(1);
+        Counter release(1);
+        int body_bytes = 0;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        if (info.hdr.path == "/fast") {
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"content-type": "text/plain"},
+                "body": "fast-ok",
+            };
+        }
+        if (info.hdr.path == "/wait") {
+            entered.dec();
+            release.waitForZero(HangGuard);
+            Queue q = info.header_info.open_body_queue();
+            while (True) {
+                auto chunk = q.get(HangGuard);
+                if (!(chunk instanceof binary)) {
+                    break;
+                }
+                body_bytes += chunk.size();
+            }
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"content-type": "text/plain"},
+                "body": sprintf("bytes=%d", body_bytes),
+            };
+        }
+        return <HttpRequestResultInfo>{
+            "code": 404,
+            "hdr": {"content-type": "text/plain"},
+            "body": "not found",
+        };
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<HttpServerAsyncIo::WebSocketFrameInfo> frame,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+}
+
+class FullPoolStreamingHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Counter s1_ready(1);
+        Counter hold_ready(1);
+        Counter hold_release(1);
+        int s1_bytes = 0;
+        int s2_bytes = 0;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return cx.raw_path == "/stream1" || cx.raw_path == "/stream2";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/hold") {
+            hold_ready.dec();
+            hold_release.waitForZero(HangGuard);
+            return makeResponse(200, "held");
+        }
+        if (cx.raw_path == "/stream1") {
+            Queue q = cx."header-info".open_body_queue();
+            s1_ready.dec();
+            while (True) {
+                auto chunk = q.get(HangGuard);
+                if (!(chunk instanceof binary)) {
+                    break;
+                }
+                s1_bytes += chunk.size();
+            }
+            return makeResponse(200, sprintf("s1=%d", s1_bytes));
+        }
+        if (cx.raw_path == "/stream2") {
+            Queue q = cx."header-info".open_body_queue();
+            while (True) {
+                auto chunk = q.get(HangGuard);
+                if (!(chunk instanceof binary)) {
+                    break;
+                }
+                s2_bytes += chunk.size();
+            }
+            return makeResponse(200, sprintf("s2=%d", s2_bytes));
+        }
+        return makeResponse(200, "fast");
+    }
+}
+
+class StreamingScenarioHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        *Counter entered;
+        *Counter release;
+        Queue results();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return cx.raw_path != "/fast" && cx.raw_path != "/buffered-limit";
+    }
+
+    private int readStreamingBody(hash<auto> cx) {
+        int total = 0;
+        if (cx."header-info".http3) {
+            Socket s = cx."header-info".sock;
+            int sid = cx."header-info".stream_id;
+            int session_id = cx."header-info".session_id;
+            while (True) {
+                *binary chunk = s.readQuicStreamDataBlock(session_id, sid, HangGuard);
+                if (!chunk) {
+                    break;
+                }
+                total += chunk.size();
+            }
+            return total;
+        }
+        Queue q = cx."header-info".open_body_queue();
+        while (True) {
+            auto chunk = q.get(HangGuard);
+            if (!(chunk instanceof binary)) {
+                if (chunk.typeCode() == NT_HASH && chunk.err) {
+                    throw chunk.err, chunk.desc ?? "stream error";
+                }
+                break;
+            }
+            total += chunk.size();
+        }
+        return total;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        switch (cx.raw_path) {
+            case "/fast":
+                return makeResponse(200, "fast-ok");
+            case "/buffered-limit":
+                return makeResponse(200, sprintf("buf=%d", body ? body.size() : 0));
+            case "/wait-upload": {
+                if (entered) {
+                    entered.dec();
+                }
+                if (release) {
+                    release.waitForZero(HangGuard);
+                }
+                int n = readStreamingBody(cx);
+                return makeResponse(200, sprintf("uploaded=%d", n));
+            }
+            case "/refuse-401":
+                if (entered) { entered.dec(); }
+                if (release) { release.waitForZero(HangGuard); }
+                return makeResponse(401, "unauthorized");
+            case "/refuse-404":
+                if (entered) { entered.dec(); }
+                if (release) { release.waitForZero(HangGuard); }
+                return makeResponse(404, "not-found");
+            case "/refuse-413":
+                if (entered) { entered.dec(); }
+                if (release) { release.waitForZero(HangGuard); }
+                return makeResponse(413, "too-large");
+            case "/wait-throw": {
+                if (entered) { entered.dec(); }
+                if (release) { release.waitForZero(HangGuard); }
+                throw "HANDLER-CANCEL-TEST", "simulated handler failure while waiting";
+            }
+            case "/wait-reset":
+            case "/wait-eof":
+            case "/wait-stop": {
+                if (entered) { entered.dec(); }
+                if (release) { release.waitForZero(HangGuard); }
+                try {
+                    int n = readStreamingBody(cx);
+                    results.push({"ok": True, "bytes": n});
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+                return makeResponse(200, "done");
+            }
+        }
+        return makeResponse(404, "unknown");
+    }
+}
+
+class HttpServerH2WaitingStreamNoPauseTest inherits QUnit::Test {
+    constructor() : Test("HttpServerH2WaitingStreamNoPauseTest", "1.0", \ARGV) {
+        addTestCase("direct HttpServerAsyncIo target (h2 TLS): waiting stream does not stall GET or PING",
+            \testDirectTargetH2());
+        addTestCase("direct HttpServerAsyncIo target (h2c): waiting stream does not stall GET or PING",
+            \testDirectTargetH2c());
+        addTestCase("HttpServer full handler pool: queued streaming request does not deadlock active stream",
+            \testFullHandlerPoolNoDeadlock());
+        addTestCase("HTTP/2: waiting stream flow-control bound + concurrent GET + full upload",
+            \testH2FlowControlBound());
+        addTestCase("HTTP/3: waiting stream flow-control bound + concurrent GET + full upload",
+            \testH3FlowControlBound());
+        addTestCase("HTTP/2: early refusals (401/404/413) with full window close stream cleanly",
+            \testH2EarlyRefusalsFullWindow());
+        addTestCase("HTTP/2 & HTTP/3: oversized buffered body arriving before handler runs refused with 413",
+            \testOversizedBodyRefused());
+        addTestCase("HTTP/2: throwing handler with full window resets stream and keeps connection usable",
+            \testH2ThrowingHandlerFullWindow());
+        addTestCase("HTTP/2: peer RST_STREAM while waiting unblocks handler and keeps connection usable",
+            \testH2PeerResetWhileWaiting());
+        addTestCase("HTTP/2: connection EOF while waiting unblocks handler cleanly",
+            \testH2ConnectionEofWhileWaiting());
+        addTestCase("HTTP/2: HttpServer::stop() while handler waits before opening body",
+            \testH2StopWhileWaiting());
+        addTestCase("HTTP/2: deferred body timer expiry resets stream and keeps connection usable",
+            \testH2DeferredBodyTimerExpiry());
+        set_return_value(main());
+    }
+
+    private runDirectTarget(bool use_tls) {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpAsyncSocketIoController ctrl(AsyncSocketIo::getGlobalAsyncIoController(), logger);
+        on_exit ctrl.stop();
+
+        DirectWaitingTarget target();
+        Socket l();
+        l.bind("127.0.0.1:0");
+        l.listen();
+        int port = l.getSocketInfo().port;
+
+        if (use_tls) {
+            ctrl.addListener(l, target, True, new SSLCertificate(TestCertificates::CertPem),
+                new SSLPrivateKey(TestCertificates::KeyPem), HttpVersionMode::Http20);
+        } else {
+            ctrl.addListener(l, target, False, NOTHING, NOTHING, HttpVersionMode::H2c);
+        }
+
+        RawHttp2Client c(port, use_tls, MaxWindow);
+        on_exit c.close();
+
+        int s1 = c.post("/wait");
+        assertEq(0, target.entered.waitForZero(HangGuard));
+
+        bool released = False;
+        on_exit if (!released) {
+            target.release.dec();
+        }
+        assertTrue(c.ping(ShortWait), "PING answered while direct target waits before reading body");
+        int s3 = c.get("/fast");
+        hash<RawHttp2StreamResult> r3 = c.readStream(s3, ShortWait);
+        assertTrue(r3.ended, "GET /fast answered while /wait is waiting");
+
+        released = True;
+        target.release.dec();
+        c.sendData(s1, binary("hello-direct"), True);
+        hash<RawHttp2StreamResult> r1 = c.readStream(s1, HangGuard);
+        assertTrue(r1.ended);
+        assertEq(12, target.body_bytes);
+    }
+
+    testDirectTargetH2() {
+        runDirectTarget(True);
+    }
+
+    testDirectTargetH2c() {
+        runDirectTarget(False);
+    }
+
+    testFullHandlerPoolNoDeadlock() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            "max_handler_threads": 2,
+        });
+        on_exit srv.stop();
+
+        FullPoolStreamingHandler handler();
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+        bool hold_released = False;
+        on_exit if (!hold_released) {
+            handler.hold_release.dec();
+        }
+
+        int s1 = c.post("/stream1");
+        assertEq(0, handler.s1_ready.waitForZero(HangGuard));
+
+        int s3 = c.get("/hold");
+        assertEq(0, handler.hold_ready.waitForZero(HangGuard));
+
+        # Both handler threads are busy; /stream2 is queued before HttpServer.qm:9618 runs
+        int s5 = c.post("/stream2");
+
+        # PING must still be answered AND /stream1 must receive its DATA and complete
+        assertTrue(c.ping(ShortWait), "PING answered while /stream2 waits for a handler thread");
+        c.sendData(s1, binary("stream1-body"), True);
+        hash<RawHttp2StreamResult> r1 = c.readStream(s1, ShortWait);
+        assertTrue(r1.ended, "/stream1 completed while /stream2 was queued");
+        assertEq(12, handler.s1_bytes);
+
+        # Thread 1 is now free and handles /stream2
+        c.sendData(s5, binary("stream2-body!"), True);
+        hash<RawHttp2StreamResult> r5 = c.readStream(s5, HangGuard);
+        assertTrue(r5.ended);
+        assertEq(13, handler.s2_bytes);
+
+        hold_released = True;
+        handler.hold_release.dec();
+        hash<RawHttp2StreamResult> r3 = c.readStream(s3, HangGuard);
+        assertTrue(r3.ended);
+    }
+
+    private runFlowControlBound(string proto, int upload_size) {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+
+        StreamingScenarioHandler handler();
+        handler.entered = new Counter(1);
+        handler.release = new Counter(1);
+        srv.setDefaultHandler("main", handler);
+
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port = srv.addListener(lopts).port;
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "max_connections_per_host": 1,
+        });
+        on_exit mgr.closeAll();
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        # Warm up single connection
+        hash<auto> w = mgr.request(url, "GET", "/fast", NOTHING, NOTHING, HangGuard);
+        assertEq(200, w.status_code, proto + " warmup GET");
+
+        binary payload = binary(strmul("X", upload_size));
+        Queue upload_res();
+        bool released = False;
+        on_exit if (!released) {
+            handler.release.dec();
+        }
+        background sub () {
+            try {
+                hash<auto> r = mgr.request(url, "POST", "/wait-upload",
+                    {"Content-Type": "application/octet-stream"}, payload, HangGuard);
+                upload_res.push({"ok": True, "code": r.status_code, "body": r.body});
+            } catch (hash<ExceptionInfo> ex) {
+                upload_res.push({"ok": False, "err": ex.err, "desc": ex.desc});
+            }
+        }();
+
+        assertEq(0, handler.entered.waitForZero(HangGuard), proto + " upload handler entered");
+
+        # While upload handler waits before reading its body (and upload exceeds stream window),
+        # concurrent GET on the SAME connection must succeed immediately
+        hash<auto> fast = mgr.request(url, "GET", "/fast", NOTHING, NOTHING, ShortWait);
+        assertEq(200, fast.status_code, proto + " concurrent GET succeeded while large upload waits");
+        assertEq("fast-ok", fast.body);
+
+        released = True;
+        handler.release.dec();
+        hash<auto> up = upload_res.get(HangGuard);
+        assertTrue(up.ok, sprintf("%s upload completed: %y", proto, up));
+        assertEq(200, up.code);
+        assertEq(sprintf("uploaded=%d", upload_size), up.body);
+    }
+
+    testH2FlowControlBound() {
+        # > 1 MiB H2 initial stream window
+        runFlowControlBound("h2", 1536 * 1024);
+    }
+
+    testH3FlowControlBound() {
+        # > 256 KiB H3 initial stream window
+        runFlowControlBound("h3", 384 * 1024);
+    }
+
+    testH2EarlyRefusalsFullWindow() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+
+        StreamingScenarioHandler handler();
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+        assertTrue(c.ping(ShortWait), "initial H2 SETTINGS handshake");
+        # 16 KiB chunks x 64 = 1 MiB (fills default H2 initial stream window without END_STREAM)
+        binary chunk = binary(strmul("A", 16 * 1024));
+
+        foreach hash<auto> tc in ((
+            {"path": "/refuse-401", "code": 401},
+            {"path": "/refuse-404", "code": 404},
+            {"path": "/refuse-413", "code": 413},
+        )) {
+            handler.entered = new Counter(1);
+            handler.release = new Counter(1);
+            bool released = False;
+            on_exit if (!released) {
+                handler.release.dec();
+            }
+
+            int sid = c.post(tc.path);
+            assertEq(0, handler.entered.waitForZero(HangGuard), tc.path + " entered");
+            # Fill the 1 MiB stream window without END_STREAM (PING every 32 KiB so server connection WINDOW_UPDATE arrives)
+            for (int i = 0; i < 64; ++i) {
+                c.sendData(sid, chunk, False);
+                if ((i & 1) == 1) {
+                    assertTrue(c.ping(ShortWait), tc.path + " connection window credit");
+                }
+            }
+            # Release handler to return early refusal without reading body
+            released = True;
+            handler.release.dec();
+
+            hash<RawHttp2StreamResult> r = c.readStream(sid, HangGuard);
+            assertTrue(r.ended || exists r.reset_code, tc.path + " response ended");
+            # Follow-up PING + GET on the same connection proves stream closed cleanly and connection is healthy
+            assertTrue(c.ping(ShortWait), tc.path + " PING after refusal");
+            int next_sid = c.get("/fast");
+            hash<RawHttp2StreamResult> r_next = c.readStream(next_sid, ShortWait);
+            assertTrue(r_next.ended, tc.path + " follow-up GET /fast succeeded");
+        }
+    }
+
+    testOversizedBodyRefused() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            "max_request_body_size": 4096,
+        });
+        on_exit srv.stop();
+
+        StreamingScenarioHandler handler();
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        binary big = binary(strmul("B", 16 * 1024));
+        foreach string proto in (("h2", "h3")) {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr.closeAll();
+            string url = sprintf("https://127.0.0.1:%d", port);
+            hash<auto> r = mgr.request(url, "POST", "/buffered-limit",
+                {"Content-Type": "application/octet-stream"}, big, HangGuard);
+            assertEq(413, r.status_code, proto + " oversized body refused with 413");
+        }
+    }
+
+    testH2ThrowingHandlerFullWindow() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+
+        StreamingScenarioHandler handler();
+        handler.entered = new Counter(1);
+        handler.release = new Counter(1);
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+        assertTrue(c.ping(ShortWait), "initial H2 SETTINGS handshake");
+        bool released = False;
+        on_exit if (!released) {
+            handler.release.dec();
+        }
+
+        int sid = c.post("/wait-throw");
+        assertEq(0, handler.entered.waitForZero(HangGuard));
+        binary chunk = binary(strmul("C", 16 * 1024));
+        for (int i = 0; i < 64; ++i) {
+            c.sendData(sid, chunk, False);
+            if ((i & 1) == 1) {
+                assertTrue(c.ping(ShortWait), "connection window credit");
+            }
+        }
+        released = True;
+        handler.release.dec();
+
+        hash<RawHttp2StreamResult> r = c.readStream(sid, HangGuard);
+        assertTrue(r.ended || exists r.reset_code, "throwing handler ended stream");
+        assertTrue(c.ping(ShortWait), "PING after throwing handler");
+        int next_sid = c.get("/fast");
+        hash<RawHttp2StreamResult> r_next = c.readStream(next_sid, ShortWait);
+        assertTrue(r_next.ended, "follow-up GET /fast succeeded after throwing handler");
+    }
+
+    testH2PeerResetWhileWaiting() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+
+        StreamingScenarioHandler handler();
+        handler.entered = new Counter(1);
+        handler.release = new Counter(1);
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+        bool released = False;
+        on_exit if (!released) {
+            handler.release.dec();
+        }
+
+        int sid = c.post("/wait-reset");
+        assertEq(0, handler.entered.waitForZero(HangGuard));
+        c.sendReset(sid, 8);
+        assertTrue(c.ping(ShortWait), "PING processed after peer RST_STREAM");
+
+        released = True;
+        handler.release.dec();
+        hash<auto> res = handler.results.get(ShortWait);
+        assertFalse(res.ok, sprintf("handler saw stream reset error: %y", res));
+
+        int next_sid = c.get("/fast");
+        hash<RawHttp2StreamResult> r_next = c.readStream(next_sid, ShortWait);
+        assertTrue(r_next.ended, "follow-up GET /fast succeeded after peer RST_STREAM");
+    }
+
+    testH2ConnectionEofWhileWaiting() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+
+        StreamingScenarioHandler handler();
+        handler.entered = new Counter(1);
+        handler.release = new Counter(1);
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        RawHttp2Client c(port);
+        bool released = False;
+        on_exit if (!released) {
+            handler.release.dec();
+        }
+
+        c.post("/wait-eof");
+        assertEq(0, handler.entered.waitForZero(HangGuard));
+        c.close();
+
+        released = True;
+        handler.release.dec();
+        hash<auto> res = handler.results.get(ShortWait);
+        assertFalse(res.ok, sprintf("handler unblocked with error on connection EOF: %y", res));
+    }
+
+    testH2StopWhileWaiting() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+
+        StreamingScenarioHandler handler();
+        handler.entered = new Counter(1);
+        handler.release = new Counter(1);
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+
+        c.post("/wait-stop");
+        assertEq(0, handler.entered.waitForZero(HangGuard));
+
+        # Release handler into open_body_queue() concurrently with srv.stop()
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            srv.stop();
+        }();
+        handler.release.dec();
+        assertEq(0, stop_done.waitForZero(HangGuard), "HttpServer::stop() returned cleanly");
+        hash<auto> res = handler.results.get(ShortWait);
+        assertFalse(res.ok, sprintf("waiting handler unblocked on stop(): %y", res));
+    }
+
+    testH2DeferredBodyTimerExpiry() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+
+        StreamingScenarioHandler handler();
+        srv.setDefaultHandler("main", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "request_body_timeout": 200ms,
+        }).port;
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+        assertTrue(c.ping(ShortWait), "initial H2 handshake");
+
+        # Send POST /buffered-limit (non-streaming, collected by Http2DeferredBody) with partial body and no END_STREAM
+        int sid = c.post("/buffered-limit");
+        c.sendData(sid, binary("partial"), False);
+
+        # Server's deferred-body timer expires -> 408 response + RST_STREAM(NO_ERROR), stream ends cleanly
+        hash<RawHttp2StreamResult> r = c.readStream(sid, ShortWait);
+        assertTrue(r.ended || exists r.reset_code, "stalled deferred body stream ended on timeout");
+        # Connection remains open and serves subsequent requests
+        assertTrue(c.ping(ShortWait), "PING after deferred body timeout");
+        int next_sid = c.get("/fast");
+        hash<RawHttp2StreamResult> r_next = c.readStream(next_sid, ShortWait);
+        assertTrue(r_next.ended, "follow-up GET /fast succeeded after deferred body timeout");
+    }
+}

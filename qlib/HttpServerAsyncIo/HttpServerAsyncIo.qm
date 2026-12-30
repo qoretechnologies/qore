@@ -682,8 +682,12 @@ public namespace HttpServerAsyncIo {
         - \c headers_end_stream: \c True if END_STREAM was on the HEADERS frame (e.g., GET with
           no body); when \c True, \c body_streaming is \c False and there is no body to read
         - \c io_wake: a code closure to call after queuing outgoing data to wake the I/O thread
+        - \c resume_body_streaming: only present in \c body_streaming mode — a compatibility no-op closure
+          \c code<nothing()>; HTTP/2 connections keep reading immediately on \c HEADERS (qore#9940) and bound
+          unconsumed stream data via per-stream flow control (1 MiB initial stream window by default in headers-only
+          mode), so callers do not need to call it
         - \c open_body_queue: only present in \c body_streaming mode — a closure \c code<Queue(*int)> that returns a
-          server-owned @ref Qore::Thread::Queue "Queue" registered on the stream and resumes reading with the server's
+          server-owned @ref Qore::Thread::Queue "Queue" registered on the stream with the server's
           own authority (works for sandboxed handlers of a registered server; qore#9767).  For sandboxed callers,
           \c max_size is ignored and the controller's pre-created bounded Queue (\c max_body_queue_size, default 64
           chunks) is returned so HTTP/2 stream flow-control backpressure bounds memory without blocking the I/O thread

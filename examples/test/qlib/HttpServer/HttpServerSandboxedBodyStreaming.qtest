@@ -1034,12 +1034,14 @@ string sub call_reg_frame(auto op) {
             assertEq(200, r3.status_code, sprintf("request 3 recovered after failing re-arm (body=%y)", r3.body));
             assertTrue(r3.body =~ /^sandbox:32768:max=64:same=True:/, "request 3 received full 32 KB body");
         }
-        assertTrue(io_ctrl.getResumeSubmitCount() >= 4,
-            sprintf("notifier attempted at least 4 submissions including both failures (actual=%d)",
+        # Since qore#9940, HTTP/2 never pauses at REQUEST_READY and never arms server_resume_notifier;
+        # all 3 requests succeed without touching the resume notifier, and host provenance is preserved.
+        assertEq(0, io_ctrl.getResumeSubmitCount(),
+            sprintf("HTTP/2 does not arm server_resume_notifier (actual=%d)",
                 io_ctrl.getResumeSubmitCount()));
 
-        # Also verify that if the notifier is NOT armed when enqueueServerResume() runs, a sandboxed request fails
-        # immediately with HTTP-SERVER-RESUME-ERROR instead of enqueuing an undrained resume and timing out
+        # Even when server_resume_notifier arming would fail, HTTP/2 sandboxed streaming via open_body_queue()
+        # succeeds cleanly without needing a server resume.
         {
             FailingResumeSubmitController fail_ctrl((1,));
             HttpAsyncSocketIoController ctrl2(fail_ctrl);
@@ -1056,16 +1058,16 @@ string sub call_reg_frame(auto op) {
                 HttpVersionMode::Auto);
             SandboxManager::checkProcessWideRegistrationOf("test-ctrl-unarmed-9767", ctrl2);
 
-            HttpClientIo::HttpClientConnectionManager mgr_fail(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            HttpClientIo::HttpClientConnectionManager mgr_ok(<HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": "h2",
                 "ssl_verify_mode": SSL_VERIFY_NONE,
             });
-            on_exit mgr_fail.closeAll();
-            hash<auto> rf = mgr_fail.request(sprintf("https://127.0.0.1:%d", port2), "POST", "/sandbox-resume",
+            on_exit mgr_ok.closeAll();
+            hash<auto> rf = mgr_ok.request(sprintf("https://127.0.0.1:%d", port2), "POST", "/sandbox-resume",
                 {"Content-Type": "application/octet-stream"}, payload);
-            assertEq(500, rf.status_code, sprintf("unarmed notifier failed request immediately (body=%y)", rf.body));
-            assertTrue(rf.body =~ /HTTP-SERVER-RESUME-ERROR/,
-                sprintf("unarmed notifier reported HTTP-SERVER-RESUME-ERROR (body=%y)", rf.body));
+            assertEq(200, rf.status_code, sprintf("sandboxed open_body_queue succeeded without resume notifier (body=%y)", rf.body));
+            assertTrue(rf.body =~ /^sandbox:32768:max=64:same=True:/,
+                sprintf("sandboxed open_body_queue received full 32 KB body (body=%y)", rf.body));
         }
     }
 
@@ -1353,18 +1355,15 @@ sub read_error(hash<auto> h) {
             };
 
         # 1. Listener in sandbox A, handler in sandbox B:
-        #    - After /t-open or /b-never (where host/A resumes the connection), the next request on the SAME
-        #      connection remains governed by A only ("A/sandboxed").
-        #    - After /b-open, /b-custom, or /b-error (where handler B calls open_body_queue/register_body_queue
-        #      directly on an A-sandboxed listener, whose connection_sandboxed=True keeps the resume inside the
-        #      caller's sandbox stack), the connection narrows to A+B ("AB/sandboxed"), which only adds B's
-        #      restrictions and never escapes A.
+        #    Since qore#9940, h2op resumes on listener A's dispatch thread immediately on HEADERS and never
+        #    re-submits from handler B's thread, so ALL paths preserve listener A's exact sandbox identity
+        #    ("A/sandboxed") without narrowing to AB or escaping A.
         foreach hash<auto> tc in ((
             {"path": "/t-open", "expected": "^200 A/sandboxed t:32768$"},
-            {"path": "/b-open", "expected": "^200 AB/sandboxed t:32768$"},
-            {"path": "/b-custom", "expected": "^200 AB/sandboxed t:32768$"},
+            {"path": "/b-open", "expected": "^200 A/sandboxed t:32768$"},
+            {"path": "/b-custom", "expected": "^200 A/sandboxed t:32768$"},
             {"path": "/b-never", "expected": "^200 A/sandboxed t:32768$"},
-            {"path": "/b-error", "expected": "^200 AB/sandboxed t:32768$"},
+            {"path": "/b-error", "expected": "^200 A/sandboxed t:32768$"},
         )) {
             AsyncSocketIoController io();
             HttpAsyncSocketIoController ctrl(io);
@@ -1495,9 +1494,11 @@ sub read_error(hash<auto> h) {
             }
         }();
 
-        # Wait until Request 2 is parked in its handler, then send Request 1 to trigger arm #1 -> drain -> hook ->
-        # Request 2 push -> failing re-arm #2 -> drain_leftovers fallback drain of Request 2
+        # Wait until Request 2 is parked in its handler, then release it and run Request 1 concurrently:
+        # since qore#9940, HTTP/2 never uses server_resume_notifier so both sandboxed requests register their
+        # server-owned body queues directly and complete without needing a resume drain.
         Shared::gated_ready.waitForZero(HangGuard);
+        Shared::gated_go.dec();
         {
             HttpClientIo::HttpClientConnectionManager mgr1(<HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": "h2",
@@ -1511,10 +1512,10 @@ sub read_error(hash<auto> h) {
         }
 
         hash<auto> rv2 = req2_result.get(HangGuard);
-        assertTrue(rv2.ok, sprintf("request 2 drained by drain_leftovers without timeout: %y", rv2));
-        assertEq(200, rv2.code, sprintf("request 2 returned 200 via fallback drain (body=%y)", rv2.body));
-        assertEq("gated:32768:max=64", rv2.body, "request 2 received full 32 KB body via fallback drain");
-        assertTrue(hook_fired, "dbgSetServerResumeDrainHook fired before failing re-arm #2");
+        assertTrue(rv2.ok, sprintf("request 2 completed via server-owned queue without timeout: %y", rv2));
+        assertEq(200, rv2.code, sprintf("request 2 returned 200 (body=%y)", rv2.body));
+        assertEq("gated:32768:max=64", rv2.body, "request 2 received full 32 KB body");
+        assertFalse(hook_fired, "server_resume_notifier was not needed on HTTP/2");
 
         # Follow-up request after failed re-arm #2 recovers cleanly via arm #3
         {
@@ -1529,8 +1530,8 @@ sub read_error(hash<auto> h) {
                 sprintf("recovery request after failed re-arm returned 200 (body=%y)", r3.body));
             assertTrue(r3.body =~ /^sandbox:32768:max=64:same=True:/, "recovery request received full 32 KB body");
         }
-        assertTrue(io_ctrl.getResumeSubmitCount() >= 3,
-            sprintf("notifier attempted at least 3 submissions including failed re-arm #2 (actual=%d)",
+        assertEq(0, io_ctrl.getResumeSubmitCount(),
+            sprintf("HTTP/2 does not arm server_resume_notifier (actual=%d)",
                 io_ctrl.getResumeSubmitCount()));
 %endif
     }
@@ -1681,10 +1682,10 @@ sub read_error(hash<auto> h) {
 
         assertTrue(rv1.ok, sprintf("stream 1 completed: %y", rv1));
         assertEq(200, rv1.code, "stream 1 returned 200");
-        assertEq("first=TEST-WAKE-FAIL:second=none", rv1.body,
-            "second resume_body_streaming() was a no-op because submitted=True kept the claim");
-        assertEq(1, io_ctrl.getWakeFailCount(),
-            "wakeSocket() was called only once (claim was not given back after submitConnectionOp)");
+        assertEq("first=none:second=none", rv1.body,
+            "resume_body_streaming() is a harmless no-op on HTTP/2 (qore#9940)");
+        assertEq(0, io_ctrl.getWakeFailCount(),
+            "wakeSocket() was not triggered by no-op resume_body_streaming()");
         assertTrue(rv2.ok, sprintf("stream 2 completed: %y", rv2));
         assertEq(200, rv2.code, "stream 2 returned 200");
         assertEq("held-ok", rv2.body, "stream 2 response body matches");
