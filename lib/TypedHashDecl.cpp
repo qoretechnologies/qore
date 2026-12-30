@@ -466,6 +466,30 @@ int typed_hash_decl_private::resolveParseParent() {
     return err;
 }
 
+int typed_hash_decl_private::parseCheckShadowedMembers() const {
+    int err = 0;
+    if (parentHashDecl) {
+        for (auto& i : members.member_list) {
+            if (get(*parentHashDecl)->findMember(i.first)) {
+                parse_error(*loc, "hashdecl member '%s' in '%s' shadows member in parent hashdecl '%s'",
+                    i.first, name.c_str(), parentHashDecl->getName());
+                err = -1;
+            }
+        }
+    }
+    return err;
+}
+
+int typed_hash_decl_private::parseInitLoaded() {
+    if (!parse_init_done) {
+        return parseInit();
+    }
+    if (!parse_init_failed && parseCheckShadowedMembers()) {
+        parse_init_failed = true;
+    }
+    return parse_init_failed ? -1 : 0;
+}
+
 int typed_hash_decl_private::parseInit() {
     if (parse_init_done || sys) {
         return 0;
@@ -515,17 +539,8 @@ int typed_hash_decl_private::parseInit() {
         }
     }
 
-    // Check that child members don't shadow parent members
-    if (parentHashDecl) {
-        for (auto& i : members.member_list) {
-            if (get(*parentHashDecl)->findMember(i.first)) {
-                parse_error(*loc, "hashdecl member '%s' in '%s' shadows member in parent hashdecl '%s'",
-                    i.first, name.c_str(), parentHashDecl->getName());
-                if (!err) {
-                    err = -1;
-                }
-            }
-        }
+    if (parseCheckShadowedMembers() && !err) {
+        err = -1;
     }
 
     {
@@ -547,7 +562,7 @@ int typed_hash_decl_private::parseInit() {
         }
     }
     // kept for the loader of an AOT binary, which asks for it also when the hashdecl was initialized earlier in the
-    // load (by a parameterized form made from it; see parseInitFailed())
+    // load (by a parameterized form made from it; see parseInitLoaded())
     parse_init_failed = err != 0;
     return err;
 }

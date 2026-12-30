@@ -6175,8 +6175,9 @@ public:
 
     //! Rebuild root namespace indexes after shell preload so source parsing can
     //! resolve sibling `.qo` declarations before the later resolution pass.
-    /** Also sets the parents of the preloaded hashdecls that are preloaded themselves, as the parse can make a
-        concrete form of a generic hashdecl, which has the parent of the generic one.
+    /** Also sets the parents of the preloaded hashdecls that are preloaded themselves.  The parse makes no concrete
+        form of a hashdecl, so that it always has the parent that resolveForSourceParse() sets, also one that the
+        source declares.
     */
     void rebuildShellIndexes() {
         if (!sessions.empty()) {

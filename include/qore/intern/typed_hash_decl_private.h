@@ -424,10 +424,17 @@ public:
 
     DLLLOCAL int parseInit();
 
-    //! returns true if parseInit() found an error, also when it was called before (it then returns 0)
-    DLLLOCAL bool parseInitFailed() const {
-        return parse_init_failed;
-    }
+    //! Initializes a hashdecl of an AOT binary once the parents of all hashdecls are set
+    /** The commit of a source that is compiled against the binary, or a parameterized form made from the hashdecl, can
+        have initialized it before its parent had a parent itself: the check for members that a parent has as well is
+        made again then.
+
+        @return 0 if there was no error, also in an initialization before this call, -1 if there was one
+    */
+    DLLLOCAL int parseInitLoaded();
+
+    //! raises a parse error for each member that a parent has as well; returns -1 if there is one, 0 if not
+    DLLLOCAL int parseCheckShadowedMembers() const;
 
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
@@ -1595,7 +1602,7 @@ protected:
     bool reexport = false;
 
     bool parse_init_done = false;
-    //! if parseInit() found an error (see parseInitFailed())
+    //! if parseInit() found an error (see parseInitLoaded())
     bool parse_init_failed = false;
 #ifdef DEBUG
     //! set for a hashdecl read from an AOT binary: its loader initializes it (see QoreAOTLoadSignatureResolveHelper)

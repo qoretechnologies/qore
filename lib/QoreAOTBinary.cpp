@@ -18716,9 +18716,7 @@ bool QoreAOTBinaryDeserializer::initializeLoadedHashDecls(std::string& error) {
     std::vector<TypedHashDecl*> hashdecls;
     hashdecls.swap(loaded_hashdecls);
     for (TypedHashDecl* hd : hashdecls) {
-        // a hashdecl that a parameterized form made from it initialized earlier in the load keeps its result
-        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
-        if (hdp->parseInit() || hdp->parseInitFailed()) {
+        if (typed_hash_decl_private::get(*hd)->parseInitLoaded()) {
             error = "hashdecl '" + std::string(hd->getName()) + "' cannot be initialized";
             qore_aot_add_load_parse_error(pgm, load_sink_clean, error);
             return false;
