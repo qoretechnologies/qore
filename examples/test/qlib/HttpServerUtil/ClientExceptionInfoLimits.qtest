@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests the limits of the information of an exception that a client gets
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+
+%exec-class ClientExceptionInfoLimitsTest
+
+public class ClientExceptionInfoLimitsTest inherits QUnit::Test {
+    public {
+        #! the most parts of the information that is given whole
+        const MaxParts = 100000;
+    }
+
+    constructor() : Test("ClientExceptionInfoLimits", "1.0") {
+        addTestCase("the limit", \limit());
+        addTestCase("values of a large information", \values());
+        addTestCase("a wrapped exception", \wrapped());
+        addTestCase("the number of exceptions", \exceptions());
+        addTestCase("many levels", \levels());
+
+        set_return_value(main());
+    }
+
+    private hash<auto> getException(auto arg) {
+        return {"type": "User", "err": "ERR", "desc": "text", "arg": arg, "callstack": ()};
+    }
+
+    limit() {
+        # beside the argument, the information has other keys and values
+        list<auto!> l = map $1, xrange(MaxParts - 100);
+        assertEq(l, http_get_client_exception_info(getException(l)).arg);
+        l += map $1, xrange(100);
+        hash<ExceptionInfo> info = http_get_client_exception_info(getException(l));
+        assertEq("<omitted, as it is too large: list of 100000 elements>", info.arg);
+        assertEq("ERR", info.err);
+        assertEq("text", info.desc);
+        assertEq("User", info.type);
+    }
+
+    values() {
+        list<auto!> l = map $1, xrange(MaxParts);
+        string long = strmul("\u20ac", 200000);
+        hash<auto> next = getException({"small": 1}) + {"desc": long};
+        hash<ExceptionInfo> info = http_get_client_exception_info(getException(l) + {"next": next});
+        assertRegex("^<omitted", info.arg);
+        # a value that is not large is given as it is
+        assertEq({"small": 1}, info.next.arg);
+        assertEq(long.substr(0, 4096) + "...<truncated>", info.next.desc);
+        assertTrue(info.next.desc.isEncodingValid());
+        # an error and a description can be of any type
+        info = http_get_client_exception_info({"type": "User", "err": l, "desc": l});
+        assertRegex("^<omitted", info.err);
+        assertRegex("^<omitted", info.desc);
+        # a type is what the argument says
+        info = http_get_client_exception_info(getException(getException(1) + {"type": long})
+            + {"next": getException(l)});
+        assertEq(long.substr(0, 4096) + "...<truncated>", info.arg.type);
+        # a number of a few bytes can have a very long text
+        info = http_get_client_exception_info(getException(1e100000000n));
+        assertRegex("^<omitted", info.arg);
+        assertEq(1e100n, http_get_client_exception_info(getException(1e100n)).arg);
+        # a string that is not valid cannot be cut
+        info = http_get_client_exception_info(getException(l)
+            + {"desc": binary_to_string(<ff> + binary(strmul("x", 300000)))});
+        assertRegex("^<omitted", info.desc);
+        # many values that are not too large each
+        hash<auto> many = {};
+        for (int i = 0; i < 100; ++i) {
+            many = getException(strmul("a", 200000)) + {"err": strmul("c", 4096), "desc": strmul("b", 200000),
+                "next": many ?: NOTHING};
+        }
+        info = http_get_client_exception_info(many);
+        assertRegex("a\\.\\.\\.<truncated>$", info.arg);
+        assertLt(5000, info.arg.size());
+        # a string that is given whole has no note
+        assertEq(strmul("c", 4096), info.err);
+        # a long description alone is given whole
+        assertEq(long, http_get_client_exception_info(next).desc);
+    }
+
+    wrapped() {
+        list<auto!> l = map $1, xrange(MaxParts);
+        # the exception in the argument is given also if the rest of the argument is too large
+        hash<auto> inner = getException({"small": 1});
+        hash<ExceptionInfo> info = http_get_client_exception_info(getException({"ex": inner, "l": l}));
+        assertRegex("^<omitted", info.arg.info);
+        assertFalse(info.arg.hasKey("l"));
+        assertEq("ERR", info.arg.ex.err);
+        assertEq({"small": 1}, info.arg.ex.arg);
+        # the rest is given if only the exception in it is too large
+        info = http_get_client_exception_info(getException({"ex": getException(l), "a": 1}));
+        assertEq(1, info.arg.a);
+        assertRegex("^<omitted", info.arg.ex.arg);
+    }
+
+    exceptions() {
+        # a chain as long as the limit, and one that is longer; both forms of an exception in the argument
+        foreach string form in ("next", "arg", "ex") {
+            foreach int count in (99, 100, 101, 150) {
+                hash<auto> ex = getException(1);
+                for (int i = 1; i < count; ++i) {
+                    ex = form == "next"
+                        ? getException(1) + {"next": ex}
+                        : getException(form == "arg" ? ex : {"ex": ex});
+                }
+                auto info = http_get_client_exception_info(ex);
+                int n = 0;
+                string err;
+                while (info.typeCode() == NT_HASH) {
+                    ++n;
+                    err = info.err;
+                    info = form == "next" ? info.next : (form == "arg" ? info.arg : info.arg.ex);
+                }
+                string label = sprintf("%s %d", form, count);
+                assertEq(count <= 100 ? count : 101, n, label);
+                assertEq(count <= 100 ? "ERR" : "EXCEPTIONS-OMITTED", err, label);
+            }
+        }
+    }
+
+    levels() {
+        # an argument with a large list below more levels than value_exceeds() enters without -1
+        auto v = map $1, xrange(MaxParts);
+        for (int i = 0; i < 300; ++i) {
+            v = (v,);
+        }
+        assertRegex("^<omitted", http_get_client_exception_info(getException(v)).arg);
+    }
+}
