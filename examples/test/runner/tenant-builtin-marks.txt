@@ -1,0 +1,11 @@
+# The qlib source files that register a process-wide data provider type but mark no type built-in, and why; see
+# test_tenant_builtin_marks.py (qore#10127).  Format: <category> <repo-relative path>
+#
+# A file that registers a type decides, for each type, whether tenant-isolated code may see it, and marks the ones
+# that may with DataProvider::markBuiltinTypes() (or, in the core module, DataProviderTypeCache's markBuiltin()).  A
+# file that marks at least one type needs no entry here.  List a file only when it registers types that tenant-isolated
+# code must not see and so marks none of them:
+#
+#     hidden    the module registers only types that tenant-isolated code must not see (name them in a comment here)
+#
+# (there are none at present: every standard module that registers a process-wide type marks the types it exposes)

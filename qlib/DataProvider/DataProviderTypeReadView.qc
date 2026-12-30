@@ -1,0 +1,356 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file DataProviderTypeReadView.qc tenant-isolated read view of the data provider type cache
+
+/** DataProviderTypeReadView.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+#! Contains all public definitions in the DataProvider module
+public namespace DataProvider {
+#! A read-only, tenant-isolated view of the process-wide data provider type cache (qore#10127)
+/** Returned by @ref DataProvider::DataProvider::getTypeCache() "DataProvider::getTypeCache()" (and used by the other
+    type reads) to code that is sandboxed and tenant-isolated with exactly one isolation domain.  It exposes only the
+    per-tenant types that the host callback returns (see
+    @ref DataProvider::DataProvider::setTenantTypeCache() "DataProvider::setTenantTypeCache()") and the built-in types
+    of the process-wide cache (see @ref DataProvider::DataProvider::markBuiltinTypes()
+    "DataProvider::markBuiltinTypes()"); it never exposes the host-owned, non-built-in entries of the process-wide
+    cache, and it refuses every change (all mutators and getLock() raise \c DATA-PROVIDER-REGISTRATION-DENIED), so
+    that tenant-isolated code can neither see nor change what the module does for other tenants or for the host.
+
+    The view is a @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" subclass so that
+    @ref DataProvider::DataProvider::getTypeCache() "DataProvider::getTypeCache()" keeps its return type and typed
+    callers keep working.  It copies nothing: it holds references to the process-wide cache and to the per-tenant cache
+    and forwards each read to them.  A read of a type asks the per-tenant cache first (so a path registered in both
+    resolves to the tenant's type) and then the process-wide cache, taking only an entry marked as a built-in type,
+    each lookup done under the respective cache's read lock.  So a read is O(1) in the number of built-in types; nothing
+    is snapshotted, so there is no view to invalidate and no per-read build cost.  A built-in type is frozen once, when
+    the host marks it (see DataProviderTypeCache::markBuiltin()); the per-tenant cache freezes its own types when it
+    registers them; so the view freezes nothing per read.  Only a call that enumerates the whole tree (getRoot()) builds
+    a visible-only tree, lazily and once, which is O(N) only on that rare call.
+*/
+public class DataProviderTypeReadView inherits DataProviderTypeCache {
+    private:internal {
+        #! the process-wide type cache, whose built-in types the view exposes (qore#10127)
+        DataProviderTypeCache proc;
+
+        #! the per-tenant type cache the host callback returned, or @ref nothing if there is none (qore#10127)
+        *DataProviderTypeCache tenant;
+
+        #! the visible-only type tree, built lazily on the first getRoot() call and then reused (qore#10127)
+        *DataProviderTypeCache visible_tree;
+    }
+
+    #! Builds the view for the calling tenant
+    /** @param proc the process-wide type cache
+        @param tenant the per-tenant type cache the host callback returned, or @ref nothing if there is none; its
+        types are exposed before the built-in types of \a proc, so a path registered in both resolves to the tenant's
+        type
+
+        @note nothing is copied here: the view holds references to \a proc and \a tenant and forwards each read to
+        them (qore#10127)
+    */
+    constructor(DataProviderTypeCache proc, *DataProviderTypeCache tenant) : DataProviderTypeCache() {
+        self.proc = proc;
+        self.tenant = tenant;
+    }
+
+    #! Forwards a type read: the tenant's own types first, then the process-wide cache's built-in types (qore#10127)
+    /** @param path a \c "/" separated path for the type; trailing path elements can be a path into fields
+        @param throw_exception if @ref True, an unknown path throws instead of returning @ref NOTHING
+        @param type_loader ignored: tenant-isolated code loads no type module on demand, into either cache (qore#9062,
+        qore#10127)
+        @param builtin_only ignored: the view is itself the built-in gate, so it never widens what it exposes
+
+        @return the given data provider type, or @ref NOTHING (when \a throw_exception is @ref False) if it cannot be
+        resolved as a tenant type or a built-in type
+
+        @throw PROVIDER-ERROR \a throw_exception is set and the path is neither a tenant type nor a built-in type
+
+        @note the per-tenant cache is asked without throwing, so that a path it does not have falls through to the
+        built-in types; the process-wide cache is asked with \c builtin_only set, so it returns a type only if the
+        type-bearing entry is marked built-in and never a host-owned, non-built-in type (qore#10127)
+    */
+    *AbstractDataProviderType getTypeImpl(string path, bool throw_exception, *code type_loader,
+            bool builtin_only = False) {
+        # the tenant's own types first: a path registered in both the tenant cache and the process-wide cache resolves
+        # to the tenant's type (qore#10127)
+        if (tenant) {
+            *AbstractDataProviderType t = tenant.getTypeImpl(path, False);
+            if (exists t) {
+                return t;
+            }
+        }
+        # then the process-wide cache, taking only a built-in-marked entry (builtin_only), gated under its read lock;
+        # a host-owned, non-built-in type is reported as unknown (qore#10127)
+        return proc.getTypeImpl(path, throw_exception, NOTHING, True);
+    }
+
+    #! Returns the root entry of a visible-only type tree built lazily from the tenant and built-in types (qore#10127)
+    /** The tree is built once, on the first call, and reused.  It is the only read that is O(N) in the number of
+        built-in types, so it is paid only when a caller enumerates the whole tree, not on every type read (qore#10127).
+
+        @note building the tree twice (if two threads call this before it is built) is harmless: each build produces an
+        equivalent tree and the last assignment wins; the per-read forwarding never uses the tree
+    */
+    DataProviderTypeEntry getRoot() {
+        return getVisibleTree().getRoot();
+    }
+
+    #! Returns the tenant's type paths together with the process-wide cache's built-in type paths (qore#10127)
+    /** @return the tenant's full type-path list and the built-in registered type paths of the process-wide cache, the
+        tenant's taking precedence for a shared path; built without a type tree (qore#10127)
+    */
+    *list<string> listTypes() {
+        hash<string, bool> seen = {};
+        list<string> ret = ();
+        if (tenant) {
+            foreach string p in (tenant.listTypes()) {
+                if (!seen{p}) {
+                    seen{p} = True;
+                    ret += p;
+                }
+            }
+        }
+        foreach string p in (proc.listBuiltinTypes()) {
+            if (!seen{p}) {
+                seen{p} = True;
+                ret += p;
+            }
+        }
+        return ret;
+    }
+
+    #! Returns the tenant's registered type paths together with the process-wide cache's built-in type paths (qore#10127)
+    /** @return the tenant's registered type paths and the built-in registered type paths of the process-wide cache,
+        the tenant's taking precedence for a shared path (qore#10127)
+    */
+    *list<string> listRegisteredTypes() {
+        hash<string, bool> seen = {};
+        list<string> ret = ();
+        if (tenant) {
+            foreach string p in (tenant.listRegisteredTypes()) {
+                if (!seen{p}) {
+                    seen{p} = True;
+                    ret += p;
+                }
+            }
+        }
+        foreach string p in (proc.listBuiltinTypes()) {
+            if (!seen{p}) {
+                seen{p} = True;
+                ret += p;
+            }
+        }
+        return ret;
+    }
+
+    #! Builds and caches the visible-only type tree on first use (qore#10127)
+    private:internal DataProviderTypeCache getVisibleTree() {
+        # built once, lazily: getRoot() is a rare call, so the visible-only tree is built only when a caller asks for
+        # it, not on every type read (qore#10127)
+        if (!exists visible_tree) {
+            visible_tree = DataProviderTypeReadView::buildVisibleTree(proc, tenant);
+        }
+        return visible_tree;
+    }
+
+    #! Builds a plain (non-view, non-shared) cache holding only the visible types: the tenant's own and the built-in
+    #! ones (qore#10127)
+    /** @param proc the process-wide type cache
+        @param tenant the per-tenant type cache, or @ref nothing
+
+        @return a fresh cache holding the visible types, the tenant's taking precedence for a shared path; its entries,
+        root and indexes therefore expose only visible types (a namespace with no visible type below it is absent)
+    */
+    private:internal static DataProviderTypeCache buildVisibleTree(DataProviderTypeCache proc,
+            *DataProviderTypeCache tenant) {
+        DataProviderTypeCache tree();
+        # take a consistent snapshot of the source caches' entries while holding their read locks, then build the tree
+        # after releasing the locks: the structural reads (listRegisteredTypes()/lookupTypeEntryFromPath() read the
+        # cache's trmap, and isBuiltin() reads the entry's flag) must not race a concurrent
+        # registerType/markBuiltin/removeType that runs under the cache's write lock, which could crash libqore; but
+        # type code (freeze()) must run outside the cache lock, as the cache's own discipline requires (qore#10127)
+        list<DataProviderTypeEntry> tenant_entries = DataProviderTypeReadView::snapshot(tenant, False);
+        list<DataProviderTypeEntry> proc_entries = DataProviderTypeReadView::snapshot(proc, True);
+
+        # the tenant's types first, so that a path registered in both resolves to the tenant's type (qore#10127)
+        hash<string, bool> tenant_paths = {};
+        foreach DataProviderTypeEntry entry in (tenant_entries) {
+            # capture the type reference once, which keeps it alive, and skip the entry if the host removed or replaced
+            # the type after the snapshot (getType() -> NOTHING): a concurrent clear()/removeType simply hides that
+            # path (fail-safe, qore#10127)
+            *AbstractDataProviderType type = entry.getType();
+            if (!exists type) {
+                continue;
+            }
+            # freeze the type so one tenant interface cannot change it for the tenant's others; a type the calling
+            # tenant owns cannot be frozen and is exposed as-is (qore#10127)
+            try {
+                type.freeze();
+            } catch (hash<ExceptionInfo> ex) {
+                # freeze() refused the type (ex: the calling tenant owns it): expose it unchanged
+            }
+            DataProviderTypeReadView::addVisibleType(tree, entry.getPath(), type, entry, False);
+            tenant_paths{entry.getPath()} = True;
+        }
+        # then the built-in types of the process-wide cache, but never a path the tenant already provides (qore#10127)
+        foreach DataProviderTypeEntry entry in (proc_entries) {
+            if (tenant_paths{entry.getPath()}) {
+                continue;
+            }
+            # capture the type reference once and skip it if the host removed it after the snapshot; the built-in types
+            # are already frozen (the process-wide cache froze them at registration and markBuiltin() freezes them
+            # again), so they are not frozen here (qore#10127)
+            *AbstractDataProviderType type = entry.getType();
+            if (!exists type) {
+                continue;
+            }
+            DataProviderTypeReadView::addVisibleType(tree, entry.getPath(), type, entry, True);
+        }
+        return tree;
+    }
+
+    #! Snapshots the cache's registered entries under its read lock, so the structural reads do not race a concurrent
+    #! change under the write lock (qore#10127)
+    /** @param cache the source cache, or @ref nothing for an empty snapshot
+        @param builtin_only if @ref True, include only entries marked as built-in types
+
+        @return the entries that have a type (and, when \a builtin_only is set, are marked built-in); the entry objects
+        are held by reference, so reading their stable data (type, epheremal ID, free-form info) after the lock is
+        released does not race, while type code (freeze()) runs on them outside the lock
+    */
+    private:internal static list<DataProviderTypeEntry> snapshot(*DataProviderTypeCache cache, bool builtin_only) {
+        list<DataProviderTypeEntry> ret = ();
+        if (!exists cache) {
+            return ret;
+        }
+        # take the read lock re-entrantly in case the calling thread already holds it (qore#10127)
+        bool needs_lock = !cache.rwlock.lockOwner();
+        if (needs_lock) {
+            cache.rwlock.readLock();
+        }
+        on_exit if (needs_lock) {
+            cache.rwlock.readUnlock();
+        }
+        foreach string path in (cache.listRegisteredTypes()) {
+            *DataProviderTypeEntry entry = cache.lookupTypeEntryFromPath(path);
+            if (!exists entry || !exists entry.getType()) {
+                continue;
+            }
+            if (builtin_only && !entry.isBuiltin()) {
+                continue;
+            }
+            ret += entry;
+        }
+        return ret;
+    }
+
+    #! Registers a visible type in the given visible-only tree, preserving its epheremal ID and free-form info
+    #! (qore#10127)
+    /** @param tree the visible-only tree being built (a plain cache, not a view, so its base registration runs)
+        @param type the already-captured type reference; the caller holds it live, so the registration never sees a
+        NOTHING type from a concurrent host removeType/clear (qore#10127)
+    */
+    private:internal static addVisibleType(DataProviderTypeCache tree, string path, AbstractDataProviderType type,
+            DataProviderTypeEntry entry, bool builtin) {
+        # the visible tree is not shared, so this registration runs no sandbox check and no (re-)publication; it
+        # preserves the epheremal ID so that the type's ID is stable for the tenant (qore#10127)
+        tree.registerOrReplaceType(path, type, entry.getEpheremalTypeId(), entry.getFreeFormInfo());
+        if (builtin) {
+            if (*DataProviderTypeEntry e = tree.lookupTypeEntryFromPath(path)) {
+                DataProviderTypeEntryPrivate::setBuiltin(e, True);
+            }
+        }
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    registerType(string path, AbstractDataProviderType type, bool locked = False, *bool set_rollback, *bool builtin) {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("register a data provider type");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    bool registerOrReplaceType(string path, AbstractDataProviderType type, *int id, *hash<auto> info) {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("register a data provider type");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    *DataProviderTypeEntry removeTypeEntry(string path) {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("remove a data provider type");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    *DataProviderTypeEntry removeTypeEntryEx(string path) {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("remove a data provider type");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    *AbstractDataProviderType removeType(string path) {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("remove a data provider type");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    *AbstractDataProviderType removeTypeEx(string path) {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("remove a data provider type");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    clear() {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("clear the data provider type "
+            "cache");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    lockAll() {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("lock all data provider types");
+    }
+
+    #! Refused: the view is read-only (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always
+
+        @note the base implementation's change check is a no-op on the view (the view is not shared), so this override
+        is required for the view to refuse a built-in mark as the class contract requires (qore#10127)
+    */
+    markBuiltin(string path) {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("mark a data provider type as "
+            "built-in");
+    }
+
+    #! Refused: the view is read-only, so there is no lock to take (qore#10127)
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED always */
+    RWLock getLock() {
+        throw "DATA-PROVIDER-REGISTRATION-DENIED", DataProviderTypeReadView::refusal("get the lock of the data "
+            "provider type cache");
+    }
+
+    #! Returns the text of a refusal
+    private:internal static string refusal(string what) {
+        return sprintf("tenant-isolated code cannot %s: the data provider type cache it sees is a read-only, "
+            "per-tenant view (qore#10127)", what);
+    }
+}
+}

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.72";
+    version = "3.76";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2603,6 +2603,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_76 DataProvider v3.76
+    - tenant-isolated code (sandboxed, tenant-isolated, with one isolation domain) sees only its own per-tenant data
+      provider types and the types the host marks as built-in, never the host's other process-wide types: the host
+      registers a per-tenant type cache with @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()"
+      and marks the built-in types with @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"; an
+      unmarked type is hidden from tenant-isolated code, never shown
+      (<a href="https://github.com/qoretechnologies/qore/issues/10127">issue 10127</a>)
 
     @section dataprovider_v3_72 DataProvider v3.72
     - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" starts at the current
