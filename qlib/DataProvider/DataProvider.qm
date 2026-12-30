@@ -58,10 +58,10 @@ module DataProvider {
     # records a failure or the end of a call: the end of a catalog change listener call, a retained options failure,
     # an initialization failure, the failures of a round of output-type callbacks, the start and end of a job of a
     # catalog worker and the end of a worker, a delivery of catalog changes that a stop ended, the restore and the end
-    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
-    # removal of a thread's frame of a lazy value or an app
+    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
+    # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.75";
+    version = "3.76";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2603,6 +2603,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_76 DataProvider v3.76
+    - a publisher that
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery()
+      "DataProviderActionCatalog::publishQualifiedDiscovery()" runs with the lock of the catalog (trusted code) does
+      not wait for the static initializers of modules while another thread runs them, nor for code of a sandboxed
+      %Program that needs them: a data provider created there then is made without them
 
     @section dataprovider_v3_75 DataProvider v3.75
     - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()

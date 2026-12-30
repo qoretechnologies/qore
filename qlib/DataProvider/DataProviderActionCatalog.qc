@@ -4759,6 +4759,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         @return the publisher's result
 
+        @note A \a publisher that runs with the catalog lock does not wait for the static initializers that modules
+        registered with DataProvider::registerStaticInitializer(), as they can register objects in the catalog.  If
+        they have not run before, a data provider that the publisher creates runs them first, except while another
+        thread runs them, or if code that a sandbox governs creates it: the provider is then made without them, no
+        error is raised for that, and they run in the other thread or at the next check of static initialization.
+        Call DataProvider::checkStaticInit() before the discovery is started if the publisher always needs them
+
         @throw DATA-PROVIDER-DISCOVERY-TOKEN-ERROR if the token is forged, discarded, or already used
         @throw DATA-PROVIDER-DISCOVERY-STALE if catalog or inventory state changed after sealing, or is being changed
         for restricted or sandboxed code (see commitDiscoveryCatalogMutation()), or, for a publisher of such code, while
@@ -10911,6 +10918,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         leaves those registered meanwhile to the next check as well: that thread holds the lock of the initializers and
         waits for it.
 
+        A thread that holds the catalog's lock (in the publisher of publishQualifiedDiscovery()) waits for no other
+        thread here: the thread that runs the initializers, also a catalog worker, needs that lock for what they
+        register.  It runs them itself if it may and no other thread runs them; otherwise they are left to the other
+        thread or to the next check.
+
+        @param no_wait set to @ref True if the caller holds the catalog's lock, so that it must not wait for a thread
+        that runs the initializers
+
         @return @ref False if the caller runs the initializers itself, @ref True if it leaves them to another thread
 
         @throw DATA-PROVIDER-LAZY-INIT-ERROR the caller is loading a module, or there is no catalog worker
@@ -10919,7 +10934,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @since %DataProvider 3.21
     */
-    static bool runStaticInitOnWorker() {
+    static bool runStaticInitOnWorker(reference<bool> no_wait) {
+        no_wait = lck.lockOwner();
         bool own_job = DataProviderActionCatalog::takeOwnJob("static_init");
         # the thread that waits for this catalog worker or host thread runs the initializers (see runOnWorker())
         if (Priv::_host_static_init) {
@@ -10935,6 +10951,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (get_module_context_path()) {
             throw "DATA-PROVIDER-LAZY-INIT-ERROR", "the static initializers of the data provider module have not run, "
                 "and a thread that may not run them and that is loading a module cannot wait for them";
+        }
+        # the worker needs the lock that this thread holds
+        if (no_wait) {
+            return True;
         }
         DataProviderActionCatalog::checkFork();
         DataProviderActionCatalog::runOnWorker({"static_init": True});
