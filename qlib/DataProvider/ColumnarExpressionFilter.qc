@@ -631,7 +631,8 @@ public class ColumnarExpressionFilter {
             return;
         }
         value = normalizeColumnarComparisonValue(records, field, value);
-        if (value.typeCode() == NT_NUMBER) {
+        if (value.typeCode() == NT_NUMBER || (value.typeCode() == NT_FLOAT && isDecimalOperand(column))
+                || column.fullType() == "buffer<*decimal128>") {
             # a float element is compared with a number as DPQL compares them, element by element
             return compareVectorToMask(column, op, value);
         }
@@ -835,6 +836,11 @@ public class ColumnarExpressionFilter {
             && inlist(value.fullType(), ("buffer<decimal128>", "buffer<*decimal128>")));
     }
 
+    private static bool isFloatBuffer(auto value) {
+        return inlist(value.fullType(), ("buffer<float64>", "buffer<*float64>",
+            "buffer<float32>", "buffer<*float32>"));
+    }
+
     #! Evaluates a supported arithmetic expression against a ColumnarResult
     private static *hash<auto> evalBufferArithmeticExpression(auto records, hash<DataProviderExpression> expr,
             string op) {
@@ -852,6 +858,15 @@ public class ColumnarExpressionFilter {
                 # A dense kernel can convert a number scalar to the buffer element type or a
                 # decimal buffer to doubles. Both lose the decimal semantics of the row expression.
                 if (isDecimalOperand(result.value) || isDecimalOperand(rhs.value)) {
+                    auto left = result.value;
+                    auto right = rhs.value;
+                    auto dense = try_decimal_buffer_op(
+                        left.typeCode() == NT_FLOAT ? DataProvider::floatToNumber(left) : left,
+                        right.typeCode() == NT_FLOAT ? DataProvider::floatToNumber(right) : right, op);
+                    if (exists dense) {
+                        result = {"value": dense, "vector": True};
+                        continue;
+                    }
                     return evalBufferExpressionAsList(records, expr);
                 }
                 if (result.value.typeCode() == NT_BUFFER
@@ -1081,9 +1096,12 @@ public class ColumnarExpressionFilter {
 
     #! Compares a vector against a scalar and returns a dense boolean mask
     private static *auto compareVectorToMask(auto vector, string op, auto value) {
-        # a number is compared with each element as DPQL compares a float with a number, not natively
+        # A missing decimal or float has DPQL null semantics even for !=. A native comparison would leave
+        # a missing bit in the result and could not supply a boolean DataFrame row mask.
         if (vector.typeCode() == NT_BUFFER && isNativeBufferComparisonOperator(op)
-                && exists value && value.typeCode() != NT_NULL && value.typeCode() != NT_NUMBER) {
+                && exists value && value.typeCode() != NT_NULL && value.typeCode() != NT_NUMBER
+                && !inlist(vector.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
+                && !(value.typeCode() == NT_FLOAT && isDecimalOperand(vector))) {
             switch (op) {
                 case DP_SEARCH_OP_EQ:
                     return vector == value;
@@ -1113,7 +1131,11 @@ public class ColumnarExpressionFilter {
     #! Compares two vectors and returns a dense boolean mask
     private static *auto compareVectorsToMask(auto lhs, string op, auto rhs) {
         if (lhs.typeCode() == NT_BUFFER && rhs.typeCode() == NT_BUFFER
-                && isNativeBufferComparisonOperator(op)) {
+                && isNativeBufferComparisonOperator(op)
+                && !inlist(lhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
+                && !inlist(rhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
+                && !(isDecimalOperand(lhs) && isFloatBuffer(rhs))
+                && !(isDecimalOperand(rhs) && isFloatBuffer(lhs))) {
             switch (op) {
                 case DP_SEARCH_OP_EQ:
                     return lhs == rhs;

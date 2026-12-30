@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.72";
+    version = "3.73";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1336,7 +1336,14 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
       float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
       with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
-    - operations on two floats or two integers keep their usual semantics. NaN and infinity
+    - for a float with a float or integer, <tt>+</tt>, <tt>-</tt>, <tt>*</tt>, <tt>/</tt> and <tt>%</tt>
+      calculate with the shortest decimal values that reproduce the inputs and round once to a float.
+      Thus <tt>0.1 + 0.2 == 0.3</tt> and <tt>0.3 % 0.1 == 0.0</tt>. If either input needs more than
+      15 significant digits the operation uses binary arithmetic, as it does for zero, infinity and NaN.
+      A database that calculates a double precision column in binary can give a different last digit
+      from the client, while exact numeric columns agree.
+      The float aggregates \c sum() and \c avg() still add in binary, including in grouped records.
+    - operations on two integers keep their usual semantics. NaN and infinity
       are converted as with @ref Qore::number() "number()"
 
     @par Function Calls
@@ -2604,6 +2611,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_73 DataProvider v3.73
+    - DPQL arithmetic on floats with floats or integers rounds the decimal result once for inputs of up to
+      15 significant digits in rows and columns (see @ref dpql_number_float "Numbers and Floats")
+    - column filters use @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" for exact decimal
+      addition, subtraction and multiplication when the result fits in decimal128
+    - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
+      @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns
+
     @section dataprovider_v3_72 DataProvider v3.72
     - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" starts at the current
       time truncated to the whole second when no start date is given, instead of with microseconds, so that a record
@@ -2636,8 +2651,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and
       @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()"
       for modules that build types from a schema that every %Program shares
-    - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
-      @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns
     - added @ref DataProvider::WebhookTriggerState::startWebhook() "WebhookTriggerState::startWebhook()" and
       @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()", which do all the
       steps of the start and of the stop of a trigger, so that a trigger that is stopped or deleted during its start
