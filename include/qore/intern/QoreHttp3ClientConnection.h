@@ -184,6 +184,14 @@ public:
     //! Returns the QUIC session of the connection, or 0 if there is none (qore#9702)
     DLLLOCAL int64_t getQuicSessionId() const;
 
+#ifdef DEBUG
+    //! Returns the poll operation object pointer (compared only, never dereferenced) for dbg_http_hold_at()
+    DLLLOCAL const void* dbgPollOpKey() const {
+        std::lock_guard<std::mutex> lock(op_mu_);
+        return poll_op_obj;
+    }
+#endif
+
 protected:
     DLLLOCAL QoreHashNode* getReferencedErrorInfo() override;
 
