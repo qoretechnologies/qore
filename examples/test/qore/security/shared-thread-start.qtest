@@ -22,6 +22,18 @@ object sub make(code factory) {
 auto sub call(object o, string name, *softlist<auto> args) {
     return call_object_method_args(o, name, args);
 }
+
+# starts a thread and waits for it
+string sub startThread() {
+    Counter c(1);
+    try {
+        background c.dec();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    c.waitForZero();
+    return \"passed\";
+}
 ";
 
 #! trusted code: when another tenant calls a method of an object that a tenant's call created, both sandboxes govern it
@@ -30,6 +42,13 @@ class Calls {
     bool socketCall() {
         Socket s();
         return s.isSslVerifyModeSet();
+    }
+
+    #! a callback of a timer, which runs on a callback worker of the controller
+    string timerCallback() {
+        Queue q();
+        AsyncIoController::addTimerDelay(1ms, sub () { q.push(SharedThreadStartTest::rights()); });
+        return q.get(SharedThreadStartTest::HangGuard);
     }
 
     #! a task of the controller's own pool
@@ -96,17 +115,22 @@ public class SharedThreadStartTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("SharedThreadStart", "1.0", \ARGV) {
         tenants = map {$1: tenant($1)}, ("A", "B");
+        addTestCase("the first callback of the controller", \callbackTest());
         addTestCase("the first task of the controller", \controllerTaskTest());
         addTestCase("a call that the I/O thread serves", \socketTest());
         addTestCase("a task on a new worker", \poolTest());
+        addTestCase("a worker counts against the submitter", \workerCountTest());
         addTestCase("a thread for the caller is refused", \refusedTest());
         set_return_value(main());
     }
 
-    private static Program tenant(string name) {
+    private static Program tenant(string name, *int max_threads) {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(False);
         sm.setIsolationDomain("shared-thread-start-" + name);
+        if (max_threads) {
+            sm.setMaxThreads(max_threads);
+        }
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         p.setSandboxManager(sm);
         p.parse(TenantCode, "tenant-" + name);
@@ -149,7 +173,16 @@ public class SharedThreadStartTest inherits QUnit::Test {
         call_function("dbg_async_io_stop");
     }
 
-    # the first test case: the controller creates its pool for the first task
+    # the first test case: the controller starts its callback worker for the first callback
+    callbackTest() {
+        string mixed = mixedRights();
+        assertEq(mixed, tenants.B.callFunction("call", makeCalls(), "timerCallback"));
+        # nothing of the first caller is left for the host
+        Calls host();
+        assertEq("none, reads", host.timerCallback());
+    }
+
+    # the first test case with a task: the controller creates its pool for it
     controllerTaskTest() {
         string mixed = mixedRights();
         assertEq(mixed, tenants.B.callFunction("call", makeCalls(), "controllerTask"));
@@ -187,6 +220,22 @@ public class SharedThreadStartTest inherits QUnit::Test {
         assertEq({"tid": first.tid, "rights": "none, reads"}, q.get(HangGuard), "the same worker, for the host");
         tenants.B.callFunction("call", calls, "submit", (pool, q));
         assertEq(first, q.get(HangGuard), "the same worker, for the first caller again");
+    }
+
+    #! a worker that starts for a task counts against both tenants until it ends
+    workerCountTest() {
+        foreach string limited in ("A", "B") {
+            hash<string, Program> pair = map {$1: tenant($1, $1 == limited ? 1 : NOTHING)}, ("A", "B");
+            object calls = pair.A.callFunction("make", Calls sub () { return new Calls(); });
+            ThreadPool pool(1, 0, 1, 60s);
+            on_exit pool.stopWait();
+            Queue q();
+            pair.B.callFunction("call", calls, "submit", (pool, q));
+            assertRegex("^SANDBOX-ISOLATION-ERROR", q.get(HangGuard).rights, limited);
+            assertEq("THREAD-CREATION-FAILURE", pair{limited}.callFunction("startThread"), limited + ": the worker");
+            pool.stopWait();
+            assertEq("passed", pair{limited}.callFunction("startThread"), limited + ": the worker has ended");
+        }
     }
 
     refusedTest() {

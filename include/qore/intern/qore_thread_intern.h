@@ -1848,9 +1848,11 @@ DLLLOCAL int qore_check_module_owned_code(const ResolvedCallReferenceNode* code,
 
 //! refuses the start of a thread for code that the sandboxes of more than one isolation domain govern together
 /** Such code belongs to no tenant, and the thread would keep their composite for good (qore#7009).  A thread that is
-    started with @ref QTF_NO_SANDBOX_INHERIT serves every caller and keeps nothing of the code that starts it, so
-    q_start_thread() does not ask this for it; what keeps the sandbox of its creator in another way asks it itself (the
-    constructor of @ref Qore::Thread::ThreadPool "ThreadPool", whose threads count against that sandbox).
+    started with @ref QTF_NO_SANDBOX_INHERIT serves every caller and keeps nothing that governs code of the code that
+    starts it, so q_start_thread() does not ask this for it (a worker of a pool counts against the thread limits of the
+    code that submitted the task that it was started for until it ends, which gives no right to any code); what keeps
+    the sandbox of its creator in another way asks it itself (the constructor of
+    @ref Qore::Thread::ThreadPool "ThreadPool", whose threads count against that sandbox).
 
     @param xsink raises \c SANDBOX-ISOLATION-ERROR if the thread may not be started
 

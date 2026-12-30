@@ -3247,8 +3247,9 @@ SandboxManager::checkPublishedObjects({"entry": h});
     "SandboxManager::getCallerIsolationDomain()" raises \c SANDBOX-ISOLATION-ERROR for it, and so do the creation of
     a sandbox by its sandboxed code, the creation of a %Program and the start of a thread; a trusted build that it
     calls runs the code of none of those domains, only the build's own code and the code of sandboxes without a
-    domain.  The threads that serve every caller, such as those of the async I/O controller, are not started for such
-    code: it can use them (for a call on a socket, for example) also when they have to be started first.
+    domain.  The threads that serve every caller, such as those of the async I/O controller, do not run for the code
+    that starts them: such code can use them (for a call on a socket, for example) also when they have to be started
+    first.
 
     Isolation applies between the sandboxes that have a domain: a host that isolates tenants gives every tenant's
     sandbox a domain.  A sandbox without a domain is the host's (as the sandboxes of system policies are) and is
