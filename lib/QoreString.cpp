@@ -3625,17 +3625,24 @@ void QoreString::replaceAll(const char* old_str, const char* new_str) {
     if (!old_len) {
         return;
     }
-    int new_len = ::strlen(new_str);
-
-    qore_offset_t start = 0;
-    while (true) {
-        qore_offset_t i = bindex(old_str, start);
-        if (i < 0)
-            break;
-
-        replace(i, old_len, new_str);
-        start = i + new_len;
+    qore_offset_t i = bindex(old_str, 0);
+    if (i < 0) {
+        return;
     }
+
+    // the text is made anew in one pass: a change in place would move the rest of the text for each occurrence
+    size_t new_len = ::strlen(new_str);
+    QoreString text(priv->encoding);
+    size_t start = 0;
+    do {
+        const char* b = priv->effective_buf();
+        text.concat(b + start, i - start);
+        text.concat(new_str, new_len);
+        start = i + old_len;
+    } while (start < priv->len && (i = bindex(old_str, start)) >= 0);
+    text.concat(priv->effective_buf() + start, priv->len - start);
+    size_t size = text.size();
+    takeAndTerminate(text.giveBuffer(), size);
 }
 
 void QoreString::replace(size_t offset, size_t dlen, const char* str) {

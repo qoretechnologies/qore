@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "qore/intern/QoreSharedCopies.h"
 #include "qore/intern/qore_container_free.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreSandboxMemory.h"
@@ -342,8 +343,10 @@ struct qore_list_private {
         // a typed entry fails after other entries were copied (releaseFailedCopy(); qore#7950, qore#8117)
         try {
             l->priv->reserve(length);
+            // one for all elements: they can share their values
+            QoreSharedCopies shared;
             for (size_t i = 0; i < length; ++i) {
-                l->priv->pushIntern(copy_strip_complex_types(entry[i]));
+                l->priv->pushIntern(copy_strip_complex_types(entry[i], shared));
             }
         } catch (...) {
             releaseFailedCopy(l);
@@ -524,6 +527,34 @@ struct qore_list_private {
             }
             default:
                 break;
+        }
+        return 0;
+    }
+
+    //! Returns true for the values that can have a complex type
+    DLLLOCAL static bool isContainer(const QoreValue& v) {
+        const qore_type_t t = v.getType();
+        return t == NT_LIST || t == NT_HASH;
+    }
+
+    //! stripVal() for an entry of another list, whose entries can share their values: one \a shared for all of them
+    /** @param entry the entry; the other list keeps its reference
+        @param holder set to the value without complex types
+        @param shared the copies that were made for the other entries
+        @param xsink for an exception
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL static int stripSharedVal(const QoreValue& entry, ValueHolder& holder, QoreSharedCopies& shared,
+            ExceptionSink* xsink) {
+        try {
+            holder = copy_strip_complex_types(entry, shared);
+        } catch (const std::bad_alloc&) {
+            if (!xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+            return -1;
         }
         return 0;
     }
@@ -800,21 +831,29 @@ struct qore_list_private {
             // - no per-element ScopedTypeCheckSink allocation occurs after elements have been appended, and
             // - any allocation failure in constructing ts or converting elements is caught and rolled back.
             ScopedTypeCheckSink ts(xsink);
+            // one for all elements: they can share their values
+            QoreSharedCopies shared;
             for (size_t idx = 0; idx < n; ++idx) {
-                if constexpr (Mode == MergeMode::Lexical) {
+                if constexpr (Mode != MergeMode::Native) {
                     if ((idx + 1) % 100 == 0 && qore_check_cancel(*ts, "list merge")) {
                         merge_rc = -1;
                         break;
                     }
                 }
-                ValueHolder holder(list->getReferencedEntry(idx), *ts);
-                int rc;
-                if constexpr (Mode == MergeMode::Lexical) {
-                    rc = checkVal(holder, nullptr, *ts, policy);
-                } else if constexpr (Mode == MergeMode::Native) {
-                    rc = checkValNative(holder, *ts);
-                } else {
-                    rc = checkVal(holder, *ts);
+                const QoreValue& src = list->priv->entry[idx];
+                const bool strip = !complexTypeInfo && isContainer(src);
+                ValueHolder holder(strip ? QoreValue() : src.refSelf(), *ts);
+                int rc = 0;
+                if (strip) {
+                    rc = stripSharedVal(src, holder, shared, *ts);
+                } else if (complexTypeInfo) {
+                    if constexpr (Mode == MergeMode::Lexical) {
+                        rc = checkVal(holder, nullptr, *ts, policy);
+                    } else if constexpr (Mode == MergeMode::Native) {
+                        rc = checkValNative(holder, *ts);
+                    } else {
+                        rc = checkVal(holder, *ts);
+                    }
                 }
                 if (rc) {
                     alloc_err = isAllocationError(*ts);
@@ -859,10 +898,12 @@ struct qore_list_private {
         if (list.length) {
             rv->priv->reserve(rv->priv->length + list.length);
         }
+        // one for all elements: they can share their values
+        QoreSharedCopies shared;
         for (size_t i = 0; i < list.length; ++i) {
             QoreValue v = list.entry[i];
             if (!rv->priv->complexTypeInfo) {
-                v = copy_strip_complex_types(v);
+                v = copy_strip_complex_types(v, shared);
             } else {
                 v.refSelf();
             }
@@ -1244,9 +1285,18 @@ struct qore_list_private {
             QoreListNode* tmp;
             holder = tmp = sl->getCopy();
             tmp->priv->reserve(sl->length);
+            // one for all elements: they can share their values
+            QoreSharedCopies shared;
             for (size_t i = 0; i < sl->length; ++i) {
-                ValueHolder eh(sl->entry[i].refSelf(), xsink);
-                if (check(eh)) {
+                if constexpr (!Native) {
+                    if ((i + 1) % 100 == 0 && qore_check_cancel(xsink, "list splice")) {
+                        return nullptr;
+                    }
+                }
+                const QoreValue& src = sl->entry[i];
+                const bool strip = !complexTypeInfo && isContainer(src);
+                ValueHolder eh(strip ? QoreValue() : src.refSelf(), xsink);
+                if (strip ? stripSharedVal(src, eh, shared, xsink) : complexTypeInfo && check(eh)) {
                     return nullptr;
                 }
                 tmp->priv->pushIntern(eh.release());

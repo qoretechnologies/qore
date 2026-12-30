@@ -5028,6 +5028,126 @@ int qore_get_object_hash(QoreString& str, const void* ptr, uint64_t id) {
    return rc;
 }
 
+namespace {
+//! a byte sequence that is read from its start, or from its end if REVERSE is true
+template <bool REVERSE>
+class ByteSequence {
+public:
+    ByteSequence(const void* ptr, size_t len) : ptr(static_cast<const unsigned char*>(ptr)), len(len) {
+    }
+
+    unsigned char operator[](size_t i) const {
+        return REVERSE ? ptr[len - 1 - i] : ptr[i];
+    }
+
+private:
+    const unsigned char* ptr;
+    size_t len;
+};
+
+//! returns the length of the part before the maximal suffix, for the order of the bytes or the inverted order
+template <bool REVERSE>
+size_t get_maximal_suffix(const ByteSequence<REVERSE>& x, size_t len, bool inverted, size_t& period) {
+    // the start of the suffix - 1: SIZE_MAX, so that ms + k is the index before the first byte + k
+    size_t ms = static_cast<size_t>(-1);
+    size_t j = 0;
+    size_t k = 1;
+    period = 1;
+    while (j + k < len) {
+        unsigned char a = x[j + k];
+        unsigned char b = x[ms + k];
+        if (a == b) {
+            if (k == period) {
+                j += period;
+                k = 1;
+            } else {
+                ++k;
+            }
+        } else if (inverted ? a > b : a < b) {
+            j += k;
+            k = 1;
+            period = j - ms;
+        } else {
+            ms = j++;
+            k = period = 1;
+        }
+    }
+    return ms + 1;
+}
+
+//! finds the occurrences of a sequence in a time that only depends on the sum of both lengths, with no memory
+/** This is the two-way algorithm (Crochemore, Perrin: "Two-way string-matching", J. ACM 38, 1991): the sequence is
+    compared from a position where its two parts share no period, first to its end and then to its start.
+
+    @param accept called with each occurrence, in the order of the search; returns true to end the search
+
+    @return the accepted occurrence, or nullptr
+*/
+template <bool REVERSE>
+const char* find_two_way(const char* big, size_t big_len, const char* little, size_t little_len,
+        qore_match_accept_t accept, void* ctx) {
+    assert(little_len);
+    if (little_len > big_len) {
+        return nullptr;
+    }
+    const ByteSequence<REVERSE> x(little, little_len);
+    const ByteSequence<REVERSE> y(big, big_len);
+
+    size_t period;
+    size_t inverted_period;
+    size_t crit = get_maximal_suffix(x, little_len, false, period);
+    size_t inverted_crit = get_maximal_suffix(x, little_len, true, inverted_period);
+    if (inverted_crit > crit) {
+        crit = inverted_crit;
+        period = inverted_period;
+    }
+
+    // is this the period of the whole sequence?
+    bool periodic = crit + period <= little_len;
+    for (size_t i = 0; periodic && i < crit; ++i) {
+        periodic = x[i] == x[i + period];
+    }
+    if (!periodic) {
+        period = std::max(crit, little_len - crit) + 1;
+    }
+
+    // the bytes at the start of the sequence that are known to match
+    size_t known = 0;
+    size_t pos = 0;
+    while (pos <= big_len - little_len) {
+        size_t i = std::max(crit, known);
+        while (i < little_len && x[i] == y[pos + i]) {
+            ++i;
+        }
+        if (i < little_len) {
+            pos += i - crit + 1;
+            known = 0;
+            continue;
+        }
+        i = crit;
+        while (i > known && x[i - 1] == y[pos + i - 1]) {
+            --i;
+        }
+        if (i <= known) {
+            const char* match = REVERSE ? big + (big_len - pos - little_len) : big + pos;
+            if (!accept || accept(ctx, match)) {
+                return match;
+            }
+        }
+        pos += period;
+        known = periodic ? little_len - period : 0;
+    }
+    return nullptr;
+}
+}
+
+const char* qore_find_sequence(const char* big, size_t big_len, const char* little, size_t little_len, bool reverse,
+        qore_match_accept_t accept, void* ctx) {
+    return reverse
+        ? find_two_way<true>(big, big_len, little, little_len, accept, ctx)
+        : find_two_way<false>(big, big_len, little, little_len, accept, ctx);
+}
+
 void* q_memmem(const void* big, size_t big_len, const void* little, size_t little_len) {
     assert(big && little);
     // an empty sequence is found at the start; memmem(3) does not return the same on every platform
@@ -5037,38 +5157,8 @@ void* q_memmem(const void* big, size_t big_len, const void* little, size_t littl
 #ifdef HAVE_MEMMEM
     return memmem(big, big_len, little, little_len);
 #else
-    if (!big_len || little_len > big_len) {
-        return nullptr;
-    }
-    if (!little_len) {
-        return (void*)big;
-    }
-    const char* lt = (const char*)little;
-    const char* bg = (const char*)big;
-    //printd(5, "q_memmem() big: '%s' (%d) little: '%s' (%d)\n", big, (int)big_len, little, (int)little_len);
-    const char* p = bg;
-    const char* end = bg + big_len;
-    while (p < end) {
-        const char* f = (const char*)memchr(p, lt[0], end - p);
-        //printd(5, "q_memmem() f: %p p: '%s' %p lt[0]: %c len: %d left: %d ll: %d\n", f, p, p, lt[0], (int)(end - p), (int)(big_len - (f - bg)), (int)little_len);
-        // if there is no match or if there is not enough room to match the little string
-        // then return with no match
-        if (!f || ((big_len - (f - bg)) < little_len))
-            return nullptr;
-        p = f;
-        bool found = true;
-        for (size_t i = 1; i < little_len; ++i) {
-            if (*(++f) != lt[i]) {
-                found = false;
-                break;
-            }
-        }
-        if (found) {
-            return (void*)p;
-        }
-        ++p;
-    }
-    return nullptr;
+    return const_cast<char*>(qore_find_sequence(static_cast<const char*>(big), big_len,
+        static_cast<const char*>(little), little_len, false));
 #endif
 }
 
@@ -5081,39 +5171,29 @@ void* q_memrmem(const void* big, size_t big_len, const void* little, size_t litt
     if (!big_len || little_len > big_len) {
         return nullptr;
     }
-    //printd(5, "q_memrmem() big: '%s' (%d) little: '%s' (%d)\n", big, (int)big_len, little, (int)little_len);
-    const char* lt_end = (const char*)little + little_len - 1;
-    const char* bg = (const char*)big;
-    // first character to search in "big"
-    const char* p = bg + big_len - 1;
-    // last position in "big" where "little" can end
-    const char* bg_begin = bg + little_len - 1;
-    while (p >= bg_begin) {
-        // compare from the end of the sequence
-        if (*p == *lt_end) {
-            if (little_len == 1) {
-                return const_cast<void*>(reinterpret_cast<const void*>(p));
-            }
-            bool found = true;
-            const char* p0_end = p - little_len + 1;
-            const char* p0 = p - 1;
-            const char* lt0 = lt_end - 1;
-            while (true) {
-                if (*p0 != *lt0) {
-                    found = false;
-                    break;
-                }
-                if (p0 == p0_end) {
-                    break;
-                }
-                --p0;
-                --lt0;
-            }
-            if (found) {
-                return const_cast<void*>(reinterpret_cast<const void*>(p0));
-            }
+    const char* lt = static_cast<const char*>(little);
+    const char* bg = static_cast<const char*>(big);
+    // compare from the end of the sequence; the number of bytes that are compared is limited, as each position can
+    // take little_len of them
+    const char lt_last = lt[little_len - 1];
+    size_t compares = big_len + 1000;
+    for (size_t end = big_len; end >= little_len; --end) {
+        if (bg[end - 1] != lt_last) {
+            continue;
         }
-        --p;
+        const char* p = bg + end - little_len;
+        size_t i = little_len - 1;
+        while (i && p[i - 1] == lt[i - 1]) {
+            --i;
+        }
+        if (!i) {
+            return const_cast<char*>(p);
+        }
+        size_t compared = little_len - i;
+        if (compared > compares) {
+            return const_cast<char*>(qore_find_sequence(bg, end - 1, lt, little_len, true));
+        }
+        compares -= compared;
     }
     return nullptr;
 }

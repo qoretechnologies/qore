@@ -662,6 +662,37 @@ static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseL
 using namespace jsoncons;
 using namespace jsoncons::cbor;
 
+// Checks the cancellation points while a number is converted
+class CborNumberCheck {
+public:
+    // thrown by the check when it has raised an exception
+    struct Abort {
+    };
+
+    explicit CborNumberCheck(ExceptionSink* xsink) {
+        assert(!jsoncons::bigint_conversion_check);
+        sink = xsink;
+        jsoncons::bigint_conversion_check = check;
+    }
+
+    ~CborNumberCheck() {
+        jsoncons::bigint_conversion_check = nullptr;
+        sink = nullptr;
+    }
+
+    CborNumberCheck(const CborNumberCheck&) = delete;
+    CborNumberCheck& operator=(const CborNumberCheck&) = delete;
+
+private:
+    static inline thread_local ExceptionSink* sink = nullptr;
+
+    static void check() {
+        if (qore_check_cancel(sink, "serializing CBOR number")) {
+            throw Abort();
+        }
+    }
+};
+
 // forward declaration
 static int do_cbor_value(
     basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
@@ -801,8 +832,13 @@ static int do_cbor_value(
             if (n->getDecimalString(numstr, 0, -1, xsink)) {
                 return -1;
             }
-            encoder.string_value(jsoncons::string_view(numstr.c_str(), numstr.size()),
-                semantic_tag::bigdec);
+            CborNumberCheck check(xsink);
+            try {
+                encoder.string_value(jsoncons::string_view(numstr.c_str(), numstr.size()),
+                    semantic_tag::bigdec);
+            } catch (const CborNumberCheck::Abort&) {
+                return -1;
+            }
         }
         return 0;
     }

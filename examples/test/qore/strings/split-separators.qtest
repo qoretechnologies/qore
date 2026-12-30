@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  split-separators.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class SplitSeparatorsTest
+
+#! The search for a separator compares the first places one by one, and then searches for the sequence
+/** The number of the places where the first byte of the separator is, but not the separator, is below, at and above the
+    number of them that are compared one by one.
+*/
+class SplitSeparatorsTest inherits QUnit::Test {
+    constructor() : Test("SplitSeparatorsTest", "1.0", \ARGV) {
+        addTestCase("texts are split as by a simple search", \splitTest());
+        addTestCase("a separator at the end of the text", \endTest());
+        set_return_value(main());
+    }
+
+    #! Splits a text by comparing each character
+    private static list<string> simpleSplit(string sep, string text) {
+        list<string> rv = ();
+        int start = 0;
+        int i = 0;
+        while (i + sep.length() <= text.length()) {
+            if (text.substr(i, sep.length()) == sep) {
+                rv += text.substr(start, i - start);
+                i += sep.length();
+                start = i;
+            } else {
+                ++i;
+            }
+        }
+        # an empty last field is dropped
+        return start < text.length() ? rv + text.substr(start) : rv;
+    }
+
+    splitTest() {
+        int found = 0;
+        foreach string sep in (",", "::", "ab", "aab", "=>=>", "a\u00e4", "abababc") {
+            string first = sep.substr(0, 1);
+            foreach int n in ((0, 1, 2, 14, 15, 16, 17, 18, 40)) {
+                # places with the first character only, with all but the last one, and pieces of another length
+                foreach string text in ((
+                    strmul(first + "x", n) + sep + "y",
+                    strmul(sep.substr(0, sep.length() - 1) + "x", n) + sep + strmul(first + "x", n),
+                    strmul("piece" + sep, n),
+                    strmul(first, n) + sep + strmul(first, n) + sep + sep,
+                )) {
+                    list<string> expected = simpleSplit(sep, text);
+                    string label = sprintf("%y in %y", sep, text);
+                    assertEq(expected, split(sep, text), label);
+                    assertEq(expected, text.split(sep), label);
+                    # the same search in an encoding of two bytes for each character
+                    assertEq(expected, (map convert_encoding($1, "UTF-8"), split(sep, convert_encoding(text, "UTF-16LE"))), label);
+                    assertEq(expected && expected[0].length() < text.length() ? expected[0].length() : -1,
+                        text.find(sep), label);
+                    found += expected.size() - 1;
+                }
+            }
+        }
+        assertGt(1000, found);
+    }
+
+    endTest() {
+        foreach int n in ((0, 1, 15, 16, 17, 40)) {
+            string text = strmul("ax", n);
+            # nothing is read past the end, and the start of a separator there is no separator
+            assertEq(n ? (text + "a",) : ("a",), split("abc", text + "a"));
+            assertEq((text + "ab",), split("abc", text + "ab"));
+            assertEq(n ? (text,) : ("",), split("abc", text + "abc"));
+            assertEq(-1, (text + "ab").find("abc"));
+            assertEq(2 * n, (text + "abc").find("abc"));
+        }
+    }
+}
