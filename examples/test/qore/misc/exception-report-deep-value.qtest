@@ -17,7 +17,9 @@
 
 #! The report of an unhandled exception shows a note for a value that cannot be converted to text
 /** The error, the description and the argument of an exception can be values of any type; the conversion of a value to
-    text fails when the value is nested too deeply for the stack of the thread.  The script next to the test
+    text fails when the value is nested too deeply for the stack of the thread.  A report writes at most 250 levels of a
+    value, so this happens only in a thread with a small stack; with more stack, the deeper levels are left out.  The
+    script next to the test
     (exception-report-deep-value/report.q) raises such exceptions in the main thread, a background thread, a thread of a
     pool and a Program with a sandbox manager.
 */
@@ -39,6 +41,15 @@ class ExceptionReportDeepValueTest inherits QUnit::Test {
 
         #! the note
         const Note = "<hash: no text available: STACK-LIMIT-EXCEEDED: ";
+
+        #! the sizes of the stack of a thread in KiB: multiples of the largest page size (macOS on ARM)
+        /** The first one has no room for the levels that a report writes; the next one is for a platform and a build
+            where a level needs less stack.
+        */
+        const StackSizes = (112, 96);
+
+        #! the levels of a value that a report writes
+        const MaxLevels = 250;
     }
 
     private {
@@ -54,25 +65,56 @@ class ExceptionReportDeepValueTest inherits QUnit::Test {
         # the script is not called often enough for native code in tiered execution
         ExecModeHarness::set_default_check(NativeCheck::Jit);
 
-        addTestCase("a background thread", \placeTest(), ("thread", 2000, 0));
-        addTestCase("a thread pool", \placeTest(), ("pool", 2000, 0));
-        addTestCase("a sandbox manager", \placeTest(), ("sandbox", 2000, 0));
-        # the stack of the main thread has room for more levels, and the process ends with the exception
-        addTestCase("the main thread", \placeTest(), ("main", 100000, 3));
+        addTestCase("a background thread", \placeTest(), ("thread", 2000));
+        addTestCase("a thread pool", \placeTest(), ("pool", 2000));
+        addTestCase("a sandbox manager", \placeTest(), ("sandbox", 2000));
+        # the stack of the main thread has room for all levels of the report, and the process ends with the exception
+        addTestCase("the main thread", \mainTest());
         addTestCase("values that are converted", \flatTest());
         addTestCase("AOT executables", \aotTest());
         set_return_value(main());
     }
 
     #! the report has the note, and the process goes on
-    private placeTest(string place, int levels, int rc) {
+    private placeTest(string place, int levels) {
         foreach hash<auto> i in ((place == "sandbox" ? SandboxedKinds : Kinds).pairIterator()) {
             foreach string mode in (ExecModeHarness::ExecModes) {
                 string label = sprintf("%s: %s: %s", mode, place, i.key);
-                hash<ModeRunResult> r = run(mode, place, i.key, levels);
-                assertEq(rc, r.rc, label + ": exit status: " + r.stderr);
-                assertEq(rc ? "" : "alive\n", r.stdout, label + ": output");
-                assertRegex(noteLine(i.value), r.stderr, label + ": report");
+                checkNote(label, i.value, hash<ModeRunResult> sub (int stack_kb) {
+                    return run(mode, place, i.key, levels, stack_kb);
+                });
+            }
+        }
+    }
+
+    #! the process goes on, and the report has the note with one of the stack sizes
+    private checkNote(string label, string line, code<hash<ModeRunResult>(int)> get) {
+        hash<ModeRunResult> r;
+        foreach int stack_kb in (StackSizes) {
+            r = get(stack_kb);
+            assertEq(0, r.rc, sprintf("%s: %d KiB: exit status: %s", label, stack_kb, r.stderr));
+            assertEq("alive\n", r.stdout, sprintf("%s: %d KiB: output", label, stack_kb));
+            if (r.stderr =~ /no text available/) {
+                break;
+            }
+        }
+        assertRegex(noteLine(line), r.stderr, label + ": report");
+    }
+
+    #! the report has the first levels of the value and leaves out the others
+    private mainTest() {
+        foreach string kind in (keys Kinds) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("%s: main: %s", mode, kind);
+                hash<ModeRunResult> r = run(mode, "main", kind, 100000);
+                assertEq(3, r.rc, label + ": exit status: " + r.stderr);
+                assertEq("", r.stdout, label + ": output");
+                assertRegex(kind == "err" ? ", desc: the description" : "THE-ERROR", r.stderr, label + ": report");
+                # the outer hash, and one line for each level in it
+                assertEq(MaxLevels - 1, (r.stderr =~ x/^ +(a : hash: \(2 members\))$/mg).size(), label + ": levels");
+                assertEq(1, (r.stderr =~ x/^ +(a : \{\.\.\.\})$/mg).size(), label + ": the levels left out");
+                assertNRegex("core", r.stderr, label + ": the innermost value");
+                assertNRegex("no text available", r.stderr, label + ": note");
             }
         }
     }
@@ -101,11 +143,11 @@ class ExceptionReportDeepValueTest inherits QUnit::Test {
             assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
             foreach hash<auto> i in (Kinds.pairIterator()) {
                 string label = sprintf("AOT %s: %s", opt, i.key);
-                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf(
-                    "%s REPORT_WHERE=thread REPORT_KIND=%s DEEP_LEVELS=2000 %s", env, i.key, exe));
-                assertEq(0, r.rc, label + ": exit status: " + r.stderr);
-                assertEq("alive\n", r.stdout, label + ": output");
-                assertRegex(noteLine(i.value), r.stderr, label + ": report");
+                checkNote(label, i.value, hash<ModeRunResult> sub (int stack_kb) {
+                    return ExecModeHarness::run_command(sprintf(
+                        "%s REPORT_WHERE=thread REPORT_KIND=%s DEEP_LEVELS=2000 STACK_KB=%d %s", env, i.key, stack_kb,
+                        exe));
+                });
             }
         }
     }
@@ -116,10 +158,10 @@ class ExceptionReportDeepValueTest inherits QUnit::Test {
     }
 
     #! runs the script
-    private hash<ModeRunResult> run(string mode, string place, string kind, int levels) {
+    private hash<ModeRunResult> run(string mode, string place, string kind, int levels, int stack_kb = StackSizes[0]) {
         return ExecModeHarness::run_command(sprintf(
-            "%s REPORT_WHERE=%s REPORT_KIND=%s DEEP_LEVELS=%d %s --exec-mode=%s %s", env, place, kind, levels, qore_bin,
-            mode, scriptPath()));
+            "%s REPORT_WHERE=%s REPORT_KIND=%s DEEP_LEVELS=%d STACK_KB=%d %s --exec-mode=%s %s", env, place, kind,
+            levels, stack_kb, qore_bin, mode, scriptPath()));
     }
 
     #! returns the pattern of the line of the report
