@@ -1962,6 +1962,14 @@ public:
         return isBeyondLimit(ti) && ti->getFirstAcceptSpec().spec.getType() == NT_NEVER;
     }
 
+#ifdef DEBUG
+    //! Returns true if no answer that depends on the members of a hashdecl has been stored in the type
+    DLLLOCAL bool hasNoConversionCache() const {
+        return !store_entries_cache.load(std::memory_order_relaxed)
+            && convert_runs_code_cache.load(std::memory_order_relaxed) == -1;
+    }
+#endif
+
     //! Marks the type before it is published and lets it accept no value, also not no value (NOTHING)
     /** The return types are kept: they tell what kind of type it is, and what it is made of (see getNamingSpec()).
     */

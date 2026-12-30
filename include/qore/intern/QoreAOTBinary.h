@@ -4499,6 +4499,7 @@ bool qore_aot_top_level_local_ref(const QoreAOTBinaryWriter& writer, const VarRe
 bool qore_aot_top_level_local_ref(const QoreAOTBinaryWriter& writer, const LocalVar* lv, std::string& ref);
 
 class QoreAOTBinaryDeserializer {
+    friend class QoreAOTHashDeclLoad;
     QoreAOTBinaryReader reader;
     QoreAOTTypeResolver* type_resolver = nullptr;
     QoreProgram* pgm = nullptr;
@@ -4915,7 +4916,10 @@ private:
     bool resolveClassConstantValues(std::string& error);
     bool resolveNamespaceConstants(std::string& error);
     bool resolveClassConstants(std::string& error);
+    //! adds the members of the hashdecls with their types, without default values, and resolves parameterized parents
     bool resolveHashdeclMembers(std::string& error);
+    //! reads the default values of the members, which can be converted to types that name any hashdecl of the load
+    bool resolveHashdeclMemberDefaults(std::string& error);
     //! reads the expression default values of hashdecl members (qore#7493); see PendingHashdeclMemberExpr
     bool resolveHashdeclMemberExprDefaults(std::string& error);
     bool resolveTypedefs(std::string& error);
@@ -5043,7 +5047,10 @@ public:
         sibling session. */
     bool resolveAll(std::string& error);
 
-    //! Resolve bases, types, and hashdecl defaults after constant-shell registration.
+    //! Resolve bases, types, and hashdecl members after constant-shell registration.
+    /** Runs in the scope of a QoreAOTHashDeclLoad: a parameterized form of a hashdecl of the load that is made here
+        has no members until QoreAOTHashDeclLoad::complete() has run, and nothing here reads them.
+    */
     bool resolveTypes(std::string& error);
 
     //! Refuses a class injected in place of a class that reaches it through the classes that it references (the
@@ -5349,6 +5356,39 @@ public:
     }
 };
 
+//! Adds the members and default values of the hashdecls of a load in two steps
+/** The types of base classes, typedefs, enums and members can name a parameterized form of a hashdecl whose members are
+    added later, also by another binary of the batch.  Such a form is made without a parent and without members while the
+    object exists, and complete() gives it both, once the hashdecls of all binaries have theirs; the default values of
+    the members, whose conversion reads members, are read then.
+
+    If the load ends before all forms are complete and within the limits of types (with an error, a cancellation or a C++
+    exception), the destructor lets every form of the hashdecls of the load accept no value: the Program can go on after
+    a batch that failed.  It runs while the Program lives, with the parse lock of the Program held.
+*/
+class QoreAOTHashDeclLoad {
+public:
+    //! The object keeps a reference to \a sessions: all binaries of the load, before the types of any are resolved
+    DLLLOCAL QoreAOTHashDeclLoad(const std::vector<QoreAOTBinaryDeserializer*>& sessions);
+
+    DLLLOCAL ~QoreAOTHashDeclLoad();
+
+    DLLLOCAL QoreAOTHashDeclLoad(const QoreAOTHashDeclLoad&) = delete;
+    DLLLOCAL QoreAOTHashDeclLoad& operator=(const QoreAOTHashDeclLoad&) = delete;
+
+    //! Completes the forms and reads the default values, when the types of all binaries have been resolved
+    /** @return false in case of an error, which is stored in \a error
+    */
+    DLLLOCAL bool complete(std::string& error);
+
+private:
+    const std::vector<QoreAOTBinaryDeserializer*>& sessions;
+    //! the forms to complete, with a reference each
+    std::vector<const typed_hash_decl_private*> forms;
+    //! set when all forms are complete and within the limits of types
+    bool forms_done = false;
+};
+
 //! Phase 4 slice 10: multi-blob AOT metadata deserializer.
 /** Loads N binary metadata blobs into a single QoreProgram with
     DEFERRED resolution — phase 1 (shell creation) runs per blob as it
@@ -5585,6 +5625,12 @@ private:
     */
     template <typename F>
     bool resolveTypesAndCheckInjections(F& runSessionPhase, std::string& error) {
+        std::vector<QoreAOTBinaryDeserializer*> all;
+        all.reserve(sessions.size());
+        for (auto& sess : sessions) {
+            all.push_back(sess.get());
+        }
+        QoreAOTHashDeclLoad hashdecl_load(all);
         bool ok = runSessionPhase("AOT type resolution",
             [&error](QoreAOTBinaryDeserializer& sess) {
                 return sess.resolveTypes(error);
@@ -5593,7 +5639,7 @@ private:
         if (!checkClassInjectionCycles(ok ? error : injection_error)) {
             ok = false;
         }
-        return ok;
+        return ok && hashdecl_load.complete(error);
     }
 
     bool addBlobIntern(QoreAOTBinaryReader&& reader, std::string& error, uint64_t t0) {
