@@ -8734,6 +8734,8 @@ string sql = table.getSelectSql(sh, \args);
         if (jh.cond) {
             hash<QueryInfo> join_info = <QueryInfo>{
                 "table": t,
+                "join_map": info.join_map,
+                "column_prefix": an,
                 "pseudo_column_map": info.pseudo_column_map,
                 # include reference data
                 "expression_map": info.expression_map,
@@ -8745,7 +8747,7 @@ string sql = table.getSelectSql(sh, \args);
                 "args": info.args,
             };
             on_success info.args = join_info.args;
-            # the condition names columns of the joined table
+            # the condition names columns of the joined table (or any table alias in the join)
             jel += t.getWhereClauseListIntern(\join_info, jh.cond, an);
         }
 
@@ -10511,16 +10513,14 @@ string sql = table.getSelectSql(sh, \args);
     private string getColumnNameIntern(hash<QueryInfo> info, string column_name, bool prefer_column = False) {
         # remove any disposable unique prefix
         column_name =~ s/^[0-9]+://;
-        # return the name if it's a "technical name" (starts with "_"), as an identifier, so that it cannot change
-        # the SQL
-        if (column_name =~ /^_/) {
-            return getColumnSqlName(column_name);
-        }
 
-        bool use_prefix = info.join_map.toBool();
+        bool use_prefix = info.join_map.toBool() || exists info.column_prefix;
+        # a literal column of this table (including one whose name contains a dot or starts with "_") takes
+        # precedence over alias splitting and the technical-name fallback, matching getWhereColumnIntern() (qore#9785)
+        bool has_own_column = !info.subquery_column_map && columns.hasKey(column_name);
 
-        # see if we have a table.column spec
-        *string table_prefix = (column_name =~ x/(\w+)\..+/)[0];
+        # see if we have a table.column spec (including aliases starting with "_", such as "_o.b")
+        *string table_prefix = has_own_column ? NOTHING : (column_name =~ x/^(\w+)\..+/)[0];
         # the table or alias of the column for SQL
         *string table_prefix_sql;
         # the table whose column SQL name map governs this column (qore#10444)
@@ -10545,7 +10545,11 @@ string sql = table.getSelectSql(sh, \args);
                     "table %y); known columns: %y", getDesc(), table_prefix, column_name, table_prefix,
                     col_table.getMessageName(),
                     keys col_table.describeIntern());
-        } else if (info.pseudo_column_map{column_name} && !(prefer_column && columns.hasKey(column_name))) {
+        } else if (!has_own_column && column_name =~ /^_/) {
+            # return the name if it's a "technical name" (starts with "_", without a table.column prefix and not a
+            # column of this table), as an identifier, so that it cannot change the SQL
+            return getColumnSqlName(column_name);
+        } else if (info.pseudo_column_map{column_name} && !(prefer_column && has_own_column)) {
             if (info.pseudo_column_map{column_name}.typeCode() == NT_STRING) {
                 # substitute aliases with their actual definition
                 column_name = info.pseudo_column_map{column_name};
@@ -10846,7 +10850,7 @@ string sql = table.getSelectSql(sh, \args);
         }
 
         return
-            map doWhereExpressionIntern(\info, cprefix
+            map doWhereExpressionIntern(\info, cprefix && !info.join_map
                 ? sprintf("%s.%s", cprefix, getColumnSqlName(regex_subst($1.key, "^[0-9]+:", "")))
                 : getColumnNameIntern(info, $1.key, True), $1.value, $1.key, cprefix),
             cond.pairIterator();
@@ -10869,21 +10873,29 @@ string sql = table.getSelectSql(sh, \args);
     private *AbstractColumn getWhereColumnIntern(hash<QueryInfo> info, string column_name, *string cprefix) {
         # remove any disposable unique prefix
         column_name =~ s/^[0-9]+://;
-        *Columns cols;
-        if (cprefix) {
-            # a join condition of this table names columns of this table
-            cols = describeIntern();
-        } else {
-            *string table_prefix = (column_name =~ x/(\w+)\..+/)[0];
-            if (table_prefix) {
-                splice column_name, 0, table_prefix.length() + 1;
-                cols = info.join_map{table_prefix}.describeIntern();
-            } else if (!info.pseudo_column_map{column_name} && !info.subquery_column_map) {
-                cols = columns;
-            }
+        Columns own_cols = describeIntern();
+        # a literal column of this table (including one whose name contains a dot or starts with "_") takes
+        # precedence over alias splitting, matching getColumnNameIntern() (qore#9785)
+        if (!info.subquery_column_map && own_cols.hasKey(column_name)) {
+            return own_cols.memberGate(column_name);
         }
-        if (cols && cols.hasKey(column_name)) {
-            return cols.memberGate(column_name);
+        *string table_prefix = (column_name =~ x/^(\w+)\..+/)[0];
+        if (table_prefix) {
+            if (info.join_map{table_prefix}) {
+                splice column_name, 0, table_prefix.length() + 1;
+                Columns cols = info.join_map{table_prefix}.describeIntern();
+                if (cols.hasKey(column_name)) {
+                    return cols.memberGate(column_name);
+                }
+            }
+            return;
+        }
+        if (cprefix) {
+            if (own_cols.hasKey(column_name)) {
+                return own_cols.memberGate(column_name);
+            }
+        } else if (!info.pseudo_column_map{column_name} && !info.subquery_column_map && own_cols.hasKey(column_name)) {
+            return own_cols.memberGate(column_name);
         }
     }
 
