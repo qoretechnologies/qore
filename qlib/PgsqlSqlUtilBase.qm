@@ -13121,7 +13121,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! processes a string for use in SQL select statements when there is an "order by" and "offset" argument
     private doSelectOrderByWithOffsetSqlInternImpl(reference<hash<QueryInfo>> info, reference<string> sql,
             list<auto> coll) {
-        doSelectOrderBySqlIntern(info, \sql, coll);
+        doSelectOrderBySqlIntern(\info, \sql, coll);
         if (info.query_hash.limit) {
             sql += " limit %v";
             info.args += info.query_hash.limit.toInt();

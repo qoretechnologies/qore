@@ -1540,7 +1540,11 @@ string sql = pk.getTableConstraintSql();
                             }
                             in_exprs += sv;
                         }
-                        return in_exprs ? sprintf("%s in (%s)", cn, join(",", in_exprs)) : "1 != 1";
+                        if (!in_exprs) {
+                            info.where_col_dropped = True;
+                            return "1 != 1";
+                        }
+                        return sprintf("%s in (%s)", cn, join(",", in_exprs));
                     },
                 },
                 OP_SUBSTR: {
@@ -2742,7 +2746,7 @@ string str = table.getSqlValue(date);
         #! processes a string for use in SQL select statements when there is an "order by" and "offset" argument
         private doSelectOrderByWithOffsetSqlInternImpl(reference<hash<QueryInfo>> info, reference<string> sql,
                 list<auto> coll) {
-            doSelectOrderBySqlIntern(info, \sql, coll);
+            doSelectOrderBySqlIntern(\info, \sql, coll);
             if (info.query_hash.limit) {
                 sql += " limit %v";
                 info.args += info.query_hash.limit.toInt();

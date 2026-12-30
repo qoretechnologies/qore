@@ -820,6 +820,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       (such as \c _o.b), reject unknown underscore-prefixed aliases with \c COLUMN-ERROR, and resolve both the SQL
       identifier and column type metadata from the same table when a literal dotted column name and a table alias
       collide (<a href="https://github.com/qoretechnologies/qore/issues/9785">issue 9785</a>)
+    - referencing a select-list alias of an expression that contains bound values in \c where, \c groupby, \c having,
+      or \c orderby (by alias name or numeric column position) now appends the expression's bound arguments in
+      placeholder order (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section sqlutilv3_40 SqlUtil v3.40
     - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
@@ -5090,6 +5093,26 @@ public namespace SqlUtil {
         #! Any valid pseudocolumns or aliases generated in th query
         *hash<auto> pseudo_column_map;
 
+        #! Bound arguments for expression aliases in pseudo_column_map, keyed by alias name (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, list<auto>> pseudo_column_args;
+
+        #! Bound arguments for select-list column expressions by 0-based index, for numeric groupby/orderby (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, list<auto>> select_column_args;
+
+        #! Bound arguments emitted for the current where-clause LHS column operand, if any (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *list<auto> where_col_args;
+
+        #! Set to @ref True when a where operator omits its LHS column operand from SQL (e.g. empty op_in()) (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        bool where_col_dropped = False;
+
         #! The expression map
         *hash<auto> expression_map;
 
@@ -7856,14 +7879,26 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."any",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                int arg_start = info.args.size();
                 string exp = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                *list<auto> exp_args = info.args.size() > arg_start ? info.args[arg_start..] : NOTHING;
                 string arg = args[1];
                 info.pseudo_column_map{arg} = exp;
+                if (exp_args) {
+                    info.pseudo_column_args{arg} = exp_args;
+                } else {
+                    remove info.pseudo_column_args{arg};
+                }
                 # an alias given as a delimited identifier (issue #2163) is also known by the name it gives, which is
                 # the key of the result
                 *string name = info.table.getDelimitedAliasName(arg);
                 if (exists name) {
                     info.pseudo_column_map{name} = exp;
+                    if (exp_args) {
+                        info.pseudo_column_args{name} = exp_args;
+                    } else {
+                        remove info.pseudo_column_args{name};
+                    }
                 }
                 return sprintf("%s as %s", exp, info.table.getAliasSqlName(arg));
             },
@@ -9481,6 +9516,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 if (arg === NULL || !exists arg)
                     return sprintf("%s is not null", cn);
                 push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
+                if (info.where_col_args) {
+                    info.args += info.where_col_args;
+                }
                 return sprintf("(%s != %v or %s is null)", cn, cn);
             },
         ),
@@ -9506,7 +9544,11 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 # join() (single-pass, O(n)) rather than "foldl $1 + \",\" + $2" (O(n^2) in the size
                 # of the value list); large op_in() lists otherwise spin CPU generating the query
                 list<string> in_exprs = map info.table.getSqlValue($1), arg;
-                return in_exprs ? sprintf("%s in (%s)", cn, join(",", in_exprs)) : "1 != 1";
+                if (!in_exprs) {
+                    info.where_col_dropped = True;
+                    return "1 != 1";
+                }
+                return sprintf("%s in (%s)", cn, join(",", in_exprs));
             },
         ),
         OP_IN_SELECT: {
