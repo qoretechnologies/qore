@@ -327,24 +327,26 @@ class ThreadOwner {
         self.r = r;
         running.add();
         on_error running.done();
-        # the thread has no reference to the object, or the destructor would not run
-        background sub (Queue stop, WaitGroup running) {
-            on_exit running.done();
-            # nothing is reported from the thread if a limit ends it
-            try {
-                stop.get();
-                if (work) {
-                    spin(work);
-                    r.note("ended");
-                }
-            } catch (hash<ExceptionInfo> ex) {}
-        }(stop, running);
+        # a static method: a closure in the background would hold the object, and the destructor would not run
+        background ThreadOwner::work(stop, running, r, work);
     }
 
     destructor() {
         stop.push(True);
         running.wait();
         r.note("cleaned");
+    }
+
+    private static work(Queue stop, WaitGroup running, Row r, int work) {
+        on_exit running.done();
+        # nothing is reported from the thread if a limit ends it
+        try {
+            stop.get();
+            if (work) {
+                spin(work);
+                r.note("ended");
+            }
+        } catch (hash<ExceptionInfo> ex) {}
     }
 }
 
