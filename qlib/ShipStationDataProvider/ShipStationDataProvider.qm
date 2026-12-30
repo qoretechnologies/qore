@@ -40,7 +40,7 @@
 module ShipStationDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for ShipStation shipping and logistics services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1085,6 +1085,12 @@ printf("Created order: %d\n", result.orderId);
     @endcode
 
     @section shipstationdataproviderrelnotes Release Notes
+
+    @subsection shipstationdataproviderv1_6 ShipStationDataProvider v1.6
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
+      raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
+      client of the start; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
     - the log line of a delivery of which some events failed names the orders or shipments; an order or shipment that

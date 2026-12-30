@@ -41,7 +41,7 @@
 module SquareDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Square payments and commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1703,6 +1703,15 @@ module SquareDataProvider {
       the data provider factory for Square
 
     @section squaredataproviderrelnotes Release Notes
+
+    @subsection squaredataproviderv1_7 SquareDataProvider v1.7
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client" for the other event sources:
+      \c SquareNewInvoiceDataProvider, \c SquareWatchOrdersDataProvider
 
     @subsection squaredataproviderv1_6 SquareDataProvider v1.6
     - the triggers use the poll interval of their form; before, they always used the default interval

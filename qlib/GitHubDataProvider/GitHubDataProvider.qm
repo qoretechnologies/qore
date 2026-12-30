@@ -42,7 +42,7 @@
 module GitHubDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for GitHub";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -388,6 +388,12 @@ gh.getChildProviderEx("actions-create-or-update-repo-secret").doRequest(scope + 
 */
 /** @page githubdataproviderrelnotes Release Notes
 
+
+    @section githubdataproviderv1_8 GitHubDataProvider v1.8
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
+      raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
+      client of the start; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @section githubdataproviderv1_7 GitHubDataProvider v1.7
     - a trigger that is stopped or deleted during its start deletes its webhook at GitHub, a delivery that comes

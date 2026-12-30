@@ -31,8 +31,8 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.72
-%requires(reexport) RestClientIo >= 1.29
-%requires RestClient >= 2.46
+%requires(reexport) RestClientIo >= 1.36
+%requires RestClient >= 2.52
 %requires json
 %requires Logger >= 1.12
 %try-module uuid
@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,13 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_14 EmpathicBuildingDataProvider v1.14
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()", and a renewed
+      token with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+    - a changed connection raises an event for an unchanged sensor reading only if the server or the login is
+      another one
 
     @subsection empathicbuildingdataprovider_v1_13 EmpathicBuildingDataProvider v1.13
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via

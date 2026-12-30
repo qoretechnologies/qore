@@ -38,7 +38,7 @@
 module SharePointDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Microsoft SharePoint via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -781,6 +781,13 @@ module SharePointDataProvider {
       provider class
 
     @section sharepointdataproviderrelnotes Release Notes
+
+    @subsection sharepointdataproviderv1_8 SharePointDataProvider v1.8
+    - the stored position of an event source has a mark of its account: with another account, or if the service
+      refuses the position, the event source starts anew and calls the handler given to
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler() "setWatchRestartedHandler()"
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of an event
+      source raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "position"
 
     @subsection sharepointdataproviderv1_7 SharePointDataProvider v1.7
     - the classes of the events and the names of the options of the connection are public

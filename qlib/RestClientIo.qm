@@ -251,7 +251,7 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
-    @subsection restclientio_v1_36 Version 1.34
+    @subsection restclientio_v1_36 Version 1.36
     - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()" for atomic, monotonic
       in-place token updates serialized with OAuth2 refreshes, and updated
       @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" to respect \c token_api_key_header and
@@ -264,7 +264,7 @@ resp = rc.restGet("/api/data");
       with a status such as 200, as binary data, which raised \c INVALID-ENCODING before; the synchronous client
       @ref RestClient::RestClient "RestClient" still raises \c INVALID-ENCODING without the status for them
 
-    @subsection restclientio_v1_36 Version 1.34
+    @subsection restclientio_v1_34 Version 1.34
     - added @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()", which
       returns the body of a response as an input stream when the headers of the response were received
       (<a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)

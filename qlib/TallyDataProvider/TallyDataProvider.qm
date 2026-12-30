@@ -38,7 +38,7 @@
 module TallyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Tally.so form management services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -718,6 +718,11 @@ module TallyDataProvider {
     - @ref TallyDataProvider::TallyWatchFormSubmissionDataProvider "TallyWatchFormSubmissionDataProvider" - watch submissions
 
     @section tallydataproviderrelnotes Release Notes
+
+    @subsection tallydataproviderv1_7 TallyDataProvider v1.7
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection tallydataproviderv1_6 TallyDataProvider v1.6
     - the \c payload of a block is required when a form is created or updated, as Tally documents it, and it is an

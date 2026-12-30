@@ -34,7 +34,7 @@
 module ClickFunnelsDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for ClickFunnels 2.0";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1478,6 +1478,12 @@ module ClickFunnelsDataProvider {
       the data provider factory for ClickFunnels
 
     @section clickfunnelsdataproviderrelnotes Release Notes
+
+    @subsection clickfunnelsdataproviderv1_6 ClickFunnelsDataProvider v1.6
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection clickfunnelsdataproviderv1_5 ClickFunnelsDataProvider v1.5
     - the triggers for new contacts, orders, form submissions, enrollments, and fulfillments report new records also if

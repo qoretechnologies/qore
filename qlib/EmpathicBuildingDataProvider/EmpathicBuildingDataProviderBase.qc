@@ -39,11 +39,11 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         #! The REST client for API calls
         RestClientIo::RestClientIo rest;
 
-        #! Lock protecting @ref rest and @ref rest_generation
+        #! Lock protecting @ref rest and @ref account_generation
         transient Mutex rest_lock();
 
-        #! Monotonic counter incremented when @ref rest is replaced
-        int rest_generation = 0;
+        #! Monotonic counter incremented when @ref rest is replaced with a client of another account
+        int account_generation = 0;
     }
 
     #! Creates the object
@@ -83,12 +83,12 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         return rest;
     }
 
-    #! Snapshots the current REST client and swap generation under @ref rest_lock
+    #! Snapshots the current REST client and the generation of its account under @ref rest_lock
     private hash<auto> snapshotRestClient() {
         AutoLock al(rest_lock);
         return {
             "rest": rest,
-            "gen": rest_generation,
+            "gen": account_generation,
         };
     }
 
@@ -180,11 +180,39 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(r, l, self);
         }
-        {
+        # the accounts are compared outside rest_lock, as this calls methods of the clients
+        *RestClientIo::RestClientIo old = getRestClient();
+        while (True) {
+            bool same_account = old && isSameAccount(old, r);
             AutoLock al(rest_lock);
+            # another call can have replaced the client meanwhile
+            if (rest !== old) {
+                old = rest;
+                continue;
+            }
             rest = r;
-            ++rest_generation;
+            if (!same_account) {
+                ++account_generation;
+            }
+            break;
         }
+    }
+
+    #! Returns @ref False if the clients are known to use different accounts
+    /** A client that has only a token does not tell its account, and a client with a new token is mostly made because
+        the token of the same account was renewed
+
+        @param old the current client
+        @param rest the new client
+
+        @return @ref False if the clients have different servers or different logins
+    */
+    private:internal bool isSameAccount(RestClientIo::RestClientIo old, RestClientIo::RestClientIo rest) {
+        if (old.getSafeUrl() != rest.getSafeUrl()) {
+            return False;
+        }
+        return !(old instanceof EmpathicBuildingRestClientIo && rest instanceof EmpathicBuildingRestClientIo)
+            || !cast<EmpathicBuildingRestClientIo>(old).hasOtherLogin(cast<EmpathicBuildingRestClientIo>(rest));
     }
 
     #! Updates a renewed token in place on the running REST client

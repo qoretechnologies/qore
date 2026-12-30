@@ -38,7 +38,7 @@
 module WooCommerceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for WooCommerce e-commerce services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2321,6 +2321,12 @@ module WooCommerceDataProvider {
     |no-stock|Fires when a product goes out of stock
 
     @section woocommercedataproviderrelnotes Release Notes
+
+    @subsection woocommercedataproviderv1_7 WooCommerceDataProvider v1.7
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
+      raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
+      client of the start; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection woocommercedataproviderv1_6 WooCommerceDataProvider v1.6
     - a trigger that is stopped or deleted during its start deletes its webhook at WooCommerce, a delivery that comes

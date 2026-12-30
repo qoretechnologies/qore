@@ -39,7 +39,7 @@
 module GitLabDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for GitLab";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -168,6 +168,12 @@ module GitLabDataProvider {
 */
 /** @page gitlabdataproviderrelnotes Release Notes
 
+
+    @section gitlabdataproviderv1_8 GitLabDataProvider v1.8
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @section gitlabdataproviderv1_7 GitLabDataProvider v1.7
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

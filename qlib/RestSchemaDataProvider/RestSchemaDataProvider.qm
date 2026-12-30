@@ -35,7 +35,7 @@
 %requires(reexport) DataProvider >= 3.72
 %requires Logger >= 1.12
 %requires(reexport) RestSchemaValidator >= 2.22
-%requires(reexport) RestClientIo >= 1.9
+%requires(reexport) RestClientIo >= 1.36
 %requires HttpClientIo >= 1.6
 %requires(reexport) Swagger >= 2.20
 %requires(reexport) OpenApi3 >= 1.12
@@ -43,7 +43,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -94,6 +94,11 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_15 RestSchemaDataProvider v2.15
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection restschemamdataprovider_v2_14 RestSchemaDataProvider v2.14
     - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the

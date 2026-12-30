@@ -40,7 +40,7 @@
 module BitbucketDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Bitbucket Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -288,6 +288,12 @@ printf("%d merged pull requests\n", all.size());
     @endcode
 
     @section bitbucketdataproviderrelnotes Release Notes
+
+    @subsection bitbucketdataproviderv1_5 BitbucketDataProvider v1.5
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection bitbucketdataproviderv1_4 BitbucketDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

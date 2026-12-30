@@ -41,7 +41,7 @@
 module GoHighLevelDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for GoHighLevel CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1078,6 +1078,12 @@ module GoHighLevelDataProvider {
       the data provider factory for GoHighLevel
 
     @section gohighleveldataproviderrelnotes Release Notes
+
+    @subsection gohighleveldataproviderv1_9 GoHighLevelDataProvider v1.9
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection gohighleveldataproviderv1_8 GoHighLevelDataProvider v1.8
     - the events for new appointments and new messages report a record a minute after it was added at the earliest;

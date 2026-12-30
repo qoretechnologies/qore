@@ -34,7 +34,7 @@
 module KitDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Kit email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -943,6 +943,12 @@ module KitDataProvider {
       the factory class for creating Kit data providers
 
     @section kitdataproviderrelnotes Release Notes
+
+    @subsection kitdataproviderv1_7 KitDataProvider v1.7
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection kitdataproviderv1_6 KitDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

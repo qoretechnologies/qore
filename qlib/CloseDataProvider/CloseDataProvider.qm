@@ -37,7 +37,7 @@
 module CloseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Close CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1935,6 +1935,12 @@ module CloseDataProvider {
       the data provider factory for Close CRM
 
     @section closedataproviderrelnotes Release Notes
+
+    @subsection closedataproviderv1_7 CloseDataProvider v1.7
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection closedataproviderv1_6 CloseDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

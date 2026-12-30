@@ -40,7 +40,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -172,6 +172,12 @@ module PaddleDataProvider {
 */
 /** @page paddledataproviderrelnotes Release Notes
 
+
+    @section paddledataproviderv1_9 PaddleDataProvider v1.9
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
+      raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
+      client of the start; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @section paddledataproviderv1_8 PaddleDataProvider v1.8
     - the record table \c transactions can be searched: it asks for at most 30 records in a page, the maximum of Paddle's

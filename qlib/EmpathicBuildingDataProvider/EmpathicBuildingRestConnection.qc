@@ -324,6 +324,17 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         }
     }
 
+    #! Returns @ref True if this client and the given one log in as different users
+    /** @param other the client to compare this client with
+
+        @return @ref False also if one of the clients has no username, as its user is not known then
+
+        @since %EmpathicBuildingDataProvider 1.14
+    */
+    bool hasOtherLogin(EmpathicBuildingRestClientIo other) {
+        return login_username.val() && other.login_username.val() && login_username != other.login_username;
+    }
+
     #! Returns the options for the @ref RestClientIo::RestClientIo "RestClientIo" constructor
     /** The credentials are removed, including any in the URL, so that they are not sent with HTTP Basic
         authentication, and the login is deferred to the constructor of this class

@@ -442,10 +442,12 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             Mutex hm();
             int msg_fetches = 0;
             Queue fetch_q();
+            Queue list_q();
             int fixed_ms = (mktime(now_us()) - 10) * 1000;
             PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
                 string path = hdr.path;
                 if (path =~ /messages\?/) {
+                    list_q.push(True);
                     return {
                         "code": 200,
                         "hdr": {"Content-Type": "application/json"},
@@ -489,6 +491,8 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             gobs.waitEvent(10s);
             cp_q.get(10s);
             assertRegex("gmail-tok-1", fetch_q.get(10s));
+            # the message is added after the checkpoint was stored, and before the next look begins
+            waitPolls(list_q);
             assertTrue(gm.getCoveredMsg(){"msg-shared-id"}, "msg-shared-id must be cached in covered_msg");
 
             # Token renewal works in place without dropping covered_msg
@@ -507,13 +511,14 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             assertEq(2, gobs.count());
         }
 
-        # 3. EmpathicBuildingWatchSensorDataProvider: clears last_event on swap, preserves on token renewal
+        # 3. EmpathicBuildingWatchSensorDataProvider: forgets last_event only when the account changes
         {
-            Mutex em();
-            int seq = 0;
+            hash<string, Queue> requests;
             PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
-                AutoLock al(em);
-                ++seq;
+                *Queue q = requests{hdr.authorization =~ x/ (.*)$/[0]};
+                if (q) {
+                    q.push(True);
+                }
                 return {
                     "code": 200,
                     "hdr": {"Content-Type": "application/json"},
@@ -528,8 +533,10 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             hash<auto> s = startServer(handler);
             on_exit s.srv.stop();
 
-            RestClientIo::RestClientIo eb1({"url": s.url, "token": "eb-tok-1"});
-            RestClientIo::RestClientIo eb2({"url": s.url, "token": "eb-tok-2"});
+            # the number of requests made with each token
+            hash<string, Queue> polls = map {$1: new Queue()}, ("t1", "t1-renewed", "t2", "t3", "t4", "t5");
+            requests = polls;
+            RestClientIo::RestClientIo eb1({"url": s.url, "token": "t1"});
             EmpathicBuildingWatchSensorDataProvider ebw;
             {
                 DataProviderDataContextHelper dch({"poll_interval_ms": 1000});
@@ -545,18 +552,50 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             obs.waitEvent(10s);
             assertEq(1, obs.count());
 
-            # Token renewal does NOT clear last_event
+            # a renewed token is the same account
             assertTrue(ebw.updateConnectionToken(<ConnectionTokenInfo>{
-                "token": "eb-tok-1-renewed",
+                "token": "t1-renewed",
                 "token_expiry": now_us() + 1h,
             }));
-            assertEq("eb-tok-1-renewed", eb1.getToken());
+            assertEq("t1-renewed", eb1.getToken());
+            waitPolls(polls."t1-renewed");
+            assertEq(1, obs.count());
 
-            # Connection swap clears last_event -> same sensor reading is emitted again on next poll!
+            # a client with another token only, as after the renewal of a saved token: the account is not known to be
+            # another one
+            RestClientIo::RestClientIo eb2({"url": s.url, "token": "t2"});
             ebw.updateConnectionObjects(eb2, eb2);
-            obs.waitEvent(10s);
-            assertEq(2, obs.count());
+            waitPolls(polls.t2);
+            assertEq(1, obs.count(), "a new token");
+
+            # a client that can log in, the same with another password and token, and one with another login
+            foreach hash<auto> i in ((
+                    {"token": "t3", "username": "a@example.com", "password": "p1", "events": 1},
+                    {"token": "t4", "username": "a@example.com", "password": "p2", "events": 1},
+                    {"token": "t5", "username": "b@example.com", "password": "p1", "events": 2},
+                )) {
+                EmpathicBuildingRestClientIo c(i{"token", "username", "password"} + {"url": s.url, "skip_login": True});
+                ebw.updateConnectionObjects(c, c);
+                waitPolls(polls{i.token});
+                assertEq(i.events, obs.count(), i.token);
+            }
+
+            # the same login at another server
+            hash<auto> s2 = startServer(handler);
+            on_exit s2.srv.stop();
+            EmpathicBuildingRestClientIo c({"url": s2.url, "token": "t5", "username": "b@example.com",
+                "password": "p1", "skip_login": True});
+            polls.t5.clear();
+            ebw.updateConnectionObjects(c, c);
+            waitPolls(polls.t5);
+            assertEq(3, obs.count(), "another server");
         }
+    }
+
+    #! Waits until the event of a poll with the client was raised, if any: the next poll begins after it
+    private waitPolls(Queue q) {
+        q.get(20s);
+        q.get(20s);
     }
 
     testChargebeeAndWaveSwap() {

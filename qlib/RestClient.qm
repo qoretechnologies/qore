@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.51";
+    version = "2.52";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";

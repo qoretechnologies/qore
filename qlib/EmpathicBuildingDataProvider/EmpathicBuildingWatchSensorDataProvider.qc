@@ -68,7 +68,7 @@ public class EmpathicBuildingWatchSensorDataProvider inherits EmpathicBuildingDa
         #! Last event data for change detection
         hash<auto> last_event;
 
-        #! Generation of @ref rest for which @ref last_event was recorded (owned by the polling thread)
+        #! Generation of the account for which @ref last_event was recorded (owned by the polling thread)
         int last_event_generation = 0;
     }
 
@@ -117,7 +117,7 @@ public class EmpathicBuildingWatchSensorDataProvider inherits EmpathicBuildingDa
         return WSO_UNORDERED;
     }
 
-    #! Opts in to in-place connection client replacement; clears @ref last_event on the next poll
+    #! Opts in to in-place connection client replacement; @ref last_event is kept unless the account changes
     private *string getUpdateConnectionUnsupportedReasonImpl() {
         return NOTHING;
     }

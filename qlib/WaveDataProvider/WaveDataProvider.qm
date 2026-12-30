@@ -39,7 +39,7 @@
 module WaveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Wave accounting and invoicing services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1102,6 +1102,11 @@ printf("Created invoice: %s\n", invoice.id);
     @endcode
 
     @section wavedataproviderrelnotes Release Notes
+
+    @subsection wavedataproviderv1_8 WaveDataProvider v1.8
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()", and a renewed
+      token with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection wavedataproviderv1_7 WaveDataProvider v1.7
     - the trigger for invoices leaves out the events of other businesses than that of its form; before, the form had no

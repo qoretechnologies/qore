@@ -34,7 +34,7 @@
 module A2aClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -76,6 +76,10 @@ module A2aClientDataProvider {
       - @ref A2aClientDataProvider::A2aTaskResultDataType "A2aTaskResultDataType"
 
     @section a2aclientdataprovider_relnotes Release Notes
+
+    @subsection a2aclientdataprovider_v1_6 A2aClientDataProvider v1.6
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"
 
     @subsection a2aclientdataprovider_v1_5 A2aClientDataProvider v1.5
     - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)

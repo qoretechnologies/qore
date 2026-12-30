@@ -40,7 +40,7 @@ module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -695,6 +695,14 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_8 GoogleDriveDataProvider v1.8
+    - the stored position of an event source has a mark of its account: with another account, or if the service
+      refuses the position, the event source starts anew and calls the handler given to
+      @ref DataProvider::AbstractWatchDataProviderBase::setWatchRestartedHandler() "setWatchRestartedHandler()"
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of an event
+      source raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "position"; a renewed token is taken over
+      with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection googledrivedataprovider_v1_7 GoogleDriveDataProvider v1.7
     - the triggers use the poll interval of their form; before, they always used the default interval
