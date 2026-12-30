@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.74";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2330,7 +2330,7 @@ qdp '@Csv/read-data' ai         # an action: its kind and its options with their
     |\c preselected, \c groups|options that a form shows at first, and groups that it shows them in
     |\c readonly, \c disabled|an option that a form shows but does not let the user change, or shows as not available
     |\c ui_type|the kind of input that a form uses for the option when it is not the one for its type, such as \c password or \c file-picker
-    |\c messages|messages that a form shows with the option (@ref Util::UiMessageInfo "UiMessageInfo"), such as a warning
+    |\c messages|messages that a form shows with the option (@ref Util::UiMessageInfo "UiMessageInfo"), such as a warning; the title and the content of a message with a \c presentation_id, unique among the messages of the option, can be translated
     |\c icon, \c image|an icon and a picture that a form shows with the option
     |\c metadata|other information about the option, for the programs that know it
 
@@ -2610,6 +2610,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_75 DataProvider v3.75
+    - options that are made from fields keep their \c messages, \c default_ref_data, \c readonly and \c disabled, and
+      the messages of an option with a \c presentation_id can be translated (see @ref dataprovider_apps_option_fields)
 
     @section dataprovider_v3_74 DataProvider v3.74
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than

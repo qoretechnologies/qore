@@ -1,0 +1,322 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires i18n
+%requires json
+
+%exec-class OptionMessagesTest
+
+#! The members of an action option that is made from a field, and the translation of the messages of an option
+public class OptionMessagesTest inherits QUnit::Test {
+    public {
+        const App = "Mail";
+        const Action = "send";
+        const Opt = "limit";
+        const Domain = "test.data-provider.option-messages";
+
+        const Limit = <UiMessageInfo>{
+            "presentation_id": "limit",
+            "title": "Limit",
+            "intent": "info",
+            "content": "At most 100 records",
+        };
+        const Slow = <UiMessageInfo>{
+            "presentation_id": "slow",
+            "title": "Slow",
+            "intent": "warning",
+            "content": "This can take a minute",
+        };
+        const Unidentified = <UiMessageInfo>{
+            "title": "Note",
+            "intent": "info",
+            "content": "Without an identity",
+        };
+
+        #! Members whose values must reach the option from each form of a declaration
+        const Members = {
+            "default_ref_data": "default-limit",
+            "readonly": True,
+            "disabled": True,
+            "ref_data": "limits",
+            "ui_type": "slider",
+            "has_dependents": True,
+        };
+    }
+
+    constructor() : Test("Option messages", "1.0", \ARGV) {
+        addTestCase("an option keeps its members from a DataProviderOptionInfo", \optionInfoTest());
+        addTestCase("an option keeps its members from a plain declaration", \plainTest());
+        addTestCase("an option keeps its members from a field object", \fieldTest());
+        addTestCase("an option without the members has none", \absentTest());
+        addTestCase("the texts of messages with an identity are extracted", \extractTest());
+        addTestCase("messages with one identity must have one text", \conflictTest());
+        addTestCase("the messages of an option are translated", \projectTest());
+        addTestCase("a message without a translation is marked", \untranslatedTest());
+        addTestCase("the identity of a message text is checked and described", \identityTest());
+        set_return_value(main());
+    }
+
+    optionInfoTest() {
+        hash<string, hash<DataProviderOptionInfo>> fields = {
+            Opt: <DataProviderOptionInfo>{
+                "type": AbstractDataProviderType::get(IntType),
+                "desc": "The limit",
+                "messages": (Limit, Unidentified),
+                "default_ref_data": Members.default_ref_data,
+                "readonly": True,
+                "disabled": True,
+                "ref_data": Members.ref_data,
+                "ui_type": Members.ui_type,
+                "has_dependents": True,
+            },
+        };
+        checkOption(DataProviderActionCatalog::getActionOptionFromFields(fields));
+        # the declaration is not changed
+        assertNothing(fields{Opt}.display_name);
+        assertTrue(fields{Opt}.messages[0] instanceof hash<UiMessageInfo>);
+    }
+
+    plainTest() {
+        checkOption(DataProviderActionCatalog::getActionOptionFromFields({
+            Opt: {"type": AbstractDataProviderType::get(IntType), "desc": "The limit",
+                "messages": (Limit, Unidentified)} + Members,
+        }));
+        # also with a list of types, as a data provider option has it
+        checkOption(DataProviderActionCatalog::getActionOptionFromFields({
+            Opt: {"type": (AbstractDataProviderType::get(IntType),), "desc": "The limit",
+                "messages": (Limit, Unidentified)} + Members,
+        }));
+    }
+
+    fieldTest() {
+        QoreDataField field(Opt, "The limit", IntType);
+        field.setAttributes({"messages": (Limit, Unidentified)} + Members);
+        checkOption(DataProviderActionCatalog::getActionOptionFromFields({Opt: field}));
+    }
+
+    private checkOption(hash<string, hash<ActionOptionInfo>> options) {
+        hash<ActionOptionInfo> option = options{Opt};
+        assertEq(2, option.messages.size(), "number of messages");
+        if (option.messages.size() == 2) {
+            assertTrue(option.messages[0] instanceof hash<UiMessageInfo>, "a message has its declared type");
+            assertEq("limit", option.messages[0].presentation_id);
+            assertEq("Limit", option.messages[0].title);
+            assertEq("info", option.messages[0].intent);
+            assertEq("At most 100 records", option.messages[0].content);
+            assertNothing(option.messages[1].presentation_id);
+            assertEq("Without an identity", option.messages[1].content);
+        }
+        foreach hash<auto> member in (Members.pairIterator()) {
+            assertEq(member.value, option{member.key}, member.key);
+        }
+    }
+
+    absentTest() {
+        hash<string, hash<ActionOptionInfo>> options = DataProviderActionCatalog::getActionOptionFromFields({
+            "info": <DataProviderOptionInfo>{"type": AbstractDataProviderType::get(IntType), "desc": "The limit"},
+            "plain": {"type": AbstractDataProviderType::get(IntType), "desc": "The limit"},
+            "empty": {"type": AbstractDataProviderType::get(IntType), "desc": "The limit", "messages": ()},
+            "field": new QoreDataField("field", "The limit", IntType),
+        });
+        assertEq(("info", "plain", "empty", "field"), keys options);
+        foreach hash<auto> option in (options.pairIterator()) {
+            assertNothing(option.value.messages, option.key + ": messages");
+            assertNothing(option.value.default_ref_data, option.key + ": default_ref_data");
+            assertFalse(option.value.readonly, option.key + ": readonly");
+            assertFalse(option.value.disabled, option.key + ": disabled");
+        }
+    }
+
+    extractTest() {
+        hash<auto> messages = sourceMessages((Limit, Slow, Unidentified));
+        assertEq({"source": "Limit", "message": "Limit"}, messages{textId("limit", "title")});
+        assertEq({"source": "At most 100 records", "message": "At most 100 records"},
+            messages{textId("limit", "content")});
+        assertEq("Slow", messages{textId("slow", "title")}.source);
+        assertEq("This can take a minute", messages{textId("slow", "content")}.source);
+        # the option's own text is there as well
+        assertEq("The limit",
+            messages{DataProviderPresentation::optionMessageId(App, Action, Opt, "desc")}.source);
+        list<string> texts = map $1.source, messages.iterator();
+        assertFalse(inlist("Note", texts), "the title of a message without an identity");
+        assertFalse(inlist("Without an identity", texts), "the content of a message without an identity");
+        assertFalse(inlist("warning", texts), "an intent is not a text");
+        assertFalse(inlist("slow", texts), "an identity is not a text");
+
+        # an empty content is no text to translate
+        messages = sourceMessages((<UiMessageInfo>{
+            "presentation_id": "limit",
+            "title": "Limit",
+            "intent": "info",
+            "content": "",
+        },));
+        assertEq("Limit", messages{textId("limit", "title")}.source);
+        assertFalse(messages.hasKey(textId("limit", "content")));
+    }
+
+    conflictTest() {
+        hash<UiMessageInfo> other = <UiMessageInfo>{
+            "presentation_id": "limit",
+            "title": "Limit",
+            "intent": "info",
+            "content": "At most 200 records",
+        };
+        assertThrows("DATA-PROVIDER-PRESENTATION-CATALOG-ERROR", "conflicting source strings",
+            \sourceMessages(), ((Limit, other),));
+        # the same text twice is one text to translate
+        hash<auto> messages = sourceMessages((Limit, Limit));
+        assertEq("At most 100 records", messages{textId("limit", "content")}.source);
+    }
+
+    projectTest() {
+        string root = make_tmp_dir("option-messages-");
+        on_exit remove_tree(root);
+        writeCatalog(root, {
+            DataProviderPresentation::optionMessageId(App, Action, Opt, "display_name"):
+                {"source": "Limit", "message": "Limit (de)"},
+            DataProviderPresentation::optionMessageId(App, Action, Opt, "short_desc"):
+                {"source": "The limit", "message": "Das Limit"},
+            DataProviderPresentation::optionMessageId(App, Action, Opt, "desc"):
+                {"source": "The limit", "message": "Das Limit"},
+            textId("limit", "title"): {"source": "Limit", "message": "Grenze"},
+            textId("limit", "content"): {"source": "At most 100 records", "message": "Höchstens 100 Datensätze"},
+        });
+        DataProviderPresentationCatalog de(Domain, "de", {"search_path": (root,)});
+        hash<ActionOptionInfo> option = makeOption((Limit, Unidentified));
+        hash<auto> projected = de.projectOption(app(), action(option), Opt, option);
+        assertEq("Das Limit", projected.desc);
+        assertEq(2, projected.messages.size());
+        hash<auto> message = projected.messages[0];
+        assertEq("Grenze", message.title);
+        assertEq("Höchstens 100 Datensätze", message.content);
+        assertEq("info", message.intent);
+        assertEq("limit", message.presentation_id);
+        assertEq("de", message.presentation_language);
+        assertEq({"title": "Limit", "content": "At most 100 records", "language": "en"},
+            message.producer_presentation);
+        # a message without an identity keeps its text, and says in which language it is
+        message = projected.messages[1];
+        assertEq("Note", message.title);
+        assertEq("Without an identity", message.content);
+        assertEq("en", message.presentation_language);
+        assertFalse(projected.hasKey("presentation_incomplete"), "every text with an identity is translated");
+        # the source is not changed
+        assertEq("Limit", option.messages[0].title);
+
+        # in the language of the producer
+        DataProviderPresentationCatalog en(Domain, "en", {"search_path": (root,)});
+        projected = en.projectOption(app(), action(option), Opt, option);
+        assertEq("At most 100 records", projected.messages[0].content);
+        assertEq("en", projected.messages[0].presentation_language);
+        assertFalse(projected.hasKey("presentation_incomplete"));
+
+        # an option without messages gets none
+        option = makeOption();
+        assertNothing(de.projectOption(app(), action(option), Opt, option).messages);
+    }
+
+    untranslatedTest() {
+        string root = make_tmp_dir("option-messages-");
+        on_exit remove_tree(root);
+        writeCatalog(root, {
+            DataProviderPresentation::optionMessageId(App, Action, Opt, "display_name"):
+                {"source": "Limit", "message": "Limit (de)"},
+            DataProviderPresentation::optionMessageId(App, Action, Opt, "short_desc"):
+                {"source": "The limit", "message": "Das Limit"},
+            DataProviderPresentation::optionMessageId(App, Action, Opt, "desc"):
+                {"source": "The limit", "message": "Das Limit"},
+            textId("limit", "title"): {"source": "Limit", "message": "Grenze"},
+            # the translation of another text
+            textId("limit", "content"): {"source": "At most 50 records", "message": "Höchstens 50 Datensätze"},
+        });
+        DataProviderPresentationCatalog de(Domain, "de", {"search_path": (root,)});
+        hash<ActionOptionInfo> option = makeOption((Limit,));
+        hash<auto> projected = de.projectOption(app(), action(option), Opt, option);
+        hash<auto> message = projected.messages[0];
+        assertEq("Grenze", message.title);
+        assertEq("", message.content, "a text without a valid translation is not shown as translated");
+        assertTrue(message.presentation_incomplete);
+        assertEq("At most 100 records", message.producer_presentation.content);
+        assertTrue(projected.presentation_incomplete, "the option is marked too");
+    }
+
+    identityTest() {
+        assertEq("app " + sprintf("%y", App) + ", action " + sprintf("%y", Action) + ", option "
+            + sprintf("%y", Opt) + ", message \"slow\", title",
+            DataProviderPresentation::describeMessageId(textId("slow", "title")));
+        assertEq(textId("slow", "title"), getId("slow", "title"));
+        assertThrows("DATA-PROVIDER-PRESENTATION-ERROR", "unsupported presentation field", \getId(),
+            ("slow", "desc"));
+        assertThrows("DATA-PROVIDER-PRESENTATION-ERROR", "cannot be empty", \getId(), ("", "title"));
+    }
+
+    #! The function is called by name, so that the other cases can run with a module that does not have it
+    private string getId(string presentation_id, string field) {
+        return call_static_method("DataProviderPresentation", "optionUiMessageId", App, Action, Opt,
+            presentation_id, field);
+    }
+
+    #! The expected ID, made here and not with the function that is tested
+    private string textId(string presentation_id, string field) {
+        return sprintf("app.%s.action.%s.option.%s.message.%s.%s", App.toBase64Url(), Action.toBase64Url(),
+            Opt.toBase64Url(), presentation_id.toBase64Url(), field);
+    }
+
+    private hash<ActionOptionInfo> makeOption(*list<hash<UiMessageInfo>> messages) {
+        hash<ActionOptionInfo> option = <ActionOptionInfo>{
+            "type": AbstractDataProviderType::get(IntType),
+            "display_name": "Limit",
+            "short_desc": "The limit",
+            "desc": "The limit",
+        };
+        if (messages) {
+            option.messages = messages;
+        }
+        return option;
+    }
+
+    private hash<auto> app() {
+        return {
+            "name": App,
+            "display_name": "Mail",
+            "short_desc": "Mail",
+            "desc": "Mail",
+            "presentation_catalog_domain": Domain,
+            "presentation_source_locale": "en",
+        };
+    }
+
+    private hash<auto> action(hash<ActionOptionInfo> option) {
+        return {
+            "app": App,
+            "action": Action,
+            "display_name": "Send",
+            "short_desc": "Send",
+            "desc": "Send",
+            "options": {Opt: option},
+        };
+    }
+
+    private hash<auto> sourceMessages(list<hash<UiMessageInfo>> messages) {
+        return DataProviderPresentation::buildSourceCatalogs(app(),
+            (action(makeOption(messages)),)){Domain}.locales.root.messages;
+    }
+
+    private writeCatalog(string root, hash<auto> messages) {
+        mkdir(root + DirSep + Domain);
+        File f();
+        f.open2(root + DirSep + Domain + DirSep + "de.json", O_CREAT | O_WRONLY | O_TRUNC, 0600, "UTF-8");
+        f.write(make_json({
+            "schema_version": I18n::get_catalog_schema_version(),
+            "locales": {"de": {"messages": messages}},
+        }));
+    }
+}
