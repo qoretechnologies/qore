@@ -68764,6 +68764,11 @@ static QoreValue f_dbg_get_scoped_thread_value_retired_dtor_exceptions(const Qor
         ExceptionSink*) {
     return static_cast<int64>(qore_scoped_val_get_retired_dtor_exceptions());
 }
+
+//! Debug-only: returns the process-wide count of buffer<string> storage builds (assignStringStorageImpl)
+static QoreValue f_dbg_buffer_string_storage_builds(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return qore_dbg_get_buffer_string_storage_builds();
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -71346,6 +71351,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "seq");
     qns.addBuiltinVariant("dbg_get_scoped_thread_value_retired_dtor_exceptions",
         f_dbg_get_scoped_thread_value_retired_dtor_exceptions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_buffer_string_storage_builds",
+        f_dbg_buffer_string_storage_builds, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
 #endif
 }
 

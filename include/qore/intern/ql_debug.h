@@ -1383,6 +1383,10 @@ DLLLOCAL extern std::atomic<qore_dbg_queue_push_locked_hook_t> qore_dbg_queue_pu
 DLLLOCAL QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, const QoreListNode* callers,
     int64 timeout_ms, const ResolvedCallReferenceNode* on_armed, const ResolvedCallReferenceNode* on_parked,
     ExceptionSink* xsink);
+
+//! returns the process-wide count of buffer<string> storage builds (assignStringStorageImpl); implemented in
+//! lib/QoreBufferNode.cpp
+DLLLOCAL int64 qore_dbg_get_buffer_string_storage_builds();
 #endif
 
 inline QoreRecordedValueReadLocker::QoreRecordedValueReadLocker(QoreThreadLock& lck, const void* target, bool value)
