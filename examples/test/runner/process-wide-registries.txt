@@ -1029,6 +1029,7 @@ getter handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getShare
 entry handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getSharedClientCount
 gate - qlib/VoyageRestClient.qm VoyageRestConnection::startPollConnect
 gate - qlib/WebSocketClient.qm WebSocketClient::connectIntern  # through runInitialDrain(): the owner of a lent client gets its first frames
+gate - qlib/WebSocketClient.qm WebSocketClient::isOwnersOwnCall  # whose thread makes a reconnect; the owner's own call does not rely on one that ends with a sandbox
 gate - qlib/WebSocketClient.qm WebSocketClient::noteCallLimit  # decides whose time limit ends the connection; the call context stays with this connection
 gate - qlib/WebSocketClient.qm WebSocketClient::runInitialDrain  # leaves the first frames of a lent client to the owner's delivery; no value of a caller is kept
 gate - qlib/WebSocketClient.qm WebSocketClient::startEventLoop  # through runInitialDrain(): the owner of a lent client gets its first frames

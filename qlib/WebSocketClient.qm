@@ -4991,8 +4991,8 @@ ws.connect();
     }
 
     #! Returns @ref True if the owner of the client makes the running call and no sandbox can end it
-    /** @ref False also if sandboxed code called the code of the owner that makes the call: a thread that is started then
-        ends with the sandboxed code
+    /** @ref False also if sandboxed code called the code of the owner that makes the call: a thread that is started
+        then ends with the sandboxed code
 
         @since WebSocketClient 2.27
     */
@@ -8526,7 +8526,8 @@ ws.setEventQueue();
                             continue;
                         }
                     }
-                    logInfo("Reconnect %d: %s; no further attempt is made", retries, ex.desc);
+                    logInfo("Reconnect %d: %s; no further attempt is made", retries,
+                        log_get_masked_exception_summary(ex));
                     break;
                 }
                 ++retries;
