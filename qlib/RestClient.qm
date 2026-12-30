@@ -353,7 +353,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
     The \c update_options callback stores the login of its owner: the code that created the client, or the connection
     that made the client.  When a sandboxed %Program that was lent the client or the connection, or that made a copy of
-    the client, does one of the following, the client does not report its logins to that callback any more:
+    the client, does one of the following, directly or through library modules such as those of data providers, the
+    client does not report its logins to that callback any more:
     - it gives the client another login with @ref RestClient::RestClient::setToken() "setToken()",
       @ref RestClient::RestClient::updateToken() "updateToken()" or
       @ref RestClient::RestClient::setOAuth2Options() "setOAuth2Options()", or another user with
@@ -7159,8 +7160,81 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         *hash<auto> owner = callback_owner;
         *int id = owner && owner.code === callback ? owner.pgm_id : client_owner;
         *int caller = SandboxManager::getCallerProgramId();
-        return (exists caller && exists id && caller == id)
-            || (SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isLentToRestricted(DOM_NETWORK));
+        return ((exists caller && exists id && caller == id)
+                || (SandboxManager::callerMayReceiveHostSecrets()
+                    && !SandboxManager::isLentToRestricted(DOM_NETWORK)))
+            # also if the owner called the library module that calls the call reference of restricted code; the calls of
+            # an owner that is restricted code itself look the same
+            && (!AbstractRestClient::isCalledByRestrictedReference()
+                || isCallbackOfRestrictedCode(callback, exists id && id == client_owner));
+    }
+
+    #! Returns @ref True if the callback for changed options is one of restricted or sandboxed code
+    /** @param callback the callback that the client has
+        @param own @ref True if the code that created the client is the owner of the callback
+    */
+    final private bool isCallbackOfRestrictedCode(*code callback, bool own) {
+        return (callback && SandboxManager::isCodeFromProgramRestrictedFrom(callback, -1))
+            || (own && (SandboxManager::isFromSandboxedProgram(self)
+                || SandboxManager::isFromRestrictedProgram(self)));
+    }
+
+    #! Returns @ref True if a library module called the running method through code that restricted code gave it
+    /** This is a call reference or closure that restricted code created: a method reference runs in no %Program of its
+        creator, so SandboxManager::getCallerProgramId() returns the %Program that called the library module.  A call
+        that other code makes with such a reference itself is its own call.
+    */
+    final private static bool isCalledByRestrictedReference() {
+        list<string> modules = ();
+        while (True) {
+            *hash<ImmediateCallerInfo> caller = modules
+                ? SandboxManager::getImmediateCallerPast(modules)
+                : SandboxManager::getImmediateCaller();
+            if (!caller || !caller.library) {
+                return False;
+            }
+            # library code is restricted only while such code, or an object of code that is restricted from the file
+            # system, the network or external information, is called
+            if (caller.restricted) {
+                return True;
+            }
+            # a module whose frames were passed already cannot be the caller
+            if (!exists caller."module" || inlist(caller."module", modules)) {
+                return False;
+            }
+            modules += caller."module";
+        }
+    }
+
+    #! Returns @ref True if trusted code called the running method, directly or through library modules
+    /** For a method that is reached through an object of sandboxed code, such as a data provider: the sandbox of that
+        object governs the method then, whoever called it.
+
+        @return @ref False if the caller is not known, or if it made the call with a call reference or a closure of
+        sandboxed code
+    */
+    final private static bool isCalledByTrustedCode() {
+        # sandboxed code called the module that makes the call
+        if (SandboxManager::isCallingCodeSandboxed()) {
+            return False;
+        }
+        list<string> modules = ();
+        while (True) {
+            *hash<ImmediateCallerInfo> caller = modules
+                ? SandboxManager::getImmediateCallerPast(modules)
+                : SandboxManager::getImmediateCaller();
+            if (!caller || caller.restricted) {
+                return False;
+            }
+            if (!caller.library) {
+                return True;
+            }
+            # a module whose frames were passed already cannot be the caller
+            if (!exists caller."module" || inlist(caller."module", modules)) {
+                return False;
+            }
+            modules += caller."module";
+        }
     }
 
     #! Notes the owner of the callback in a client that is made from this one, which has the same callback
@@ -7177,17 +7251,16 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
 
     #! Notes that the logins of a copy for another origin are not reported, if the calling code is not the owner
     /** The copy has the callback, which the code that it was lent to may call, but its logins are not those of the
-        client that the owner of the callback stores
+        client that the owner of the callback stores.  A library module that makes the copy, such as that of a data
+        provider, has the URL from the code that it acts for, so that code counts
 
         @param copy the copy; see setCallbackOwnerOf()
         @param callback the callback that this client has
         @param client_owner the ID of the %Program that created this client
-        @param caller the code that called the public method; see
-        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"
     */
-    final private stopLoginReportsOf(AbstractRestClient copy, *code callback, *int client_owner,
-            *hash<ImmediateCallerInfo> caller) {
-        if (callback && !caller.library && !isUpdateOptionsOwner(callback, client_owner)) {
+    final private stopLoginReportsOf(AbstractRestClient copy, *code callback, *int client_owner) {
+        if (callback && !isUpdateOptionsOwner(callback, client_owner)
+            && !AbstractRestClient::isCalledByTrustedCode()) {
             copy.callback_owner += {"unreported": True};
         }
     }
@@ -9071,6 +9144,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         */
         transient int token_changes_done = 0;
 
+        #! The headers from before a login that failed, if the client has got no token since; see restoreLogin()
+        transient *hash<auto> headers_before_login;
+
         #! Guards validator, validator_base_path and validator_logger_restricted, which are read and changed together
         /** Held only while these members are read or written, never while other code runs (an object that a change
             replaces is released after the lock); never held with \c log_mask_lock
@@ -10366,15 +10442,32 @@ rest.addSensitiveHeaders("Qorus-Token");
             remove oauth2_token_refresh_time;
         }
         if (old.headers) {
-            AutoLock hal(headers_lock);
-            hash<auto> new_headers = headers;
-            new_headers -= (keys getAuthHeaders());
-            headers = new_headers + old.headers;
-            custom_auth_header = old.custom;
+            restoreAuthHeaders(old);
+            if (!token.val()) {
+                # for a thread that is about to put the token of the failed login in the headers
+                headers_before_login = old;
+            }
             if (old.complete) {
                 token_changes_done = token_changes;
             }
         }
+    }
+
+    #! Gives the headers with the token or an explicit \c Authorization header the values from before a login
+    /** @param old the login from before; see getLoginToRestore()
+        @param late nothing is changed if the client has such headers, but none with this value; not checked if it is
+        not given
+    */
+    private:internal restoreAuthHeaders(hash<auto> old, *string late) {
+        AutoLock al(headers_lock);
+        *hash<auto> auth_headers = getAuthHeaders();
+        if (exists late && auth_headers && !(map True, auth_headers.iterator(), $1 === late)) {
+            return;
+        }
+        hash<auto> new_headers = headers;
+        new_headers -= (keys auth_headers);
+        headers = new_headers + old.headers;
+        custom_auth_header = old.custom;
     }
 
     #! Returns the login of the client for restoreLogin()
@@ -10406,7 +10499,9 @@ rest.addSensitiveHeaders("Qorus-Token");
     }
 
     #! Puts the token in the default headers
-    private:internal putTokenHeader(string token_type, string token) {
+    /** @param value the value of the header; see getTokenHeaderValue()
+    */
+    private:internal putTokenHeader(string value) {
         {
             AutoLock al(headers_lock);
             if (token_api_key_header.val()) {
@@ -10414,7 +10509,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 if (!custom_auth_header) {
                     removeAuthorizationHeader(\new_headers);
                 }
-                new_headers{token_api_key_header} = token;
+                new_headers{token_api_key_header} = value;
                 headers = new_headers;
                 return;
             }
@@ -10426,7 +10521,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
         }
         # can be overridden, so it is called without the lock
-        addDefaultHeaders({"Authorization": getTokenHeaderValue(token_type, token)});
+        addDefaultHeaders({"Authorization": value});
     }
 
     #! Returns the value of the \c Authorization header with a token of the client
@@ -11692,7 +11787,7 @@ hash<auto> ans = rest.del("/orders/1");
             shareLogin(SharedLoginAccess::get(), rc);
             setCallbackOwnerOf(rc, update_options, owner_pgm_id);
             if (!isServerGivenOrigin(rc.getURL()) && !HttpRedirectFollower::isSameOrigin(getURL(), rc.getURL())) {
-                stopLoginReportsOf(rc, update_options, owner_pgm_id, SandboxManager::getImmediateCaller());
+                stopLoginReportsOf(rc, update_options, owner_pgm_id);
             }
             # the first copy of this client for copyWithSettings() gets the settings of this client: it was made in
             # this call (claimFreshCopy()), so nobody else has it yet
@@ -12197,6 +12292,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
                     if (updating) {
                         rest_client_token_updates{id}.change = change;
                     }
+                    remove headers_before_login;
                     self.token_type = token_type;
                     self.token = token;
                     if (token_expiry) {
@@ -12214,17 +12310,28 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         # without the lock, as putTokenHeader() calls a method that can be overridden; if another thread has set a
         # token meanwhile, the header gets this one
         if (use_token) {
+            # what this thread puts in the header
+            *string value;
             # the header can have the token of this thread in place of a newer one then: the change is not complete
             on_error defer_thread_cancel(sub () {
                 AutoLock al(login_report_lock);
                 # a number of its own, as another thread can be about to report the change before as complete
                 ++token_changes;
+                # see below: this thread can have been cancelled after it put the token of a failed login in the header
+                if (exists value && !self.token.val() && headers_before_login) {
+                    restoreAuthHeaders(headers_before_login, value);
+                }
             });
             while (True) {
-                putTokenHeader(token_type, token);
+                value = token_api_key_header.val() ? token : getTokenHeaderValue(token_type, token);
+                putTokenHeader(value);
                 AutoLock al(login_report_lock);
                 if (!self.token.val()) {
-                    # a login failed meanwhile, and the client has the header from before
+                    # a login failed meanwhile, and the client had the header from before again, until this thread put
+                    # the token of the login in it; a header that other code has set since then stays
+                    if (headers_before_login) {
+                        restoreAuthHeaders(headers_before_login, value);
+                    }
                     break;
                 }
                 if (self.token == token && (self.token_type ?? "Bearer") == token_type) {
@@ -12252,6 +12359,11 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         the method works as @ref setToken(): a client that shared its login leaves the others, and has no refresh token
         if none is given here.
 
+        A login that sandboxed code gives a client that it was lent is not reported to the \c update_options callback
+        of the client's owner, also if that code gives it through a data provider.  For a client that a provider of
+        sandboxed code uses, this is also so if the code that gives the login is not known (see
+        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()").
+
         @param token_type the token type (e.g. \c "Bearer")
         @param token the access token
         @param refresh_token an optional refresh token
@@ -12262,8 +12374,9 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         @since %RestClient 2.57
     */
     bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
-        # asked here, as setToken() sees this module as its caller
-        bool drop = isLoginLentTo(SandboxManager::getImmediateCaller());
+        # asked here, as setToken() sees this module as its caller; a library module that calls this method, such as
+        # that of a data provider, passes on a token that other code gave it, so the code that it acts for counts
+        bool drop = isLoginLent() && !AbstractRestClient::isCalledByTrustedCode();
         # True if the change of the token that the client holds is only completed
         bool repair = False;
         list<auto> args = (token_type, token, refresh_token, token_expiry);
@@ -12274,7 +12387,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
                     return True;
                 }
                 # the token is not in the headers: setToken() puts it there, also that of a subclass
-                token_type = self.token_type;
+                token_type = self.token_type ?? "Bearer";
                 token = self.token;
                 refresh_token = self.refresh_token;
                 token_expiry = oauth2_token_expiry;
@@ -13538,7 +13651,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.55
     */
     private:internal bool isLoginLentTo(*hash<ImmediateCallerInfo> caller) {
-        return update_options && !caller.library && !isProcessingLogin() && token_gate_tid != gettid()
+        # a library module that calls a call reference or closure of restricted code is not the client's own code
+        return (!caller.library || caller.restricted) && isLoginLent();
+    }
+
+    #! Returns @ref True if a login that is given to the client now is not one of the owner of the callback
+    /** The code that library modules act for counts, and not the modules
+    */
+    private:internal bool isLoginLent() {
+        return update_options && !isProcessingLogin() && token_gate_tid != gettid()
             && !(rest_client_login_infos && rest_client_login_infos{get_object_unique_hash(self)})
             && !isUpdateOptionsOwner(update_options, owner_pgm_id);
     }

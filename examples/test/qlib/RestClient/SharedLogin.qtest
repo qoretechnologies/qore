@@ -14,6 +14,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires FreshsalesRestClient
+%requires SearchIndexDataProvider
 %requires json
 %requires ../../TestCertificates.qm
 
@@ -84,6 +85,11 @@ class WindowClient inherits RestClient::RestClient {
     }
 
     constructor(hash<auto> opts, bool do_not_connect) : RestClient(opts, do_not_connect) {
+    }
+
+    #! a time limit of its own for the thread that sets one; the requests of other threads keep that of the client
+    int getTimeout() {
+        return get_thread_data("window client timeout") ?? RestClient::getTimeout();
     }
 
     private removeLentUpdateOptions() {
@@ -341,6 +347,8 @@ auto sub act(object client, string action, string url) {
             addTestCase(name + "restricted code gives a token during a renewal for several clients",
                 \borrowerDuringSharedRequestTest(), io);
             addTestCase(name + "a copy for another origin made by the owner", \otherOriginReportTest(), io);
+            addTestCase(name + "a library module makes a copy for another origin for restricted code",
+                \borrowedCopyThroughModuleTest(), io);
             foreach bool refresh in ((False, True)) {
                 addTestCase(name + "restricted code gives a token during the token request, with "
                     + (refresh ? "a" : "no") + " refresh token", \borrowerDuringRequestTest(), (io, refresh));
@@ -641,7 +649,6 @@ auto sub act(object client, string action, string url) {
     restrictedOwnerTest(bool io) {
         start();
         SandboxManager sm();
-        sm.setWallTimeLimit(2000);
         Program p = getBorrower(sm, "%modern
 %requires RestClientIo
 class Seen {
@@ -652,7 +659,8 @@ class Seen {
 object sub make(hash<auto> opts, bool io) {
     opts.update_options = sub (hash<auto> new_opts) {
         Seen::tokens += new_opts.oauth2_refresh_token;
-        (new Counter(1)).waitForZero();
+        while (True) {
+        }
     };
     return io ? new RestClientIo::RestClientIo(opts + {'skip_login': True}) : new RestClient::RestClient(opts, True);
 }
@@ -660,6 +668,8 @@ list<string> sub tokens() {
     return Seen::tokens;
 }");
         AbstractRestClient a = p.callFunction("make", getOptions() - "update_options", io);
+        # CPU time: only the callback uses it up, however long the request before takes on a busy host
+        sm.setCPUTimeLimit(2000);
         AbstractRestClient b = copyClient(a);
         # the callback does not return.  A client of restricted code works under the limits of that code, as without a
         # shared login; the login is not lost with the request that they end
@@ -1064,9 +1074,10 @@ sub renew(object client) {
         # while the token request of another thread runs, the borrower does not change the client
         WindowClient busy(getOptions() - "oauth2_refresh_token"
             + {"oauth2_grant_type": "password", "username": "owner", "password": "p"}, True);
-        busy.setTimeout(100ms);
         Queue changed();
         h.on_token = sub (int n) {
+            save_thread_data("window client timeout", 100);
+            on_exit delete_thread_data("window client timeout");
             try {
                 p.callFunction("act", busy, action, url2);
                 changed.push("changed");
@@ -1074,11 +1085,8 @@ sub renew(object client) {
                 changed.push(ex.err);
             }
         };
-        try {
-            renew(busy);
-        } catch () {
-            # the server answers after the time limit of the client
-        }
+        # the server answers when the borrower's call has ended
+        renew(busy);
         assertEq("REST-LOGIN-TIMEOUT", changed.get(30s));
         assertFalse(busy.getURL() =~ /borrower/);
     }
@@ -2241,6 +2249,54 @@ sub act(object client, *string refresh_token) {
         assertEq(1, h2.tokens.size());
         assertEq(1, reports.size());
         assertEq(h2.valid, reports[0].token);
+
+        # also a copy that a library module makes for the owner
+        b = SearchIndexRestUtil::getRestConnection({"restclient": a, "url": url2}, "test");
+        renew(b);
+        assertEq(2, h2.tokens.size());
+        assertEq(2, reports.size());
+        assertEq(h2.valid, reports[1].token);
+    }
+
+    #! The login of a server that restricted code chose is not reported, also if a library module makes the copy
+    borrowedCopyThroughModuleTest(bool io) {
+        start();
+        hash<auto> opts = getOptions() - "oauth2_refresh_token" + {"oauth2_grant_type": "client_credentials"};
+        AbstractRestClient a = io
+            ? new RestClientIo::RestClientIo(opts + {"skip_login": True})
+            : newClient(False, opts);
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        string url2 = "http://127.0.0.1:"
+            + srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+%requires SearchIndexDataProvider
+object sub copy_client(object client, string url) {
+    return SearchIndexRestUtil::getRestConnection({'restclient': client, 'url': url}, 'test');
+}");
+        AbstractRestClient b = p.callFunction("copy_client", a, url2);
+        renew(b);
+        assertEq(1, h2.tokens.size());
+        assertEq((), reports);
+
+        # code that is restricted itself owns the client that is copied
+        p = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
+        p.parse("%modern
+%requires RestClient
+%requires RestClientIo
+%requires SearchIndexDataProvider
+object sub copy_own_client(bool io, hash<auto> opts, string url) {
+    opts.update_options = sub (hash<auto> new_opts) {};
+    object client = io
+        ? new RestClientIo::RestClientIo(opts + {'skip_login': True})
+        : new RestClient::RestClient(opts, True);
+    return SearchIndexRestUtil::getRestConnection({'restclient': client, 'url': url}, 'test');
+}", "owner");
+        b = p.callFunction("copy_own_client", io, opts - "update_options", url2);
+        assertEq(True, exists getCallback(b));
     }
 
     private static *code getCallback(AbstractRestClient client) {
