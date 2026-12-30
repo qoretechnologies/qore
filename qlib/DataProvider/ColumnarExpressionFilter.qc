@@ -841,6 +841,11 @@ public class ColumnarExpressionFilter {
             "buffer<float32>", "buffer<*float32>"));
     }
 
+    #! Returns True if the remainder with this operand can be calculated for a whole column
+    private static bool isFloatOperand(auto value) {
+        return value.typeCode() == NT_FLOAT || isFloatBuffer(value);
+    }
+
     #! Evaluates a supported arithmetic expression against a ColumnarResult
     private static *hash<auto> evalBufferArithmeticExpression(auto records, hash<DataProviderExpression> expr,
             string op) {
@@ -867,6 +872,10 @@ public class ColumnarExpressionFilter {
                         result = {"value": dense, "vector": True};
                         continue;
                     }
+                    return evalBufferExpressionAsList(records, expr);
+                }
+                # there is no remainder of whole columns without a float
+                if (op == DP_OP_MOD && !isFloatOperand(result.value) && !isFloatOperand(rhs.value)) {
                     return evalBufferExpressionAsList(records, expr);
                 }
                 if (result.value.typeCode() == NT_BUFFER

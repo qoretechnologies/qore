@@ -2660,6 +2660,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       15 significant digits in rows and columns (see @ref dpql_number_float "Numbers and Floats"); the remainder of
       a division with a float is a float (ex: <tt>7.5 % 2</tt> is \c 1.5), and
       @ref DataProvider::ExpressionTypes::getType() "ExpressionTypes::getType()" gives this type
+    - a filter for columns can have a column of integers as the divisor of a remainder (ex: <tt>\@id % \@size == 1</tt>)
     - column filters use @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" for exact decimal
       addition, subtraction and multiplication when the result fits in decimal128
     - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
