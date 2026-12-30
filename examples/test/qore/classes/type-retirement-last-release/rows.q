@@ -126,6 +126,8 @@ nothing sub run_row(string kind, bool hold) {
 }
 
 if (!Option::HAVE_LIBRARY_DEBUGGING) {
-    stop(7, "a debug build is required");
+    printf("a debug build is required\n");
+    flush();
+    exit(7);
 }
 run_row(ARGV[0], ARGV[1] == "held");

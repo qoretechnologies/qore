@@ -67,9 +67,9 @@ object sub mk() { return new C(); }
         set_return_value(main());
     }
 
-    private addPartCase(int case_part, string name, code call) {
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
         if (case_part == part) {
-            addTestCase(name, call);
+            addTestCase(name, call, args);
         }
     }
 
