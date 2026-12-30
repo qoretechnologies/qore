@@ -560,6 +560,9 @@ own.  Nothing is asked before a limit has run out.  The code of a Program is gov
 by that of the code that created it, not by the sandboxes of its callers: under the limit of a caller's sandbox, its
 cleanups have the time.  The memory limit and an interrupt have no second budget, so nothing changes for them.
 
+If the system has no memory left for the entry of a cleanup that runs in another one, the entry around it counts.  A
+governed destructor in a cleanup of the host can then use what is left of the host's time, which is given only once.
+
 ### Time
 
 `QORE_SANDBOX_CLEANUP_TIME_US` (5 seconds) in `QoreSandboxLimits.h`.  `QoreSandboxBudgetStack::findExpiredInCleanup()`
