@@ -207,6 +207,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     /** @param options provider options as a generic hash
 
         @throw JSON-FILE-WRITE-ERROR if conflicting options are given
+        @throw FILESYSTEM-ACCESS-DENIED the file-system policy in force does not allow the local file of \c path
     */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("JSON-FILE-WRITE-ERROR", ConstructorOptions, options);
@@ -216,7 +217,9 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                     "either one or the other");
             }
             path = copts.path;
-            opener = FileLocationHandler::prepareOutputStreamForLocation(path);
+            # the file-system policy in force is applied to a local file already now, but only if this has a value
+            bool local = False;
+            opener = FileLocationHandler::prepareOutputStreamForLocation(path, \local);
             prepared_path = path;
         } else if (copts.stream) {
             output_stream = copts.stream;

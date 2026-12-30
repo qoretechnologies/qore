@@ -75,6 +75,8 @@ class YamlDocumentDataProviderTest inherits QUnit::Test {
         addTestCase("a location in an encoding that is not ASCII-compatible", \encodedNameTest());
         addTestCase("the error for a file that cannot be opened gives no password", \openErrorUserInfoTest());
         addTestCase("a file error with the password in another form is masked whole", \maskPathErrorTest());
+        addTestCase("a file that the policy in force does not allow is refused at creation", \confinedTest());
+        addTestCase("a write provider that is lent to code without file-system access", \lentTest());
         set_return_value(main());
     }
 
@@ -959,6 +961,51 @@ scalar value";
         # a message for a path without a password is given as is
         assertEq("cannot open '/nodir/f.yaml': x", YamlMaskProbe::maskError("cannot open '/nodir/f.yaml': x",
             "/nodir/f.yaml"));
+    }
+
+    #! A local file that the policy in force does not allow is refused when the provider is created
+    confinedTest() {
+        TmpDir tmp("yaml-confined-");
+        on_exit delete tmp;
+        string root = tmp.path + DirSep + "root";
+        string outside = tmp.path + DirSep + "outside";
+        mkdir(root);
+        mkdir(outside);
+        symlink(outside, root + DirSep + "link");
+        SandboxManager sm();
+        code make = AbstractDataProvider sub (string path) {
+            return new YamlDocumentWriteDataProvider({"path": path});
+        };
+        foreach string path in ((outside + DirSep + "new.yaml", root + DirSep + "link" + DirSep + "new.yaml")) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+                sm.callWithFilesystemRoot(root, QSEC_READ | QSEC_WRITE | QSEC_CREATE, make, path);
+            });
+        }
+        assertFalse(is_file(outside + DirSep + "new.yaml"), "nothing is created");
+
+        string path = root + DirSep + "new.yaml";
+        AbstractDataProvider dp = sm.callWithFilesystemRoot(root, QSEC_READ | QSEC_WRITE | QSEC_CREATE, make, path);
+        assertFalse(is_file(path), "creating the provider does not open the file");
+        dp.createRecord({"a": 1});
+        dp.commit();
+        assertGt(0, hstat(path).size, "a file in the directory is written");
+    }
+
+    #! Code without file-system access completes the output of a provider that is lent to it
+    lentTest() {
+        TmpDir tmp("yaml-lent-");
+        on_exit delete tmp;
+        string path = tmp.path + DirSep + "new.yaml";
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
+        p.loadModule("YamlDocumentDataProvider");
+        p.parse("%modern
+sub write(object dp) { dp.createRecord({'a': 1}); dp.commit(); }
+object sub make(string path) { return new YamlDocumentWriteDataProvider({'path': path}); }", "borrower");
+        p.callFunction("write", new YamlDocumentWriteDataProvider({"path": path}));
+        assertGt(0, hstat(path).size, "the file is written");
+        # it cannot name a file itself
+        assertThrows("PERMISSION-DENIED", \p.callFunction(), ("make", path + ".2"));
+        assertFalse(is_file(path + ".2"), "no second file");
     }
 }
 

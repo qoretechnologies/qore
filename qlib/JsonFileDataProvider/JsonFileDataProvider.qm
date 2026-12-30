@@ -34,7 +34,7 @@
 module JsonFileDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing standard JSON file read/write support and data provider integration";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -96,6 +96,12 @@ module JsonFileDataProvider {
     @ref JsonFileDataProvider::JsonFileWriteDataProvider "JsonFileWriteDataProvider".
 
     @section jsonfiledataprovider_relnotes Release Notes
+
+    @subsection jsonfiledataprovider_v1_5 JsonFileDataProvider v1.5
+    - A write provider for a local file that the file-system policy in force does not allow is refused when it is
+      created, also if the policy is that of a call that is confined to a directory; before, only the write was
+      checked.  Code without file-system access can complete the output of a provider that is lent to it, as with the
+      other write providers
 
     @subsection jsonfiledataprovider_v1_4 JsonFileDataProvider v1.4
     - the providers ask the object given with
