@@ -4791,6 +4791,53 @@ static *SSLTrustStore HTTPClient::getCaTrustStore(HTTPClient[QoreHttpClientObjec
     return ts ? new QoreObject(QC_SSLTRUSTSTORE, getProgram(), ts) : QoreValue();
 }
 
+//! Returns the TLS client credentials supplied as objects at construction and their permitted origins, for library modules
+/** Used by library modules that make requests for an @ref Qore::HTTPClient "HTTPClient" (such as
+    @ref FileLocationHandler::FileLocationHandlerHttp "FileLocationHandlerHttp") without reading key material out
+    of the @ref Qore::SSLPrivateKey "SSLPrivateKey" object.
+
+    @param client the client whose object-supplied TLS credentials to return
+
+    @return a hash with the following keys, or @ref nothing if the client has no TLS credentials supplied as
+    objects:
+    - \c cert: (*@ref Qore::SSLCertificate "SSLCertificate") the client certificate object, if supplied as an object
+      and not replaced
+    - \c key: (*@ref Qore::SSLPrivateKey "SSLPrivateKey") the client private key object, if supplied as an object
+      and not replaced
+    - \c origins: (\c list<string>) the HTTP(S) origins (scheme, host and port, without user information or path)
+      at which these credentials may be presented
+
+    @throw PERMISSION-DENIED the calling code is not the code of a library module
+
+    @since %Qore 3.0.1
+*/
+static *hash<auto> HTTPClient::getOriginTlsCredentials(HTTPClient[QoreHttpClientObject] client) {
+    if (!qore_builtin_caller_is_library_code()) {
+        xsink->raiseException("PERMISSION-DENIED", "HTTPClient::getOriginTlsCredentials() can be called only by the "
+            "code of library modules");
+        return QoreValue();
+    }
+    QoreSSLCertificate* raw_cert = nullptr;
+    QoreSSLPrivateKey* raw_key = nullptr;
+    QoreListNode* raw_origins = nullptr;
+    if (!qore_http_client_object_ops(**client).getOriginTlsCredentials(raw_cert, raw_key, raw_origins)) {
+        return QoreValue();
+    }
+    SimpleRefHolder<QoreSSLCertificate> cert(raw_cert);
+    SimpleRefHolder<QoreSSLPrivateKey> key(raw_key);
+    ReferenceHolder<QoreListNode> origins(raw_origins, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    QoreProgram* pgm = getProgram();
+    if (cert) {
+        rv->setKeyValue("cert", new QoreObject(QC_SSLCERTIFICATE, pgm, cert.release()), xsink);
+    }
+    if (key) {
+        rv->setKeyValue("key", new QoreObject(QC_SSLPRIVATEKEY, pgm, key.release()), xsink);
+    }
+    rv->setKeyValue("origins", origins.release(), xsink);
+    return rv.release();
+}
+
 //! Sets the default path used by the object if no path is set in the URL
 /** @param path the default path value to set or if @ref nothing then clears the path
 
