@@ -26,7 +26,7 @@
 #! milliseconds; a hang guard only, never a timing assertion
 const HangGuard = 60000;
 
-#! echoes messages
+#! echoes messages, and ends the connection after the message "end"
 class EchoHandler inherits WebSocketHandler {
     constructor() : WebSocketHandler(new PermissiveAuthenticator()) {
     }
@@ -41,7 +41,11 @@ class EchoConnection inherits WebSocketConnection {
     }
 
     gotMessage(string msg) {
-        send(msg);
+        if (msg == "end") {
+            stop();
+        } else {
+            send(msg);
+        }
     }
 }
 
@@ -127,7 +131,7 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         addTestCase("a borrower in a sandbox does not change the TLS options", \tlsTest());
         addTestCase("the end of a connection never fails", \endTest());
         addTestCase("the release of a data provider with the client of other code never fails", \providerTest());
-        addTestCase("a data provider of sandboxed code gets no client of trusted code", \updateTest());
+        addTestCase("a data provider of sandboxed code does not disconnect a client of trusted code", \updateTest());
         addTestCase("a reconnect made by a borrower does not enable automatic reconnects", \borrowerReconnectTest());
         addTestCase("a disconnect ends a reconnect for good", \stoppedReconnectTest());
         addTestCase("no new connection manager can be made", \noManagerTest());
@@ -341,25 +345,36 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
             WebSocketClientWithSerialization first = borrower.callFunction("make_client", url);
             WebSocketClientWithSerialization ws({"url": url});
             WebSocketClientWithSerialization last = borrower.callFunction("make_client", url);
+            code drop = sub (object prov) {
+                if (dropped_by == "host") {
+                    delete prov;
+                } else {
+                    Queue q();
+                    q.push(remove prov);
+                    borrower.callFunction("drop", q);
+                }
+            };
             object prov = borrower.callFunction("make_provider", first);
             assertTrue(first.isOpen(), dropped_by);
             ws.connect();
-            # the methods of the provider run with the rights of its sandbox: nothing changes
-            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { prov.updateConnectionObjects(ws, ws); });
-            assertTrue(first.isOpen(), dropped_by + ": after the refusal");
-            assertTrue(ws.isOpen(), dropped_by + ": the client of the host after the refusal");
-            prov.updateConnectionObjects(last, last);
-            assertFalse(first.isOpen(), dropped_by + ": replaced");
-            assertTrue(last.isOpen(), dropped_by);
-            if (dropped_by == "host") {
-                delete prov;
-            } else {
-                Queue q();
-                q.push(remove prov);
-                borrower.callFunction("drop", q);
-            }
-            assertFalse(last.isOpen(), dropped_by + ": the client of the code that made the provider");
+            # the host gives the provider a client of its own, and then one of the sandbox again: it decides about both
+            prov.updateConnectionObjects(ws, ws);
+            assertFalse(first.isOpen(), dropped_by + ": replaced by the client of the host");
             assertTrue(ws.isOpen(), dropped_by + ": the client of the host");
+            prov.updateConnectionObjects(last, last);
+            assertFalse(ws.isOpen(), dropped_by + ": the client of the host was replaced by the host");
+            assertTrue(last.isOpen(), dropped_by);
+            drop(remove prov);
+            assertFalse(last.isOpen(), dropped_by + ": the client of the code that made the provider");
+
+            # the provider never gets the right to disconnect the client of the host
+            first = borrower.callFunction("make_client", url);
+            prov = borrower.callFunction("make_provider", first);
+            prov.updateConnectionObjects(ws, ws);
+            assertFalse(first.isOpen(), dropped_by + ": replaced");
+            assertTrue(ws.isOpen(), dropped_by + ": the client of the host is connected again");
+            drop(remove prov);
+            assertTrue(ws.isOpen(), dropped_by + ": the client of the host after the provider");
             ws.disconnect();
         }
     }
@@ -382,7 +397,15 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         assertTrue(ws.reconnected.get(HangGuard));
         checkEcho(ws, "connected by the borrower");
         assertFalse(ws.getReconnect(), "the owner does not want automatic reconnects");
+        # so a connection that is lost now is not made again
+        ws.closed.clear();
+        ws.hold = True;
+        ws.send("end");
+        assertTrue(ws.closed.get(HangGuard));
+        assertFalse(ws.isReconnecting(), "after the loss of the connection");
         ws.disconnect();
+        assertTrue(ws.held.empty(), "no reconnect began");
+        ws.hold = False;
         assertFalse(ws.isReconnecting());
         # the owner's call enables them
         ws.reconnect();

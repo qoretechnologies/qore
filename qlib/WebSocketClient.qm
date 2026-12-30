@@ -539,7 +539,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - a data provider disconnects its client when it is deleted only if the code that created the provider owns the
       client, whichever code drops the last reference to the provider; the end of a copy of a data provider leaves the
       client connected; a copy whose connection is replaced has the new client for itself, and the original keeps its
-      client and the observers
+      client and the observers; a client that trusted code gives to a data provider of sandboxed code with
+      @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
+      stays connected for the trusted code when the provider is deleted
     - @ref WebSocketClient::WebSocketClient::isReconnecting() "isReconnecting()" returns @ref False after
       @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" and for a client that does not reconnect
       automatically, unless it serves a call of @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()"; it
@@ -10942,6 +10944,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         #! Disconnects the client; not set if the code that created this object does not own the client
         *code<nothing()> stop_call;
+
+        #! The identity of the code that created this object
+        HttpClientIo::HttpClientOwnerIdentity creator_id();
     }
 
     #! Creates the object from constructor options
@@ -10995,11 +11000,17 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     }
 
     #! Takes the call that disconnects the client, if the code that created this object owns the client
-    /** Whoever calls them, the methods of an object that sandboxed code created run with the rights of its sandbox, so
-        that such an object never gets the call for a client of other code
+    /** Trusted code that gives an object of sandboxed code one of its clients owns the client, but this object does not
+        get the call then: the client stays connected for the trusted code when the sandboxed code drops the object
     */
     private:internal takeStopCall() {
         remove stop_call;
+        if (!SandboxManager::isObjectOwnedByCaller(client)) {
+            HttpClientIo::HttpClientOwnerIdentity caller();
+            if (!caller.isSameCode(creator_id)) {
+                return;
+            }
+        }
         try {
             stop_call = client.getStopCall();
         } catch (hash<ExceptionInfo> ex) {
@@ -11095,6 +11106,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         A copy of a provider shares its client and the observers with the original, which keeps them: the new client of
         the copy has no observers.
+
+        A client that trusted code gives to a provider that sandboxed code created stays connected when the provider is
+        deleted; the trusted code disconnects it.
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
