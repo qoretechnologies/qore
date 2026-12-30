@@ -6,6 +6,25 @@
 
     @section json_v3_0_0 json Module Version 3.0.0
 
+    - added TOON 4.4 Working Draft (2026-10-08) support to @ref Qore::Json::make_toon() "make_toon()" and
+      @ref Qore::Json::parse_toon() "parse_toon()" (<a href="https://github.com/qoretechnologies/qore/issues/10324">issue 10324</a>;
+      see @ref jsontoonserializationguide):
+      - this adds a new version of the TOON format (\c "4.4") alongside \c "3.0" via the new \c spec_version option
+        (\c "3.0" or \c "4.4") on both functions and the new \c delimiter option (\c ",", \c "\\t", or \c "|") on
+        \c make_toon()
+      - @ref Qore::Json::make_toon() "make_toon()" defaults to \c "3.0" for backwards compatibility and continues to
+        emit TOON 3.x-readable output (adding only safe quoting for \c #-leading strings, leading-\c + numeric-like
+        strings, and root U+FEFF strings, which 3.x decoders read identically)
+      - output generated with \c make_toon(data, {"spec_version": "4.4"}) uses TOON 4.4 constructs that a TOON 3.x
+        decoder cannot read: nested field groups in headers (\c "[N]{a,b{c,d}}:"), keyed tabular objects
+        (\c "[N:]{...}:"), \c "key: []" / \c "[]" empty arrays, \c \\uXXXX escapes, \c # full-line comments, and
+        non-comma delimiters where unsupported; omit \c spec_version or pass \c "3.0" when targeting a 3.x decoder
+      - @ref Qore::Json::parse_toon() "parse_toon()" defaults to \c "4.4" (with a documented compatibility extension
+        accepting 3.0 keyless tabular headers under list items \c "- [N]{...}:" and 3.0 depth+2 keyless list-item
+        arrays so existing default \c make_toon() output continues to parse); pass \c {"spec_version": "3.0"} for exact
+        3.0 parser semantics (such as treating \c # lines as literal data or allowing duplicate keys in strict mode)
+      - note that the \c json module versions with %Qore itself (currently \c 3.0.0) and the TOON 4.4 specification is
+        a Working Draft whose later drafts may differ
     - added limits for big numbers, decimal exponents, stringref references, and nesting depth in CBOR documents:
       @ref Qore::Json::parse_cbor() "parse_cbor()" now accepts an optional
       @ref Qore::Json::CborParseOptions "CborParseOptions" hash with \c max_bignum_bytes (default
