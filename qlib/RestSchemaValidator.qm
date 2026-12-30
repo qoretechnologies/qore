@@ -605,6 +605,9 @@ public namespace RestSchemaValidator {
     #! The object with the value that a \c "not" is about in this thread (see NotSchemaValue::getPlace())
     thread_local *NotSchemaHandOver not_hand_over;
 
+    #! If the thread checks a value that was received and that is not converted: the text of a \c "byte" is encoded
+    thread_local *bool received_text;
+
     #! The schemas that the thread has met for the value that it checks now; see SchemaVisit
     thread_local *hash<string, hash<string, bool>> visited_schemas;
 
@@ -2011,7 +2014,11 @@ public namespace RestSchemaValidator {
             if (serialize) {
                 switch (format) {
                     case "byte":
-                        value = make_base64_string(v);
+                        if (received_text) {
+                            checkBase64Text(path, method, name, v);
+                        } else {
+                            value = make_base64_string(v);
+                        }
                         break;
                     case "binary":
                         value = binary(v);
@@ -2028,13 +2035,7 @@ public namespace RestSchemaValidator {
                 switch (format) {
                     # NOTE: deserializes to a binary object
                     case "byte":
-                        try {
-                            value = parse_base64_string(v);
-                        } catch (hash<ExceptionInfo> ex) {
-                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid (%s)", name, getPathLabel(), path, getMethodLabel(), method, format,
-                                ex.err);
-                        }
+                        value = checkBase64Text(path, method, name, v);
                         break;
                     # NOTE: deserializes to a binary object
                     case "binary":
@@ -2062,6 +2063,16 @@ public namespace RestSchemaValidator {
             }
             if (value.typeCode() == NT_STRING) {
                 checkStringIntern(path, method, name, value);
+            }
+        }
+
+        #! Returns the data of a base64 text that was received
+        private:internal binary checkBase64Text(string path, string method, string name, string v) {
+            try {
+                return parse_base64_string(v);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y is invalid (%s)",
+                    name, getPathLabel(), path, getMethodLabel(), method, "byte", ex.err);
             }
         }
 
@@ -2981,6 +2992,17 @@ public namespace RestSchemaValidator {
         static auto getSchemaText(string format, auto value) {
             return value.typeCode() != NT_DATE ? value : gmtime(value).format(format == "date" ? "YYYY-MM-DD"
                 : (value.microseconds() ? "YYYY-MM-DDTHH:mm:SS.y@" : "YYYY-MM-DDTHH:mm:SS@"));
+        }
+
+        #! Sets if the thread checks a value that was received and that is not converted; returns the setting before
+        static *bool setReceivedText(*bool received) {
+            on_exit received_text = received;
+            return received_text;
+        }
+
+        #! Returns if the thread checks a value that was received and that is not converted
+        static bool isReceivedText() {
+            return received_text ?? False;
         }
 
         #! Sets if the thread checks a value whose converted values are not sent, and returns the setting before

@@ -112,6 +112,9 @@ module AsyncApi {
     - the headers of a message are checked as one object: before, each value was checked with the schema of all
       headers, so that a schema with the type \c object refused every message with a header, and missing headers were
       not found (see @ref asyncapi_headers)
+    - a received message is checked as it was received and is not changed: before, it was checked as a message to send,
+      so that the base64 text of a value with the format \c byte was encoded once more, and a text that is not base64
+      text was accepted (see @ref asyncapi_received)
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -347,6 +350,18 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     <tt>"#/components/messages/created"</tt> or <tt>"#/channels/orders/messages/created"</tt>, also over several of
     them; it is then the same as the message that it leads to.  A reference to a message that does not exist, or that
     leads back to itself, raises \c INVALID-REFERENCE when the document is read.
+
+    @section asyncapi_received Sent and Received Messages
+
+    A message that is sent can have Qore values, which are converted in the caller's variable: a date to its text, a
+    string or a binary value for the format \c byte to base64 text, and a single value for an \c array to a list.
+
+    A message that is received is checked as it is on the wire, and the application gets it as it came: a date and
+    base64 text stay text, and a single value that is accepted for an \c array stays a single value.  Text for the
+    format \c byte that is not base64 text is refused with \c SCHEMA-VALIDATION-ERROR.  This is the same for the
+    WebSocket and server-sent event classes and for the module \c AsyncApiDataProvider.  There is no option to get the
+    values converted to Qore types.  The check itself uses a copy, in which a single value for an \c array is a list; a
+    \c not beside the type \c array decides about that list.
 
     @section asyncapi_headers Message Headers
     The headers given with a message are checked together with the \c headers schema of the message, including
@@ -1200,10 +1215,27 @@ public class MessageObject inherits ObjectBase {
     }
 
     #! Validates a message payload against this schema
-    validatePayload(string channel, string operation, reference<auto> msg) {
-        if (payload) {
-            payload.check(True, True, channel, operation, "payload", \msg);
+    /** @param channel the channel, for error messages
+        @param operation the operation, for error messages
+        @param msg the payload; one that is sent is replaced with the value to send (ex: a date with its text)
+        @param received if the payload was received: it is not changed, and the text for the format \c "byte" must be
+        base64 text (since AsyncApi 1.13)
+
+        @throw SCHEMA-VALIDATION-ERROR the payload does not match the schema
+    */
+    validatePayload(string channel, string operation, reference<auto> msg, bool received = False) {
+        if (!payload) {
+            return;
         }
+        if (!received) {
+            payload.check(True, True, channel, operation, "payload", \msg);
+            return;
+        }
+        # the check converts the values, as for a payload to send
+        auto checked = msg;
+        *bool before = NotSchemaCheck::setReceivedText(True);
+        on_exit NotSchemaCheck::setReceivedText(before);
+        payload.check(True, True, channel, operation, "payload", \checked);
     }
 
     #! Computes the text-frame handling mode once for this message
@@ -1290,13 +1322,16 @@ public class MessageObject inherits ObjectBase {
         without echoing peer text in the error message.
 
         @since AsyncApi 1.9
+
+        @param received if the message was received: it is checked as it is on the wire and not changed (since
+        AsyncApi 1.13)
     */
-    validateTextFramePayload(string channel, string operation, string msg) {
+    validateTextFramePayload(string channel, string operation, string msg, bool received = False) {
         int mode = text_frame_mode ?? computeTextFrameMode();
 
         if (mode == 0) {
             auto val = msg;
-            validatePayload(channel, operation, \val);
+            validatePayload(channel, operation, \val, received);
             return;
         }
 
@@ -1307,7 +1342,7 @@ public class MessageObject inherits ObjectBase {
                     "valid JSON", channel, operation);
             }
             auto raw_val = msg;
-            validatePayload(channel, operation, \raw_val);
+            validatePayload(channel, operation, \raw_val, received);
             return;
         }
 
@@ -1333,18 +1368,18 @@ public class MessageObject inherits ObjectBase {
 
         if (!parsed_ok) {
             auto raw_val = msg;
-            validatePayload(channel, operation, \raw_val);
+            validatePayload(channel, operation, \raw_val, received);
             return;
         }
 
         if (mode == 1) {
-            validatePayload(channel, operation, \parsed);
+            validatePayload(channel, operation, \parsed, received);
             return;
         }
 
         *hash<ExceptionInfo> undecided;
         try {
-            validatePayload(channel, operation, \parsed);
+            validatePayload(channel, operation, \parsed, received);
             return;
         } catch (hash<ExceptionInfo> ex) {
             # If the text parsed as a non-matching JSON scalar (neither hash nor list), also check raw text;
@@ -1359,7 +1394,7 @@ public class MessageObject inherits ObjectBase {
         }
         try {
             auto raw_val = msg;
-            validatePayload(channel, operation, \raw_val);
+            validatePayload(channel, operation, \raw_val, received);
         } catch (hash<ExceptionInfo> ex) {
             # the error for a "not" that is not decided says more than that the text does not match
             if (undecided && ex.err == "SCHEMA-VALIDATION-ERROR") {
@@ -1373,6 +1408,7 @@ public class MessageObject inherits ObjectBase {
     /** @param channel the channel, for error messages
         @param operation the operation, for error messages
         @param hdrs the headers; a value is replaced with the one to send (ex: a date with its text), text is kept
+        @param received if the headers were received: they are not changed (since AsyncApi 1.13)
 
         The headers are checked together as one object, as the specification requires.  See @ref asyncapi_headers for
         the names and the values.  A schema with another type than \c "object" is outside the specification: each value
@@ -1380,8 +1416,15 @@ public class MessageObject inherits ObjectBase {
 
         @throw SCHEMA-VALIDATION-ERROR a header is missing or invalid
     */
-    validateHeaders(string channel, string operation, reference<hash<auto>> hdrs) {
+    validateHeaders(string channel, string operation, reference<hash<auto>> hdrs, bool received = False) {
         if (!headers) {
+            return;
+        }
+        if (received) {
+            hash<auto> checked = hdrs;
+            *bool before = NotSchemaCheck::setReceivedText(True);
+            on_exit NotSchemaCheck::setReceivedText(before);
+            validateHeaders(channel, operation, \checked);
             return;
         }
         # the headers are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
@@ -1694,14 +1737,17 @@ public class OperationObject inherits ObjectBase {
     /** @param msg reference to the payload; updated only after successful validation
         @param headers reference to the headers; updated only after successful validation
         @param raw_text_frame @ref True if the message is the text of a frame that was not parsed
+        @param received if the message was received: it is checked as it is on the wire and not changed (since
+        AsyncApi 1.13)
 
         @throw SCHEMA-VALIDATION-ERROR if the message matches no schema or more than one schema
 
         @note An operation with no messages leaves the payload and headers unchanged.
         @see validateMessageAndGetSchema()
     */
-    validateMessage(reference<auto> msg, reference<hash<auto>> headers, bool raw_text_frame = False) {
-        validateMessageAndGetSchema(\msg, \headers, raw_text_frame);
+    validateMessage(reference<auto> msg, reference<hash<auto>> headers, bool raw_text_frame = False,
+            bool received = False) {
+        validateMessageAndGetSchema(\msg, \headers, raw_text_frame, received);
     }
 
     #! Validates a message and returns its unique matching message schema
@@ -1710,6 +1756,8 @@ public class OperationObject inherits ObjectBase {
         @param headers reference to the headers; updated only after successful validation
         @param raw_text_frame when @ref True and \a msg is a string, parses JSON text frames according to each
         candidate message's \c contentType and payload schema without replacing the wire text
+        @param received if the message was received: it is checked as it is on the wire and not changed (since
+        AsyncApi 1.13)
 
         @return the matching message schema, or NOTHING if the operation has no messages
 
@@ -1726,7 +1774,7 @@ hash<auto> headers = {};
         @endcode
     */
     *MessageObject validateMessageAndGetSchema(reference<auto> msg, reference<hash<auto>> headers,
-            bool raw_text_frame = False) {
+            bool raw_text_frame = False, bool received = False) {
         if (!messages) {
             return;
         }
@@ -1744,9 +1792,10 @@ hash<auto> headers = {};
             try {
                 try {
                     if (is_raw_text) {
-                        msgSchema.validateTextFramePayload(channelName ?? "", operationId ?? "", candidateMsg);
+                        msgSchema.validateTextFramePayload(channelName ?? "", operationId ?? "", candidateMsg,
+                            received);
                     } else {
-                        msgSchema.validatePayload(channelName ?? "", operationId ?? "", \candidateMsg);
+                        msgSchema.validatePayload(channelName ?? "", operationId ?? "", \candidateMsg, received);
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # the headers can still refuse the message
@@ -1757,7 +1806,7 @@ hash<auto> headers = {};
                 }
                 if (candidateHeaders) {
                     hash<auto> check_headers = candidateHeaders;
-                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers);
+                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers, received);
                     candidateHeaders = check_headers;
                 }
             } catch (hash<ExceptionInfo> ex) {
@@ -2309,7 +2358,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         *NotSchemaValue outermost;
         if (!not_value && ((uses_not ?? True) || (serialize && (uses_byte ?? True)))
             && (allOf || oneOf || anyOf || notSchema)) {
-            outermost = new NotSchemaValue(self, serialize, request, value);
+            # the texts of a received value are what they are
+            outermost = new NotSchemaValue(self, serialize && !NotSchemaCheck::isReceivedText(), request, value);
             not_value = outermost;
         }
 
@@ -3201,12 +3251,12 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Validates a message against operations matching the given channel and action
     private validateMessageForAction(string channel, string action, reference<auto> msg,
-            reference<hash<auto>> headers, bool raw_text_frame = False) {
+            reference<hash<auto>> headers, bool raw_text_frame = False, bool received = False) {
         *hash<ExceptionInfo> lastEx;
         foreach hash<auto> op in (operations.pairIterator()) {
             if (op.value.channelName == channel && op.value.action == action) {
                 try {
-                    op.value.validateMessage(\msg, \headers, raw_text_frame);
+                    op.value.validateMessage(\msg, \headers, raw_text_frame, received);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
                     # a check that was ended or that failed says nothing about the message
@@ -3236,17 +3286,17 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Validates an incoming message
     /** @param channel the channel name
-        @param msg reference to the message to validate (may be modified)
+        @param msg reference to the message to validate; it is not changed (see @ref asyncapi_received)
         @param headers the message headers
     */
     validateIncomingMessage(string channel, reference<auto> msg, hash<auto> headers) {
         hash<auto> hdrs = headers;
-        validateMessageForAction(channel, "receive", \msg, \hdrs, False);
+        validateMessageForAction(channel, "receive", \msg, \hdrs, False, True);
     }
 
     #! Validates a message received by a server endpoint using the resolved server perspective
     /** @param channel the channel name
-        @param msg reference to the message to validate
+        @param msg reference to the message to validate; it is not changed (see @ref asyncapi_received)
         @param headers optional message headers
         @param explicit_perspective optional explicit perspective overriding the document mark
         @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
@@ -3258,7 +3308,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             *enum<AsyncApiPerspective> explicit_perspective, bool raw_text_frame = False) {
         if (resolveServerPerspective(explicit_perspective) == AsyncApiPerspective::Client) {
             hash<auto> hdrs = headers;
-            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame);
+            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame, True);
             return;
         }
         if (!raw_text_frame) {
@@ -3266,7 +3316,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             return;
         }
         hash<auto> hdrs = headers;
-        validateMessageForAction(channel, "receive", \msg, \hdrs, True);
+        validateMessageForAction(channel, "receive", \msg, \hdrs, True, True);
     }
 
     #! Validates a message sent by a server endpoint using the resolved server perspective
@@ -3294,7 +3344,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Validates a message received by a client endpoint using the resolved client perspective
     /** @param channel the channel name
-        @param msg reference to the message to validate
+        @param msg reference to the message to validate; it is not changed (see @ref asyncapi_received)
         @param headers optional message headers
         @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
         appropriate without replacing the wire string)
@@ -3305,7 +3355,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             bool raw_text_frame = False) {
         if (resolveClientPerspective() == AsyncApiPerspective::Server) {
             hash<auto> hdrs = headers;
-            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame);
+            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame, True);
             return;
         }
         if (!raw_text_frame) {
@@ -3313,7 +3363,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             return;
         }
         hash<auto> hdrs = headers;
-        validateMessageForAction(channel, "receive", \msg, \hdrs, True);
+        validateMessageForAction(channel, "receive", \msg, \hdrs, True, True);
     }
 
     #! Validates a message sent by a client endpoint using the resolved client perspective

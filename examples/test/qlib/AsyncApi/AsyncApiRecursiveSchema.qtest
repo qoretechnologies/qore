@@ -774,9 +774,9 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
     }
 
     private arrayPromotionTest() {
-        # 1. Non-recursive array<string>, array<array<string>>, and nullable array: null, single value, and
-        #    single value in a list keep exact pre-existing semantics
-        string nonrec_doc = makeDoc({
+        # 1. Non-recursive array<string>, array<array<string>>, and nullable array: null, a single value, and
+        #    a single value in a list are accepted; a received message stays as it came, a sent one gets the lists
+        hash<auto> nonrec_schemas = {
             "O": {
                 "type": "object",
                 "properties": {
@@ -786,7 +786,8 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
                     "opt": {"type": "array", "nullable": True, "items": {"type": "string"}},
                 },
             },
-        }, {"$ref": "#/components/schemas/O"});
+        };
+        string nonrec_doc = makeDoc(nonrec_schemas, {"$ref": "#/components/schemas/O"});
         AsyncApi::AsyncApi3Schema nr = AsyncApi::AsyncApi3Loader::fromString(nonrec_doc, True);
 
         auto v_null = parse_json('{"id": 1, "tags": null}');
@@ -798,14 +799,27 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
 
         auto v_tag = parse_json('{"id": 1, "tags": "x"}');
         nr.validateIncomingMessage("main", \v_tag, {});
-        assertEq({"id": 1, "tags": ("x",)}, v_tag);
+        assertEq({"id": 1, "tags": "x"}, v_tag);
 
         auto v_rows_scalar = parse_json('{"id": 1, "rows": "x"}');
         nr.validateIncomingMessage("main", \v_rows_scalar, {});
-        assertEq({"id": 1, "rows": (("x",),)}, v_rows_scalar);
+        assertEq({"id": 1, "rows": "x"}, v_rows_scalar);
 
         auto v_rows_list = parse_json('{"id": 1, "rows": ["x"]}');
         nr.validateIncomingMessage("main", \v_rows_list, {});
+        assertEq({"id": 1, "rows": ("x",)}, v_rows_list);
+
+        AsyncApi::AsyncApi3Schema nr_sent = AsyncApi::AsyncApi3Loader::fromString(
+            makeDoc(nonrec_schemas, {"$ref": "#/components/schemas/O"}, "send"), True);
+        hash<auto> no_headers = {};
+        v_tag = parse_json('{"id": 1, "tags": "x"}');
+        nr_sent.validateOutgoingMessage("main", \v_tag, \no_headers);
+        assertEq({"id": 1, "tags": ("x",)}, v_tag);
+        v_rows_scalar = parse_json('{"id": 1, "rows": "x"}');
+        nr_sent.validateOutgoingMessage("main", \v_rows_scalar, \no_headers);
+        assertEq({"id": 1, "rows": (("x",),)}, v_rows_scalar);
+        v_rows_list = parse_json('{"id": 1, "rows": ["x"]}');
+        nr_sent.validateOutgoingMessage("main", \v_rows_list, \no_headers);
         assertEq({"id": 1, "rows": (("x",),)}, v_rows_list);
 
         # array<oneOf[array<string>, string]> with single value still reports multiple matches (unchanged)
@@ -850,7 +864,7 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
         });
 
         # 3. Self-referencing array through oneOf and anyOf
-        string self_oneof_doc = makeDoc({
+        hash<auto> self_oneof_schemas = {
             "TreeList": {
                 "type": "array",
                 "items": {
@@ -860,12 +874,17 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
                     ),
                 },
             },
-        }, {"$ref": "#/components/schemas/TreeList"});
+        };
+        string self_oneof_doc = makeDoc(self_oneof_schemas, {"$ref": "#/components/schemas/TreeList"});
         AsyncApi::AsyncApi3Schema so = AsyncApi::AsyncApi3Loader::fromString(self_oneof_doc, True);
         auto so_nothing = NOTHING;
         so.validateIncomingMessage("main", \so_nothing, {});
         auto so_scalar = "ok";
         so.validateIncomingMessage("main", \so_scalar, {});
+        assertEq("ok", so_scalar);
+        AsyncApi::AsyncApi3Schema so_sent = AsyncApi::AsyncApi3Loader::fromString(
+            makeDoc(self_oneof_schemas, {"$ref": "#/components/schemas/TreeList"}, "send"), True);
+        so_sent.validateOutgoingMessage("main", \so_scalar, \no_headers);
         assertEq(("ok",), so_scalar);
         # Inside a real list, "ok" can match both TreeList (via single-value wrap) and string, as in non-recursive oneOf
         auto so_amb_list = ("ok",);
