@@ -23,6 +23,7 @@ public class ClientExceptionInfoLimitsTest inherits QUnit::Test {
         addTestCase("the limit", \limit());
         addTestCase("values of a large information", \values());
         addTestCase("a wrapped exception", \wrapped());
+        addTestCase("other keys", \otherKeys());
         addTestCase("the number of exceptions", \exceptions());
         addTestCase("many levels", \levels());
 
@@ -53,8 +54,8 @@ public class ClientExceptionInfoLimitsTest inherits QUnit::Test {
         assertRegex("^<omitted", info.arg);
         # a value that is not large is given as it is
         assertEq({"small": 1}, info.next.arg);
-        assertEq(long.substr(0, 4096) + "...<truncated>", info.next.desc);
-        assertTrue(info.next.desc.isEncodingValid());
+        # a string is not cut, as what tells that it holds a credential can come after the cut
+        assertEq("<omitted, as it is too large: string of 600000 bytes>", info.next.desc);
         # an error and a description can be of any type
         info = http_get_client_exception_info({"type": "User", "err": l, "desc": l});
         assertRegex("^<omitted", info.err);
@@ -62,12 +63,12 @@ public class ClientExceptionInfoLimitsTest inherits QUnit::Test {
         # a type is what the argument says
         info = http_get_client_exception_info(getException(getException(1) + {"type": long})
             + {"next": getException(l)});
-        assertEq(long.substr(0, 4096) + "...<truncated>", info.arg.type);
+        assertEq("<omitted, as it is too large: string of 600000 bytes>", info.arg.type);
         # a number of a few bytes can have a very long text
         info = http_get_client_exception_info(getException(1e100000000n));
         assertRegex("^<omitted", info.arg);
         assertEq(1e100n, http_get_client_exception_info(getException(1e100n)).arg);
-        # a string that is not valid cannot be cut
+        # the same for a string that is not valid
         info = http_get_client_exception_info(getException(l)
             + {"desc": binary_to_string(<ff> + binary(strmul("x", 300000)))});
         assertRegex("^<omitted", info.desc);
@@ -78,10 +79,10 @@ public class ClientExceptionInfoLimitsTest inherits QUnit::Test {
                 "next": many ?: NOTHING};
         }
         info = http_get_client_exception_info(many);
-        assertRegex("a\\.\\.\\.<truncated>$", info.arg);
-        assertLt(5000, info.arg.size());
-        # a string that is given whole has no note
-        assertEq(strmul("c", 4096), info.err);
+        assertEq("<omitted, as it is too large: string of 200000 bytes>", info.arg);
+        # 17 parts are more than the second limit
+        assertEq("<omitted, as it is too large: string of 4096 bytes>", info.err);
+        assertEq("User", info.type);
         # a long description alone is given whole
         assertEq(long, http_get_client_exception_info(next).desc);
     }
@@ -99,6 +100,59 @@ public class ClientExceptionInfoLimitsTest inherits QUnit::Test {
         info = http_get_client_exception_info(getException({"ex": getException(l), "a": 1}));
         assertEq(1, info.arg.a);
         assertRegex("^<omitted", info.arg.ex.arg);
+
+        # many exceptions can have the same hash with an exception in it
+        hash<auto!> many = map {"k" + $1: $1}, xrange(30000);
+        many.ex = inner;
+        info = http_get_client_exception_info(getException(many));
+        assertEq(many - "ex", info.arg - "ex");
+        *hash<auto> ex;
+        for (int i = 0; i < 40; ++i) {
+            ex = getException(many) + {"next": ex};
+        }
+        info = http_get_client_exception_info(ex);
+        int count = 0;
+        *hash<auto> next = info;
+        while (next) {
+            ++count;
+            assertEq("<omitted, as it is too large: hash of 30000 keys>", next.arg.info);
+            assertEq("ERR", next.arg.ex.err);
+            next = next.next;
+        }
+        assertEq(40, count);
+
+        # the same for keys that are long
+        many = {strmul("k", 2000000): 1, "ex": inner};
+        assertEq(many - "ex", http_get_client_exception_info(getException(many)).arg - "ex");
+        ex = NOTHING;
+        for (int i = 0; i < 40; ++i) {
+            ex = getException(many) + {"next": ex};
+        }
+        info = http_get_client_exception_info(ex);
+        assertEq("<omitted, as it is too large: hash of 1 keys>", info.arg.info);
+        assertEq("ERR", info.next.arg.ex.err);
+
+        # an exception after the one that is too large, in each place where there can be one
+        many = map {"k" + $1: $1}, xrange(60000);
+        many.ex = inner;
+        hash<auto> after = getException({"ex": inner, "a": 1});
+        foreach hash<auto> first in ((getException(many), getException(getException(many)),
+                getException({"ex": getException(many)}))) {
+            info = http_get_client_exception_info(first + {"next": after});
+            assertEq({"a": 1}, info.next.arg - "ex");
+            assertEq("ERR", info.next.arg.ex.err);
+        }
+    }
+
+    #! an exception can be a hash with any number of other keys, or none of its own
+    otherKeys() {
+        hash<auto!> ex = map {"k" + $1: $1}, xrange(MaxParts);
+        assertEq({"err": NOTHING}, {} + http_get_client_exception_info(ex) - ("type", "desc", "arg", "next", "file",
+            "line", "endline", "source", "offset", "lang", "callstack"));
+        ex += getException({"small": 1}) + {"next": getException(2)};
+        hash<ExceptionInfo> info = http_get_client_exception_info(ex);
+        assertEq(("User", "ERR", "text", {"small": 1}), (info.type, info.err, info.desc, info.arg));
+        assertEq(2, info.next.arg);
     }
 
     exceptions() {

@@ -31,6 +31,9 @@ public class GetExceptionString inherits QUnit::Test {
         addTestCase("a source exception of any shape", \testSourceException());
         addTestCase("a large argument", \testLargeArgument());
         addTestCase("many exceptions", \testManyExceptions());
+        addTestCase("many large arguments", \testManyLargeArguments());
+        addTestCase("exceptions with many other keys", \testOtherKeys());
+        addTestCase("long keys", \testLongKeys());
         addTestCase("a long call stack", \testLongCallStack());
         addTestCase("numbers", \testNumbers());
         addTestCase("the code for masking", \testMask());
@@ -166,6 +169,123 @@ public class GetExceptionString inherits QUnit::Test {
         assertRegex("source exception omitted: the text is too long$", str);
     }
 
+    #! many exceptions can have the same large argument: it is made to text a limited number of times
+    testManyLargeArguments() {
+        list<auto!> large = map strmul("x", 1000), xrange(1100);
+        *hash<auto> ex;
+        code add = sub (auto arg, int n) {
+            for (int i = 0; i < n; ++i) {
+                ex = getException("d", arg) + {"next": ex};
+            }
+        };
+        string too_long = "<omitted, as its text is too long: list with size 1100>";
+        string too_many = "<omitted, as there are too many large arguments: list with size 1100>";
+        # 8 of them are the limit; a small argument is still given after them, an object is not
+        add(new TestClass(), 1);
+        add("small", 1);
+        # a long number has no size
+        add(1e400000n, 1);
+        # what is in a list or a hash is not looked at any more, as the members of an object in it are not counted
+        add({"o": new TestClass()}, 1);
+        add(large, 8);
+        list<string> l = get_exception_string(ex).split("\nchained exception:\n");
+        assertEq(12, l.size());
+        assertEq((map "User exception: a.q:1 (Qore): ERR: d (arg: " + too_long + ")", xrange(8)), l[0..7]);
+        assertEq("User exception: a.q:1 (Qore): ERR: d (arg: <omitted, as there are too many large arguments: "
+            "hash with size 1>)", l[8]);
+        assertEq("User exception: a.q:1 (Qore): ERR: d (arg: <omitted, as there are too many large arguments: number>)",
+            l[9]);
+        assertEq("User exception: a.q:1 (Qore): ERR: d (arg: \"small\")", l[10]);
+        assertEq("User exception: a.q:1 (Qore): ERR: d (arg: <omitted, as there are too many large arguments: object>)",
+            l[11]);
+        add(large, 4);
+        l = get_exception_string(ex).split("\nchained exception:\n");
+        assertEq(8, (select l, $1.find(too_long) != -1).size());
+        assertEq(4, (select l, $1.find(too_many) != -1).size());
+        # source exceptions are counted with the others
+        ex = NOTHING;
+        add({"ex": getException("source", large), "l": large}, 6);
+        string str = get_exception_string(ex);
+        assertEq(12, (str =~ x/(User exception)/g).size());
+        assertEq(6, (str =~ x/(ERR: source \(arg: <omitted, as)/g).size());
+        assertEq(8, (str =~ x/(omitted, as its text is too long)/g).size());
+        assertEq(4, (str =~ x/(omitted, as there are too many large arguments)/g).size());
+
+        # a hash with many keys beside a source exception
+        hash<auto!> many = map {"k" + $1: $1}, xrange(2000);
+        many.ex = getException("source", NOTHING);
+        ex = NOTHING;
+        add(many, 10);
+        l = get_exception_string(ex).split("\nchained exception:\n");
+        assertEq(10, l.size());
+        for (int i = 0; i < 8; ++i) {
+            assertEq(sprintf("User exception: a.q:1 (Qore): ERR: d (arg: %y); source exception: "
+                "User exception: a.q:1 (Qore): ERR: source", many - "ex"), l[i]);
+        }
+        assertEq("User exception: a.q:1 (Qore): ERR: d (arg: \"<omitted, as there are too many large arguments: "
+            "hash with size 2000>\"); source exception: User exception: a.q:1 (Qore): ERR: source", l[8]);
+        assertEq(l[8], l[9]);
+
+        # one whose text is too long as well is counted once
+        many = map {"k" + $1: strmul("x", 1000)}, xrange(1100);
+        many.ex = getException("source", NOTHING);
+        ex = NOTHING;
+        add(many, 10);
+        l = get_exception_string(ex).split("\nchained exception:\n");
+        assertEq((map $1 < 8 ? "text is too long" : "too many large arguments", xrange(10)),
+            (map $1.find("text is too long") != -1 ? "text is too long"
+                : ($1.find("too many large arguments") != -1 ? "too many large arguments" : $1), l));
+    }
+
+    #! the keys of an argument beside a source exception can be long
+    testLongKeys() {
+        hash<auto> arg = {strmul("k", 300000): 1, "ex": getException("source", NOTHING)};
+        *hash<auto> ex;
+        for (int i = 0; i < 10; ++i) {
+            ex = getException("d", arg) + {"next": ex};
+        }
+        list<string> l = get_exception_string(ex).split("\nchained exception:\n");
+        assertEq((map $1 < 8, xrange(10)), (map $1.size() > 300000, l));
+        assertRegex("\\(arg: \"<omitted, as there are too many large arguments: hash with size 1>\"\\); source "
+            "exception", l[8]);
+        # a large source exception does not count
+        arg = {"a": 1, "ex": getException(strmul("s", 300000), NOTHING)};
+        ex = NOTHING;
+        for (int i = 0; i < 10; ++i) {
+            ex = getException("d", arg) + {"next": ex};
+        }
+        assertEq(10, (get_exception_string(ex) =~ x/(arg: \{a: 1\})/g).size());
+        # a number for the place of an exception is not given, whatever else the exception has
+        ex = getException("d", (map $1, xrange(2000))) + {"file": 5n};
+        assertRegex("^User exception: <unknown>:1 ", get_exception_string(ex));
+        # a short number has the same text with and without a large argument
+        foreach auto v in (1.5n, @inf@n, @nan@n) {
+            foreach auto arg1 in (NOTHING, (map $1, xrange(2000))) {
+                assertRegex(sprintf("^User exception: a\\.q:1 \\(Qore\\): ERR: %s( \\(arg|$)", v),
+                    get_exception_string(getException("d", arg1) + {"desc": v}));
+            }
+        }
+    }
+
+    #! an exception, a source exception and an entry of a call stack can have any number of other keys
+    testOtherKeys() {
+        hash<auto!> many = map {"k" + $1: $1}, xrange(2000);
+        hash<auto> entry = {"type": "user", "file": "b.q", "line": 2, "endline": 3, "lang": "Qore", "function": "f",
+            "source": "s", "offset": 10};
+        hash<auto> ex = getException("d", 1) + {"callstack": (entry,), "source": "t", "offset": 20, "endline": 4};
+        hash<auto> next = ex + {"desc": "next"};
+        hash<auto> source = ex + {"desc": "source"};
+        string str = get_exception_string(ex + {"arg": {"ex": source, "a": 1}, "next": next});
+        assertRegex("f\\(\\) called at", str);
+        assertRegex("b\\.q", str);
+        assertEq(str, get_exception_string(many + ex + {"arg": {"ex": many + source, "a": 1}, "next": many + next,
+            "callstack": (many + entry,)}));
+        # with a number in the entries that are given
+        entry.function = 1e100000000n;
+        assertEq(get_exception_string(ex + {"callstack": (entry,)}),
+            get_exception_string(ex + {"callstack": (many + entry,)}));
+    }
+
     #! a number of a few bytes can have a text of any size, and an error and a description can be of any type
     testNumbers() {
         number n = 1e100000000n;
@@ -179,6 +299,36 @@ public class GetExceptionString inherits QUnit::Test {
         str = get_exception_string(ex);
         assertRegex(omitted + "\\(\\) called at", str);
         assertLt(1000, str.size());
+        # in a longer call stack, the numbers of the entries that are given; all entries are counted
+        hash<auto!> other = {"type": "user", "file": "a.q", "line": 1, "lang": "Qore", "function": "f"};
+        list<auto!> stack = map other, xrange(6000);
+        assertTrue(value_exceeds(stack, 50000));
+        stack[10] = stack[999] = stack[1000] = stack[5000] = entry;
+        ex.callstack = stack;
+        str = get_exception_string(ex);
+        assertEq(1000, (str =~ x/(called at)/g).size());
+        assertEq(2, (str =~ x/(<number>\.\.\.<truncated>\(\) called at)/g).size());
+        assertRegex("\n  \\*\\*\\* 5000 call stack entries omitted$", str);
+
+        # many source exceptions can have the same long call stack: only the entries that are given are looked at, which
+        # takes a small part of the time to copy each entry of the whole call stack for each of them
+        stack = map other, xrange(500000);
+        date start = now_us();
+        int count = 0;
+        foreach hash<auto> i in (stack) {
+            count += i.line;
+        }
+        date pass = now_us() - start;
+        assertEq(500000, count);
+        *hash<auto> chain;
+        for (int i = 0; i < 60; ++i) {
+            chain = getException("d", {"ex": getException("source", NOTHING) + {"callstack": stack}})
+                + {"next": chain};
+        }
+        start = now_us();
+        str = get_exception_string(chain);
+        assertLt(pass.durationMicroseconds() * 40, (now_us() - start).durationMicroseconds());
+        assertGt(10, (str =~ x/(499000 call stack entries omitted)/g).size());
         # any other number is given as it is
         assertRegex(": 1.5$", get_exception_string(getException("", NOTHING) + {"desc": 1.5n}));
         # a string that is not valid is cut as any other in the argument

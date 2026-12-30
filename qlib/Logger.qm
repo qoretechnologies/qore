@@ -8429,10 +8429,13 @@ hash<auto> sub log_get_masked_exception_excerpt(hash<auto> ex, reference<int> te
 # returns the keys of an exception or of an entry of its call stack that its string has; a longer string is masked
 # before it is cut, and only its size is given if "text" has no bytes for it
 hash<auto> sub log_get_exception_head(hash<auto> h, reference<int> text) {
-    # an exception and an entry of its call stack are hashdecl instances, from which no other key can be read
-    h = get_exception_arg_hash(h);
     hash<auto> rv = {};
     foreach string key in (LogExceptionHeadKeys) {
+        # an exception and an entry of its call stack are hashdecl instances, from which no other key can be read; they
+        # are not copied, as the same hash of any size can be used in many places
+        if (!h.hasKey(key)) {
+            continue;
+        }
         auto v = h{key};
         switch (log_type_code(v)) {
             case NT_STRING: {
@@ -8576,8 +8579,11 @@ string sub log_get_masked_exception_text(auto value) {
 
     A hash that is a pair with a sensitive name (see @ref log_mask_value()) is found before it is cut, so its value
     is masked also when the cut drops its name; the name keys are compared without regard to case.  This check fails
-    closed to bound its work: in a hash of more than 256 keys, or with a name of more than 256 characters, the value
-    keys (\c value, \c values, \c val, \c data and \c content) are masked.
+    closed to bound its work: in a hash of more than 256 keys or about 2.5 MB of keys and values, or with
+    a name of more than 256 characters, the value keys (\c value, \c values, \c val, \c data and \c content) are
+    masked.  The masking in a request context (its \c query_log_mask key) applies whole if it has at most 32 parts (see
+    @ref value_exceeds()), and it then counts as one element of the hash that is masked.  If it is larger, only the path
+    of a request target in the context is given, and nothing of a path that is not plain text.
 
     @par Example:
     @code{.py}
@@ -8609,6 +8615,10 @@ auto sub log_get_masked_excerpt_of_large(auto value) {
 # in place of the names of query parameters: the names are not known, see log_mask_excerpt_target(); a request context
 # adds its names to it
 const LogExcerptNames = {"\n": True};
+# the most parts of the masking in a request context that an excerpt has whole; see value_exceeds()
+const LogExcerptMaxQueryLogMaskParts = 32;
+# in place of a larger masking in a request context: all values are masked, and the names are those of LogExcerptNames
+const LogExcerptQueryLogMask = {"mode": LogQueryMasking::MaskAll, "names": "\n"};
 
 # masks a request target for which the names of the sensitive parameters are not known: only a path of plain text is
 # given, without anything that can be a name with a value or an encoded character, and nothing after it
@@ -8629,7 +8639,8 @@ auto sub log_get_masked_excerpt_text(auto value, LogQueryMasking query_mode, ref
         # it has fewer than LogMaskMaxParts parts, so it is masked whole
         auto masked = log_mask_value_intern(log_get_excerpt(value, \budget, \text, mask_size,
             LoggerUtil::MaxSummaryElements), depth, LogUrlKeyKind::None, False, query_mode, names);
-        # the masked excerpt has at most LogExcerptMaxElements elements, with the messages of omitted elements
+        # the masked excerpt has at most LogExcerptMaxElements elements, with the messages of omitted elements, but for
+        # the masking in a request context
         budget = LogExcerptMaxElements * 2;
         int cut = LogExcerptCut;
         return log_get_excerpt(masked, \budget, \cut, LoggerUtil::MaxSummaryLogStringSize,
@@ -8664,6 +8675,8 @@ int sub log_type_code(auto v) {
 const LogExcerptMaskSize = 1024;
 # the bytes of all longer strings of an excerpt that are masked
 const LogExcerptMaxText = 256 * 1024;
+# the bytes of a key name of an excerpt that count as another element
+const LogExcerptKeySize = 16 * 1024;
 # the most parts of a number of an excerpt; see value_exceeds()
 const LogExcerptMaxNumberParts = 4;
 # in place of the bytes that are left: the strings are masked already, and are cut
@@ -8707,13 +8720,25 @@ auto sub log_get_excerpt(auto v, reference<int> budget, reference<int> text, int
             int count = 0;
             # a pair is found in the whole hash, before it is cut: the cut can drop its name
             bool pair = log_is_sensitive_pair_quick(v);
+            # the masking in a request context applies whole, or in the strictest form if it is not small
+            *hash<auto> query_log_mask;
+            if (text != LogExcerptCut && v.hasKey("query_log_mask") && log_type_code(v.query_log_mask) == NT_HASH) {
+                query_log_mask = value_exceeds(v.query_log_mask, LogExcerptMaxQueryLogMaskParts)
+                    ? LogExcerptQueryLogMask
+                    : v.query_log_mask;
+            }
             foreach hash<auto> i in (v.pairIterator()) {
                 if (count == max_elements || budget <= 0) {
                     rv."_info_" = sprintf("%d hash keys omitted", v.size() - count);
                     break;
                 }
                 ++count;
-                --budget;
+                # a long key counts as many elements, as it is copied in each place where the hash is used
+                budget -= 1 + i.key.size() / LogExcerptKeySize;
+                if (query_log_mask && i.key == "query_log_mask") {
+                    rv.query_log_mask = query_log_mask;
+                    continue;
+                }
                 string key = log_get_excerpt_string(i.key, \text, max_string);
                 # nobody can see any more if the value of a key without its name is sensitive
                 bool no_name = text != LogExcerptCut && key != i.key;
@@ -8723,6 +8748,9 @@ auto sub log_get_excerpt(auto v, reference<int> budget, reference<int> text, int
                 rv{key} = (no_name || (pair && log_is_pair_value_key(i.key)))
                     ? "<masked>"
                     : log_get_excerpt(i.value, \budget, \text, max_string, max_elements);
+            }
+            if (query_log_mask && !rv.hasKey("query_log_mask")) {
+                rv.query_log_mask = query_log_mask;
             }
             return rv;
         }
@@ -8774,7 +8802,8 @@ bool sub log_is_loggable_key_name(string key) {
       \c "$", \c "@" or \c ":", without a run of 6 digits or a run of 16 or more letters, digits, \c "_" and
       \c "-" with a digit and a letter (as \c abcd1234-efgh5678), and
       without the prefix of an API key or a token (such as \c "sk-", \c "ghp_", \c "xoxb-", \c "AKIA" or the
-      \c "eyJ" of a JWT); any other name is given as \c "<key of N bytes>"; at most 32 names are given
+      \c "eyJ" of a JWT); any other name is given as \c "<key of N bytes>"; at most 32 names are given, and none if
+      the hash is large (more than about 5000 keys, or 2.5 MB of keys and values)
     - a list gives the number of its elements
     - a string and binary data give their size in bytes
     - any other value gives its type alone, such as \c "int" or \c "date"
@@ -8803,8 +8832,12 @@ public string sub log_get_value_summary(auto value) {
             return "no value";
         case NT_HASH: {
             int count = value.size();
+            if (log_has_many_key_parts(value, LogSummaryMaxKeyParts)) {
+                return sprintf("hash of %d key%s", count, count == 1 ? "" : "s");
+            }
             list<string> names = ();
-            foreach string key in (keys value) {
+            # the names are not made to a list first, as there can be any number of them
+            foreach string key in (value.keyIterator()) {
                 if (names.size() == 32) {
                     push names, "...";
                     break;
@@ -8822,6 +8855,21 @@ public string sub log_get_value_summary(auto value) {
             return sprintf("binary of %d byte%s", value.size(), value.size() == 1 ? "" : "s");
     }
     return typename(value);
+}
+
+# the most parts of the keys and the values of a hash, without what is in its lists and hashes, for its key names to be
+# given; see log_get_value_summary() and value_exceeds()
+const LogSummaryMaxKeyParts = 10000;
+
+# returns True if the keys and the values of a hash, without what is in its lists and hashes, have more parts than
+# given; each key that is read from a hash is copied, and the same hash can be read in many places
+bool sub log_has_many_key_parts(hash<auto> h, int parts) {
+    try {
+        return value_exceeds(h, parts, 1);
+    } catch () {
+        # such as a hash that another thread changes through a weak reference: it is not read
+        return True;
+    }
 }
 
 #! returns a copy of a string with the credentials that URLs in it can carry masked
@@ -8964,14 +9012,19 @@ bool sub log_is_sensitive_pair(hash<auto> h) {
 # the most keys of a hash that log_is_sensitive_pair_quick() checks; see log_get_masked_excerpt()
 const LogPairQuickMaxKeys = 256;
 
+# the most parts of the keys and the values of a hash, without what is in its lists and hashes, whose keys
+# log_is_sensitive_pair_quick() reads: 2.5 MB of keys and values
+const LogPairQuickMaxParts = 10000;
+
 # the most characters of a pair name that log_is_sensitive_pair_quick() checks
 const LogPairQuickMaxName = 256;
 
 # returns True if a hash names a value with a sensitive name, as log_is_sensitive_pair(), with work bounded whatever
-# the size of the hash and of its values, failing closed: a hash with more than LogPairQuickMaxKeys keys, and a name
-# longer than LogPairQuickMaxName characters, are taken as sensitive pairs; see log_get_masked_excerpt()
+# the size of the hash and of its values, failing closed: a hash with more than LogPairQuickMaxKeys keys or
+# LogPairQuickMaxParts parts, and a name longer than LogPairQuickMaxName characters, are taken as sensitive pairs; see
+# log_get_masked_excerpt()
 bool sub log_is_sensitive_pair_quick(hash<auto> h) {
-    if (h.size() > LogPairQuickMaxKeys) {
+    if (h.size() > LogPairQuickMaxKeys || log_has_many_key_parts(h, LogPairQuickMaxParts)) {
         return True;
     }
     foreach string key in (keys h) {

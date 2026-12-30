@@ -2249,9 +2249,9 @@ public *int sub http_parse_content_length(auto value) {
     The information has a limited size, as an exception can have a small argument whose lists and hashes are used in so
     many places that the response would be very large: if it has more than 100,000 parts, as counted by
     @ref Qore::value_exceeds() "value_exceeds()", each type, error code, description and argument of more than 1000
-    parts (of more than 10 parts, if the information is too large then as well) is replaced by a description of it, or
-    a string by its beginning.  At most 100 exceptions are given; in place of any further one, the information says
-    that it was omitted.
+    parts (of more than 10 parts, if the information is too large then as well) is replaced by a description of it with
+    its type, and its size if it has one.  At most 100 exceptions are given; in place of any further one, the
+    information says that it was omitted.
 
     An argument or its \c ex key is taken as the information of an exception if it is a hash with \c err and a
     \c callstack list (as every exception has, also one without a description), or with \c err, \c desc, \c file
@@ -2267,13 +2267,14 @@ public *int sub http_parse_content_length(auto value) {
 */
 public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
     int count = 0;
-    hash<ExceptionInfo> rv = http_get_client_exception_info_intern(ex, NOTHING, \count);
+    int copied = 0;
+    hash<ExceptionInfo> rv = http_get_client_exception_info_intern(ex, NOTHING, \count, \copied);
     foreach int limit in (HttpClientExceptionMaxValueParts) {
-        if (!http_client_value_exceeds(rv, HttpClientExceptionMaxParts)) {
+        if (copied <= HttpClientExceptionMaxParts && !http_client_value_exceeds(rv, HttpClientExceptionMaxParts)) {
             break;
         }
-        count = 0;
-        rv = http_get_client_exception_info_intern(ex, limit, \count);
+        count = copied = 0;
+        rv = http_get_client_exception_info_intern(ex, limit, \count, \copied);
     }
     return rv;
 }
@@ -2282,8 +2283,6 @@ public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
 # second number is for information that is too large with the first one; see http_get_client_exception_info()
 const HttpClientExceptionMaxParts = 100000;
 const HttpClientExceptionMaxValueParts = (1000, 10);
-# the most characters of an error code or a description that is too long
-const HttpClientExceptionMaxString = 4096;
 # the most exceptions in the information of an exception for a client
 const HttpClientExceptionMaxCount = 100;
 
@@ -2304,17 +2303,34 @@ auto sub http_get_client_exception_value(auto v, *int limit) {
     if (!limit || !http_client_value_exceeds(v, limit)) {
         return v;
     }
-    # a string that is not valid cannot be cut
-    if (http_type_code(v) == NT_STRING && v.isEncodingValid()) {
-        string rv = v.substr(0, HttpClientExceptionMaxString);
-        return rv.size() == v.size() ? v : rv + "...<truncated>";
-    }
+    # a string is not cut, as the information can be logged after its credentials are masked: what tells that a text is
+    # a credential can come after the cut
     return sprintf("<omitted, as it is too large: %s>", http_get_value_summary(v));
 }
 
+# returns the parts of the keys of a hash and of its values without what is in lists and hashes, as value_exceeds()
+# counts them, or a number greater than "max" if there are more; the keys are not copied, as the same hash can be used
+# in many places and its keys can be long
+int sub http_get_key_parts(hash<auto> h, int max) {
+    int low = 0;
+    int high = max + 1;
+    while (low < high) {
+        int parts = (low + high) / 2;
+        if (value_exceeds(h, parts, 1)) {
+            low = parts + 1;
+        } else {
+            high = parts;
+        }
+    }
+    return low;
+}
+
 # returns the information of an exception for a client; "limit" is the most parts of each value, if there is a limit,
-# and "count" the number of exceptions that the whole information has; see http_get_client_exception_info()
-hash<ExceptionInfo> sub http_get_client_exception_info_intern(hash<auto> ex, *int limit, reference<int> count) {
+# "count" the number of exceptions that the whole information has, and "copied" the parts of the hashes that are copied
+# into it: no more are copied once they are too many, and the information is then too large; see
+# http_get_client_exception_info()
+hash<ExceptionInfo> sub http_get_client_exception_info_intern(hash<auto> ex, *int limit, reference<int> count,
+        reference<int> copied) {
     if (++count > HttpClientExceptionMaxCount) {
         return <ExceptionInfo>{
             "err": "EXCEPTIONS-OMITTED",
@@ -2322,8 +2338,8 @@ hash<ExceptionInfo> sub http_get_client_exception_info_intern(hash<auto> ex, *in
         };
     }
     # a hash without a type, from which reading any key gives no exception (reading a key that the hashdecl of a
-    # hash does not declare raises one)
-    ex = {} + ex;
+    # hash does not declare raises one); the other keys are not copied, as the same hash can be used in many places
+    ex = map {$1: ex{$1}}, ("err", "desc", "type", "arg", "next"), ex.hasKey($1);
     hash<ExceptionInfo> rv = <ExceptionInfo>{
         "err": http_get_client_exception_value(ex.err, limit),
     };
@@ -2340,15 +2356,29 @@ hash<ExceptionInfo> sub http_get_client_exception_info_intern(hash<auto> ex, *in
         # hashdecl does not declare raises an exception
         if (http_is_exception_info(arg)) {
             # an exception given as the argument
-            arg = http_get_client_exception_info_intern(arg, limit, \count);
+            arg = http_get_client_exception_info_intern(arg, limit, \count, \copied);
         } else if (http_type_code(arg) == NT_HASH && arg.hasKey("ex") && http_is_exception_info(arg.ex)) {
             # an exception wrapped in the argument; the argument is copied to a hash without a type, which takes the
             # exception's information whatever the type of its "ex" member
-            hash<auto!> h = {} + arg;
-            if (limit && http_client_value_exceeds(h - "ex", limit)) {
-                h = {"info": http_get_client_exception_value(h - "ex", limit)};
+            hash<auto!> h;
+            # two parts are the key and the value of the exception in the argument
+            if (limit && value_exceeds(arg, limit + 2, 1)) {
+                h = {"info": sprintf("<omitted, as it is too large: hash of %d keys>", arg.size() - 1)};
+            } else {
+                # asked first, as counting the parts goes through the keys several times; an exception before this one
+                # can have been too large already
+                if (copied > HttpClientExceptionMaxParts
+                        || value_exceeds(arg, HttpClientExceptionMaxParts - copied, 1)) {
+                    copied = HttpClientExceptionMaxParts + 1;
+                    return rv;
+                }
+                copied += http_get_key_parts(arg, HttpClientExceptionMaxParts);
+                h = {} + arg;
+                if (limit && http_client_value_exceeds(h - "ex", limit)) {
+                    h = {"info": http_get_client_exception_value(h - "ex", limit)};
+                }
             }
-            h.ex = http_get_client_exception_info_intern(arg.ex, limit, \count);
+            h.ex = http_get_client_exception_info_intern(arg.ex, limit, \count, \copied);
             arg = h;
         } else {
             arg = http_get_client_exception_value(arg, limit);
@@ -2356,7 +2386,7 @@ hash<ExceptionInfo> sub http_get_client_exception_info_intern(hash<auto> ex, *in
         rv.arg = arg;
     }
     if (http_type_code(ex.next) == NT_HASH) {
-        rv.next = http_get_client_exception_info_intern(ex.next, limit, \count);
+        rv.next = http_get_client_exception_info_intern(ex.next, limit, \count, \copied);
     }
     return rv;
 }

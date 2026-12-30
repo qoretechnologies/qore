@@ -39,6 +39,7 @@ public class LoggerMaskLimitTest inherits QUnit::Test {
         addTestCase("the names of request contexts", \contextNames());
         addTestCase("a URL at the cut of a long description", \descriptionAcrossTheCut());
         addTestCase("a number with a very long text", \numbers());
+        addTestCase("the names of very long keys", \longKeys());
 
         set_return_value(main());
     }
@@ -60,6 +61,85 @@ public class LoggerMaskLimitTest inherits QUnit::Test {
         assertCut(log_mask_value(l), "one part more");
         assertCut(http_like(l), "one part more with a mask object");
         assertCut(log_mask_query_args({"a": l}), "arguments of a request");
+    }
+
+    #! the key names of a hash are given only if its keys can be read without much work
+    longKeys() {
+        string key = strmul("k", 1000000);
+        assertEq("hash of 3 keys: (a, b, <key of 1000000 bytes>)", log_get_value_summary({"a": 1, "b": {}, key: 1}));
+        hash<auto> h = {"a": 1, "b": strmul("x", 2000000), key: 1};
+        assertEq("hash of 3 keys", log_get_value_summary(h));
+        # the size of what is in a hash or a list in the hash does not count
+        assertEq("hash of 1 key: (a)", log_get_value_summary({"a": h}));
+        hash<auto> many = map {$1.toString(): 1}, xrange(30000);
+        assertEq("hash of 30000 keys", log_get_value_summary(many));
+        assertRegex("^hash of 1000 keys: \\(.*\\.\\.\\.\\)$",
+            log_get_value_summary(map {"k" + $1.toString(): 1}, xrange(1000)));
+        # an error code and a description of an exception
+        string str = log_get_masked_exception_string({"type": "User", "err": h, "desc": h, "callstack": ()});
+        assertTrue(str.find("<omitted: hash of 3 keys>") != -1);
+        assertLt(1000, str.size());
+
+        # the entries of the call stacks of many exceptions can all be the same large hash: the keys that are needed are
+        # read without a copy, which takes a small part of the time to copy the hash for each entry
+        hash<auto!> large = {"type": "User", "err": "ERR", "desc": "text", "file": "a.q", "line": 1, "lang": "Qore",
+            "function": "f"} + map {"m" + $1: 1}, xrange(500000);
+        list<auto!> stack = map large, xrange(20);
+        *hash<auto> chain;
+        for (int i = 0; i < 15; ++i) {
+            chain = {"type": "User", "err": "ERR", "desc": "text", "callstack": stack, "next": chain};
+        }
+        date start = now_us();
+        hash<auto> copied = large + {"m0": 2};
+        date copy_time = now_us() - start;
+        assertEq(large.size(), copied.size());
+        start = now_us();
+        str = log_get_masked_exception_string(chain);
+        assertLt(copy_time.durationMicroseconds() * 60, (now_us() - start).durationMicroseconds());
+        assertTrue(str.find("ERR") != -1);
+        remove large;
+        remove copied;
+        remove stack;
+        remove chain;
+
+        # in an excerpt, a hash with a long key uses up the elements, so that it is not read in every place
+        h = {strmul("k", 2000000): 1};
+        str = sprintf("%y", log_get_masked_excerpt((h, h, h)));
+        assertTrue(str.find("<omitted: key 1 of 2000000 bytes>") != -1);
+        assertTrue(str.find("remaining 2 elements omitted") != -1);
+        # the masking in a request context applies also if the excerpt has no room for it or for all its names
+        hash<auto!> ctx = {"path": "/x?custom=" + Secret, "raw_path": "/custom=" + Secret};
+        foreach hash<auto> more in (({strmul("k", 2000000): 1}, (map {"a" + $1: 1}, xrange(25)), {})) {
+            foreach auto names in ("custom", (map "n" + $1, xrange(40)) + "custom") {
+                foreach auto mode in (LogQueryMasking::MaskAll, LogQueryMasking::NameMasked) {
+                    h = ctx + more + {"query_log_mask": {"mode": mode, "names": names}};
+                    str = sprintf("%y", log_get_masked_excerpt(h));
+                    assertEq(-1, str.find(Secret), sprintf("%d keys, %d names, %y", more.size(), names.size(), mode));
+                    assertTrue(str.find("/x?") != -1, "path");
+                }
+            }
+        }
+        # so does a masking with a value that has no short text, or that is not text
+        foreach auto value in (1e1000000n, force_encoding(<ff>.toString("UTF-8"), "UTF-8"),
+                convert_encoding(strmul("n", 300000), "UTF-16")) {
+            str = sprintf("%y", log_get_masked_excerpt(ctx + {"query_log_mask": {"mode": value,
+                "names": ("custom", value)}}));
+            assertEq(-1, str.find(Secret), value.type());
+            assertTrue(str.find("/x?") != -1, value.type());
+        }
+        # a masking that the excerpt has whole is not changed
+        h = {"path": "/x?custom=v1&b=v2", "query_log_mask": {"mode": LogQueryMasking::NameMasked, "names": "custom"}};
+        assertEq("/x?custom=<masked>&b=v2", log_get_masked_excerpt(h).path);
+
+        # an ordinary upload keeps its form
+        assertEq({"filename": "a.pdf", "data": "binary data (600000 bytes)"},
+            log_get_masked_excerpt({"filename": "a.pdf", "data": binary(strmul("x", 600000))}));
+        # a very large hash is not looked through for the name of a pair: the value is masked
+        h = {"value": "v1", "other": "v2", strmul("k", 3000000): 1};
+        str = sprintf("%y", log_get_masked_excerpt(h));
+        assertEq(-1, str.find("v1"));
+        assertTrue(str.find("v2") != -1);
+        assertTrue(sprintf("%y", log_get_masked_excerpt(h - "other" - strmul("k", 3000000))).find("v1") != -1);
     }
 
     #! the masking of a mask object
