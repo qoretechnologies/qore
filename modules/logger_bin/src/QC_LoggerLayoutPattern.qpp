@@ -56,7 +56,7 @@
     |\c %%r|Used to output the number of milliseconds elapsed from the construction of the layout until the creation of the logging event, option may specify @ref Qore::sprintf() "sprintf()"() format, e.g. \c "%.3d"
     |\c %%t|Used to output the thread id that generated the logging event, option may specify @ref Qore::sprintf() "sprintf()"() format, e.g. \c "%.3d"
     |\c %%u|Used to output logging event unique id, option may specify @ref Qore::sprintf() "sprintf()"() format, e.g. \c "%.3d"
-    |\c %%x|Used to output exception string using \c Util::get_exception_string()
+    |\c %%x|Used to output the exception of the logging event as a string, or an empty string if it has none; the string has the form of that of \c get_exception_string() in the \c Util module, which the program does not need; no function of the program makes this text, and objects are given with their public members only
     |\c %%|The literal percent sign. \c "%%" will print a \c "%" sign
 
     The hostname, the PID and the values of environment variables are information about the host, which code
@@ -85,6 +85,9 @@ qclass LoggerLayoutPattern [ns=Qore::Logger; arg=QoreLoggerLayoutPattern* llp; v
 //! Creates the object
 /**
     @param pattern the logger layout pattern
+
+    @throw LOGGER-ERROR when the pattern is invalid or has a field with a minimum width that is too large
+    @throw INVALID-ENCODING when the text of the pattern before or after a field is not valid in its encoding
 */
 LoggerLayoutPattern::constructor(string pattern = "%r [%t] %p %c - %m%n") {
     ReferenceHolder<QoreLoggerLayoutPattern> llp(new QoreLoggerLayoutPattern(self), xsink);

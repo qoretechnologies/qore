@@ -2492,6 +2492,12 @@
       previously crashed (issue #9232)
     - the \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
       (\c %%E instead of \c %%E{NAME}) formats as an empty string instead of crashing the process.
+    - the \c %%x field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" formats an exception without
+      the @ref utilintro "Util" module as well, calls no function of the program that logs, and shows objects with
+      their public members only
+    - a @ref Qore::Logger::LoggerPattern "LoggerPattern" can have non-ASCII text before a field, counts the minimum
+      width of a field in characters, and raises \c LOGGER-ERROR for a larger minimum width than
+      @ref Qore::sprintf() "sprintf()" accepts
     - if @ref exception_memory "allocation fails" while the declarations of a user module are merged into a %Program,
       the %Program gets none of them and can load that module again; it got a part of them and took the module for
       loaded (<a href="https://github.com/qoretechnologies/qore/issues/9292">issue 9292</a>)

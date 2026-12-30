@@ -43,6 +43,7 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreFormatPublicMembers.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreAllocFailure.h"
 #ifdef QORE_HAVE_ALLOC_TRACKING
@@ -6328,7 +6329,7 @@ bool qore_object_private::callerReadsNonPublicMembersIntern() const {
 }
 
 QoreHashNode* qore_object_private::copyDataForCaller(ExceptionSink* xsink, bool throw_exception) const {
-    if (callerReadsNonPublicMembers()) {
+    if (!QoreFormatPublicMembersHelper::active() && callerReadsNonPublicMembers()) {
         return copyData(xsink, throw_exception);
     }
     QoreSafeVarRWReadLocker sl(rml);
