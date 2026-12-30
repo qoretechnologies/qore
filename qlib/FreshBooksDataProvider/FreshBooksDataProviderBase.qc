@@ -342,7 +342,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(ex, \retries, method)) {
                     continue;
                 }
                 rethrow;
@@ -367,8 +367,9 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @param retries reference to retry counter
         @return True if the request should be retried
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # Retry on certain socket errors
