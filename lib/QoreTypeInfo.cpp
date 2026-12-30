@@ -17135,7 +17135,7 @@ static bool qore_retype_element_accepted(QoreValue& v, const QoreTypeInfo* elem_
     // A retype made by the check of a store that holds an lvalue lock runs under the store's probe, which records the
     // reference instead, and the store binds it after it has released the lock (qore#7377, qore#7391)
     if (v.getType() != NT_REFERENCE && !v.isEnum()
-            && (rv == QTI_IDENT || (rv != QTI_NOT_EQUAL && QoreTypeInfo::superSetOf(elem_ti, v.getTypeInfo())))) {
+            && rv != QTI_NOT_EQUAL && QoreTypeInfo::storesListElementUnchecked(elem_ti, v.getTypeInfo(), v)) {
         return true;
     }
     if (key) {
@@ -18299,6 +18299,33 @@ qore_type_result_e QoreTypeInfo::runtimeTypeMatch(const QoreTypeInfo* typeInfo, 
     return rc;
 }
 
+//! Returns true if \a target contains all values of \a source, taking date subtypes and nested container value
+//! types into account (qore#10115): superSetOf() compares signatures, which do not distinguish date<absolute>,
+//! date<relative>, and plain date
+static bool qore_common_type_contains(const QoreTypeInfo* target, const QoreTypeInfo* source) {
+    if (!QoreTypeInfo::superSetOf(target, source)) {
+        return false;
+    }
+    if (int target_sub = QoreTypeInfo::getDateSubtype(target)) {
+        if (target_sub != QoreTypeInfo::getDateSubtype(source)) {
+            return false;
+        }
+    }
+    if (const QoreTypeInfo* tv = QoreTypeInfo::getReturnComplexHashOrNothing(target)) {
+        const QoreTypeInfo* sv = QoreTypeInfo::getReturnComplexHashOrNothing(source);
+        return !sv || tv == autoTypeInfo || tv == autoNoNarrowTypeInfo || qore_common_type_contains(tv, sv);
+    }
+    if (const QoreTypeInfo* tv = QoreTypeInfo::getReturnComplexListOrNothing(target)) {
+        const QoreTypeInfo* sv = QoreTypeInfo::getReturnComplexListOrNothing(source);
+        return !sv || tv == autoTypeInfo || tv == autoNoNarrowTypeInfo || qore_common_type_contains(tv, sv);
+    }
+    if (const QoreTypeInfo* tv = QoreTypeInfo::getReturnComplexSoftListOrNothing(target)) {
+        const QoreTypeInfo* sv = QoreTypeInfo::getReturnComplexSoftListOrNothing(source);
+        return !sv || tv == autoTypeInfo || tv == autoNoNarrowTypeInfo || qore_common_type_contains(tv, sv);
+    }
+    return true;
+}
+
 bool QoreTypeInfo::matchCommonType(const QoreTypeInfo*& ctype, const QoreTypeInfo* ntype) {
     // issue #3005: if the first element had no type, then there is no common type
     if (!ctype || ctype == anyTypeInfo) {
@@ -18330,15 +18357,16 @@ bool QoreTypeInfo::matchCommonType(const QoreTypeInfo*& ctype, const QoreTypeInf
     }
 
     // ctype |* *ctype -> *ctype
-    // if the new type is a superset of the existing common type, then use the new type
-    if (ntype->superSetOf(ctype)) {
+    // if the new type is a true superset of the existing common type (respecting date subtypes and nested container
+    // value types), then use the new type
+    if (qore_common_type_contains(ntype, ctype)) {
         ctype = ntype;
         return true;
     }
     // The existing common type can already contain the new type, for example
     // *hash<Info> followed by hash<Info>. Preserve it before rejecting types
     // with multiple return alternatives; folding must work in either order.
-    if (ctype->superSetOf(ntype)) {
+    if (qore_common_type_contains(ctype, ntype)) {
         return true;
     }
 
