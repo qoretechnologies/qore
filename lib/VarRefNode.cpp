@@ -373,12 +373,6 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         if (ref.id && ref.id->isAssigned()) {
             parse_context.analysis.setFlag(QoreParseAnalysis::DefinitelyAssigned);
         }
-        // NOTE: Don't set analysis.narrowed_type here - use parse_context.typeInfo from parseGetTypeInfo() instead
-        // Setting it here creates stale cached information that doesn't reflect post-merge narrowing state
-    }
-
-    if (parse_context.analysis.narrowed_type) {
-        parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);
     }
 
     // the assignment state of the variable at this read (qore#5937); the parse is one forward pass, so a read is
