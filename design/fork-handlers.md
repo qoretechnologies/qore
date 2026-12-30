@@ -691,6 +691,9 @@ Besides the locks:
   gates of synchronized code report it (see "What the child repairs").
 - The internal mutex of a `Mutex`, an `RWLock` or a `Gate` (`AbstractSmartLock::asl_lock`), which a thread holds for a
   few instructions: a plain mutex records no holder.
+- A lock that the signal thread holds, when native code calls the C library's `fork()` in a Qore signal handler and
+  starts a new signal thread in the child: both have TID 0 and the same generation, so the child takes the lock for its
+  own.  Qore's `fork()` is refused in a signal handler.
 - A wait for something that only a thread of the parent would have done (`Condition::wait()`, `Queue::get()`,
   `Counter::waitForZero()`): it cannot be told apart from a wait for something that is still to come, and lasts for ever
   or until its timeout.

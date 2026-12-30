@@ -42,9 +42,11 @@ class LockVanishedHolderTest inherits QUnit::Test {
         addTestCase("Mutex", \mutexTest());
         addTestCase("RWLock held for writing", \writeLockTest());
         addTestCase("RWLock held for reading", \readLockTest());
+        addTestCase("RWLock held for reading by the forking thread, too", \secondReaderTest());
         addTestCase("Gate", \gateTest());
         addTestCase("synchronized method", \synchronizedTest());
         addTestCase("locks of the forking thread", \ownLocksTest());
+        addTestCase("a deadlock of threads of the child", \deadlockTest());
         addTestCase("a child of the child", \grandchildTest());
         addTestCase("waiting threads of the parent take no wake-up", \waitersTest());
         addTestCase("Condition: waiting threads of the parent take no wake-up", \conditionTest());
@@ -205,6 +207,33 @@ class LockVanishedHolderTest inherits QUnit::Test {
         }));
     }
 
+    #! the read lock of the forking thread goes on in the child, beside the one of a thread that does not exist there
+    secondReaderTest() {
+        RWLock l();
+        l.readLock();
+        on_exit l.readUnlock();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            l.readLock();
+            on_exit l.readUnlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            l.readUnlock();
+            string rv = runCode(sub () { l.readUnlock(); });
+            if (rv !~ /^LOCK-ERROR/) {
+                return "released twice: " + rv;
+            }
+            if (*string err = checkRefused("RWLock read", {
+                "writeLock": sub () { l.writeLock(); },
+                "writeLock with a timeout": sub () { l.writeLock(LongTimeout); },
+            })) {
+                return err;
+            }
+            # taken again, as the code of the parent releases it at the end of the test
+            l.readLock();
+        }));
+    }
+
     gateTest() {
         Gate g();
         assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
@@ -292,6 +321,39 @@ class LockVanishedHolderTest inherits QUnit::Test {
         };
         assertEq("ok", forkChild(check));
         assertEq("ok", forkChild(string sub () { return forkChild(check); }));
+    }
+
+    #! two threads of the child that wait for each other are still found, also beside a lock whose holder does not exist
+    deadlockTest() {
+        Mutex vanished();
+        Mutex a();
+        Mutex b();
+        assertEq("ok", forkWhileHeld(sub (Queue ready, Counter release) {
+            vanished.lock();
+            on_exit vanished.unlock();
+            ready.push(True);
+            release.waitForZero();
+        }, *string sub () {
+            Queue ready();
+            Queue result();
+            a.lock();
+            background sub () {
+                b.lock();
+                ready.push(True);
+                string rv = runCode(sub () { a.lock(); a.unlock(); });
+                b.unlock();
+                result.push(rv);
+            }();
+            ready.get(LongTimeout);
+            # the thread that waits last gets the error and releases its lock, so that the other one goes on
+            string mine = runCode(sub () { b.lock(); b.unlock(); });
+            a.unlock();
+            list<string> all = (mine, result.get(LongTimeout));
+            if ((select all, $1 == "ok").size() != 1 || (select all, $1 =~ /^THREAD-DEADLOCK/).size() != 1) {
+                return sprintf("%y", all);
+            }
+            return checkRefused("beside them", {"lock": sub () { vanished.lock(); }});
+        }));
     }
 
     grandchildTest() {

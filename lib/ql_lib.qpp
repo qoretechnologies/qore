@@ -1247,7 +1247,8 @@ if (pid = fork()) {
       that another thread was using at that moment cannot be used in the child
     - a @ref Qore::Thread::Mutex "Mutex", an @ref Qore::Thread::RWLock "RWLock", a @ref Qore::Thread::Gate "Gate" or the
       lock of a @ref synchronized "synchronized" method that another thread held at that moment is never released in the
-      child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once.  The locks that the
+      child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once, unless another thread
+      was just taking or releasing the lock at that moment, when the child can wait for it for ever.  The locks that the
       thread that called fork() holds are held by it in the child as well
     - a @ref Qore::Thread::Queue "Queue" can be used in the child, unless another thread was inside one of its methods
       other than in a wait at that moment; the threads of the parent that waited for it do not exist in the child, and a
