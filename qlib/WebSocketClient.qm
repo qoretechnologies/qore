@@ -553,6 +553,15 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects()
       "WebSocketClientDataProviderBase::updateConnectionObjects()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - the connection of a client that is lent to sandboxed code runs for the owner of the client over HTTP/1.1, HTTP/2
+      and HTTP/3: a time limit of the call that connected no longer ends it, and the callbacks, the heartbeat and the
+      automatic reconnects have the rights of the owner; the connection of a client that sandboxed code
+      created ends up to one second before the time limit of the call that connected (see
+      @ref websocketclient_call_limits)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - the end of a connection is reported to the owner of the client also if the time limit of the sandboxed code that
+      disconnects is over
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section wsc_v2_25 v2.25
     - AsyncAPI validation honors the document's \c x-qore-perspective mark (swapping \c send and \c receive when
@@ -570,15 +579,6 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       @ref WebSocketClient::WebSocketClientWithSerialization::getStopCall() "getStopCall()" and
       @ref WebSocketClient::WebSocketClientWithSerialization::isNeeded() "isNeeded()" for objects that keep a client
       and are lent
-      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
-    - the connection of a client that is lent to sandboxed code runs for the owner of the client over HTTP/1.1, HTTP/2
-      and HTTP/3: a time limit of the call that connected no longer ends it, and the callbacks, the heartbeat and the
-      automatic reconnects have the rights of the owner; the connection of a client that sandboxed code
-      created ends up to one second before the time limit of the call that connected (see
-      @ref websocketclient_call_limits)
-      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
-    - the end of a connection is reported to the owner of the client also if the time limit of the sandboxed code that
-      disconnects is over
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section wsc_v2_24 v2.24
