@@ -42,6 +42,9 @@ sub host_raise_interrupted(string path, auto arg) {
 
 #! an object that is referenced weakly
 class HostPathScrubObject {
+    public {
+        auto back;
+    }
 }
 
 #! a function of the host that raises two errors, one chained to the other; it interrupts as the one above
@@ -1207,6 +1210,18 @@ sub catch_chain(string path, auto arg, auto next_arg) {
         hash<auto> self_ref = {"path": host_file, "a": {}, "b": {}};
         self_ref.a := self_ref;
         self_ref.b := self_ref;
+        # a list with a weak reference to itself, and a hash that a value in it leads back to
+        list<auto> self_list = (host_file, ());
+        self_list[1] := self_list;
+        hash<auto!> outer = {"path": host_file, "in": {"path": host_file, "back": {}}};
+        outer."in".back := outer;
+        # an object with a member that leads back to the value that the object is in
+        HostPathScrubObject lead();
+        hash<auto!> by_object = {"path": host_file, "o": lead};
+        lead.back = by_object;
+        on_exit {
+            remove lead.back;
+        }
 
         foreach hash<auto> m in (Modes.pairIterator()) {
             Program p = borrower(m.value);
@@ -1214,6 +1229,15 @@ sub catch_chain(string path, auto arg, auto next_arg) {
             assertEq({"n": 0, "h": NOTHING, "l": NOTHING, "clean": NOTHING, "list": (NOTHING, 4)}, ex.arg, m.key);
             ex = p.callFunction("catch_text", "x", self_ref);
             assertEq({"path": "secret.dat", "a": NOTHING, "b": NOTHING}, ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", self_list);
+            assertEq(("secret.dat", NOTHING), ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", outer);
+            assertEq({"path": "secret.dat", "in": {"path": "secret.dat", "back": NOTHING}}, ex.arg, m.key);
+            # the object is given as it is: its members are not read
+            ex = p.callFunction("catch_text", "x", by_object);
+            assertEq("secret.dat", ex.arg.path, m.key);
+            assertEq(get_object_unique_hash(lead), get_object_unique_hash(ex.arg.o), m.key);
+            assertEq(host_file, lead.back.path, m.key);
             # a weak reference to an object stays
             ex = p.callFunction("catch_text", "x", with_object);
             assertEq("secret.dat", ex.arg.path, m.key);
