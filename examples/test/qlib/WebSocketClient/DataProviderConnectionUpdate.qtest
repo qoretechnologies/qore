@@ -131,6 +131,8 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         addTestCase("another provider gets the client during its start", \passedOnTest());
         addTestCase("a copy starts the client", \copiedStartTest());
         addTestCase("the thread that starts a replaced client is cancelled", \cancelledStartTest());
+        addTestCase("three threads change a copy", \copyChangesTest());
+        addTestCase("a copy is changed after the original was deleted", \copyWithoutOriginalTest());
         set_return_value(main());
     }
 
@@ -354,6 +356,58 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
                 assertEq((False, True), (second.open, third.open), how);
             }
         }
+    }
+
+    #! The changes of a copy do not run side by side, also if one waits already when the copy gets a state of its own
+    copyChangesTest() {
+        TestProvider provider(new OfflineClient());
+        TestProvider copied = provider.copy();
+        list<OfflineClient> clients = (new OfflineClient(), new OfflineClient(), new OfflineClient());
+        foreach OfflineClient client in (clients) {
+            client.asked = new Queue();
+        }
+        Queue results();
+        code change = sub (OfflineClient client) {
+            try {
+                copied.updateConnectionObjects(client, client);
+                results.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err + ": " + ex.desc);
+            }
+        };
+        # each change stops where it asks for the call that stops its new client
+        background change(clients[0]);
+        clients[0].asked.get(HangGuard);
+        background change(clients[1]);
+        # the second one is to wait for the lock; if it is late, the test only finds less
+        usleep(200ms);
+        clients[0].go.dec();
+        clients[1].asked.get(HangGuard);
+        background change(clients[2]);
+        assertThrows("QUEUE-TIMEOUT", \clients[2].asked.get(), 300ms);
+        clients[1].go.dec();
+        clients[2].asked.get(HangGuard);
+        clients[2].go.dec();
+        assertEq(("done", "done", "done"), (map results.get(HangGuard), clients));
+        assertEq(True, copied.current() === clients[2]);
+        assertEq((1, 1, 0), (map $1.disconnects, clients));
+    }
+
+    #! The first change of a copy also completes if only the copy has the lock of the original
+    copyWithoutOriginalTest() {
+        TestProvider provider(getLiveClient());
+        TestProvider copied = provider.copy();
+        delete provider;
+        list<OfflineClient> clients = (getLiveClient(), getLiveClient());
+        foreach OfflineClient client in (clients) {
+            copied.updateConnectionObjects(client, client);
+            assertTrue(copied.current() === client);
+            assertEq((1, True), (client.connects, client.open));
+        }
+        # the copy has a client of its own since the first change
+        assertEq((1, False), (clients[0].disconnects, clients[0].open));
+        delete copied;
+        assertEq((1, False), (clients[1].disconnects, clients[1].open));
     }
 
     #! A cancelled thread disconnects the client as well

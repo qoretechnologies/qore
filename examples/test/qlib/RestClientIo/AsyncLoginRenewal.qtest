@@ -309,6 +309,25 @@ class EagerClient inherits RestClientIo::RestClientIo {
     }
 }
 
+#! A client that is deleted while an asynchronous request asks it if its login can be renewed
+class DeletedClient inherits RestClientIo::RestClientIo {
+    public {
+        Counter asked(1);
+        Counter deleted(1);
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+        Counter gone = deleted;
+        asked.dec();
+        gone.waitForZero(60s);
+        # a deleted object is passed as no value
+        return SandboxManager::isFromRestrictedProgram(self);
+    }
+}
+
 #! A client that ends the report of its login when another thread has just started to renew the login
 class NextRenewalClient inherits RestClientIo::RestClientIo {
     constructor(hash<auto> opts) : RestClientIo(opts) {
@@ -448,6 +467,7 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             addTestCase("a client that is deleted while it renews its login, time limit " + limit, \deleteTest(),
                 limit);
         }
+        addTestCase("a client that is deleted while a request uses it", \deleteInUseTest());
         addTestCase("requests that wait do not wait for the update_options callback", \callbackTest());
         addTestCase("a login is reported when another thread renews it right after that", \nextRenewalTest());
         foreach string how in (("refused", "structured", "raised", "other", "repeated")) {
@@ -483,9 +503,10 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         addTestCase("a borrower and the owner set token URLs in turn", \borrowedTurnsTest());
         addTestCase("a borrower sets another token URL and the one before", \borrowedOptionTest(),
             ({"oauth2_token_url": "http://127.0.0.1:1/token"}, True));
-        foreach list<auto> args in ((("before", True), ("before", False), ("after", True))) {
-            addTestCase(sprintf("code that was lent the client sets a token URL %s it is read%s", args[0],
-                args[1] ? "" : ", after a token"), \borrowedUrlTest(), args);
+        foreach list<auto> args in ((("before", True), ("before", False), ("after", True), ("before", True, True))) {
+            addTestCase(sprintf("code that was lent the client sets a token URL %s it is read%s%s", args[0],
+                args[1] ? "" : ", after a token", args[2] ? ", with a call reference that a module calls" : ""),
+                \borrowedUrlTest(), args);
         }
         addTestCase("the methods of the module take only its own calls", \accessTest());
         set_return_value(main());
@@ -799,7 +820,8 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             RestClientIo::RestClientIo client = getClient(url, {"timeout": 1500});
             # the request ends with its own time limit, which includes the renewal
             assertEq("HTTPCLIENT-TIMEOUT", getResult(client.restGetAsync("/api")).err);
-            # the refresh token was not used up: the next request renews
+            # the refresh token was not used up: the next request renews; it is not to depend on the load of the host
+            client.setTimeout(60s);
             assertEq({"body": {"ok": True, "path": "api"}}, getResult(client.restGetAsync("/api")));
         });
         assertEq(("refresh-0", "refresh-0"), server.getTokenRequests());
@@ -925,6 +947,28 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             }
         });
         assertEq(1, server.getTokenRequests().size());
+    }
+
+    #! The caller gets the reason, and not the error that the deleted client causes in the request
+    deleteInUseTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            *DeletedClient client = cast<DeletedClient>(getClient(url, NOTHING, "DeletedClient"));
+            Counter deleted = client.deleted;
+            RestClientIo::RestFuture f = client.restGetAsync("/api");
+            assertEq(0, client.asked.waitForZero(30s));
+            delete client;
+            deleted.dec();
+            hash<ExceptionInfo> ex;
+            try {
+                f.get(30s);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("OBJECT-ALREADY-DELETED", ex.err);
+            assertRegex("REST client was deleted", ex.desc);
+        });
+        assertEq(0, server.getTokenRequests().size());
     }
 
     callbackTest() {
@@ -1633,7 +1677,7 @@ sub set_opts(object client, hash<auto> opts) {
         });
     }
 
-    borrowedUrlTest(string when, bool first) {
+    borrowedUrlTest(string when, bool first, *bool by_module) {
         TokenServer server();
         TokenServer other();
         run(server, sub (string url) {
@@ -1647,7 +1691,27 @@ sub set_opts(object client, hash<auto> opts) {
                 sm.setNetworkDefaultPolicy(True);
                 p.setSandboxManager(sm);
                 p.parse("%modern
+%requires QUnit
 %requires RestClientIo
+class Caller inherits QUnit::Test {
+    constructor() : Test('caller', '1.0', ('-q',)) {
+    }
+
+    # the module calls the reference, and reports with an exception that the call raised none
+    act(code reference_to_call, hash<auto> opts) {
+        try {
+            assertThrows('NONE', reference_to_call, opts);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != 'TEST-EXCEPTION') {
+                rethrow;
+            }
+        }
+    }
+}
+sub set_url_by_module(object client, string url) {
+    Caller caller();
+    caller.act(\\client.setOAuth2Options(), {'oauth2_token_url': url});
+}
 sub set_token(object client) {
     client.setToken('Bearer', 'borrowed');
 }
@@ -1662,7 +1726,8 @@ sub set_url(object client, string url) {
                         if (!first) {
                             p.callFunction("set_token", client);
                         }
-                        p.callFunction("set_url", client, other_url + "/oauth/token");
+                        p.callFunction(by_module ? "set_url_by_module" : "set_url", client,
+                            other_url + "/oauth/token");
                     }();
                     q.get(30s);
                 };

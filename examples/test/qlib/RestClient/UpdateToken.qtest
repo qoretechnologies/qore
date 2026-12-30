@@ -12,6 +12,8 @@
 %requires RestClientIo
 %requires FreshsalesRestClient
 %requires BigCommerceRestClient
+%requires RestSchemaDataProvider
+%requires EmpathicBuildingDataProvider
 %requires json
 
 %exec-class UpdateTokenTest
@@ -192,6 +194,55 @@ class HeaderStepClient inherits RestClient::RestClient {
     }
 }
 
+#! A client that runs one step after the other when a token is about to be put in the headers
+class HeaderStepsClient inherits RestClient::RestClient {
+    public {
+        list<code> steps = ();
+        #! called once when the headers were changed after a step
+        *code after_step;
+        #! called once before the value of the header is made
+        *code before_value;
+    }
+
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+
+    private string getTokenHeaderValue(string token_type, string token) {
+        if (*code step = remove before_value) {
+            step();
+        }
+        return RestClient::RestClient::getTokenHeaderValue(token_type, token);
+    }
+
+    addDefaultHeaders(hash<auto> h) {
+        # also called in the constructor of the parent class
+        if (h.Authorization && steps && (*code step = shift steps)) {
+            step();
+        }
+        RestClient::RestClient::addDefaultHeaders(h);
+        if (*code step = remove after_step) {
+            step();
+        }
+    }
+}
+
+#! A library module (QUnit) calls the given reference for this class
+class ReferenceCaller inherits QUnit::Test {
+    constructor() : Test("caller", "1.0", ("-q",)) {
+    }
+
+    #! The calls raise no exception, which the module reports with one
+    act(code reference_to_call, list<auto> args) {
+        try {
+            assertThrows("NONE", reference_to_call, args);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "TEST-EXCEPTION") {
+                rethrow;
+            }
+        }
+    }
+}
+
 #! The same with a step after the token was set (a client of this class shares no login)
 class LaterHeaderStepClient inherits HeaderStepClient {
     public {
@@ -249,6 +300,20 @@ class AgingUpdateFreshsalesClientIo inherits FreshsalesRestClient::FreshsalesRes
     }
 }
 
+#! A data provider whose module gives the token to the client
+class TokenProvider inherits RestSchemaDataProvider::RestSchemaDataProviderCommon {
+    constructor(RestClient::AbstractRestClient rest) : RestSchemaDataProviderCommon(rest) {
+    }
+
+    string getName() {
+        return "token-provider";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "token-provider", "type": "token-provider"};
+    }
+}
+
 public class UpdateTokenTest inherits QUnit::Test {
     private {
         HttpServer srv();
@@ -265,11 +330,24 @@ public class UpdateTokenTest inherits QUnit::Test {
 
     constructor() : Test("UpdateTokenTest", "1.0", \ARGV) {
         port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        addTestCase("RestClient, a login fails while another thread completes its token", \failedLoginHeaderTest(),
+            False);
+        addTestCase("RestClient, a login fails while a thread that is cancelled completes its token",
+            \failedLoginHeaderTest(), True);
+        addTestCase("RestClient, a header is set after a login failed", \failedLoginHeaderTest(),
+            (False, "Bearer own"));
+        addTestCase("RestClient, a login failed, and the late thread is cancelled between its changes of the headers",
+            \failedLoginHeaderTest(), (True, NOTHING, "authorization"));
         foreach bool io in ((False, True)) {
             string name = io ? "RestClientIo, " : "RestClient, ";
             addTestCase(name + "the token that the client has already", \sameTokenTest(), io);
             addTestCase(name + "an older and a newer token", \monotonicTest(), io);
             addTestCase(name + "restricted code gives a token to a client that it was lent", \lentTest(), io);
+            addTestCase(name + "restricted code gives the token through library modules", \lentThroughModuleTest(), io);
+            addTestCase(name + "trusted code gives the token through a provider", \trustedProviderTest(), io);
+            addTestCase(name + "trusted code calls the library module that calls a reference of restricted code",
+                \drivenReferenceTest(), io);
+            addTestCase(name + "the owner of the client is restricted code", \restrictedOwnerTest(), io);
             addTestCase(name + "restricted code gives a token to a client of a class of another module",
                 \lentSubclassTest(), io);
             addTestCase(name + "a renewed token in the header for API keys", \apiKeyTest(), io);
@@ -426,6 +504,71 @@ public class UpdateTokenTest inherits QUnit::Test {
         assertEq(("api Bearer newest|",), h.requests);
     }
 
+    #! The header from before the login is there again, also if another thread puts the token of the login in it late
+    failedLoginHeaderTest(bool cancelled, *string later, string name = "Authorization") {
+        start();
+        HeaderStepsClient a((getOptions() - ("token", "token_type"))
+            + {"headers": {name: "Bearer from-the-caller"}});
+        assertEq("Bearer from-the-caller", a.getDefaultHeaders(){name});
+        Queue at_header();
+        Queue failed();
+        Queue result();
+        a.steps = (
+            # the thread with the login: the client has the token, but not in the header yet
+            sub () {
+                if (name != "Authorization") {
+                    # the thread that completes the token waits before it removes the header
+                    a.before_value = sub () {
+                        at_header.push(True);
+                        failed.get(60s);
+                    };
+                }
+                background sub () {
+                    try {
+                        result.push(a.updateToken("Bearer", "token-1"));
+                    } catch (hash<ExceptionInfo> ex) {
+                        clear_thread_cancel();
+                        result.push(ex.err);
+                    }
+                }();
+                at_header.get(60s);
+                throw "TEST-LOGIN-ERROR", "the token is not put in the headers";
+            },
+            # the thread that completes the token
+            sub () {
+                if (name == "Authorization") {
+                    at_header.push(True);
+                    failed.get(60s);
+                }
+                if (later) {
+                    # as another thread that sets it after this one has put the token in the header
+                    a.after_step = sub () { a.addDefaultHeaders({"Authorization": later}); };
+                } else if (cancelled) {
+                    code cancel = sub () {
+                        int tid = gettid();
+                        Counter done(1);
+                        background sub () {
+                            on_exit done.dec();
+                            cancel_thread(tid, "test");
+                        }();
+                        defer_thread_cancel(sub () { done.waitForZero(60s); });
+                    };
+                    if (name == "Authorization") {
+                        a.after_step = cancel;
+                    } else {
+                        # the old header is removed already
+                        cancel();
+                    }
+                }
+            },
+        );
+        assertThrows("TEST-LOGIN-ERROR", \a.getNewToken());
+        failed.push(True);
+        assertEq(cancelled ? "THREAD-CANCELLED" : True, result.get(60s));
+        assertNothing(getLogin(a).token);
+        assertEq(later ?? "Bearer from-the-caller", a.getDefaultHeaders(){name});
+    }
+
     #! The owner's callback does not get a login that restricted code gave its client
     lentTest(bool io) {
         start();
@@ -471,16 +614,299 @@ public class UpdateTokenTest inherits QUnit::Test {
         }
     }
 
+    #! The module that calls the client passes on what the restricted code gave it: the owner's callback is not called
+    lentThroughModuleTest(bool io) {
+        # an own provider, and call references that a library module (here: QUnit) calls
+        list<string> calls = ("actOwnProvider", "actSetReference", "actUpdateReference");
+        if (io) {
+            calls += "actOwnWatchProvider";
+        }
+        foreach string call in (calls) {
+            start();
+            AbstractRestClient a = getClient(io);
+            getBorrower().callFunction(call, a);
+            assertEq("given", getLogin(a).token, call);
+            h.refresh = "refresh-given";
+            ageToken(a);
+            assertEq({"ok": True}, request(a), call);
+            assertEq("token-1", getLogin(a).token, call);
+            assertEq((), (map $1.token, reports), call);
+        }
+
+        # also other options of the login; the refresh token is still that of the client
+        start();
+        AbstractRestClient b = getClient(io);
+        getBorrower().callFunction("actOptionsReference", b);
+        ageToken(b);
+        assertEq({"ok": True}, request(b));
+        assertEq("token-1", getLogin(b).token);
+        assertEq((), (map $1.token, reports));
+    }
+
+    #! The reference of restricted code counts, and not the code that called the module that calls it
+    drivenReferenceTest(bool io) {
+        hash<string, list<auto>> calls = {
+            "setToken": ("Bearer", "given", "refresh-given"),
+            "updateToken": ("Bearer", "given", "refresh-given"),
+            "setOAuth2Options": ({"oauth2_scopes": ("given",)},),
+        };
+        Program borrower = getBorrower();
+        Program trusted = getProgram();
+        foreach hash<auto> call in (calls.pairIterator()) {
+            foreach bool owner in ((True, False)) {
+                string label = sprintf("%s, %s", call.key, owner ? "owner" : "other trusted Program");
+                start();
+                AbstractRestClient a = getClient(io);
+                code reference_to_call = borrower.callFunction("getReference", a, call.key);
+                if (owner) {
+                    ReferenceCaller caller();
+                    caller.act(reference_to_call, call.value);
+                } else {
+                    trusted.callFunction("drive", reference_to_call, call.value);
+                }
+                if (call.key != "setOAuth2Options") {
+                    assertEq("given", getLogin(a).token, label);
+                    h.refresh = "refresh-given";
+                }
+                ageToken(a);
+                assertEq({"ok": True}, request(a), label);
+                assertEq("token-1", getLogin(a).token, label);
+                assertEq((), (map $1.token, reports), label);
+            }
+        }
+
+        # the owner's own reference is reported
+        start();
+        AbstractRestClient b = getClient(io);
+        ReferenceCaller caller();
+        caller.act(io
+            ? \cast<RestClientIo::RestClientIo>(b).setToken()
+            : \cast<RestClient::RestClient>(b).setToken(), ("Bearer", "given", "refresh-0"));
+        assertEq("given", getLogin(b).token);
+        ageToken(b);
+        assertEq({"ok": True}, request(b));
+        assertEq(("token-1",), (map $1.token, reports));
+    }
+
+    #! An owner that is restricted code itself gets its own logins, also through library modules
+    restrictedOwnerTest(bool io) {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        # sandboxed code cannot make a class that renews a login of the asynchronous client in less than a minute
+        hash<string, Program> owners = (io ? {} : {"sandbox": getProgram(sm)}) + {
+            "no filesystem": getProgram(NOTHING, PO_NO_FILESYSTEM, "
+class OwnClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    ageToken() {
+        AutoWriteLock al(config_lock);
+        token_timestamp = now_us() - 2m;
+    }
+}
+
+object sub newClientIo(hash<auto> opts, Queue reports) {
+    opts.update_options = sub (hash<auto> new_opts) { reports.push(new_opts); };
+    return new OwnClient(opts + {'skip_login': True});
+}
+
+sub renewIo(object client) {
+    client.ageToken();
+    client.getNewToken();
+}"),
+        };
+        foreach hash<auto> owner in (owners.pairIterator()) {
+            foreach string call in ("actOwnProvider", "actSetReference", "actUpdateReference") {
+                string label = owner.key + ", " + call;
+                start();
+                Queue q();
+                AbstractRestClient a = owner.value.callFunction("newClient" + (io ? "Io" : ""),
+                    getOptions() - "update_options", q);
+                owner.value.callFunction(call, a);
+                assertEq("given", getLogin(a).token, label);
+                h.refresh = "refresh-given";
+                owner.value.callFunction("renew" + (io ? "Io" : ""), a);
+                assertEq("token-1", getLogin(a).token, label);
+                assertEq(1, q.size(), label);
+                assertEq("token-1", q.get().token, label);
+            }
+        }
+    }
+
+    #! The login of trusted code is reported, also if it gives it through a provider that was made for restricted code
+    trustedProviderTest(bool io) {
+        hash<ConnectionTokenInfo> info = <ConnectionTokenInfo>{"token": "given", "refresh_token": "refresh-0"};
+        Program borrower = getBorrower();
+        Program trusted = getProgram();
+        hash<string, code> calls = {
+            "own provider": sub (object client) {
+                TokenProvider provider(client);
+                assertTrue(provider.updateConnectionToken(info));
+            },
+            "provider of restricted code": sub (object client) {
+                object provider = borrower.callFunction("getProvider", client);
+                assertTrue(provider.updateConnectionToken(info));
+            },
+            "provider of restricted code, other trusted Program": sub (object client) {
+                object provider = borrower.callFunction("getProvider", client);
+                assertTrue(trusted.callFunction("renewThrough", provider, info));
+            },
+        };
+        if (io) {
+            calls."watch provider of restricted code" = sub (object client) {
+                object provider = borrower.callFunction("getWatchProvider", client);
+                assertTrue(provider.updateConnectionToken(info));
+            };
+        }
+        foreach hash<auto> call in (calls.pairIterator()) {
+            start();
+            AbstractRestClient a = getClient(io);
+            call.value(a);
+            assertEq("given", getLogin(a).token, call.key);
+            ageToken(a);
+            assertEq({"ok": True}, request(a), call.key);
+            assertEq(("token-1",), (map $1.token, reports), call.key);
+        }
+
+        # the code that calls a trusted build is not known, and it can be restricted code
+        start();
+        AbstractRestClient b = getClient(io);
+        object borrowed = borrower.callFunction("getProvider", b);
+        code build = SandboxManager::createTrustedBuildCall(bool sub () {
+            return borrowed.updateConnectionToken(info);
+        });
+        assertTrue(build());
+        ageToken(b);
+        assertEq({"ok": True}, request(b));
+        assertEq((), reports);
+
+        # restricted code does not act through a provider of trusted code
+        start();
+        b = getClient(io);
+        TokenProvider provider(b);
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () {
+            borrower.callFunction("renewThrough", provider, info);
+        });
+        assertEq("token-old", getLogin(b).token);
+    }
+
     #! Returns restricted code that gives a client a token
     private static Program getBorrower() {
         SandboxManager sm();
         sm.setIsolationDomain("tenant-a");
-        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
-        p.setSandboxManager(sm);
+        return getProgram(sm);
+    }
+
+    #! Returns a Program with the code that gives a client a token
+    /** @param sm the sandbox of the code; trusted code if it is not given
+        @param po further parse options
+    */
+    private static Program getProgram(*SandboxManager sm, int po = 0, string code_str = "") {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
         p.parse("%modern
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaDataProvider
+%requires EmpathicBuildingDataProvider
+
+class OwnProvider inherits RestSchemaDataProvider::RestSchemaDataProviderCommon {
+    constructor(RestClient::AbstractRestClient rest) : RestSchemaDataProviderCommon(rest) {
+    }
+
+    string getName() {
+        return 'own';
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{'name': 'own', 'type': 'own'};
+    }
+}
+
+class Caller inherits QUnit::Test {
+    constructor() : Test('caller', '1.0', ('-q',)) {
+    }
+
+    # the module calls the reference; the calls raise no exception, which the module reports with one
+    act(code reference_to_call, list<auto> args = ('Bearer', 'given', 'refresh-given')) {
+        try {
+            assertThrows('NONE', reference_to_call, args);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != 'TEST-EXCEPTION') {
+                rethrow;
+            }
+        }
+    }
+}
+
 sub act(object client) {
     client.updateToken('Bearer', 'given', 'refresh-given');
-}", "borrower");
+}
+
+sub actOwnProvider(object client) {
+    renewThrough(getProvider(client), getInfo());
+}
+
+sub actOwnWatchProvider(object client) {
+    renewThrough(getWatchProvider(client), getInfo());
+}
+
+sub actSetReference(object client) {
+    Caller caller();
+    caller.act(\\client.setToken());
+}
+
+object sub newClient(hash<auto> opts, Queue reports) {
+    opts.update_options = sub (hash<auto> new_opts) { reports.push(new_opts); };
+    return new RestClient::RestClient(opts, True);
+}
+
+sub renew(object client) {
+    client.getNewToken();
+}
+
+code sub getReference(object client, string method) {
+    switch (method) {
+        case 'setToken': return \\client.setToken();
+        case 'updateToken': return \\client.updateToken();
+    }
+    return \\client.setOAuth2Options();
+}
+
+sub drive(code reference_to_call, list<auto> args) {
+    Caller caller();
+    caller.act(reference_to_call, args);
+}
+
+sub actOptionsReference(object client) {
+    Caller caller();
+    caller.act(\\client.setOAuth2Options(), ({'oauth2_scopes': ('given',)},));
+}
+
+sub actUpdateReference(object client) {
+    Caller caller();
+    caller.act(\\client.updateToken());
+}
+
+hash<ConnectionTokenInfo> sub getInfo() {
+    return <ConnectionTokenInfo>{'token': 'given', 'refresh_token': 'refresh-given'};
+}
+
+object sub getProvider(object client) {
+    return new OwnProvider(client);
+}
+
+object sub getWatchProvider(object client) {
+    return new EmpathicBuildingWatchSensorDataProvider(client, NOTHING, {'id': 'o', 'name': 'O'},
+        {'id': 'l', 'name': 'L'}, {'id': 's', 'name': 'S'});
+}
+
+bool sub renewThrough(object provider, hash<ConnectionTokenInfo> info) {
+    return provider.updateConnectionToken(info);
+}" + code_str, sm ? "borrower" : "trusted");
         return p;
     }
 

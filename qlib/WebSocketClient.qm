@@ -11084,6 +11084,9 @@ class ProviderClientState {
     public {
         # Serializes changes, and the late end of a client with them; not held while a client connects
         Mutex changes();
+
+        # The identity of the provider that disconnects the client; its copies only use the client
+        string holder_id;
     }
 
     private {
@@ -11103,8 +11106,9 @@ class ProviderClientState {
         bool restarted = False;
     }
 
-    constructor(WebSocketClientWithSerialization client) {
+    constructor(WebSocketClientWithSerialization client, string holder_id) {
         current = client;
+        self.holder_id = holder_id;
     }
 
     # Registers a start of the current client
@@ -11409,13 +11413,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         #! Calls replaceClientIntern() outside of the sandbox of the provider
         static *code replace_call = WebSocketClientDataProviderBase::initReplaceCall();
 
-        #! The identity of the object that the constructor created
+        #! The client, its running starts and the identity of the object that holds the client
         /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
-            also of one that failed, does nothing, unless the connection of the copy was replaced
+            also of one that failed, does nothing, unless the connection of the copy was replaced: the copy has a state
+            of its own then.  Until then it uses the one of the original only for the lock of a change
         */
-        *string holder_id;
-
-        #! The client and its running starts; a copy uses the one of the original only for the lock of a change
         transient ProviderClientState client_state;
 
         #! Disconnects the client; not set if the code that created this object does not own the client
@@ -11427,7 +11429,6 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
-        holder_id = get_object_unique_hash(self);
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options, RequiredConstructorOptions);
         if (copts.wsclient) {
             client = copts.wsclient;
@@ -11442,7 +11443,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 Logger::LoggerWrapper::setLoggerOf(client, copts.logger, self);
             }
         }
-        client_state = new ProviderClientState(client);
+        client_state = new ProviderClientState(client, get_object_unique_hash(self));
         stop_call = getStopCallFor(client);
     }
 
@@ -11468,7 +11469,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         DiscordDataProvider module only observes a client that others can use as well.
     */
     destructor() {
-        if (get_object_unique_hash(self) != holder_id) {
+        if (!client_state || isClientShared()) {
             return;
         }
         if (client) {
@@ -11587,12 +11588,17 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         @param given the start, if it is registered already
     */
     private:internal startClient(code start, *ProviderClientStart given) {
+        *ProviderClientState state = client_state;
         # a copy does not disconnect the client that it shares
-        if (!given && isClientShared()) {
-            start(client);
-            return;
+        while (!given && (!state || state.holder_id != get_object_unique_hash(self))) {
+            WebSocketClientWithSerialization shared_client = client;
+            # another thread can have given the copy a client of its own, which it sets after the state
+            if (state === client_state) {
+                start(shared_client);
+                return;
+            }
+            state = client_state;
         }
-        ProviderClientState state = client_state;
         ProviderClientStart s = given ?? state.begin();
         *LoggerInterface l = logger;
         on_exit {
@@ -11606,7 +11612,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
     #! Returns @ref True if this object is a copy that uses the client of the original
     private:internal bool isClientShared() {
-        return get_object_unique_hash(self) != holder_id;
+        return client_state.holder_id != get_object_unique_hash(self);
     }
 
     #! Disconnects a client that was replaced; an error is only logged, as it must not hide the result of the caller
@@ -11665,6 +11671,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         - An exception of the new client's connection attempt is raised as well: the provider has the new client then,
           which is not connected; @ref reconnect() or another call of this method connects it.
         - An observer can call this method while the new client connects; the last change counts.
+        - A callback of the old client must not call this method while the client is replaced: the change waits for the
+          end of the callback, and the callback for the change, until the time for the disconnection is over.
         - If @ref observersReady() or @ref reconnect() is starting the old client during the change, or when this object
           is deleted, the client is disconnected when that start ends.  Use the client directly, or give it to another
           provider, only after these calls have ended, or it can lose that connection as well.
@@ -11679,9 +11687,12 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
         ProviderClientStart start;
+        # keeps the state until its lock is released: that of a copy can be the last reference to the original's one
+        ProviderClientState changed;
         # the lock is not held while the new client connects: its observers can change the connection again
         {
-            AutoLock al(client_state.changes);
+            AutoLock al = lockChanges();
+            changed = client_state;
             # the client that is judged is also the one that is replaced
             WebSocketClientWithSerialization old_client = client;
             *code<nothing()> stop_old = stop_call;
@@ -11711,16 +11722,23 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             bool again = False;
             # one step: a thread that is cancelled here leaves the new client with the call that stops it
             defer_thread_cancel(sub () {
-                if (!shared || new_client !== old_client) {
-                    # also a copy has a client of its own from now on
-                    holder_id = get_object_unique_hash(self);
-                }
+                # a copy that gets another client than the shared one holds it from now on
+                ProviderClientState state = shared
+                    ? new ProviderClientState(new_client,
+                        new_client === old_client ? changed.holder_id : get_object_unique_hash(self))
+                    : changed;
+                # the next change can take the lock of a new state as soon as the provider has it
+                *AutoLock al0 = shared ? new AutoLock(state.changes) : NOTHING;
+                start = state.endChange(new_client, stop_again, \again);
+                # the destructor takes no lock: a copy never disconnects the client that it shared, and the new client
+                # is set after the call that disconnects it
                 if (shared) {
-                    client_state = new ProviderClientState(new_client);
+                    remove stop_call;
                 }
-                client = new_client;
+                # before the client; see startClient()
+                client_state = state;
                 stop_call = stop_new;
-                start = client_state.endChange(new_client, stop_again, \again);
+                client = new_client;
             });
             if (again) {
                 WebSocketClientDataProviderBase::stopReplaced(l, stop_again);
@@ -11738,6 +11756,20 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             }
         };
         startClient(connect, start);
+    }
+
+    #! Returns the lock of a change, which is held until the returned object is deleted
+    /** The change of a copy gives it a state of its own, with another lock, while other threads can already wait for
+        the lock of the original
+    */
+    private:internal AutoLock lockChanges() {
+        while (True) {
+            ProviderClientState state = client_state;
+            AutoLock al(state.changes);
+            if (state === client_state) {
+                return al;
+            }
+        }
     }
 
     #! Returns the call that replaces the client with the given one for the calling code
