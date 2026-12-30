@@ -501,8 +501,11 @@ class C { public { auto a; auto b; } }
             "zstd": "Zstd",
         };
         # 16 MB that no algorithm takes in one step; the host makes them
-        string text = strmul(get_random_bytes(3000).toBase64(), 4000);
+        string repeated = strmul(get_random_bytes(3000).toBase64(), 4000);
+        # Zstd takes a text that repeats itself in little more time than the limit: this one has no repetitions
+        string random = get_random_bytes(12000000).toBase64();
         foreach hash<auto> i in (compression.pairIterator()) {
+            string text = i.key == "zstd" ? random : repeated;
             foreach auto data in ((text, binary(text))) {
                 SandboxManager sm();
                 sm.setCPUTimeLimit(1);
@@ -516,7 +519,8 @@ class C { public { auto a; auto b; } }
                     err = ex.err + " " + ex.desc;
                 }
                 # the operation that asked is the compression, not the code after it
-                assertRegex("^SANDBOX-TIMEOUT compressing " + i.value + " data: ", err, i.key);
+                assertRegex("^SANDBOX-TIMEOUT compressing " + i.value + " data: ", err ?? "not stopped",
+                    i.key + " " + data.type());
             }
         }
     }
