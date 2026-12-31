@@ -672,7 +672,7 @@ const LocalVar* qore_ir_get_written_local(
 
 // A new opcode can store to a local variable: decide in qore_ir_get_local_store_kind() if its store checks the value,
 // then change the number.
-static constexpr uint16_t QORE_IR_LAST_CLASSIFIED_STORE_OPCODE = 454;
+static constexpr uint16_t QORE_IR_LAST_CLASSIFIED_STORE_OPCODE = 455;
 static_assert(QORE_IR_MAX_OPCODE == QORE_IR_LAST_CLASSIFIED_STORE_OPCODE,
     "new IR opcode: classify it in qore_ir_get_local_store_kind()");
 
@@ -1269,6 +1269,7 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
             // arguments, which reads the target that the call then holds as its receiver (CheckCallTarget, issue
             // #5784)
             if (inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::ReleaseCallArgSource
+                    || inst->opcode == QoreIROpcode::ReleaseIndexReceiver
                     || inst->opcode == QoreIROpcode::CheckCallTarget) {
                 continue;
             }
@@ -1599,6 +1600,7 @@ static bool qore_ir_releases_temps(const QoreIRInstruction* inst) {
         case QoreIROpcode::DiscardTempsKeep:
         case QoreIROpcode::UnwindTemps:
         case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
             return true;
         default:
@@ -2578,6 +2580,7 @@ static bool qore_ir_is_insensitive_read_use(const QoreIRInstruction& inst, uint3
         case QoreIROpcode::Not:
         case QoreIROpcode::IsNullOrNothing:
         case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
             return true;
         case QoreIROpcode::Invoke: {
@@ -9356,7 +9359,8 @@ static size_t qore_ir_eliminate_common_pure_calls(QoreIRFunction& func, size_t& 
             }
             if (inst->opcode == QoreIROpcode::DiscardTemps || inst->opcode == QoreIROpcode::DiscardTempsKeep
                     || inst->opcode == QoreIROpcode::UnwindTemps || inst->opcode == QoreIROpcode::ReleaseOwnedTemp
-                    || inst->opcode == QoreIROpcode::ReleasePlainLocalRead) {
+                    || inst->opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || inst->opcode == QoreIROpcode::ReleaseIndexReceiver) {
                 // an owned call result is released here, so a call before this point must not be
                 // reused after it
                 available.clear();
@@ -9720,7 +9724,8 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
             for (auto it = instructions.begin(); it != instructions.end();) {
                 (void)qore_ir_analysis_cancelled(check_count, "IR unreachable-block pruning");
                 QoreIRInstruction& inst = **it;
-                if ((inst.opcode == QoreIROpcode::ReleaseOwnedTemp || inst.opcode == QoreIROpcode::ReleasePlainLocalRead)
+                if ((inst.opcode == QoreIROpcode::ReleaseOwnedTemp || inst.opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || inst.opcode == QoreIROpcode::ReleaseIndexReceiver)
                         && !inst.operands.empty()) {
                     // the value that a ReleaseStageInput keeps (its second operand) is defined just before it, in the
                     // same block, so it cannot be removed while the release is kept; the instruction is not made a
@@ -10079,7 +10084,8 @@ static QoreIRScalarCSEStats qore_ir_eliminate_common_scalar_expressions(
 
             if (inst.opcode == QoreIROpcode::DiscardTemps || inst.opcode == QoreIROpcode::DiscardTempsKeep
                     || inst.opcode == QoreIROpcode::UnwindTemps || inst.opcode == QoreIROpcode::ReleaseOwnedTemp
-                    || inst.opcode == QoreIROpcode::ReleasePlainLocalRead) {
+                    || inst.opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || inst.opcode == QoreIROpcode::ReleaseIndexReceiver) {
                 scoped_expressions.clear();
                 scoped_loads.clear();
             }
@@ -10363,6 +10369,7 @@ bool qore_ir_runs_no_user_code(const QoreIRFunction& func, const QoreIRInstructi
         case QoreIROpcode::DiscardTempsKeep:
         case QoreIROpcode::UnwindTemps:
         case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
         case QoreIROpcode::RefSelf:
         // what these release is released as the function ends
@@ -15980,6 +15987,7 @@ private:
                 case QoreIROpcode::IteratorNext:
                 case QoreIROpcode::IteratorRelease:
                 case QoreIROpcode::ReleaseOwnedTemp:
+                case QoreIROpcode::ReleaseIndexReceiver:
                 case QoreIROpcode::ReleasePlainLocalRead:
                 case QoreIROpcode::CheckException:
                 // a read through a reference element stores nothing: its value is the referenced value (qore#6662)
@@ -16022,6 +16030,7 @@ static bool qore_ir_release_check_transparent(const QoreIRInstruction* inst, con
         case QoreIROpcode::GtInt:
         case QoreIROpcode::GeInt:
         case QoreIROpcode::ListSize:
+        case QoreIROpcode::ReleaseIndexReceiver:
             return true;
         // a ReleaseOwnedTemp or ReleasePlainLocalRead checks the sink with its own handler when it has two operands
         // (a fused pipeline's stage input) or an exception_target (a normal-path release inside a try block,
@@ -18387,7 +18396,8 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                     || instruction->opcode == QoreIROpcode::DiscardTempsKeep
                     || instruction->opcode == QoreIROpcode::UnwindTemps
                     || instruction->opcode == QoreIROpcode::ReleaseOwnedTemp
-                    || instruction->opcode == QoreIROpcode::ReleasePlainLocalRead) {
+                    || instruction->opcode == QoreIROpcode::ReleasePlainLocalRead
+                    || instruction->opcode == QoreIROpcode::ReleaseIndexReceiver) {
                 discarded = true;
             }
         }
@@ -24184,20 +24194,24 @@ static bool qore_ir_ends_statement(const QoreIRInstruction* inst, uint32_t scope
         && inst->temp_scope_id == scope;
 }
 
-//! returns the local that an instruction writes, or that it can change in place for \a in_place
-static const LocalVar* qore_ir_statement_written_local(const QoreIRInstruction* inst, bool in_place) {
-    return in_place ? qore_ir_get_local_changed_in_place(inst) : qore_ir_get_written_local(inst);
+enum class StatementWrite { Any, ExceptScopeEnd, InPlace };
+
+static const LocalVar* qore_ir_statement_written_local(const QoreIRInstruction* inst, StatementWrite kind) {
+    if (kind == StatementWrite::ExceptScopeEnd && inst->opcode == QoreIROpcode::UninstantiateLocal) {
+        return nullptr;
+    }
+    return kind == StatementWrite::InPlace ? qore_ir_get_local_changed_in_place(inst) : qore_ir_get_written_local(inst);
 }
 
 //! scans the instructions of a block from \a from for a write of \a local in the statement of temp scope \a scope
 /** @return 1 for a write, -1 for the end of the statement, 0 for the end of the block
 */
 static int qore_ir_scan_statement_write(const QoreIRBasicBlock* b, size_t from, const LocalVar* local, uint32_t scope,
-        bool in_place) {
+        StatementWrite kind) {
     for (size_t j = from; j < b->instructions.size(); ++j) {
         qore_ir_release_reads_step();
         const QoreIRInstruction* next = b->instructions[j].get();
-        if (qore_ir_statement_written_local(next, in_place) == local) {
+        if (qore_ir_statement_written_local(next, kind) == local) {
             return 1;
         }
         if (qore_ir_ends_statement(next, scope)) {
@@ -24220,7 +24234,7 @@ static int qore_ir_scan_statement_write(const QoreIRBasicBlock* b, size_t from, 
     @param search the number of this search, different from that of every earlier search with \a stamps
 */
 static bool qore_ir_statement_writes_local_in_successors(const QoreIRBasicBlock* block, size_t start,
-        const LocalVar* local, uint32_t scope, bool in_place, std::vector<const QoreIRBasicBlock*>& work,
+        const LocalVar* local, uint32_t scope, StatementWrite kind, std::vector<const QoreIRBasicBlock*>& work,
         std::unordered_map<const QoreIRBasicBlock*, uint64_t>& stamps, uint64_t search) {
     constexpr size_t Budget = 64;
     assert(work.empty());
@@ -24261,7 +24275,7 @@ static bool qore_ir_statement_writes_local_in_successors(const QoreIRBasicBlock*
         }
         const QoreIRBasicBlock* b = work.back();
         work.pop_back();
-        int rc = qore_ir_scan_statement_write(b, 0, local, scope, in_place);
+        int rc = qore_ir_scan_statement_write(b, 0, local, scope, kind);
         if (rc > 0) {
             work.clear();
             return true;
@@ -24289,10 +24303,9 @@ public:
     /** in \a block or in a block that the statement continues in
 
         @param i the position of a LoadLocal instruction of \a local in \a block whose temp scope is \a scope
-        @param in_place only a write that can change the local's value in place
-        (qore_ir_get_local_changed_in_place()) counts
+        @param kind which writes count for the read
     */
-    bool writesAfter(const QoreIRBasicBlock* block, size_t i, const LocalVar* local, uint32_t scope, bool in_place) {
+    bool writesAfter(const QoreIRBasicBlock* block, size_t i, const LocalVar* local, uint32_t scope, StatementWrite kind) {
         assert(i < block->instructions.size());
         assert(block->instructions[i]->opcode == QoreIROpcode::LoadLocal);
         assert(static_cast<const QoreIRLocalInstruction*>(block->instructions[i].get())->local == local);
@@ -24301,7 +24314,8 @@ public:
         // the number of the debugger's flow requests of the block at or after the instruction after the read
         size_t targets = 0;
         if (const BlockScan* scan = getScan(block)) {
-            rc = in_place ? scan->in_place[i] : scan->write[i];
+            rc = kind == StatementWrite::InPlace ? scan->in_place[i]
+                : kind == StatementWrite::ExceptScopeEnd ? scan->before_end[i] : scan->write[i];
             if (!rc) {
                 targets = scan->flow_target_indexes.end()
                     - std::lower_bound(scan->flow_target_indexes.begin(), scan->flow_target_indexes.end(), i + 1);
@@ -24310,7 +24324,7 @@ public:
             // the first read of the block asked about: a scan from the read, which builds no tables; the backward
             // scan of the block is made when a second read of it is asked about, so that a block is scanned at most
             // twice (once more for each backward scan that an exception interrupts)
-            rc = qore_ir_scan_statement_write(block, i + 1, local, scope, in_place);
+            rc = qore_ir_scan_statement_write(block, i + 1, local, scope, kind);
             if (!rc) {
                 qore_ir_visit_debug_flow_targets(*block, [&targets, i](size_t index, QoreIRBasicBlock*) {
                     if (index >= i + 1) {
@@ -24323,12 +24337,12 @@ public:
             return rc > 0;
         }
         // the successor search depends on the read's position only through the flow targets at or after it
-        SuccessorKey key{block, local, scope, in_place, targets};
+        SuccessorKey key{block, local, scope, kind, targets};
         auto it = successors.find(key);
         if (it != successors.end()) {
             return it->second;
         }
-        bool rv = qore_ir_statement_writes_local_in_successors(block, i + 1, local, scope, in_place, work, stamps,
+        bool rv = qore_ir_statement_writes_local_in_successors(block, i + 1, local, scope, kind, work, stamps,
             ++search);
         successors.emplace(key, rv);
         return rv;
@@ -24340,6 +24354,8 @@ private:
         //! for each read of a local: 1 if the statement writes the local later in the block, -1 if it ends first, 0
         //! if neither happens in the block
         std::vector<int8_t> write;
+        //! the same without the end of the local's lifetime
+        std::vector<int8_t> before_end;
         //! the same for a write that can change the local in place
         std::vector<int8_t> in_place;
         //! the positions of the debugger's flow requests of the block, sorted
@@ -24350,7 +24366,7 @@ private:
     };
 
     //! a search of the blocks that a statement continues in
-    using SuccessorKey = std::tuple<const QoreIRBasicBlock*, const LocalVar*, uint32_t, bool, size_t>;
+    using SuccessorKey = std::tuple<const QoreIRBasicBlock*, const LocalVar*, uint32_t, StatementWrite, size_t>;
 
     std::unordered_map<const QoreIRBasicBlock*, BlockScan> scans;
     std::map<SuccessorKey, bool> successors;
@@ -24376,12 +24392,14 @@ private:
         const size_t n = insts.size();
         scan.flow_target_indexes.clear();
         scan.write.assign(n, 0);
+        scan.before_end.assign(n, 0);
         scan.in_place.assign(n, 0);
         constexpr size_t None = std::numeric_limits<size_t>::max();
         // the first instruction after the current one that ends each statement, writes each local or can change it
         // in place
         std::unordered_map<uint32_t, size_t> next_end;
         std::unordered_map<const LocalVar*, size_t> next_write;
+        std::unordered_map<const LocalVar*, size_t> next_before_end;
         std::unordered_map<const LocalVar*, size_t> next_change;
         auto first = [None](const auto& map, const auto& key) -> size_t {
             auto i = map.find(key);
@@ -24402,12 +24420,16 @@ private:
                 if (const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst)->local) {
                     size_t end = first(next_end, inst->temp_scope_id);
                     scan.write[k] = result(first(next_write, local), end);
+                    scan.before_end[k] = result(first(next_before_end, local), end);
                     scan.in_place[k] = result(first(next_change, local), end);
                 }
             }
             // the instruction's own effects, for the reads before it
             if (const LocalVar* local = qore_ir_get_written_local(inst)) {
                 next_write[local] = k;
+                if (inst->opcode != QoreIROpcode::UninstantiateLocal) {
+                    next_before_end[local] = k;
+                }
             }
             if (const LocalVar* local = qore_ir_get_local_changed_in_place(inst)) {
                 next_change[local] = k;
@@ -24425,6 +24447,74 @@ private:
         return &scan;
     }
 };
+}
+
+// These loads belong to the local read pass, even when is_ref is set or the local is top-level.
+// A lookup must never schedule a second release for them (#9234).
+static bool qore_ir_local_read_candidate(const QoreIRLocalInstruction& load) {
+    return load.local && !load.is_closure && !load.local->closureUse()
+        && !QoreTypeInfo::isReference(load.local->getTypeInfo());
+}
+
+static bool qore_ir_same_index_root(const QoreIRInstruction& load, const LVPathStep& step) {
+    switch (load.opcode) {
+        case QoreIROpcode::LoadSelfMember:
+            return step.kind == LVPathStepKind::SelfMember
+                && step.name == static_cast<const QoreIRSelfMemberInstruction&>(load).member_name;
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::LoadClosure:
+            return (step.kind == LVPathStepKind::LocalVar || step.kind == LVPathStepKind::ClosureVar)
+                && step.ref_ptr && step.ref_ptr == static_cast<const QoreIRLocalInstruction&>(load).local;
+        case QoreIROpcode::LoadGlobal:
+        case QoreIROpcode::LoadThreadLocal:
+            return (step.kind == LVPathStepKind::GlobalVar || step.kind == LVPathStepKind::ThreadLocalVar)
+                && step.ref_ptr && step.ref_ptr == static_cast<const QoreIRVarInstruction&>(load).var;
+        case QoreIROpcode::LoadStaticVar:
+            return step.kind == LVPathStepKind::StaticVar && step.ref_ptr
+                && step.ref_ptr == static_cast<const QoreIRStaticVarInstruction&>(load).vi;
+        default:
+            return false;
+    }
+}
+
+// Look for an element assignment on a continuation of this statement, including the right branch of
+// ??, ?: and ||. Bound the total work per lookup, keeping the hold if the search is inconclusive.
+static bool qore_ir_index_write_after(const QoreIRBasicBlock* block, size_t from, const QoreIRInstruction& root) {
+    size_t budget = 64;
+    std::vector<const QoreIRBasicBlock*> work;
+    while (true) {
+        bool ended = false;
+        for (size_t j = from; j < block->instructions.size(); ++j) {
+            if (!budget--) {
+                return false;
+            }
+            qore_ir_release_reads_step();
+            const auto* inst = block->instructions[j].get();
+            if (qore_ir_ends_statement(inst, root.temp_scope_id)) {
+                ended = true;
+                break;
+            }
+            if (inst->opcode == QoreIROpcode::LValuePathAssign) {
+                const auto& path = static_cast<const QoreIRLValuePathInstruction*>(inst)->path;
+                if (path.size() > 1 && qore_ir_same_index_root(root, path.front())) {
+                    return true;
+                }
+            }
+        }
+        if (!ended && !block->instructions.empty()) {
+            qore_ir_for_each_successor_target(*block->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                if (succ && work.size() < budget) {
+                    work.push_back(succ);
+                }
+            });
+        }
+        if (work.empty()) {
+            return false;
+        }
+        block = work.back();
+        work.pop_back();
+        from = 0;
+    }
 }
 
 // documented in QoreIR.h
@@ -24449,7 +24539,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
                 const uint32_t scope = inst->temp_scope_id;
                 if (qore_ir_is_plain_local_read(*load) && scope
-                        && !finder.writesAfter(block.get(), i, load->local, scope, false)) {
+                        && !finder.writesAfter(block.get(), i, load->local, scope, StatementWrite::Any)) {
                     elided.insert(inst->result.id);
                 }
             }
@@ -24583,7 +24673,8 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     using EarlierRelease = std::tuple<const QoreIRBasicBlock*, size_t, uint32_t>;
     std::set<EarlierRelease> earlier_releases;
     auto is_release = [](const QoreIRInstruction* inst) -> bool {
-        return inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::ReleasePlainLocalRead;
+        return inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::ReleasePlainLocalRead
+            || inst->opcode == QoreIROpcode::ReleaseIndexReceiver;
     };
     for (const auto& block : blocks) {
         const auto& insts = block->instructions;
@@ -25400,9 +25491,56 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         for (size_t k = 0; k < insts.size(); ++k) {
             positions.emplace(insts[k].get(), k);
         }
+        // A variable and the elements selected from it in this block. Do not follow a call, cast, Phi
+        // or constructor: the statement owns those temporaries even if they return a scalar container.
+        std::unordered_map<uint32_t, const QoreIRInstruction*> receivers;
         for (size_t i = 0; i < insts.size(); ++i) {
             qore_ir_release_reads_step();
             QoreIRInstruction* inst = insts[i].get();
+            if (inst->result.isValid() && inst->temp_scope_id) {
+                switch (inst->opcode) {
+                    case QoreIROpcode::LoadLocal:
+                    case QoreIROpcode::LoadClosure:
+                    case QoreIROpcode::LoadGlobal:
+                    case QoreIROpcode::LoadThreadLocal:
+                    case QoreIROpcode::LoadSelfMember:
+                    case QoreIROpcode::LoadStaticVar:
+                        receivers.emplace(inst->result.id, inst);
+                        break;
+                    case QoreIROpcode::HashKeyAccess:
+                    case QoreIROpcode::HashKeyAccessHash:
+                    case QoreIROpcode::HashKeyAccessHashGuarded:
+                    case QoreIROpcode::HashDerefDynamic:
+                    case QoreIROpcode::ListIndexAccess:
+                    case QoreIROpcode::ListIndexDynamic: {
+                        if (inst->operands.empty()) {
+                            break;
+                        }
+                        auto base = inst->operands.front();
+                        auto it = receivers.find(base.id);
+                        if (it == receivers.end() || it->second->temp_scope_id != inst->temp_scope_id) {
+                            break;
+                        }
+                        const auto* root = it->second;
+                        receivers.emplace(inst->result.id, root);
+                        if (uses.at(base.id).size() != 1
+                                || (base.id == root->result.id && root->opcode == QoreIROpcode::LoadLocal
+                                    && qore_ir_local_read_candidate(*static_cast<const QoreIRLocalInstruction*>(root)))
+                                || !qore_ir_index_write_after(block.get(), i + 1, *root)) {
+                            break;
+                        }
+                        auto release = std::make_unique<QoreIRInstruction>(QoreIROpcode::ReleaseIndexReceiver);
+                        release->operands.push_back(base);
+                        release->loc = inst->loc;
+                        release->stmt_loc = inst->stmt_loc;
+                        release->temp_scope_id = inst->temp_scope_id;
+                        inserts[block.get()][i + 1].push_back(std::move(release));
+                        break;
+                    }
+                    default:
+                        break;
+                }
+            }
             if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()) {
                 continue;
             }
@@ -25414,8 +25552,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             // interpreter keeps it in the statement's temp scope (QoreStatementTempScope::holdRead(), qore#5638); a
             // string or a binary read through a reference is released, so that a change in place does not copy it
             // (qore#8702)
-            if (!load->local || load->is_closure || load->local->closureUse()
-                    || QoreTypeInfo::isReference(load->local->getTypeInfo())) {
+            if (!qore_ir_local_read_candidate(*load)) {
                 continue;
             }
             // a read whose release cannot be observed, of a local that can hold a string or a binary, is released
@@ -25446,6 +25583,18 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (uses_it == uses.end() || uses_it->second.empty()) {
                 continue;
             }
+            // The AST borrows a plain local until the lookup has taken its own reference to the element.
+            // Keeping the read across the right arm of h{k} ?? (h{k} = v) forces a copy at each store (#9234).
+            // Only take a single use in this block: a load outside a loop can feed a lookup on every iteration.
+            const auto* only_use = uses_it->second.size() == 1 ? uses_it->second.front() : nullptr;
+            bool index_read = !top_level && qore_ir_is_plain_local_read(*load) && only_use
+                && positions.count(only_use) && only_use->temp_scope_id == inst->temp_scope_id
+                && !only_use->operands.empty() && only_use->operands.front().id == load->result.id
+                && (only_use->opcode == QoreIROpcode::HashDerefDynamic
+                    || only_use->opcode == QoreIROpcode::ListIndexDynamic
+                    || only_use->opcode == QoreIROpcode::ListIndexAccess
+                    || only_use->opcode == QoreIROpcode::HashKeyAccessHash
+                    || only_use->opcode == QoreIROpcode::HashKeyAccessHashGuarded);
             bool size_read = false;
             if (!in_place_read && (top_level || load->local->isTopLevel())) {
                 // A top-level list can hold objects with destructors. Only drop the extra read when its sole
@@ -25523,7 +25672,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     }
                 } else if (checks_target(use, load->result)) {
                     receiver_target = true;
-                } else if (!takes_value(use) && !receives(use, load->result, occurrences)
+                } else if (!index_read && !takes_value(use) && !receives(use, load->result, occurrences)
                         && !invoke_continuation(use, load->result, occurrences)) {
                     eligible = false;
                     break;
@@ -25546,7 +25695,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     || ((forward_phi || forward_cast) && (!in_block || receiver_target))) {
                 continue;
             }
-            if (!in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+            // An assignment must release an indexed receiver before the store for destructor order.
+            // Ending its scope in a return needs no release and adding one blocks scalar replacement (#9234).
+            StatementWrite kind = in_place_read ? StatementWrite::InPlace
+                : index_read ? StatementWrite::ExceptScopeEnd : StatementWrite::Any;
+            if (!in_block && !finder.writesAfter(block.get(), i, load->local, scope, kind)) {
                 continue;
             }
             if (forward_cast) {
@@ -25641,7 +25794,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (earlier_releases.count(EarlierRelease(release_block, release_pos, first_released))) {
                 continue;
             }
-            if (in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+            if (in_block && !finder.writesAfter(block.get(), i, load->local, scope, kind)) {
                 continue;
             }
             // the sole use of a size read is the size query that follows it: neither a Phi nor a cast, so the read

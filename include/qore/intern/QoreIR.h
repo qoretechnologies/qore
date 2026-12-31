@@ -1319,7 +1319,10 @@ enum class QoreIROpcode : uint16_t {
     //! the list type. Read it before the first IteratorNext, which may exhaust and delete the iterator.
     IteratorElementType = 454,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (455, 456, ...)
+    //! Drop a variable receiver after the lookup only if its runtime value has no observable lifetime (#9234).
+    ReleaseIndexReceiver = 455,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (456, 457, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1328,8 +1331,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::IteratorElementType);
-static_assert(QORE_IR_MAX_OPCODE == 454, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::ReleaseIndexReceiver);
+static_assert(QORE_IR_MAX_OPCODE == 455, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself

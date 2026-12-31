@@ -1,0 +1,369 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# A lookup before an assignment in the same statement must not force a copy per insertion (#9234).
+%modern
+%allow-weak-references
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%exec-class IndexReceiverLifetime
+
+class IndexReceiverLifetime inherits QUnit::Test {
+    constructor() : QUnit::Test("IndexReceiverLifetime", "1.0", \ARGV) {
+        addTestCase("receiver copies", \copies());
+        addTestCase("repeated reads and writes", \reads());
+        addTestCase("observable receivers", \observable());
+        addTestCase("replacement and exceptions", \replace());
+        addTestCase("weak targets and callback elements", \aliases());
+        addTestCase("assignment and destructor order", \order());
+        addTestCase("destructor order at return", \returnOrder());
+        set_return_value(main());
+    }
+
+    copies() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("container copy counts require a debug library");
+        }
+        foreach string receiver in ("h{k}", "l[i]", "member{k}", "optional{k}", "items[i]", "other.member{k}",
+                "nested{\"a\"}{k}", "localNested{\"a\"}{k}") {
+            foreach string op in ("??", "?:", "||") {
+                string expr = sprintf("%s %s (%s = \"x\")", receiver, op, receiver);
+                foreach auto mode in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+                    Program p();
+                    p.setExecMode(mode);
+                    p.parse("%modern
+                        class Other { public { hash<string, string> member; } }
+                        class Cache {
+                            public {
+                                hash<string, string> member;
+                                *hash<string, string> optional = {};
+                                list<string> items;
+                                Other other();
+                                hash<string, hash<string, string>> nested = {\"a\": {}};
+                            }
+                            int run() {
+                                hash<string, string> h;
+                                list<string> l;
+                                hash<string, hash<string, string>> localNested = {\"a\": {}};
+                                int before = dbg_get_container_copy_count();
+                                for (int i = 0; i < 32; ++i) {
+                                    string k = \"key\" + i;
+                                    auto value = " + expr + ";
+                                    if (!value) {
+                                        throw \"BAD-RESULT\", i;
+                                    }
+                                }
+                                return dbg_get_container_copy_count() - before;
+                            }
+                        }
+                        int sub countCopies() { return new Cache().run(); }
+                    ", "index-receiver");
+                    int limit = receiver == "localNested{\"a\"}{k}" && mode == EM_AST ? 2 : 0;
+                    assertLe(limit, p.callFunction("countCopies"), sprintf("%s mode %y", expr, mode));
+                }
+            }
+        }
+    }
+
+    order() {
+        OrderLog hashAssignLog();
+        hashAssignLog.hashAssign();
+        assertEq(("~b", "in", "~a", "e"), hashAssignLog.events);
+        OrderLog listAssignLog();
+        listAssignLog.listAssign();
+        assertEq(("~b", "~a", "e"), listAssignLog.events);
+        OrderLog removeLog();
+        removeLog.hashRemove();
+        assertEq(("~b", "in", "~a", "e"), removeLog.events);
+        OrderLog destructureLog();
+        destructureLog.hashDestructure();
+        assertEq(("~b", "in", "~a", "e"), destructureLog.events);
+        OrderLog hashCallLog();
+        hashCallLog.hashCall();
+        assertEq(("~b", "m", "e", "~a"), hashCallLog.events);
+        OrderLog listCallLog();
+        listCallLog.listCall();
+        assertEq(("~b", "m", "e", "~a"), listCallLog.events);
+    }
+
+    returnOrder() {
+        OrderLog hashLog();
+        hashLog.returnHash();
+        assertEq(("~h", "~o"), hashLog.events);
+        OrderLog listLog();
+        assertEq(3, listLog.returnList());
+        assertEq(("~l", "~o"), listLog.events);
+        OrderLog methodLog();
+        assertEq(2, methodLog.returnMethod());
+        assertEq(("m", "exit", "~h", "~o"), methodLog.events);
+        OrderLog constantLog();
+        assertEq(3, constantLog.returnConstantIndex());
+        assertEq(("~l", "~o"), constantLog.events);
+    }
+
+    private int typedListRead(int a) {
+        list<int> l = (a, a);
+        int x = 1;
+        return l[0] + x;
+    }
+
+    reads() {
+        assertEq(43, typedListRead(42));
+        hash<string, string> h = {"b": "hit"};
+        string k = "a";
+        for (int i = 0; i < 32; ++i) {
+            string value = h{k} ?? h{"b"} ?? (h{k} = "miss");
+            assertEq("hit", value);
+        }
+        assertFalse(exists h{k});
+        hash<string, string> snapshot = h;
+        string value = h{k} ?? (h{k} = "miss");
+        assertEq("miss", value);
+        assertFalse(exists snapshot{k});
+        assertEq("miss", h{k});
+    }
+
+    observable() {
+        ReceiverLog log();
+        auto value = log.temporary(){"missing"} ?? log.mark("rhs");
+        assertEq(("rhs", "destroyed"), log.entries);
+        log.entries = ();
+        log.cache = {};
+        log.cache.keep = new ReceiverElement(log);
+        value = log.cache{"missing"} ?? log.clear();
+        assertEq(("clear", "destroyed"), log.entries);
+
+        log.entries = ();
+        hash<auto> captured = {"keep": new ReceiverElement(log)};
+        auto read = int sub () { return captured.size(); };
+        value = captured{"missing"} ?? (captured = {}) + {"x": log.mark("captured")};
+        assertEq(("captured", "destroyed"), log.entries);
+        assertEq(0, read());
+
+        log.entries = ();
+        hash<auto> referenced = {"keep": new ReceiverElement(log)};
+        log.clearReference(\referenced);
+        assertEq(("ref", "destroyed"), log.entries);
+    }
+
+    aliases() {
+        ReceiverLog log();
+        hash<string, string> alias := log.typed;
+        string key = "fresh";
+        string value = log.typed{key} ?? (log.typed{key} = "x");
+        assertEq("x", value);
+        assertFalse(exists alias{key});
+
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("container copy counts require a debug library");
+        }
+        hash<auto> target = {"key": "value"};
+        log.cache.keep := target;
+        assertEq(1, log.missingKey());
+        log.cache = {};
+        log.cache.keep = sub () {};
+        assertEq(1, log.missingKey());
+        log.cache = {};
+        log.cache.keep = \log.mark();
+        assertEq(1, log.missingKey());
+        log.cache = {};
+        log.cache.keep = new ReceiverElement(log);
+        assertEq(1, log.missingKey());
+        log.cache = {};
+    }
+
+    replace() {
+        ReceiverLog log();
+        log.cache = {"a": "original"};
+        auto value = log.cache{log.key()} ?? log.mark("miss");
+        assertEq("original", value);
+        assertEq(0, log.cache.size());
+        assertEq(0, log.entries.size());
+        try {
+            value = log.cache{"missing"} ?? log.raiseError();
+            fail("right operand did not throw");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LOOKUP-ERROR", ex.err);
+        }
+        assertEq("changed", log.cache.a);
+
+        # The key drops the last external reference before the lookup has read the element.
+        log.optional = {"a": "original"};
+        value = log.optional{log.clearKey()} ?? log.mark("miss");
+        assertEq("original", value);
+        assertFalse(exists log.optional);
+        *ReceiverLog owner = new ReceiverLog();
+        value = owner.typed{"missing"} ?? (owner = NOTHING);
+        assertFalse(exists owner);
+        assertFalse(exists value);
+
+        # Retain the selected element when its container is replaced by a later operand.
+        log.cache = {};
+        log.cache.keep = new ReceiverElement(log);
+        log.entries = ();
+        auto held = (log.cache.keep ?? log.mark("miss"), log.clear());
+        assertEq(("clear",), log.entries);
+        held = ();
+        assertEq(("clear", "destroyed"), log.entries);
+    }
+}
+
+class ReceiverElement {
+    private { ReceiverLog log; }
+    constructor(ReceiverLog l) { log = l; }
+    destructor() { log.mark("destroyed"); }
+}
+
+class ReceiverLog {
+    public {
+        list<string> entries;
+        hash<auto> cache;
+        *hash<string, string> optional;
+        hash<string, string> typed = {"old": "value"};
+    }
+    int missingKey() {
+        string k = "fresh";
+        int before = call_function("dbg_get_container_copy_count");
+        auto value = cache{k} ?? (cache{k} = "x");
+        return call_function("dbg_get_container_copy_count") - before;
+    }
+    string mark(string label) {
+        push entries, label;
+        return label;
+    }
+    hash<auto> temporary() { return {"keep": new ReceiverElement(self)}; }
+    string clear() {
+        cache = {};
+        return mark("clear");
+    }
+    clearReference(reference<hash<auto>> h) {
+        auto value = h{"missing"} ?? (h = {}) + {"x": mark("ref")};
+    }
+    string clearKey() {
+        optional = NOTHING;
+        return "a";
+    }
+    string key() {
+        cache = {};
+        return "a";
+    }
+    string raiseError() {
+        cache.a = "changed";
+        throw "LOOKUP-ERROR", "after assignment";
+    }
+}
+
+class OrderLog {
+    public { list<string> events; }
+
+    int mark(string name) {
+        push events, name;
+        return 1;
+    }
+
+    auto returnHash() {
+        D o(self, "o");
+        hash<auto> h = {"a": new D(self, "h")};
+        string k = "a";
+        return h{k} && 1;
+    }
+
+    auto returnList() {
+        D o(self, "o");
+        list<auto> l = (new D(self, "l"), 2);
+        int i = 1;
+        return l[i] + 1;
+    }
+
+    auto returnMethod() {
+        D o(self, "o");
+        hash<auto> h = {"a": new D(self, "h")};
+        string k = "a";
+        on_exit mark("exit");
+        return h{k}.m(1) + 1;
+    }
+
+    int returnConstantIndex() {
+        D o(self, "o");
+        list<auto> l = (new D(self, "l"), 2);
+        int x = 1;
+        return l[1] + x;
+    }
+
+    auto hashAssign() {
+        hash<auto> h = {"a": new D(self, "a"), "b": new D(self, "b")};
+        string k = "a";
+        auto v = h{k} && (h = {"n": 1}) && mark("in");
+        mark("e");
+        return v;
+    }
+
+    auto listAssign() {
+        list<auto> l = (new D(self, "a"), new D(self, "b"));
+        int i = 0;
+        auto v = l[i] && (l = ()) && mark("in");
+        mark("e");
+        return v;
+    }
+
+    private hash<auto> makeHash() {
+        return {"a": new D(self, "a"), "b": new D(self, "b")};
+    }
+
+    private int one(auto arg) {
+        return exists arg ? 1 : 0;
+    }
+
+    auto hashRemove() {
+        hash<auto> h = makeHash();
+        string k = "a";
+        auto v = h{k} && one(remove h) && mark("in");
+        mark("e");
+        return v;
+    }
+
+    auto hashDestructure() {
+        hash<auto> h = makeHash();
+        string k = "a";
+        auto x;
+        auto v = h{k} && ((h, x) = ({}, 1)) && mark("in");
+        mark("e");
+        return v;
+    }
+
+    auto hashCall() {
+        hash<auto> h = makeHash();
+        string k = "a";
+        auto v = h{k}.m(h = {}) + mark("e");
+        return v;
+    }
+
+    auto listCall() {
+        list<auto> l = (new D(self, "a"), new D(self, "b"));
+        auto v = l[0].m(l = ()) + l[5] + mark("e");
+        return v;
+    }
+}
+
+class D {
+    private {
+        OrderLog log;
+        string name;
+    }
+
+    constructor(OrderLog owner, string label) {
+        log = owner;
+        name = label;
+    }
+
+    int m(auto arg) {
+        if (!exists arg) {
+            throw "EMPTY", "expected an assignment";
+        }
+        return log.mark("m");
+    }
+
+    destructor() {
+        log.mark("~" + name);
+    }
+}

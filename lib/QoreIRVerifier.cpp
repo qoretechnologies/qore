@@ -482,6 +482,7 @@ int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyR
         // the interpreter releases the value only if its frame holds a cleanup entry for it, and clears its slot; the
         // JIT releases only the reference in the value's cleanup slot, and clears the slot
         case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleaseIndexReceiver:
         // the interpreter and the JIT release the iterator in the value's slot and clear the slot; a copy of the
         // handle that a phi made still points to the iterator
         case QoreIROpcode::IteratorRelease:

@@ -236,6 +236,8 @@ void qore_rt_incref(uint64_t val);
 void qore_rt_decref(uint64_t val, ExceptionSink* xsink);
 //! Clears a replaced return's cleanup slot if it still owns the expected value and its release is observable (#7022)
 void qore_rt_release_replaced_return(uint64_t* slot, uint64_t expected, uint64_t empty, ExceptionSink* xsink);
+//! Drop a scalar container after a lookup unless a weak reference designates it (#9234).
+void qore_rt_release_index_receiver(uint64_t* slot, uint64_t empty);
 //! Releases the value of a read through a reference that the slot of its read site still holds, if its lifetime
 //! cannot be observed (QoreStatementTempScope::isObservable()); an observable value stays a temporary of the
 //! statement, as the AST interpreter keeps it in the statement's temp scope (qore#8702)

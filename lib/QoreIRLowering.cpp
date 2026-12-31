@@ -16,6 +16,7 @@
 #include "qore/intern/QoreJITIncludes.h"
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
+#include <qore/intern/QoreStatementTemps.h>
 #include <qore/intern/QoreIRLowering.h>
 #include <qore/intern/QoreIRAnalysis.h>
 #include <qore/intern/QoreNeverDestroyed.h>
@@ -500,6 +501,104 @@ static bool qore_ir_type_holds_only_immediates(const QoreTypeInfo* ti, unsigned 
         return value != autoTypeInfo && qore_ir_type_holds_only_immediates(value, depth + 1);
     }
     return false;
+}
+
+// documented in QoreStatementTemps.h
+bool QoreStatementTempScope::canReleaseIndexReceiver(const QoreValue& receiver) {
+    // needs_scan includes pinned weak targets, but a call reference or weak element need not contribute
+    // to the count. Require a runtime element type that excludes them, including in nested containers.
+    const QoreTypeInfo* ti;
+    if (receiver.getType() == NT_HASH) {
+        ti = receiver.get<const QoreHashNode>()->getValueTypeInfo();
+    } else if (receiver.getType() == NT_LIST) {
+        ti = receiver.get<const QoreListNode>()->getValueTypeInfo();
+    } else {
+        return false;
+    }
+    return !needs_scan(receiver) && !qore_weak_designated_container(receiver.getInternalNode())
+        && qore_ir_type_holds_only_immediates(ti);
+}
+
+// Follow existing sites without evaluating a key, index or variable again.
+static QoreValue qore_index_base(const QoreValue& expr) {
+    const auto* node = expr.getInternalNode();
+    if (auto* hash = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+        return hash->getLeft();
+    }
+    if (auto* list = dynamic_cast<const QoreSquareBracketsOperatorNode*>(node)) {
+        return list->getLeft();
+    }
+    return QoreValue();
+}
+
+static const AbstractQoreNode* qore_index_root(QoreValue expr) {
+    while (true) {
+        QoreValue base = qore_index_base(expr);
+        if (base.isNothing()) {
+            return expr.getInternalNode();
+        }
+        expr = base;
+    }
+}
+
+// documented in QoreStatementTemps.h
+void QoreStatementTempScope::releaseIndexReceiver(const QoreValue& left, const QoreValue& right,
+        ExceptionSink* xsink) {
+    QoreStatementTempScope* scope = qore_current_temp_scope;
+    if (!scope || !scope->count || *xsink) {
+        return;
+    }
+    auto* assign = dynamic_cast<const QoreAssignmentOperatorNode*>(right.getInternalNode());
+    if (!assign) {
+        return;
+    }
+    QoreValue site = qore_index_base(left);
+    QoreValue target = qore_index_base(assign->getLeft());
+    if (site.isNothing() || target.isNothing()) {
+        return;
+    }
+    const auto* root = qore_index_root(site);
+    const auto* dest = qore_index_root(target);
+    if (auto* self = dynamic_cast<const SelfVarrefNode*>(root)) {
+        auto* write = dynamic_cast<const SelfVarrefNode*>(dest);
+        if (!write || strcmp(self->str, write->str)) {
+            return;
+        }
+    } else if (auto* var = dynamic_cast<const VarRefNode*>(root)) {
+        auto* write = dynamic_cast<const VarRefNode*>(dest);
+        if (!write || dynamic_cast<const VarRefNewObjectNode*>(var) || var->getType() != write->getType()) {
+            return;
+        }
+        switch (var->getType()) {
+            case VT_LOCAL:
+            case VT_LOCAL_TS:
+            case VT_CLOSURE:
+                if (var->ref.id != write->ref.id) {
+                    return;
+                }
+                break;
+            case VT_GLOBAL:
+            case VT_THREAD_LOCAL:
+                if (var->ref.var != write->ref.var) {
+                    return;
+                }
+                break;
+            default:
+                return;
+        }
+    } else {
+        return;
+    }
+    // The short-circuit test is over. Keep the sites indexed so repeated evaluations replace empty entries.
+    while (!site.isNothing()) {
+        size_t pos = scope->find(site.getInternalNode());
+        if (pos != scope->count && canReleaseIndexReceiver(scope->entries[pos].value)) {
+            QoreValue held = scope->entries[pos].value;
+            scope->entries[pos].value = QoreValue();
+            held.discard(xsink);
+        }
+        site = qore_index_base(site);
+    }
 }
 
 //! Releases the temporary sequence of a slice once the slice has been made

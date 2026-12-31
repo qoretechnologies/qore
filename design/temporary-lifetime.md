@@ -216,6 +216,27 @@ the same results in every mode: that was so only for a receiver.  As an operand 
 read when the operator returned while the other modes held it, and as an argument native code (JIT, tiered, a qcc
 executable) held it to the end of the statement; both now follow the rule below.
 
+An element lookup first evaluates its receiver, then its key or index, and takes its own reference to the
+result. A plain local can then release its extra read before a write in the same statement. In particular,
+`h{k} ?? (h{k} = v)` no longer copies the whole hash on every miss (qore#9234).
+
+For other variable receivers and nested lookups, the AST checks for an indexed assignment to the same
+root variable when it enters the right operand of `??`, `?:` or `||`. It uses the holds already recorded
+for the left operand, without evaluating any expression again. The compiler emits `ReleaseIndexReceiver`
+only if it finds an element assignment rooted in that variable later in the statement. A bounded search
+that finds no assignment leaves the hold in place. The ordinary local read pass alone handles its own
+loads, including those that might hold a reference or occur at top level.
+
+Both paths require a runtime container type with scalar leaves, a false `needs_scan()` and no weak
+reference designating the container. The type check excludes weak elements and callbacks which the scan
+count alone cannot rule out. A temporary returned by a call or a cast retains its statement lifetime.
+The key, the lookup result and any other references keep their usual lifetimes.
+
+A write can still copy the container in a try block, for class statics or when the value type permits
+objects (including an untyped hash or `hash<auto>`). The compiler examines at most 64 instructions
+after the lookup, including instructions on alternative paths. A later write outside that search
+can still incur a copy.
+
 The statement holds the value as long as it uses it, by what it is used for (David, 2026-11-09):
 
 - the receiver of a chain (a method call, a member or element access, a cast, a call reference and the callee of a

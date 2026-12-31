@@ -53,7 +53,7 @@
 // Compile-time guard: forces review of LLVM lowering when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 454,
+static_assert(QORE_IR_MAX_OPCODE == 455,
     "New IR opcode added — review QoreIRToLLVM.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRInterpreter.cpp.");
 
@@ -13877,6 +13877,7 @@ void QoreIRToLLVM::checkReferenceReadSlotWriters() const {
         }
         llvm::StringRef name = callee->getName();
         return name == "qore_rt_release_reference_read" || name == "qore_rt_release_unobservable_reference_read"
+            || name == "qore_rt_release_index_receiver"
             || name == "qore_rt_release_replaced_return" || name == "qore_rt_drop_local_string_cache";
     };
     // the first use of each slot in its entry block stores a constant in it: one pass over each entry block
@@ -51651,6 +51652,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::ReleaseCallArgSource:
+        case QoreIROpcode::ReleaseIndexReceiver:
         case QoreIROpcode::ReleasePlainLocalRead:
         case QoreIROpcode::ReleaseOwnedTemp: {
             // a return leaves a statement whose temporary the function owns, such as the list of a foreach
@@ -51670,6 +51672,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // the element of an iterator lives in the iterator's output slot, which the next IteratorNext and the end
             // of the frame release
             // The typed release keeps data available to a debugger path that resumes the outer return.
+            auto release_receiver = [&](llvm::Value* slot, uint64_t empty) {
+                auto fn = module.getOrInsertFunction("qore_rt_release_index_receiver",
+                    llvm::FunctionType::get(void_type, {ptr_type, i64_type}, false));
+                builder->CreateCall(fn, {slot, llvm::ConstantInt::get(i64_type, empty)});
+            };
             auto release_replaced = [&](llvm::Value* slot, llvm::Value* expected, uint64_t empty) {
                 auto fn = module.getOrInsertFunction("qore_rt_release_replaced_return",
                     llvm::FunctionType::get(void_type, {ptr_type, i64_type, i64_type, ptr_type}, false));
@@ -51688,6 +51695,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // by the conditional LoadLocal that defined value_id
                 llvm::LoadInst* expected = builder->CreateLoad(i64_type, ref_read_it->second);
                 expected->setMetadata(llvm::LLVMContext::MD_noundef, llvm::MDNode::get(ctx, {}));
+                if (inst->opcode == QoreIROpcode::ReleaseIndexReceiver) {
+                    release_receiver(ref_read_it->second, 0);
+                    auto own = invoke_alloca_map.find(value_id);
+                    if (own != invoke_alloca_map.end() && own->second) {
+                        release_receiver(own->second, VAL_NOTHING);
+                    }
+                    return true;
+                }
                 if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead) {
                     // a value whose lifetime can be observed stays a temporary of the statement, as the AST
                     // interpreter keeps a value read through a reference in the statement's temp scope
@@ -51806,6 +51821,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     }
                     return true;
                 }
+            }
+            if (inst->opcode == QoreIROpcode::ReleaseIndexReceiver) {
+                release_receiver(slot, VAL_NOTHING);
+                return true;
             }
             if (inst->element_type) {
                 release_replaced(slot, builder->CreateLoad(i64_type, slot), VAL_NOTHING);
