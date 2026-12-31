@@ -320,6 +320,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
         # - effective-ids: its check runs in a child process of the qore interpreter started without an execution mode,
         #   which changes the effective user and group ID of its process
+        # - supplementary-groups: as effective-ids, with the supplementary groups of the process
         # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
         #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
         #   process
@@ -361,6 +362,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",
                                  "examples/test/qore/functions/effective-ids.qtest",
+                                 "examples/test/qore/functions/supplementary-groups.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
                                  "examples/test/qore/misc/module-loader/ConcurrentModuleProgramMerge-2.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",

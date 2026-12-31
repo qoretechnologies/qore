@@ -999,6 +999,10 @@
     or groups of the process, such as @ref Qore::setuid() "setuid()", raise an exception for a number that does not
     fit in 32 bits; the functions that look up a user or group find none for such an ID.
 
+    @par setgroups() With an Empty List Removes All Supplementary Groups
+    @ref Qore::setgroups() "setgroups()" with an empty list, or without a value, removes all supplementary groups of
+    the process, and raises \c SETGROUPS-ERROR if the system does not allow it; before, the call was ignored.
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended 128 + the
     number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its own

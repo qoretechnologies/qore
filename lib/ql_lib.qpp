@@ -47,6 +47,7 @@
 #include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -97,8 +98,6 @@
 #ifndef SIGHUP
 #define SIGHUP 0
 #endif
-
-#define MAX_GIDS 100
 
 extern bool threads_initialized;
 #ifdef QORE_SYSTEM_POSIX_SPAWN
@@ -970,7 +969,7 @@ int getegid() [dom=EXTERNAL_INFO] {
 #endif
 }
 
-//! returns a list of group IDs that the user is a member of
+//! Returns the list of the supplementary group IDs of the current process
 /** @par Platform Availability:
     @ref Qore::Option::HAVE_UNIX_USERMGT
 
@@ -979,29 +978,52 @@ int getegid() [dom=EXTERNAL_INFO] {
 list<int> l = getgroups();
     @endcode
 
-    @return a list of group IDs that the user is a member of
+    @return the list of the supplementary group IDs of the current process; it depends on the system whether the
+    effective group ID is in the list
 
-    @since %Qore 0.8.11.1
+    @throw GETGROUPS-ERROR the system call failed
+
+    @since
+    - %Qore 0.8.11.1
+    - %Qore 3.0 the number of groups is not limited; previously an exception was raised for more than 100 groups
 */
 list<int> getgroups() [dom=EXTERNAL_INFO] {
 #ifdef HAVE_GETGROUPS
-   gid_t l[MAX_GIDS];
+    int size = getgroups(0, nullptr);
+    if (size == -1) {
+        return xsink->raiseErrnoException("GETGROUPS-ERROR", errno, "error calling getgroups()");
+    }
 
-   int n = getgroups(MAX_GIDS, l);
-   if (n == -1)
-      return xsink->raiseErrnoException("GETGROUPS-ERROR", errno, "error calling getgroups()");
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+    // a call with a size of 0 returns only the number of groups
+    while (size) {
+        gid_t* l = (gid_t*)malloc(sizeof(gid_t) * size);
+        if (!l) {
+            xsink->outOfMemory();
+            return QoreValue();
+        }
+        ON_BLOCK_EXIT(free, l);
 
-   ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
-   for (int i = 0; i < n; ++i) {
-      rv->push(l[i], xsink);
-   }
-   return rv.release();
+        int n = getgroups(size, l);
+        if (n >= 0) {
+            for (int i = 0; i < n; ++i) {
+                rv->push(l[i], xsink);
+            }
+            break;
+        }
+        // EINVAL: another thread has set more groups since they were counted
+        if (errno != EINVAL || size > INT_MAX / 2) {
+            return xsink->raiseErrnoException("GETGROUPS-ERROR", errno, "error calling getgroups()");
+        }
+        size *= 2;
+    }
+    return rv.release();
 #else
    missing_function_error("getgroups", "UNIX_USERMGT", xsink);
 #endif
 }
 
-//! sets the list of supplementary group IDs for the current process
+//! Sets the list of supplementary group IDs for the current process
 /** @par Platform Availability:
     @ref Qore::Option::HAVE_UNIX_USERMGT
 
@@ -1010,9 +1032,13 @@ list<int> getgroups() [dom=EXTERNAL_INFO] {
 setgroups(l);
     @endcode
 
-    @param group_ids a list of supplementary group IDs for the current process
+    @param group_ids the list of supplementary group IDs for the current process; with an empty list, or without a
+    value, the process has no supplementary groups afterwards
 
-    @since %Qore 0.8.11.1
+    @since
+    - %Qore 0.8.11.1
+    - %Qore 3.0 an empty list removes all supplementary groups; previously the call was ignored
+
     @throw SETGROUPS-ERROR a group ID does not fit in 32 bits, or the system call failed
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
@@ -1022,13 +1048,14 @@ nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
         return QoreValue();
     }
 #ifdef HAVE_SETGROUPS
-    if (group_ids->empty())
-        return QoreValue();
-
-    gid_t* l = (gid_t*)malloc(sizeof(gid_t) * group_ids->size());
-    if (!l) {
-        xsink->outOfMemory();
-        return QoreValue();
+    gid_t* l = nullptr;
+    // an empty list removes all supplementary groups
+    if (!group_ids->empty()) {
+        l = (gid_t*)malloc(sizeof(gid_t) * group_ids->size());
+        if (!l) {
+            xsink->outOfMemory();
+            return QoreValue();
+        }
     }
     ON_BLOCK_EXIT(free, l);
     for (size_t i = 0, e = group_ids->size(); i < e; ++i) {
@@ -1041,8 +1068,9 @@ nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
         }
         l[i] = static_cast<gid_t>(id);
     }
-    if (setgroups(group_ids->size(), l))
+    if (setgroups(group_ids->size(), l)) {
         xsink->raiseErrnoException("SETGROUPS-ERROR", errno, "error calling setgroups()");
+    }
 #else
     missing_function_error("setgroups", "UNIX_USERMGT", xsink);
 #endif
