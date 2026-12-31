@@ -579,7 +579,10 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 
 
     @section openapi3_1_25 OpenApi3 v1.25
-    - preserve full numeric precision in enumeration and const checks and resolve union number formats
+    - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
+      range in schema validation, schema object caching, and generated data provider types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+    - the number formats of union types are resolved
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @section openapi3_1_24 OpenApi3 v1.24
@@ -600,9 +603,6 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - an empty array before an object in the query leaves no separator without a value (issue #10355)
 
     @section openapi3_1_22 OpenApi3 v1.22
-    - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
-      range in schema validation, schema object caching, and generated data provider types
-      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - scalar oneOf and anyOf parameters are converted before validation. Object query parameters retain their
       properties and sibling parameters, including commas encoded in property values (issue #10355).
     - operation headers override inherited headers regardless of case. Boolean query and header values are sent as

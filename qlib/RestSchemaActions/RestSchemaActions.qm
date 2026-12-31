@@ -506,7 +506,7 @@ module RestSchemaActions {
 /** @page restschemaactionsrelnotes Release Notes
 
     @section restschemaactionsv1_19 RestSchemaActions v1.19
-    - preserve full numeric precision in enumeration and const checks
+    - schema drift comparison preserves full numeric precision when deduplicating enumerated values
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @section restschemaactionsv1_18 RestSchemaActions v1.18
@@ -516,8 +516,6 @@ module RestSchemaActions {
       sending a request otherwise (including for properties declared without a type)
 
     @section restschemaactionsv1_17 RestSchemaActions v1.17
-    - schema drift comparison preserves full numeric precision when deduplicating enumerated values
-      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - if a record cannot be created in a table, the description of the error says in more cases that it is not known if
       the request had an effect, for example if the answer of the service is too large or cannot be read, and with the
       status codes 408 and 499.  It no longer says so if the request was not sent, for example because no connection was

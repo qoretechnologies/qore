@@ -605,6 +605,9 @@ while (*hash<auto> block = search.getValue()) {
     @subsection dbdataprovider_v2_28 DbDataProvider v2.28
     - added support for the \c statement_time expression in database table queries
       (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - a client-side filter cannot substitute the client clock for the database clock in
+      @ref sqlutil_statement_time "statement_time()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
 
     @subsection dbdataprovider_v2_27 DbDataProvider v2.27
     - added native @ref DataProvider::DataProviderQuery "DataProviderQuery" capabilities and pushdown to
@@ -623,8 +626,6 @@ while (*hash<auto> block = search.getValue()) {
     - a deserialized datasource connection takes only the members that its own class declares from the serialized data
 
     @subsection dbdataprovider_v2_25 DbDataProvider v2.25
-    - a client-side filter cannot substitute the client clock for the database clock in
-      @ref sqlutil_statement_time "statement_time()" (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - the record iterators and bulk record interfaces of a search cannot be copied: a copy raises a
       \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 

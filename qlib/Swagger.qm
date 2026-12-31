@@ -156,7 +156,8 @@ RestHandler handler(NOTHING, swagger);
 
 
     @section swagger_2_33 Swagger v2.33
-    - preserve full numeric precision in enumeration and const checks
+    - numeric \c enum values preserve full precision beyond 9 digits and integers outside 64-bit signed range in schema
+      validation, schema object caching, and generated data provider types
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
 
     @section swagger_2_32 Swagger v2.32
@@ -165,9 +166,6 @@ RestHandler handler(NOTHING, swagger);
     - deserialized schemas: a transient member keeps its default when the serialized data have a value for it
 
     @section swagger_2_31 Swagger v2.31
-    - numeric \c enum values preserve full precision beyond 9 digits and integers outside 64-bit signed range in schema
-      validation, schema object caching, and generated data provider types
-      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - operation headers override inherited headers regardless of case and boolean query and header values are sent as
       \c true or \c false. Array defaults without an item schema no longer raise a runtime error (issue #10355).
 
