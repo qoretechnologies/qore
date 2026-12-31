@@ -82,7 +82,7 @@ public:
     DLLLOCAL int copyState(QoreLoggerAppender& old, ExceptionSink* xsink);
 
     using AbstractPrivateData::deref;
-    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             derefIntern(xsink);
             delete this;

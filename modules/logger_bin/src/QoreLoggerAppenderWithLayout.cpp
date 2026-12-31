@@ -32,6 +32,7 @@
 #include "QC_LoggerAppenderWithLayout.h"
 #include "QC_LoggerLayoutPattern.h"
 #include "QC_LoggerPattern.h"
+#include "QoreLoggerAppenderQueue.h"
 
 QoreLoggerAppenderWithLayout::QoreLoggerAppenderWithLayout(QoreObject* self, const QoreObject* layout,
         ExceptionSink* xsink) : QoreLoggerAppender(xsink, self) {

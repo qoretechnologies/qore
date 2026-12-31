@@ -18,7 +18,8 @@
 
 %exec-class ExitBlockStackPart4
 
-#! runs part 4 of 5 of the cases of ExitBlockStackBase: the programs as executables that qcc -O3 compiled
+#! runs part 4 of 6 of the cases of ExitBlockStackBase: exit blocks at the end of the stack in an
+#! executable that qcc -O3 compiled
 class ExitBlockStackPart4 inherits ExitBlockStackBase {
     constructor() : ExitBlockStackBase("ExitBlockStackPart4", 4) {
     }

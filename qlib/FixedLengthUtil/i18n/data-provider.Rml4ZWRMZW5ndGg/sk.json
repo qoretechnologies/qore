@@ -51,18 +51,6 @@
           "source": "The fixed-length record specification hash",
           "message": "Hash špecifikácie záznamu s pevnou dĺžkou"
         },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input stream",
-          "message": "Vstupný stream"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
-          "source": "An input stream object for fixed-length data",
-          "message": "Objekt vstupného prúdu pre údaje s pevnou dĺžkou"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.desc": {
-          "source": "The input stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "Vstupný prúd pre údaje s pevnou dĺžkou; vzájomne sa vylučuje s „path“"
-        },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",
           "message": "Formát dátumu"
@@ -206,18 +194,6 @@
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.desc": {
           "source": "The fixed-length record specification hash",
           "message": "Hash špecifikácie záznamu s pevnou dĺžkou"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output stream",
-          "message": "Výstupný tok"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
-          "source": "An output stream object for the fixed-length data",
-          "message": "Objekt výstupného prúdu pre údaje s pevnou dĺžkou"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.desc": {
-          "source": "an output stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "výstupný prúd pre údaje s pevnou dĺžkou; vzájomne sa vylučuje s „path“"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",
