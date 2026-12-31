@@ -25159,8 +25159,11 @@ load_local_done:
                     }
                 }
                 // the value is handed over to += under the rule of LValuePathAssign, so that a value appended to a
-                // list is not dereferenced once it is linked into the graph, as with the AST interpreter
-                bool consume = consumeLValueOperand(path_inst->operands[0], rhs);
+                // list is not dereferenced once it is linked into the graph, as with the AST interpreter; other
+                // compound assignments (ex: *=) do not move their operand into the lvalue, so native code and the IR
+                // interpreter only consume for AddAssign (qore#10035)
+                bool consume = path_inst->compound_op == LVCompoundOp::AddAssign
+                    && consumeLValueOperand(path_inst->operands[0], rhs);
                 ValueHolder rhs_holder(consume ? rhs : rhs.refSelf(), xsink);
                 QoreValue res;
                 // Scope the LValueHelper so it releases the object lock
@@ -30537,11 +30540,27 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         } else {
             // an or-nothing lvalue (*T) with no value takes the default value of T for an operand with a value
             const QoreTypeInfo* plain_default_ti = get_compound_default_type(typeInfo);
-            if (has_compound_default_value(typeInfo)) {
-                if (assign(QoreTypeInfo::getDefaultQoreValue(typeInfo), "<lvalue for += operator>")) {
-                    return QoreValue();
+            auto defer_default_base = [](const QoreTypeInfo* dti) -> qore_type_t {
+                qore_type_t bt = QoreTypeInfo::getBaseType(dti);
+                // strings are left out because of append-in-place (qore#5665, qore#5710), keeping "" consistent
+                // across ast, ir, jit and qcc
+                if (bt == NT_INT || bt == NT_FLOAT || bt == NT_NUMBER || bt == NT_DATE) {
+                    return bt;
                 }
-                vtype = v.getType();
+                return NT_NOTHING;
+            };
+            if (has_compound_default_value(typeInfo)) {
+                qore_type_t bt = defer_default_base(typeInfo);
+                if (bt != NT_NOTHING) {
+                    // defer assigning the default until the operation succeeds so a failing += (ex: INVALID-DATE)
+                    // leaves an unassigned lvalue at NOTHING (qore#10035)
+                    vtype = bt;
+                } else {
+                    if (assign(QoreTypeInfo::getDefaultQoreValue(typeInfo), "<lvalue for += operator>")) {
+                        return QoreValue();
+                    }
+                    vtype = v.getType();
+                }
             } else if (is_compound_container_type(typeInfo, NT_LIST)) {
                 if (assign(new QoreListNode(QoreTypeInfo::getReturnComplexListOrNothing(typeInfo)),
                         "<lvalue for += operator>")) {
@@ -30553,10 +30572,15 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 // or no value (qore#9670)
                 return v.getReferencedValue();
             } else if (plain_default_ti != typeInfo) {
-                if (assign(QoreTypeInfo::getDefaultQoreValue(plain_default_ti), "<lvalue for += operator>")) {
-                    return QoreValue();
+                qore_type_t bt = defer_default_base(plain_default_ti);
+                if (bt != NT_NOTHING) {
+                    vtype = bt;
+                } else {
+                    if (assign(QoreTypeInfo::getDefaultQoreValue(plain_default_ti), "<lvalue for += operator>")) {
+                        return QoreValue();
+                    }
+                    vtype = v.getType();
                 }
-                vtype = v.getType();
             } else if (is_compound_container_type(typeInfo, NT_HASH)) {
                 if (assign(new QoreHashNode(QoreTypeInfo::getReturnComplexHashOrNothing(typeInfo)),
                         "<lvalue for += operator>")) {
@@ -30794,14 +30818,27 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     } else if (vtype == NT_DATE) {
         // a char is added as its one-character string is
         const QoreValue operand = right.isChar() ? qore_plus_equals_replace_char(right_holder) : right;
-        if (!operand.isNullOrNothing()) {
+        ValueHolder default_lhs(xsink);
+        const DateTimeNode* lhs_date;
+        if (v.getType() == NT_DATE) {
+            lhs_date = v.getValue().get<DateTimeNode>();
+        } else {
+            const QoreTypeInfo* default_ti = get_compound_default_type(v.getTypeInfo());
+            default_lhs = QoreTypeInfo::getDefaultQoreValue(default_ti);
+            lhs_date = default_lhs->getType() == NT_DATE ? default_lhs->get<DateTimeNode>() : ZeroDate;
+        }
+        if (operand.isNullOrNothing()) {
+            if (v.getType() != NT_DATE) {
+                assign(default_lhs.release(), "<lvalue for += operator>");
+            }
+        } else {
             // the value added is converted to a relative date, and a result out of range raises INVALID-DATE
             // (qore#6103)
             DateTime date(true);
             if (qore_compound_date_operand(date, operand, timeout_rhs, xsink)) {
                 return QoreValue();
             }
-            DateTimeNode* sum = v.getValue().get<DateTimeNode>()->add(date, xsink);
+            DateTimeNode* sum = lhs_date->add(date, xsink);
             if (!sum) {
                 return QoreValue();
             }
@@ -31089,10 +31126,10 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             if (is_compound_container_type(typeInfo, NT_HASH)) {
                 return QoreValue();
             } else if (has_compound_default_value(default_ti)) {
-                if (v.assign(QoreTypeInfo::getDefaultQoreValue(default_ti))) {
-                    return QoreValue();
-                }
-                vtype = v.getType();
+                // do not assign the default value before the operation succeeds: a type error (ex: int u; u -= date)
+                // or INVALID-DATE must leave an unassigned lvalue at NOTHING, as QoreIntMinusEqualsOperatorNode does
+                // (qore#10035)
+                vtype = QoreTypeInfo::getBaseType(default_ti);
             } else {
                 if (right.getType() == NT_FLOAT) {
                     v.assign(-right.getAsFloat());
@@ -31161,9 +31198,19 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             return v.minusEqualsBigInt(ms, "<-= operator>");
         }
         // Regular date arithmetic; a result out of range raises INVALID-DATE (qore#6103)
+        // Use the lvalue type's own default value (ex: zero duration for date<relative>, ZeroDate for date<absolute>)
+        // without pre-assigning it so a failing -= leaves an unassigned lvalue at NOTHING (qore#10035)
+        ValueHolder default_lhs(xsink);
+        const DateTimeNode* lhs_date;
+        if (v.getType() == NT_DATE) {
+            lhs_date = v.getValue().get<DateTimeNode>();
+        } else {
+            const QoreTypeInfo* default_ti = get_compound_default_type(v.getTypeInfo());
+            default_lhs = QoreTypeInfo::getDefaultQoreValue(default_ti);
+            lhs_date = default_lhs->getType() == NT_DATE ? default_lhs->get<DateTimeNode>() : ZeroDate;
+        }
         if (right.getType() == NT_DATE) {
-            DateTimeNode* diff = v.getValue().get<DateTimeNode>()->subtractBy(*right.get<const DateTimeNode>(),
-                xsink);
+            DateTimeNode* diff = lhs_date->subtractBy(*right.get<const DateTimeNode>(), xsink);
             if (!diff) {
                 return QoreValue();
             }
@@ -31174,7 +31221,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             if (qore_compound_date_operand(date, right, timeout_rhs, xsink)) {
                 return QoreValue();
             }
-            DateTimeNode* diff = v.getValue().get<DateTimeNode>()->subtractBy(date, xsink);
+            DateTimeNode* diff = lhs_date->subtractBy(date, xsink);
             if (!diff) {
                 return QoreValue();
             }
