@@ -292,11 +292,9 @@ resp = rc.restGet("/api/data");
     @subsection restclientio_v1_42 Version 1.42
     - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
       optional \c max_body_size per-call option limiting the post-decompression response body size
-      (\c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE), treats an empty response body (0 bytes on the wire) with a
-      \c Content-Encoding as an empty stream rather than a truncated compressed stream, and records an error on
-      @ref RestClientIo::RestClientIoBodyInputStream::cancel() "cancel()" so subsequent reads raise
-      \c HTTPCLIENT-STREAM-CANCELLED instead of returning clean EOF; an open response stream holds a connection or
-      stream slot in the client's pool until EOF or destruction (exhausting the pool raises
+      (\c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE) and treats an empty response body (0 bytes on the wire) with a
+      \c Content-Encoding as an empty stream rather than a truncated compressed stream; an open response stream holds a
+      connection or stream slot in the client's pool until EOF or destruction (exhausting the pool raises
       \c HTTPCLIENT-CAPACITY-ERROR)
     - a connect error after a redirected write, or after a write that the server answered and that is sent again
       with another login, carries \c request_sent set to @ref True in its argument.  A non-hash argument such as an

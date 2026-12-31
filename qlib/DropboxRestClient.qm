@@ -114,7 +114,7 @@ printf("%Y\n", ans.body);
     @section dropboxrestclientrelnotes Release Notes
 
     @subsection dropboxrestclientv1_4 DropboxRestClient v1.4
-    - added @ref DropboxRestClient::DropboxRestClientIo::contentPostStream() "contentPostStream()" for incremental
+    - added @ref DropboxRestClient::DropboxRestClientIo::contentRequestStream() "contentRequestStream()" for incremental
       streaming downloads from the Dropbox content endpoint; a transfer cut after the response headers are received is
       raised to the reader rather than retried, \c max_response_body_size does not apply to streamed downloads, and an
       open stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)

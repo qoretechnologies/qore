@@ -869,7 +869,7 @@ module DropboxDataProvider {
 
     @subsection dropboxdataprovider_v1_7 DropboxDataProvider v1.7
     - @ref DropboxDataProvider::DropboxFileLocationHandler "DropboxFileLocationHandler" streams file downloads
-      incrementally through @ref DropboxRestClient::DropboxRestClientIo::contentPostStream() "contentPostStream()"; a
+      incrementally through @ref DropboxRestClient::DropboxRestClientIo::contentRequestStream() "contentRequestStream()"; a
       transfer cut after the response headers are received is raised to the reader rather than retried,
       \c max_response_body_size does not apply to streamed downloads, and an open stream holds a pool slot until EOF or
       destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)
