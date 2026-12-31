@@ -68,6 +68,17 @@ string sub show_value(auto v) {
     return sprintf("%s:%y ", v.type(), v);
 }
 
+# the type of a list, and its element at the given index with its type; the parameter keeps the type of the list, which
+# a variable of the type auto! drops
+string sub show_result(auto v, int i) {
+    return show_list(v) + show_value(v[i]);
+}
+
+# the type of a list and its number of elements
+string sub show_size(auto v) {
+    return sprintf("%s:%d ", v.fullType(), v.size());
+}
+
 # --- a list and a hash element in a loop
 
 string sub loop_list() {
@@ -276,8 +287,7 @@ string sub map_halve() {
     list<auto> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1 / 2, l;
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((map $1 / 2, l), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -287,8 +297,7 @@ string sub map_halve_twin() {
     list<auto!> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1 / 2, l;
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((map $1 / 2, l), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -298,8 +307,7 @@ string sub map_halve_select() {
     list<auto> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1 / 2, l, $1 > 0;
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((map $1 / 2, l, $1 > 0), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -309,8 +317,7 @@ string sub map_halve_select_twin() {
     list<auto!> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1 / 2, l, $1 > 0;
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((map $1 / 2, l, $1 > 0), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -320,8 +327,7 @@ string sub map_halve_nested() {
     list<auto> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1, (map $1 / 2, l);
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((map $1, (map $1 / 2, l)), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -331,8 +337,7 @@ string sub map_halve_nested_twin() {
     list<auto!> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1, (map $1 / 2, l);
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((map $1, (map $1 / 2, l)), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -342,8 +347,7 @@ string sub map_halve_filter() {
     list<auto> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = select (map $1 / 2, l), $1 > 0;
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((select (map $1 / 2, l), $1 > 0), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -353,8 +357,7 @@ string sub map_halve_filter_twin() {
     list<auto!> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = select (map $1 / 2, l), $1 > 0;
-        rv += show_list(r) + show_value(r[0]);
+        rv += show_result((select (map $1 / 2, l), $1 > 0), 0);
         l = (3.5, 4.75);
     }
     return rv;
@@ -414,8 +417,7 @@ string sub map_empty() {
     list<auto> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1 / 2, l;
-        rv += sprintf("%s:%d ", r.fullType(), r.size());
+        rv += show_size((map $1 / 2, l));
         l = ();
     }
     return rv;
@@ -425,8 +427,7 @@ string sub map_empty_twin() {
     list<auto!> l = (3, 4);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = map $1 / 2, l;
-        rv += sprintf("%s:%d ", r.fullType(), r.size());
+        rv += show_size((map $1 / 2, l));
         l = ();
     }
     return rv;
@@ -464,8 +465,7 @@ string sub map_empty_return() {
     };
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = f(i == 1);
-        rv += sprintf("%s:%d ", r.fullType(), r.size());
+        rv += show_size(f(i == 1));
     }
     return rv;
 }
@@ -480,8 +480,7 @@ string sub map_empty_return_twin() {
     };
     string rv = "";
     for (int i = 0; i < 2; ++i) {
-        auto! r = f(i == 1);
-        rv += sprintf("%s:%d ", r.fullType(), r.size());
+        rv += show_size(f(i == 1));
     }
     return rv;
 }
@@ -490,8 +489,7 @@ string sub map_take() {
     list<auto> l = (3, 4, 5);
     string rv = "";
     for (int i = 0; i < 3; ++i) {
-        auto! r = take 2, (map $1 / 2, l);
-        rv += show_list(r) + show_value(r[1]);
+        rv += show_result((take 2, (map $1 / 2, l)), 1);
         l = !i ? (3.5, 4.75, 5.5) : (3, 4.75, 5);
     }
     return rv;
@@ -501,8 +499,7 @@ string sub map_take_twin() {
     list<auto!> l = (3, 4, 5);
     string rv = "";
     for (int i = 0; i < 3; ++i) {
-        auto! r = take 2, (map $1 / 2, l);
-        rv += show_list(r) + show_value(r[1]);
+        rv += show_result((take 2, (map $1 / 2, l)), 1);
         l = !i ? (3.5, 4.75, 5.5) : (3, 4.75, 5);
     }
     return rv;
@@ -512,8 +509,7 @@ string sub map_take_while() {
     list<auto> l = (3, 4, 9);
     string rv = "";
     for (int i = 0; i < 3; ++i) {
-        auto! r = takewhile $1 < 4, (map $1 / 2, l);
-        rv += show_list(r) + show_value(r[1]);
+        rv += show_result((takewhile $1 < 4, (map $1 / 2, l)), 1);
         l = !i ? (3.5, 4.75, 9.5) : (3, 4.75, 9);
     }
     return rv;
@@ -523,8 +519,7 @@ string sub map_take_while_twin() {
     list<auto!> l = (3, 4, 9);
     string rv = "";
     for (int i = 0; i < 3; ++i) {
-        auto! r = takewhile $1 < 4, (map $1 / 2, l);
-        rv += show_list(r) + show_value(r[1]);
+        rv += show_result((takewhile $1 < 4, (map $1 / 2, l)), 1);
         l = !i ? (3.5, 4.75, 9.5) : (3, 4.75, 9);
     }
     return rv;

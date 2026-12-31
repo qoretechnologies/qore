@@ -4,9 +4,10 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 
 # += -= ++ -- on the int member of a hashdecl behind a reference, when the variable that the reference names has got a
-# hash with a value of another type since the reference was made: the operators do integer arithmetic.  The row stands
-# beside its twin, the same code with the type reference<auto>, where the value decides.  "class member": a member of a
-# class that is declared reference<int> itself.  See ../reference-operators.qtest
+# hash with a value of another type since the reference was made: the operators do integer arithmetic.  That hash is a
+# hash<string, float> and keeps its type, so the member left in it at the end is a float.  The row stands beside its
+# twin, the same code with the type reference<auto>, where the value decides.  "class member": a member of a class that
+# is declared reference<int> itself.  See ../reference-operators.qtest
 
 %modern
 
@@ -65,7 +66,7 @@ class ReferenceMember {
     }
 
     constructor(reference<int> x) {
-        r = x;
+        r = \x;
     }
 
     string change() {

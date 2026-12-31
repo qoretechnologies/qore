@@ -41,7 +41,7 @@ class MemberInt {
     }
 
     constructor(reference<int> x) {
-        r = x;
+        r = \x;
     }
 
     string compare() {
@@ -72,7 +72,7 @@ class MemberIntTwin {
     }
 
     constructor(reference<auto> x) {
-        r = x;
+        r = \x;
     }
 
     string compare() {
@@ -121,7 +121,7 @@ class MemberFloat {
     }
 
     constructor(reference<float> x) {
-        r = x;
+        r = \x;
     }
 
     string compare() {
@@ -152,7 +152,7 @@ class MemberFloatTwin {
     }
 
     constructor(reference<auto> x) {
-        r = x;
+        r = \x;
     }
 
     string compare() {
@@ -183,7 +183,7 @@ class MemberBool {
     }
 
     constructor(reference<bool> x) {
-        r = x;
+        r = \x;
     }
 
     string compare() {
@@ -214,7 +214,7 @@ class MemberBoolTwin {
     }
 
     constructor(reference<auto> x) {
-        r = x;
+        r = \x;
     }
 
     string compare() {
