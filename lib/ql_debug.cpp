@@ -150,6 +150,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreRetryableOnce.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreJIT.h"
@@ -42520,6 +42521,69 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     return rv.release();
 }
 
+//! Debug-only: calls \a call while another thread holds the internal mutex of a lock or a queue (qore#9941)
+/** The other thread is inside the mutex that a \c Mutex, an \c RWLock, a \c Gate or a \c Queue holds for a few
+    instructions in each of its methods, until \a call has returned; \a call must not use the object itself, but a child
+    process that it creates with fork() can: the thread does not exist there.  With \a changing, the state behind the
+    mutex is overwritten until then, as a thread that is changing it can leave any part of it half written; the holder of
+    the lock (if it is held, also for reading) is not changed, as such a thread does not touch it.  DEBUG builds only.
+
+    @return the value that \a call returned
+*/
+static QoreValue f_dbg_call_while_internal_lock_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    const bool changing = get_param_value(params, 2).getAsBool();
+    ReferenceHolder<Queue> queue(xsink);
+    ReferenceHolder<AbstractSmartLock> lock(xsink);
+    if (obj->getClass(CID_QUEUE)) {
+        queue = static_cast<Queue*>(obj->getReferencedPrivateData(CID_QUEUE, xsink));
+    } else {
+        // a Gate has its private data under its own class only
+        lock = static_cast<AbstractSmartLock*>(obj->getReferencedPrivateData(
+            obj->getClass(CID_GATE) ? CID_GATE : CID_ABSTRACTSMARTLOCK, xsink));
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::mutex m;
+    std::condition_variable cv;
+    bool held = false;
+    bool release = false;
+    auto wait = [&]() {
+        std::unique_lock<std::mutex> ul(m);
+        held = true;
+        cv.notify_all();
+        cv.wait(ul, [&] { return release; });
+    };
+    std::thread holder([&]() {
+        if (queue) {
+            qore_queue_private::get(**queue)->dbgHold(changing, wait);
+            return;
+        }
+        qore_smart_lock_guard al(*lock);
+        QoreDbgHalfChanged state;
+        if (changing) {
+            qore_smart_lock_ops(*lock).dbgHalfChange(state);
+        }
+        wait();
+        state.restore();
+    });
+    {
+        std::unique_lock<std::mutex> ul(m);
+        cv.wait(ul, [&] { return held; });
+    }
+    ValueHolder rv(call->execValue(nullptr, xsink), xsink);
+    {
+        std::lock_guard<std::mutex> lg(m);
+        release = true;
+        cv.notify_all();
+    }
+    holder.join();
+    return *xsink ? QoreValue() : rv.release();
+}
+
 //! Debug-only: creates a child process with fork() while another thread runs an action that is run once
 /** The other thread is inside the action of a QoreRetryableOnce (\a what is \c "once") or holds a QoreForkSafeMutex
     (\c "mutex") when fork() is called; it does not exist in the child, which then runs the action, or takes the lock,
@@ -71813,6 +71877,9 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_parse_start_gate", f_dbg_release_parse_start_gate, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_call_while_internal_lock_held", f_dbg_call_while_internal_lock_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo, QORE_PARAM_NO_ARG,
+        "call", boolTypeInfo, QORE_PARAM_NO_ARG, "changing");
     qns.addBuiltinVariant("dbg_fork_while_class_lock_held", f_dbg_fork_while_class_lock_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", objectTypeInfo,
         QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "cname", codeOrNothingTypeInfo,

@@ -8115,42 +8115,47 @@ static std::unique_ptr<QoreIRInstruction> deserializeIRInstruction(
     return inst;
 }
 
+// The answers of qore_aot_ir_handle_definers().  Never destroyed: code run by static destructors and atexit handlers
+// can still use them (qore#8424); not function-local statics, see "One-time initialization" in design/fork-handlers.md
+using qore_aot_opcodes_t = QoreNeverDestroyed<std::vector<QoreIROpcode>>;
+static const qore_aot_opcodes_t aot_iterator_definers(std::initializer_list<QoreIROpcode>{QoreIROpcode::IteratorCreate,
+    QoreIROpcode::IteratorCreateIterate, QoreIROpcode::IteratorCreateSelectors, QoreIROpcode::IteratorCreateSource,
+    QoreIROpcode::IteratorCreateReverse});
+static const qore_aot_opcodes_t aot_selector_iterator_definers(
+    std::initializer_list<QoreIROpcode>{QoreIROpcode::IteratorCreateSelectors});
+static const qore_aot_opcodes_t aot_context_definers(std::initializer_list<QoreIROpcode>{QoreIROpcode::Context});
+static const qore_aot_opcodes_t aot_ref_foreach_definers(
+    std::initializer_list<QoreIROpcode>{QoreIROpcode::RefForeachInit});
+static const qore_aot_opcodes_t aot_exception_definers(
+    std::initializer_list<QoreIROpcode>{QoreIROpcode::ExceptionSuspend});
+
 //! Returns the opcodes of the instructions that may define the value that \a opcode takes as the handle of an object
 /** The interpreter keeps the address of an iterator, a context, the state of a reference foreach or a suspended
     exception in a value slot (see QoreIRPointerSlot.h), which the instructions that use it take as an address; such a
     value of IR read from an AOT module must be defined by the instruction that creates the object (qore#6451)
 */
 static const std::vector<QoreIROpcode>* qore_aot_ir_handle_definers(QoreIROpcode opcode) {
-    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    using opcodes_t = std::vector<QoreIROpcode>;
-    static const opcodes_t& iterators = *new opcodes_t{QoreIROpcode::IteratorCreate,
-        QoreIROpcode::IteratorCreateIterate, QoreIROpcode::IteratorCreateSelectors, QoreIROpcode::IteratorCreateSource,
-        QoreIROpcode::IteratorCreateReverse};
-    static const opcodes_t& selector_iterators = *new opcodes_t{QoreIROpcode::IteratorCreateSelectors};
-    static const opcodes_t& contexts = *new opcodes_t{QoreIROpcode::Context};
-    static const opcodes_t& ref_foreach = *new opcodes_t{QoreIROpcode::RefForeachInit};
-    static const opcodes_t& exceptions = *new opcodes_t{QoreIROpcode::ExceptionSuspend};
     switch (opcode) {
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors:
         case QoreIROpcode::IteratorElementType:
         case QoreIROpcode::IteratorRelease:
-            return &iterators;
+            return &aot_iterator_definers.value;
         case QoreIROpcode::SelectorIteratorPending:
         case QoreIROpcode::SelectorIteratorFeed:
-            return &selector_iterators;
+            return &aot_selector_iterator_definers.value;
         case QoreIROpcode::ContextMaxPos:
         case QoreIROpcode::ContextSetPos:
         case QoreIROpcode::ContextDestroy:
-            return &contexts;
+            return &aot_context_definers.value;
         case QoreIROpcode::RefForeachSize:
         case QoreIROpcode::RefForeachGetEntry:
         case QoreIROpcode::RefForeachRecord:
         case QoreIROpcode::RefForeachFinalize:
         case QoreIROpcode::RefForeachCleanup:
-            return &ref_foreach;
+            return &aot_ref_foreach_definers.value;
         case QoreIROpcode::ExceptionResume:
-            return &exceptions;
+            return &aot_exception_definers.value;
         default:
             return nullptr;
     }

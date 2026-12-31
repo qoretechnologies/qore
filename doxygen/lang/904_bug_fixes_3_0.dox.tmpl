@@ -1190,6 +1190,9 @@
       @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" that another thread of its parent held waited
       for ever, and wake-ups there could be lost to waiting threads of the parent; taking such a lock now raises
       \c LOCK-ERROR at once (see @ref Qore::fork() "fork()")
+    - a child process of @ref Qore::fork() "fork()" could wait for ever for a lock or a
+      @ref Qore::Thread::Queue "Queue" that another thread of its parent was just using; such a lock is free, and such a
+      queue raises \c QUEUE-ERROR until it is cleared (see @ref Qore::fork() "fork()")
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned

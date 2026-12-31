@@ -3626,13 +3626,14 @@ DLLLOCAL void qore_set_thread_ending();
 class QoreOsThreadCharge {
 public:
     DLLLOCAL QoreOsThreadCharge() = default;
-    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm) {
+    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm), generation(o.generation) {
         o.sm = nullptr;
     }
     DLLLOCAL QoreOsThreadCharge& operator=(QoreOsThreadCharge&& o) noexcept {
         if (this != &o) {
             reset();
             sm = o.sm;
+            generation = o.generation;
             o.sm = nullptr;
         }
         return *this;
@@ -3672,6 +3673,12 @@ public:
 
 private:
     QoreSandboxManager* sm = nullptr;
+    //! the generation of the process that counted the thread (see qore_fork_get_generation()): a child process created
+    //! with fork() counts from zero
+    unsigned generation = 0;
+
+    //! records the count that was made
+    DLLLOCAL void set(QoreSandboxManager* m);
 };
 
 //! The sandbox that a new thread inherits from the code that starts it

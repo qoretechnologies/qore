@@ -103,6 +103,11 @@ hashdecl Qore::Thread::QueueTryResult<T> {
     write operations on the Queue to fail with the error information provided with this call.  Calling
     Queue::clearError() causes the error status to be removed and allows the Queue to be usable again.
 
+    @note
+    In a child process created with @ref Qore::fork() "fork()" while another thread was inside a method of the Queue,
+    other than in a wait, the values are lost, and reads and writes raise a \c QUEUE-ERROR exception until
+    Queue::clearError() is called, which makes it an empty Queue.
+
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option
  */
 qclass Queue<T> [dom=THREAD_CLASS; arg=Queue *q; ns=Qore::Thread; legacy_raw; flags=registrable; values_visitor=qore_queue_check_values];

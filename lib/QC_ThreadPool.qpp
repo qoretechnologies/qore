@@ -33,6 +33,7 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreSandboxPollOps.h"
@@ -377,6 +378,9 @@ thread_local std::shared_ptr<ThreadPool::FinishState> ThreadPool::current_manage
 // never destroyed: ThreadPool::waitStopped() can run at exit (qore#8518)
 static QoreNeverDestroyed<std::mutex> ThreadPool_wait_graph_mx_storage;
 std::mutex& ThreadPool::wait_graph_mx = ThreadPool_wait_graph_mx_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> ThreadPool_wait_graph_fork_handler(ThreadPool_wait_graph_mx_storage.value,
+    QFLR_LEAF, "thread_pool_wait_graph");
 
 #ifdef DEBUG
 std::atomic<bool> ThreadPool::dbg_hold_startup{false};

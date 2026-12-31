@@ -3507,7 +3507,7 @@ int QoreModuleCommandRestrictions::check(const QoreParseOptions& mask, bool sand
 QoreParseOptions QoreModuleCommandRestrictions::getRestrictingOptions() {
     // the options that restrict a functional domain: not the options that grant something, nor the in-module domain
     // that only marks the Programs of modules
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     return restricting;
 }
@@ -3894,7 +3894,7 @@ bool QoreModuleManager::mayChangeModulePath(const QoreProgram* pgm) {
     if (!pgm) {
         return true;
     }
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     if (!!(pgm->getParseOptions() & restricting)) {
         return false;
@@ -10934,7 +10934,7 @@ int QoreModuleManager::issueRuntimeCmd(const char* mname, QoreProgram* pgm, cons
     // directive does when the module is loaded from its source, and it is judged as that directive is (see
     // qore_get_command_restrictions())
     if (pgm && pgm != getProgram() && origin != QoreModuleCommandContext::MC_REPLAY) {
-        static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+        const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
             & ~QoreParseOptions(QDOM_IN_MODULE);
         // restricted code, also through the code of a trusted (governed) sandbox that acts for it (a thread, task or
         // callback started or created for it); the code of a trusted sandbox issues commands as trusted code

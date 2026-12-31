@@ -116,7 +116,8 @@ enum QoreForkLockRank : int {
     QFLR_PLUGIN_REGISTRY = 310,
     //! the time zone manager's zone map (QTZM): loading a zone checks for cancellation (thread list)
     QFLR_TIME_ZONES = 320,
-    //! the process-wide thread counters (thread_counter, tp_thread_counter): waits check for cancellation
+    //! the process-wide thread counters (thread_counter, tp_thread_counter) and the counts of the OS threads of the
+    //! sandboxes: waits check for cancellation
     QFLR_THREAD_COUNTERS = 400,
     //! module locks whose holders check for cancellation (QFR_MODULE_CANCELLABLE): take the thread list
     QFLR_MODULE_CANCELLABLE = 450,
@@ -200,6 +201,11 @@ enum QoreForkLockRank : int {
     //! the registry of the provenance of call references and closures: taken when one is created, called or destroyed
     //! where a sandbox is involved; its holders can release a record of the restrictions of the creating code
     QFLR_CALL_REFERENCE_PROVENANCE = 1070,
+    //! the tables of what is known of an object, a buffer or a sandbox manager and kept apart from it (the classes that
+    //! vouch for an object, the owners and holders of a buffer, the serial numbers of the managers), and the record of
+    //! the URLs reported in the URL parse mode Warn: taken when such a value is created, used or destroyed, which can
+    //! be under any lock above; their holders take no other lock
+    QFLR_SIDE_TABLES = 1075,
     //! the registry of the sandbox managers that untrusted code created: taken when a manager is destroyed, which can
     //! be under any lock above; its holders take no other lock
     QFLR_SANDBOX_CREATORS = 1080,
@@ -226,6 +232,10 @@ enum QoreForkLockRank : int {
     //! the registry of the keyed hash sites of debug builds (qore#7750): taken when a container with a keyed hash is
     //! constructed, also with the locks above held; its holder only records the site
     QFLR_KEYED_HASH_SITES = 1610,
+    //! the first uses of conditions, smart locks and queues in a child process (qore#9941): taken by the first use of
+    //! such an object, which can be under any lock above; its holder waits for nothing: it initializes the object again,
+    //! and only tries the object's own lock
+    QFLR_CONDITION_RENEW = 1615,
     //! the table of the sites of the smart locks that are held exclusively, of debug builds (qore#8166): taken at each
     //! exclusive grab and release of a smart lock, also with the locks above held; its holder only records or removes
     //! a site.  Not acquired before fork() (QFLM_RESET), as it is taken with the smart lock's own lock held: the child

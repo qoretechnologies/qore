@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/LexicalSemanticPolicy.h"
@@ -495,12 +496,15 @@ namespace {
 */
 struct QoreVouchedObjectTable {
     std::mutex m;
+    //! a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{m, QFLR_SIDE_TABLES, "vouched_objects"};
     std::unordered_map<const qore_object_private*, qore_vouched_class_ids_t> map;
 };
 
+QoreNeverDestroyed<QoreVouchedObjectTable> vouched_objects_storage;
+
 QoreVouchedObjectTable& qore_vouched_objects() {
-    static QoreVouchedObjectTable* table = new QoreVouchedObjectTable;
-    return *table;
+    return vouched_objects_storage.value;
 }
 }
 
