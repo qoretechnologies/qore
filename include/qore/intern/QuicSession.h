@@ -39,6 +39,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/SendRateWindow.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include <qore/InputStream.h>
 #include <qore/QoreQueue.h>  // includes Queue class (AbstractPrivateData + QoreQueue)
 
@@ -2256,13 +2257,22 @@ public:
     */
     DLLLOCAL bool isDatagramSupported() const;
 
+    //! Returns true if the session was made by a parent process, before fork()
+    /** The parent goes on using its connection: a child process that ends the session sends nothing on it, also not
+        the frames that wait to be sent (qore#10143)
+    */
+    DLLLOCAL bool isInherited() const {
+        return fork_generation_ != qore_fork_get_generation();
+    }
+
     //! Writes the packets that wait beside the data of the streams, before the connection is closed
     /** These are the datagrams that an earlier write left unsent, and the frames that ngtcp2 has queued, such as the
         RESET_STREAM of a stream that was refused or canceled: a CONNECTION_CLOSE is written without them, and discards
         them.  No new data of a stream is taken, so no code of the application runs.
 
         Best effort: ngtcp2 writes only acknowledgements while the congestion window is full, or before the time that
-        its pacing gives after the last packets.  Datagrams of the application (RFC 9221) that wait are not written.
+        its pacing gives after the last packets.  Nothing is written for a session that was inherited from the parent
+        process, which can still use it.  Datagrams of the application (RFC 9221) that wait are not written.
 
         @param packets gets the packets, to be sent by the caller, which keeps none for later; must be empty
     */
@@ -2271,7 +2281,8 @@ public:
     //! Write a CONNECTION_CLOSE packet for graceful shutdown
     /** @param buf output buffer (must be at least 1280 bytes for minimum QUIC packet)
         @param buflen size of the output buffer
-        @return number of bytes written, or 0 if the connection cannot generate the frame
+        @return number of bytes written, or 0 if the connection cannot generate the frame or was inherited from the
+        parent process, which can still use it
     */
     DLLLOCAL ssize_t writeConnectionClose(uint8_t* buf, size_t buflen);
 
@@ -3160,6 +3171,8 @@ private:
     //! Unique session ID (monotonically increasing)
     static std::atomic<int64_t> next_session_id_;
     int64_t session_id_ = 0;                         //!< unique session ID
+    //! The fork generation of the process that made the session (see qore_fork_get_generation())
+    const unsigned fork_generation_ = qore_fork_get_generation();
 
     ngtcp2_conn* conn_ = nullptr;                   //!< ngtcp2 connection handle
     nghttp3_conn* h3_conn_ = nullptr;               //!< nghttp3 HTTP/3 connection handle

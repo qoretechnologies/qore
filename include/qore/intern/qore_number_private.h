@@ -722,6 +722,26 @@ struct qore_number_private : public qore_number_private_intern {
     */
     DLLLOCAL static mpfr_prec_t getDecimalRoundPrec(const mpfr_t x, q_mpfr_unary_nr_func_t func, int64 prec);
 
+    //! returns the most bytes that the decimal text of the number can have, without making it
+    /** a number of a few bytes, such as 1e1000000000n, can have a text of any size
+    */
+    DLLLOCAL size_t getMaxTextSize() const {
+        // the sign, the point, a leading zero and rounding
+        constexpr size_t Extra = 16;
+        size_t bits = static_cast<size_t>(getPrec());
+        if (number() && !zero()) {
+            const mpfr_exp_t exp = mpfr_get_exp(num);
+            if (exp < 0) {
+                // the zeros after the point
+                bits += static_cast<size_t>(-(exp + 1)) + 1;
+            } else if (static_cast<size_t>(exp) > bits) {
+                bits = static_cast<size_t>(exp);
+            }
+        }
+        // log10(2) < 0.30103
+        return bits / 100000 * 30103 + bits % 100000 * 30103 / 100000 + Extra;
+    }
+
     DLLLOCAL mpfr_prec_t getPrec() const {
         return mpfr_get_prec(num);
     }

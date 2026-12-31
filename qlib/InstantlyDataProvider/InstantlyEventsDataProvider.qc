@@ -39,6 +39,9 @@ public class InstantlyEventsDataProvider inherits InstantlyDataProviderBase {
             "children_can_support_observers": True,
         };
 
+        #! The options of the connection are not fields of an event action
+        const ConnectionOptions = keys InstantlyDataProviderBase::BaseConstructorOptions;
+
         #! Child provider map
         const ChildMap = {
             EVENT_REPLY_RECEIVED: Class::forName("InstantlyReplyReceivedEventDataProvider"),
@@ -70,15 +73,9 @@ public class InstantlyEventsDataProvider inherits InstantlyDataProviderBase {
 
     #! Returns a child provider by name
     private *AbstractDataProvider getChildProviderImpl(string name) {
-        switch (name) {
-            case EVENT_REPLY_RECEIVED:
-                return new InstantlyReplyReceivedEventDataProvider(rest);
-            case EVENT_EMAIL_BOUNCED:
-                return new InstantlyEmailBouncedEventDataProvider(rest);
-            case EVENT_LEAD_INTERESTED:
-                return new InstantlyLeadInterestedEventDataProvider(rest);
-            case EVENT_CAMPAIGN_COMPLETED:
-                return new InstantlyCampaignCompletedEventDataProvider(rest);
+        *Class cls = ChildMap{name};
+        if (cls) {
+            return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
         }
     }
 

@@ -64,6 +64,24 @@ public class KeapEmailsDataProvider inherits KeapDataProviderBase {
                 "desc": "Maximum number of results to return",
             },
         };
+
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "emails",
+            "filters": {
+                "contact_id": <KeapFilterInfo>{"name": "contact_id", "fields": ("contact_id",)},
+                # Keap does not tell which of the addresses it searches
+                "email": <KeapFilterInfo>{
+                    "name": "email",
+                    "fields": (
+                        "sent_to_address", "sent_to_cc_address_list", "sent_to_bcc_address_list", "sent_from_address",
+                        "sent_from_reply_address",
+                    ),
+                },
+            },
+        };
     }
 
     #! Creates the object with a REST client
@@ -89,22 +107,7 @@ public class KeapEmailsDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # Build query params
-        hash<auto> params;
-        if (search_options.contact_id) {
-            params.contact_id = search_options.contact_id;
-        }
-        if (search_options.email) {
-            params.email = search_options.email;
-        }
-
-        list<hash<auto>> all_records = fetchAllPages("emails", "emails", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

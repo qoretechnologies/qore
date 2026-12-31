@@ -16,7 +16,8 @@
 #! Constant hash keys and member names from enumerations are read as strings
 /** The worker writes hashes with the members of an enumeration, with constants defined by them and with string
     constants of the module as constant keys, and assigns weak references with them
-    as constant member names, with strings of each length around the greatest one that a value holds itself.  It is run
+    as constant member names, with strings of each length around the greatest one that a value holds itself, and keys
+    with a NUL character, which are refused.  It is run
     with the module's source and with the compiled module, which restores the members in another form, in each
     execution mode.
 */
@@ -69,7 +70,7 @@ class EnumStringKeyTest inherits QUnit::Test {
         )) {
             rv += sprintf("%y\n", h);
         }
-        return rv + "1 2 3\nother other\n";
+        return rv + "1 2 3\nother other\nHASH-KEY-ERROR HASH-KEY-ERROR\n";
     }
 
     compileModule() {

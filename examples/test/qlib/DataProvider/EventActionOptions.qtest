@@ -31,6 +31,8 @@
 %requires ConstantContactDataProvider
 %requires ConstantContactRestClient
 %requires DataProvider
+%requires FreshBooksDataProvider
+%requires FreshBooksRestClient
 %requires FreshsalesDataProvider
 %requires FreshsalesRestClient
 %requires GitLabDataProvider
@@ -61,10 +63,14 @@
 %requires ShippoRestClient
 %requires SmartSheetDataProvider
 %requires SmartSheetRestClient
+%requires SquareDataProvider
+%requires SquareRestClient
 %requires SquarespaceDataProvider
 %requires SquarespaceRestClient
 %requires SystemeIoDataProvider
 %requires SystemeIoRestClient
+%requires TableauDataProvider
+%requires TableauRestClient
 %requires UnbounceDataProvider
 %requires UnbounceRestClient
 %requires UnleashedDataProvider
@@ -72,6 +78,12 @@
 %requires Util
 %requires XeroDataProvider
 %requires XeroRestClient
+%requires ZohoBooksDataProvider
+%requires ZohoBooksRestClient
+%requires ZohoInventoryDataProvider
+%requires ZohoInventoryRestClient
+%requires ZohoInvoiceDataProvider
+%requires ZohoInvoiceRestClient
 %requires reflection
 
 %exec-class EventActionOptionsTest
@@ -165,6 +177,51 @@ public class TestEvent inherits TestEventBase {
     }
 }
 
+#! An event whose options have types that convert a text
+public class TestSoftEvent inherits TestEventBase {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "TestSoftEvent",
+            "name": "test",
+            "constructor_options": {
+                "text": <DataProviderOptionInfo>{
+                    "display_name": "text",
+                    "short_desc": "text",
+                    "type": AbstractDataProviderTypeMap."*softstring",
+                    "desc": "An option of type *softstring",
+                },
+                "seconds": <DataProviderOptionInfo>{
+                    "display_name": "seconds",
+                    "short_desc": "seconds",
+                    "type": AbstractDataProviderTypeMap."*softint",
+                    "desc": "An option of type *softint",
+                },
+                "since": <DataProviderOptionInfo>{
+                    "display_name": "since",
+                    "short_desc": "since",
+                    "type": AbstractDataProviderTypeMap."*softdate",
+                    "desc": "An option of type *softdate",
+                },
+                "flag": <DataProviderOptionInfo>{
+                    "display_name": "flag",
+                    "short_desc": "flag",
+                    "type": AbstractDataProviderTypeMap."*softbool",
+                    "desc": "An option of type *softbool",
+                },
+                "count": <DataProviderOptionInfo>{
+                    "display_name": "count",
+                    "short_desc": "count",
+                    "type": AbstractDataProviderTypeMap."*int",
+                    "desc": "An option of type *int",
+                },
+            },
+        };
+    }
+
+    constructor(*TestClient client, *hash<auto> options) : TestEventBase(client, options) {
+    }
+}
+
 #! An event that declares no options and whose constructor takes only the client
 public class TestClientOnlyEvent inherits TestEventBase {
     public {
@@ -229,6 +286,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
 
         const Event = Class::forName("TestEvent");
         const ClientOnlyEvent = Class::forName("TestClientOnlyEvent");
+        const SoftEvent = Class::forName("TestSoftEvent");
 
         #! Options that do not change which records an event returns, with the reason, by application and option
         /** The poll interval is such an option for every event.  An action in the key limits the entry to that action.
@@ -283,6 +341,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
         addTestCase("two events at the same time", \threadTest());
         addTestCase("the declared types", \typesTest());
         addTestCase("the events of the applications", \applicationTest());
+        addTestCase("the example records of the events", \examplesTest());
         addTestCase("the saved position of the events", \identityTest());
         addTestCase("the requests of the events", \requestTest());
         addTestCase("a page that comes late", \latePageTest());
@@ -379,6 +438,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
     private typesTest() {
         # the event decides about a value that the type does not accept
         assertEq({"interval": "x"}, create({"interval": "x"}).options);
+        emptyValues();
 
         ClickFunnelsEventsDataProvider parent(
             new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
@@ -394,6 +454,28 @@ public class EventActionOptionsTest inherits QUnit::Test {
             }
             assertNothing(m.getValue(parent.getChildProviderEx(i.key)), i.key);
         }
+    }
+
+    # an empty field of a form is a value of an option with text only
+    private emptyValues() {
+        hash<auto> empty = map {$1: ""}, ("text", "seconds", "since", "flag", "count");
+        {
+            DataProviderDataContextHelper dch(empty);
+            assertEq({"text": ""}, DataProviderActionCatalog::getEventOptionValues(SoftEvent));
+            # the values of the connection are kept
+            assertEq({"text": "", "seconds": 60, "since": 2026-12-01, "flag": True},
+                DataProviderActionCatalog::getEventOptionValues(SoftEvent, NOTHING,
+                    {"text": "a", "seconds": 60, "since": 2026-12-01, "flag": True}));
+        }
+        {
+            DataProviderDataContextHelper dch(map {$1: NULL}, keys empty);
+            assertEq({"seconds": 60}, DataProviderActionCatalog::getEventOptionValues(SoftEvent, NOTHING,
+                {"seconds": 60}));
+        }
+        # values that are equal to what a soft type makes of an empty text
+        DataProviderDataContextHelper dch({"text": "0", "seconds": "0", "since": "1970-01-01", "flag": False});
+        assertEq({"text": "0", "seconds": 0, "since": 1970-01-01, "flag": False},
+            DataProviderActionCatalog::getEventOptionValues(SoftEvent));
     }
 
     private clientOnlyTest() {
@@ -576,7 +658,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
                         new KeapRestClient::KeapRestClientIo({"token": "x"}));
                 },
                 "connection": keys KeapDataProviderBase::BaseConstructorOptions,
-                "required": {"note-added": ("contact_id",)},
+                "required": {},
             },
             {
                 "app": SmartSheetDataProvider::AppName,
@@ -785,6 +867,61 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 "connection": keys SystemeIoDataProviderBase::BaseConstructorOptions,
                 "required": {},
             },
+            {
+                "app": FreshBooksDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new FreshBooksEventsDataProvider(
+                        new FreshBooksRestClient::FreshBooksRestClientIo({"token": "x"}));
+                },
+                "connection": keys FreshBooksDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SquareDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SquareEventsDataProvider(
+                        new SquareRestClient::SquareRestClientIo({"oauth2_token": "x"}));
+                },
+                "connection": keys SquareDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": TableauDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new TableauEventsDataProvider(
+                        new TableauRestClient::TableauRestClientIo(
+                            {"subdomain": "x", "token_name": "x", "token_secret": "x"}));
+                },
+                "connection": keys TableauDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ZohoBooksDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ZohoBooksEventsDataProvider(
+                        new ZohoBooksRestClient::ZohoBooksRestClientIo({"token": "x"}));
+                },
+                "connection": keys ZohoBooksDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ZohoInventoryDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ZohoInventoryEventsDataProvider(
+                        new ZohoInventoryRestClient::ZohoInventoryRestClientIo({"token": "x"}));
+                },
+                "connection": keys ZohoInventoryDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ZohoInvoiceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ZohoInvoiceEventsDataProvider(
+                        new ZohoInvoiceRestClient::ZohoInvoiceRestClientIo({"token": "x"}));
+                },
+                "connection": keys ZohoInvoiceDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
         );
     }
 
@@ -801,6 +938,10 @@ public class EventActionOptionsTest inherits QUnit::Test {
 
                 # every option that the event declares is offered on its action, and nothing else
                 AbstractDataProvider event = parent.getChildProviderEx(name);
+                if (event instanceof TableauWebhookEventDataProviderBase) {
+                    assertFalse(exists action.options, label);
+                    continue;
+                }
                 *hash<auto> declared = event.getInfo().constructor_options;
                 assertEq(sort(keys (declared - app.connection - (app.ignored{action.action} ?? ()))),
                     sort(keys action.options), label);
@@ -835,8 +976,54 @@ public class EventActionOptionsTest inherits QUnit::Test {
         }
     }
 
+    #! Read the local example with the same accessors as a poll, without asking the service for a record
+    private examplesTest() {
+        list<string> bad = ();
+        int checked = 0;
+        foreach hash<auto> app in (getApplications()) {
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.app)) {
+                if (action.action_code != DPAT_EVENT) {
+                    continue;
+                }
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+                AbstractDataProvider event = parent.getChildProviderEx(name);
+                if (!(event instanceof AbstractTimestampWatchDataProvider)) {
+                    continue;
+                }
+                Class cls = Class::getClass(event);
+                NormalMethod example;
+                try {
+                    example = cast<NormalMethod>(cls.findMethod("getFakeExampleData").method);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "UNKNOWN-METHOD") {
+                        rethrow;
+                    }
+                    continue;
+                }
+                ++checked;
+                hash<auto> record = example.call(event);
+                *string id = cast<NormalMethod>(cls.findMethod("getWatchRecordId").method).call(event, record);
+                # Events without a date compare IDs alone.
+                if (!id.val()) {
+                    bad += app.app + " " + name + " has no example ID";
+                }
+                if ((action.options.start_date || action.options.since)
+                        && !cast<NormalMethod>(cls.findMethod("getWatchRecordTimestamp").method).call(event, record)) {
+                    bad += app.app + " " + name + " has no example timestamp";
+                }
+            }
+        }
+        assertGt(0, checked);
+        assertEq((), bad);
+    }
+
     #! Returns two different values for an option of an event
     private static list<auto> getTwoValues(string name, hash<auto> option) {
+        if (name == "event_types") {
+            return (("payment.created",), ("order.updated",));
+        }
         if (option.allowed_values) {
             return (map $1.value, option.allowed_values);
         }
@@ -866,6 +1053,10 @@ public class EventActionOptionsTest inherits QUnit::Test {
                     continue;
                 }
                 string name = (action.path =~ x/([^\/]+)$/)[0];
+                if (app.app == TableauDataProvider::AppName
+                        && parent.getChildProviderEx(name) instanceof TableauWebhookEventDataProviderBase) {
+                    continue;
+                }
                 code create = AbstractWatchDataProviderBase sub (hash<auto> ctx) {
                     DataProviderDataContextHelper dch(ctx);
                     return cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
@@ -952,6 +1143,12 @@ public class EventActionOptionsTest inherits QUnit::Test {
             SendCloudDataProvider::AppName: {"option": "start_date", "key": "start_date"},
             ShippoDataProvider::AppName: {"option": "start_date", "key": "start_date"},
             SquarespaceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            FreshBooksDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SquareDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            TableauDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ZohoBooksDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ZohoInventoryDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ZohoInvoiceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
             SystemeIoDataProvider::AppName: {"option": "start_date", "key": "start_date"},
         };
         # the feeds that have more than their start in the identity
@@ -985,6 +1182,10 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 }
                 string name = (action.path =~ x/([^\/]+)$/)[0];
                 string label = app.app + " " + name;
+                if (app.app == TableauDataProvider::AppName
+                        && parent.getChildProviderEx(name) instanceof TableauWebhookEventDataProviderBase) {
+                    continue;
+                }
                 *hash<auto> version = versions{label};
                 assertEq({start_info.key: NOTHING} + version, getIdentity(parent, name, {}), label);
                 assertEq(without_start{label} ?? False, !action.options.hasKey(start_info.option), label);
@@ -997,7 +1198,9 @@ public class EventActionOptionsTest inherits QUnit::Test {
                         parent.getChildProviderEx(name));
                     assertEq({start_info.key: NOTHING} + version, event.getWatchStreamIdentity(), label);
                     if (event instanceof AbstractTimestampWatchDataProvider) {
-                        assertEq(start, cast<AbstractTimestampWatchDataProvider>(event).getLastCheck(), label);
+                        date expected = app.app == FreshBooksDataProvider::AppName
+                            ? date(new TimeZone("America/New_York").date(start).format("YYYY-MM-DD HH:mm:SS")) : start;
+                        assertEq(expected, cast<AbstractTimestampWatchDataProvider>(event).getLastCheck(), label);
                     }
                 }
             }
@@ -1030,17 +1233,19 @@ public class EventActionOptionsTest inherits QUnit::Test {
             KeapEventsDataProvider parent(client);
             list<string> paths = getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED, {"tag_id": 12});
             assertEq(1, paths.size());
-            assertRegex("^contacts\\?.*tag_id=12", paths[0]);
-            assertNRegex("tag_id", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
+            assertRegex("^tags/-/contacts\\?.*tag_ids%3D%3D12", paths[0]);
+            # without a tag, the tags are listed first
+            assertRegex("^tags\\?", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
 
             paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, {"contact_id": 34});
             assertEq(1, paths.size());
             assertRegex("^contacts/34/notes", paths[0]);
+            # without a contact, the event reads the notes of all contacts
             foreach *hash<auto> ctx in ((NOTHING, {"contact_id": ""})) {
-                assertThrows("KEAP-ERROR", "contact_id", \getPaths(), (parent, client,
-                    KeapDataProvider::EVENT_NOTE_ADDED, ctx));
+                paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, ctx);
+                assertEq(1, paths.size());
+                assertRegex("^notes\\?", paths[0]);
             }
-            assertEq((), client.paths);
         }
         {
             UnbounceTestClient client();
@@ -1154,6 +1359,10 @@ public class EventActionOptionsTest inherits QUnit::Test {
                     continue;
                 }
                 string name = (action.path =~ x/([^\/]+)$/)[0];
+                if (app.app == TableauDataProvider::AppName
+                        && parent.getChildProviderEx(name) instanceof TableauWebhookEventDataProviderBase) {
+                    continue;
+                }
                 *string start_option = (map $1, StartOptions, action.options.hasKey($1))[0];
                 # every other option has a value: an event that needs one gets it
                 hash<auto> ctx = map {$1.key: getTwoValues($1.key, $1.value)[0]},

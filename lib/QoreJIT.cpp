@@ -1558,7 +1558,10 @@ void QoreJIT::init() {
 
 QoreJIT& QoreJIT::instance() {
     assert(qore_jit_singleton);
-    if (!qore_jit_atexit_registered.load(std::memory_order_acquire)
+    // a child process created with fork() ends without running atexit() handlers, and the registration would wait
+    // forever for the lock of the C library that it takes if another thread of the parent held it when the process was
+    // copied (qore#9941)
+    if (!qore_jit_atexit_registered.load(std::memory_order_acquire) && !qore_fork_get_generation()
             && !qore_jit_atexit_registered.exchange(true, std::memory_order_acq_rel)) {
         if (atexit(qore_jit_shutdown_at_exit)) {
             printd(0, "QoreJIT::instance(): failed to register the atexit JIT shutdown handler; "

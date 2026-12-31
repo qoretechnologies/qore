@@ -100,6 +100,14 @@ class ItemRestClass inherits AbstractRestClass {
         return RestHandler::makeResponse(200, "leaf");
     }
 
+    #! an error whose information is too large for a client, with a login in a long description
+    /** what tells that the text before the "@" is a login comes only after more than 4096 characters */
+    hash<HttpHandlerResponseInfo> getLargeError(hash<auto> cx, *hash<auto> ah) {
+        string desc = strmul("x", ah.pad.toInt()) + " https://public-error-user:SECRET-ERR-login"
+            + strmul("y", 200) + "@public-error.invalid/ " + strmul("z", 300000);
+        throw "PUBLIC-LARGE-ERROR", desc, map $1, xrange(100000);
+    }
+
     #! a response with URL-bearing headers whose query values are credentials (qore#8485)
     hash<HttpHandlerResponseInfo> getRedirect(hash<auto> cx, *hash<auto> ah) {
         return RestHandler::makeResponse(201, "created", {
@@ -372,6 +380,7 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             \testMultiHopStrictQueryMaskReMasks());
         addTestCase("a method that is not implemented", \testUnimplementedMethod());
         addTestCase("arguments with many parts", \testManyParts());
+        addTestCase("a large error for the client", \testLargeError());
         set_return_value(main());
     }
 
@@ -951,6 +960,31 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             assertRegex("args: \\{username: \"public-request-user\", pass: \"<masked>\"", line);
             checkNoSecrets(line);
             assertTrue(line.size() < 8192, sprintf("size: %d", line.size()));
+        }
+    }
+
+    testLargeError() {
+        # a login across the first 4096 characters, and one after them
+        foreach int pad in (4000, 5000) {
+            *string body;
+            string log = run(sub (HTTPClient client) {
+                hash<auto> info;
+                try {
+                    client.send(NOTHING, "GET", "/root?action=largeError;pad=" + pad,
+                        {"Accept": "application/json"}, False, \info);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                    body = ex.arg.body;
+                }
+            });
+            list<string> lines = select log.split("\n"), $1.find("response body: ") != -1;
+            assertEq(1, lines.size());
+            assertRegex("err: \"PUBLIC-LARGE-ERROR\"", lines[0]);
+            assertRegex("desc: \"<omitted, as it is too large: string of [0-9]+ bytes>\"", lines[0]);
+            checkNoSecrets(log);
+            # the client is not given a part of the text either
+            assertEq("PUBLIC-LARGE-ERROR", parse_json(body).err);
+            checkNoSecrets(body);
         }
     }
 }

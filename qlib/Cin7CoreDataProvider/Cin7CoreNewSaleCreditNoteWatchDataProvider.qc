@@ -26,7 +26,7 @@
 public namespace Cin7CoreDataProvider {
 
 #! Watch provider for new authorized sale credit notes
-public class Cin7CoreNewSaleCreditNoteWatchDataProvider inherits Cin7CoreWatchDataProviderBase {
+public class Cin7CoreNewSaleCreditNoteWatchDataProvider inherits Cin7CoreSaleWatchDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -40,16 +40,16 @@ public class Cin7CoreNewSaleCreditNoteWatchDataProvider inherits Cin7CoreWatchDa
 
     #! Creates the object with a REST client
     constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
-            : Cin7CoreWatchDataProviderBase(rest, options) {
+            : Cin7CoreSaleWatchDataProviderBase(rest, options) {
     }
 
     #! Creates the object with a connection
     constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn, *hash<auto> options)
-            : Cin7CoreWatchDataProviderBase(conn, options) {
+            : Cin7CoreSaleWatchDataProviderBase(conn, options) {
     }
 
     #! Creates the object with options
-    constructor(*hash<auto> options) : Cin7CoreWatchDataProviderBase(options) {
+    constructor(*hash<auto> options) : Cin7CoreSaleWatchDataProviderBase(options) {
     }
 
     #! Returns the provider name
@@ -62,23 +62,31 @@ public class Cin7CoreNewSaleCreditNoteWatchDataProvider inherits Cin7CoreWatchDa
         return "Triggers when a new sale credit note is authorized";
     }
 
-    #! Poll for new authorized credit notes
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "ModifiedSince": since,
-            "Status": "Authorized",
-            "Page": 1,
-            "Limit": MaxPageSize,
-        };
+    #! Returns the values of a sale in the list that change with its credit notes
+    private *list<auto> getPartValues(hash<auto> sale) {
+        switch (sale.CreditNoteStatus) {
+            case "NOT AVAILABLE":
+            case "VOIDED":
+                return;
 
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for authorized credit notes since %y", since));
-        hash<auto> response = doGet("/SaleCreditNote", params);
-        return response.CreditNoteList ?? ();
+            # the amount is the one of the invoices minus the one of the credit notes
+            case "AUTHORISED":
+                return (sale.CreditNoteNumber, sale.InvoiceAmount ?? sale.Updated);
+        }
+        # not all credit notes of the sale are authorised: any change can be that one of them is now
+        return (sale.Updated,);
     }
 
-    #! Get the unique ID from a credit note record
-    string getRecordId(hash<auto> record) {
-        return record.ID ?? record.CreditNoteNumber ?? "";
+    #! Reads the authorised credit notes of a sale
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        code get = hash<auto> sub (hash<auto> record) {
+            return {
+                "id": record.ID,
+                "time": getEndOfDay(record.CreditNoteDate),
+                "record": record,
+            };
+        };
+        return (map get($1), getSaleCreditNotes(sale), $1.Status == "AUTHORISED") ?? ();
     }
 
     #! Get the event name
@@ -100,19 +108,25 @@ public class Cin7CoreNewSaleCreditNoteWatchDataProvider inherits Cin7CoreWatchDa
     hash<auto> getFakeExampleData() {
         return {
             "ID": "12345678-1234-1234-1234-123456789012",
-            "CreditNoteNumber": "CN-00001",
             "SaleID": "abcdef12-3456-7890-abcd-ef1234567890",
-            "SaleOrderNumber": "SO-00001",
-            "InvoiceNumber": "INV-00001",
+            "CreditNoteNumber": "CR-00001",
+            "CreditNoteDate": "2026-01-18T00:00:00",
             "Status": "AUTHORISED",
-            "CreditNoteDate": "2026-01-18",
             "Customer": "Acme Corporation",
-            "CustomerID": "fedcba09-8765-4321-fedc-ba0987654321",
-            "Currency": "USD",
-            "Total": 250.00,
-            "TaxTotal": 20.00,
-            "Reason": "Defective product returned",
-            "LastModifiedOn": "2026-01-18T14:00:00Z",
+            "Total": 270.00,
+            "TotalTax": 20.00,
+            "Lines": (
+                {
+                    "ProductID": "0a1b2c3d-4e5f-6789-0abc-def123456789",
+                    "SKU": "WIDGET-001",
+                    "Name": "Standard Widget",
+                    "Quantity": 10.0,
+                    "Price": 25.00,
+                    "Discount": 0.0,
+                    "Tax": 20.00,
+                    "Total": 250.00,
+                },
+            ),
         };
     }
 }

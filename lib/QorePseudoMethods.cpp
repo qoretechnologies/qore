@@ -98,6 +98,9 @@ void pseudo_classes_init() {
     po_list[NODE_ARRAY_LEN] = initPseudoCallrefClass();
     po_list[NODE_ARRAY_LEN + 1] = initPseudoClosureClass();
 
+    // <hash>::isSame() tests which hash its argument is: it is given the caller's own one (qore#9670)
+    qore_set_method_args_by_identity(po_list[NT_HASH]->findLocalMethod("isSame"));
+
     // the pseudo-classes belong to no binary module (qore#7533)
     for (unsigned i = 0; i < NODE_ARRAY_LEN + 2; ++i) {
         qore_class_private::setNotModuleDecl(*po_list[i]);

@@ -18782,6 +18782,150 @@
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.dGFzaw.desc": {
           "source": "Optional instruction describing the relevance task.",
           "message": "Voliteľný návod popisujúci úlohu relevance."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Popis"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "Zrozumiteľný opis plánu"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "Zrozumiteľný opis plánu. Napr. „Pracovný čas vo všedné dni“, „Stredajšia špička“."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "Vypnuté"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "Pri hodnote true sa plán dočasne vypne, ale neodstráni"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "Pri hodnote true sa plán dočasne vypne, ale neodstráni. Vhodné na sviatky alebo dočasné zmeny plánu."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "Trvanie"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "Čas, počas ktorého zostane plán aktívny po spustení cronom"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "Čas, počas ktorého zostane plán aktívny po spustení cronom. Zadajte celé sekundy od 300 (5 minút) do 604 800 (7 dní). Pri dlhších oknách zvýšte základnú hodnotu min_replica_count nasadenia. Príklad: \"36000s\" = 10 hodín (napr. od 8:00 do 18:00)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "Minimálny počet replík"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "Minimálny počet replík zaručený počas platnosti plánu"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "Minimálny počet replík zaručený počas platnosti plánu. Pri prekrývaní sa použije najvyššia hodnota min_replica_count zo všetkých aktívnych plánov. Hodnota musí byť >= 0 a <= max_replica_count daného nasadenia."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "Plán"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "Výraz cron určujúci začiatok časového okna plánu"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "Výraz cron určujúci začiatok časového okna plánu. Štandardný formát cron má päť polí: minúta, hodina, deň v mesiaci, mesiac a deň v týždni. Príklady: \"0 8 * * Mon-Fri\" (v pracovné dni o 8:00), \"0 0 1 * *\" (o polnoci prvého dňa v mesiaci)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Časové pásmo"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "Časové pásmo IANA pre výraz cron"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "Časové pásmo IANA pre výraz cron. Napr. \"America/New_York\", \"Europe/London\", \"UTC\". Je povinné, pretože bez neho je výraz cron nejednoznačný. Prechody na letný čas a späť sa zohľadňujú automaticky."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Popis"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "Zrozumiteľný opis plánu"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "Zrozumiteľný opis plánu. Napr. „Pracovný čas vo všedné dni“, „Stredajšia špička“."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "Vypnuté"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "Pri hodnote true sa plán dočasne vypne, ale neodstráni"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "Pri hodnote true sa plán dočasne vypne, ale neodstráni. Vhodné na sviatky alebo dočasné zmeny plánu."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "Trvanie"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "Čas, počas ktorého zostane plán aktívny po spustení cronom"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "Čas, počas ktorého zostane plán aktívny po spustení cronom. Zadajte celé sekundy od 300 (5 minút) do 604 800 (7 dní). Pri dlhších oknách zvýšte základnú hodnotu min_replica_count nasadenia. Príklad: \"36000s\" = 10 hodín (napr. od 8:00 do 18:00)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "Minimálny počet replík"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "Minimálny počet replík zaručený počas platnosti plánu"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "Minimálny počet replík zaručený počas platnosti plánu. Pri prekrývaní sa použije najvyššia hodnota min_replica_count zo všetkých aktívnych plánov. Hodnota musí byť >= 0 a <= max_replica_count daného nasadenia."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "Plán"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "Výraz cron určujúci začiatok časového okna plánu"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "Výraz cron určujúci začiatok časového okna plánu. Štandardný formát cron má päť polí: minúta, hodina, deň v mesiaci, mesiac a deň v týždni. Príklady: \"0 8 * * Mon-Fri\" (v pracovné dni o 8:00), \"0 0 1 * *\" (o polnoci prvého dňa v mesiaci)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Časové pásmo"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "Časové pásmo IANA pre výraz cron"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "Časové pásmo IANA pre výraz cron. Napr. \"America/New_York\", \"Europe/London\", \"UTC\". Je povinné, pretože bez neho je výraz cron nejednoznačný. Prechody na letný čas a späť sa zohľadňujú automaticky."
         }
       }
     }

@@ -417,14 +417,16 @@ class InterruptedRunnerTest(unittest.TestCase):
     """A runner ended by a signal ends the test that runs, its watchdog and the processes the test left, removes its
     files, the directory of its event FIFO among them, and ends by the signal"""
 
-    def interrupt(self, sig, test_source="", wait=None, test_lines=(), second_signal=False, jobs=1):
+    def interrupt(self, sig, test_source="", wait=None, test_lines=(), second_signal=False, jobs=1, hold_output=False):
         """Runs a runner whose test blocks, sends the runner the signal and checks that it ends as it should
 
         test_source: lines of Python (a string or a list) that the test runs first, with {ready} and {alive} for the
         descriptors of the harness's pipes; second_signal: the runner is sent the signal again once it reports that
-        its trap waits for the test, and every process of the run must have ended when the runner has; jobs: the
-        number of tests the runner runs at the same time (QORE_TEST_JOBS), each of them a test that blocks; the signal
-        is sent once all of them run, and each line of test_lines must be in the output once for each test
+        its trap waits for the test; jobs: the number of tests the runner runs at the same time (QORE_TEST_JOBS), each
+        of them a test that blocks; the signal is sent once all of them run, each line of test_lines must be in the
+        output once for each test, and with a second signal every process of a run of several tests must have ended
+        when the runner has; hold_output: the commands that copy the output of the test (tee) start to copy it when
+        the runner has ended
         """
         if isinstance(test_source, str):
             test_source = [test_source]
@@ -437,7 +439,18 @@ class InterruptedRunnerTest(unittest.TestCase):
             ready_r = alive_r = None
             write_ends = []
             runner = None
+            output_hold = None
             try:
+                if hold_output:
+                    # open for reading and writing, so that no open of it waits
+                    output_hold_path = tree.root / "output-hold"
+                    os.mkfifo(output_hold_path)
+                    output_hold = os.open(output_hold_path, os.O_RDWR)
+                    tree.write_script("tee", f"""\
+                        #!/bin/sh
+                        read -r released < '{output_hold_path}'
+                        exec '{shutil.which("tee")}' "$@"
+                        """)
                 ready_r, ready_w = os.pipe()
                 alive_r, alive_w = os.pipe()
                 for fd in (ready_w, alive_w):
@@ -473,8 +486,9 @@ class InterruptedRunnerTest(unittest.TestCase):
                     env["QORE_TEST_RUNNER_TRAP_REPORT"] = str(report_path)
                 # the output goes to a file, so that a process left holding it cannot keep the harness waiting: the
                 # alive pipe reports it
+                # Append for the two tee writers, as in test_descendant_stacks.stack_runner().
                 output_path = tree.root / "runner.out"
-                with open(output_path, "wb") as output_file:
+                with open(output_path, "ab") as output_file:
                     runner = start_in_session(["sh", str(RUN_TESTS)], cwd=tree.root, env=env, stdout=output_file,
                                               stderr=subprocess.STDOUT, pass_fds=tuple(write_ends))
                 for fd in write_ends:
@@ -501,6 +515,20 @@ class InterruptedRunnerTest(unittest.TestCase):
                     self.assertEqual(b"waiting\n" * jobs, reports)
                     runner.send_signal(sig)
                 runner.wait(timeout=120)
+                if hold_output:
+                    readable, _, _ = select.select([alive_r], [], [], 0)
+                    self.assertEqual([], readable, "the output of the test was copied by another command")
+                    # a line for each of the two commands, one for each output channel
+                    os.write(output_hold, b"released\n" * 2)
+                # The read returns when no process holds the pipe anymore; one that is left keeps it open, which the
+                # time limit of the select ends as a failure.  The runner of several tests waits for every process it
+                # started, so the pipe is at its end at once.  The runner of one test at a time has the commands that
+                # copy the test's output (tee) read pipes that it holds open itself while the test runs: they end only
+                # after the runner that a signal ends.
+                readable, _, _ = select.select([alive_r], [], [], 0 if second_signal and jobs > 1 else 60)
+                self.assertEqual([alive_r], readable, "a process of the run is left after signal %d" % sig)
+                self.assertEqual(b"", os.read(alive_r, 1), "a process of the run is left after signal %d" % sig)
+                # complete only now: the commands that copy the output of a test can write it after the runner has ended
                 output = output_path.read_text()
                 # the runner ends by the signal, so that its caller sees why
                 self.assertEqual(-sig, runner.returncode, output)
@@ -510,13 +538,6 @@ class InterruptedRunnerTest(unittest.TestCase):
                     # the output of each test that was ended is printed
                     for number in range(1, jobs + 1):
                         self.assertIn("blocks%d.qtest" % number, output)
-                # the read returns when no process holds the pipe anymore; one that is left keeps it open, which the
-                # time limit of the select ends as a failure
-                # (a runner that has waited for every process it started ends after them: then the pipe is at its end
-                # at once)
-                readable, _, _ = select.select([alive_r], [], [], 0 if second_signal else 60)
-                self.assertEqual([alive_r], readable, "a process of the run is left after signal %d" % sig)
-                self.assertEqual(b"", os.read(alive_r, 1), "a process of the run is left after signal %d" % sig)
             finally:
                 # a run that a failure left ends: the runner, and its watchdog's reader, which a runner that is killed
                 # does not end
@@ -533,7 +554,7 @@ class InterruptedRunnerTest(unittest.TestCase):
                         os.write(hold_fd, b"x" * jobs)
                     finally:
                         os.close(hold_fd)
-                for fd in write_ends + [ready_r, alive_r, trap_report if second_signal else None]:
+                for fd in write_ends + [ready_r, alive_r, output_hold, trap_report if second_signal else None]:
                     if fd is not None:
                         os.close(fd)
             self.assertEqual([], list(tree.tmp.glob("qore-test-events.*")),
@@ -553,6 +574,16 @@ class InterruptedRunnerTest(unittest.TestCase):
         self.interrupt(signal.SIGTERM)
 
     @unittest.skipUnless(HAVE_TIMEOUT, "the runner bounds its wait for the test only with a timeout command")
+    def test_the_output_of_the_test_is_copied_after_the_runner_has_ended(self):
+        # the runner does not wait for the commands that copy the output, which has its report that the test was killed
+        self.interrupt(signal.SIGTERM, [
+            "import signal",
+            "terms = []",
+            "signal.signal(signal.SIGTERM, lambda *args: os._exit(0) if terms else terms.append(1))",
+        ], 1, ("the run is interrupted, and the test did not end within 1s: SIGKILL sent",), second_signal=True,
+            hold_output=True)
+
+    @unittest.skipUnless(HAVE_TIMEOUT, "the runner bounds its wait for the test only with a timeout command")
     def test_a_test_that_handles_the_signal_and_hangs_is_killed(self):
         # it ignores SIGTERM: the runner kills it after its wait
         self.interrupt(signal.SIGTERM, "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)", 1,
@@ -563,7 +594,7 @@ class InterruptedRunnerTest(unittest.TestCase):
         # The second signal re-entered the trap, which started a second helper and lost the first one: that one held
         # the output until its wait ended and then signalled the test's old process ID.  The test ignores the first
         # SIGTERM and ends at a second one, which it must not get (the runner ignores the second signal): it is
-        # killed after the wait, and when the runner has ended, every process of the run has ended.  This proves the
+        # killed after the wait, which the runner reports once, and every process of the run ends.  This proves the
         # fix only where sh is dash (Linux CI): bash defers the second signal until the trap has ended, so the trap is
         # not re-entered there with or without the fix.
         self.interrupt(signal.SIGTERM, [
@@ -657,7 +688,7 @@ class KilledRunnerTest(unittest.TestCase):
                     os.write({ready_fd}, b"running\\n")
                     open({str(hold)!r}).read()
                     """)
-                with open(tree.root / "runner.out", "wb") as output_file:
+                with open(tree.root / "runner.out", "ab") as output_file:
                     runner = start_in_session(["sh", str(RUN_TESTS)], cwd=tree.root, env=tree.env(),
                                               stdout=output_file, stderr=subprocess.STDOUT,
                                               pass_fds=tuple(write_ends))
@@ -774,7 +805,7 @@ def run():
         os.close(fd)
     # only the test opens the test-alive FIFO for writing: it is at its end once the test has ended
     test_alive = os.open(os.path.join(tree, "test-alive"), os.O_RDONLY | os.O_NONBLOCK)
-    with open(os.path.join(tree, "runner.out"), "wb") as out:
+    with open(os.path.join(tree, "runner.out"), "ab") as out:
         runner = subprocess.Popen(["sh", runner_sh], cwd=tree, stdout=out, stderr=subprocess.STDOUT,
                                   pass_fds=tuple(write_ends))
     for fd in write_ends:

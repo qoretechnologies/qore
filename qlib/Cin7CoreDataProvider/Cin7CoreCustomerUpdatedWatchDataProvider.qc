@@ -62,17 +62,13 @@ public class Cin7CoreCustomerUpdatedWatchDataProvider inherits Cin7CoreWatchData
         return "Triggers when a customer is created or updated";
     }
 
-    #! Poll for customer updates
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "ModifiedSince": since,
-            "Page": 1,
-            "Limit": MaxPageSize,
+    #! Returns the request for the list
+    private hash<auto> getListRequest() {
+        return {
+            "path": "/Customer",
+            "params": {"ModifiedSince": since},
+            "list": "CustomerList",
         };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for customer updates since %y", since));
-        hash<auto> response = doGet("/Customer", params);
-        return response.CustomerList ?? ();
     }
 
     #! Get the unique ID from a customer record

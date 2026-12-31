@@ -171,8 +171,8 @@ protected:
     ExceptionSink* xsink;
 
 public:
-    DLLLOCAL QoreFunctionalListOperator(bool f, QoreListNode* l, ExceptionSink* xs) : ConstListIterator(l), fwd(f),
-            xsink(xs) {
+    DLLLOCAL QoreFunctionalListOperator(bool f, QoreListNode* l, ExceptionSink* xs)
+            : ConstListIterator(qore_weak_loop_list(l, xs)), fwd(f), xsink(xs) {
     }
 
     DLLLOCAL virtual ~QoreFunctionalListOperator() {

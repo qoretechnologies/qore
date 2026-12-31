@@ -1345,7 +1345,7 @@ TopLevelStatementBlock::~TopLevelStatementBlock() {
 }
 
 QoreIRFunction* TopLevelStatementBlock::getAOTDebugIR(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(toplevel_aot_debug_ir_mutex);
+    std::lock_guard<QoreForkSafeMutex> lock(toplevel_aot_debug_ir_mutex);
     if (!cached_toplevel_aot_debug_ir) {
         std::string error;
         std::unique_ptr<QoreIRFunction> ir = cached_toplevel_aot_ctx->materializeDebugIR("_toplevel", error);
@@ -1839,7 +1839,7 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
         while (true) {
             statement_list_t::iterator i, prev;
             {
-                std::lock_guard<std::mutex> lg(ehwm_lock);
+                std::lock_guard<std::mutex> lg(qore_cache_stripe_lock(this));
                 prev = ehwm;
                 if (prev != statement_list.end()) {
                     i = prev;
@@ -1863,7 +1863,7 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                 if (stmt_rc || *xsink) {
                     // the statement is not executed: it is given back, unless another run has claimed a statement
                     // after it in the meantime
-                    std::lock_guard<std::mutex> lg(ehwm_lock);
+                    std::lock_guard<std::mutex> lg(qore_cache_stripe_lock(this));
                     if (ehwm == i) {
                         ehwm = prev;
                     }

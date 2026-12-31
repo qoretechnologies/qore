@@ -1,0 +1,359 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires DataProvider
+
+%exec-class StaticInitPublisherTest
+
+#! A data provider that the publisher of a discovery creates
+class StaticInitPublisherProvider inherits AbstractDataProvider {
+    string getName() { return "static-init-publisher"; }
+    *string getDesc() { return "static init publisher"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "StaticInitPublisherProvider"};
+    }
+}
+
+#! The publisher of a discovery, which holds the lock of the catalog, and the static initializers
+public class StaticInitPublisherTest inherits QUnit::Test {
+    private {
+        #! the bound of every wait; a wait that ends by it is a failure
+        const Limit = 10s;
+    }
+
+    constructor() : Test("StaticInitPublisher", "1.0") {
+        addTestCase("another thread runs the static initializers", \publisherTest(), False);
+        addTestCase("sandboxed code in the publisher needs the static initializers", \publisherTest(), True);
+        addTestCase("a publisher runs the static initializers that no other thread runs", \publisherRunsTest());
+        addTestCase("an initializer that fails in a publisher", \failingTest(), True);
+        addTestCase("an initializer that fails outside of a publisher", \failingTest(), False);
+        addTestCase("an initializer checks the static initializers", \nestedTest());
+        addTestCase("an initializer publishes a discovery", \nestedPublisherTest());
+        addTestCase("a cancelled thread waits for the initializers", \cancelledTest());
+        addTestCase("an initializer ends its thread", \threadExitTest());
+        set_return_value(main());
+    }
+
+    #! A publisher, which holds the lock of the catalog, checks the static initializers, and one of them needs the lock
+    /** @param sandboxed True if sandboxed code in the publisher checks them, for which a catalog worker would run them,
+        False if the publisher itself does, while another thread runs them
+    */
+    publisherTest(bool sandboxed) {
+        DataProvider::checkStaticInit();
+        string app = registerApp("StaticInitPublisherApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue has_lock();
+        Queue go();
+        int runs = 0;
+        int later_runs = 0;
+        string registered = "StaticInitPublisherInit_" + get_random_string(8);
+        on_exit if (DataProviderActionCatalog::getApp(registered)) {
+            DataProviderActionCatalog::deregisterDynamicApp(registered);
+        }
+        code init = sub () {
+            # so that the publisher checks the initializers while this one runs
+            DataProvider::registerStaticInitializer(sub () { ++later_runs; });
+            if (!sandboxed) {
+                has_lock.push(True);
+                go.get(Limit);
+            }
+            StaticInitPublisherTest::registerAppIntern(registered);
+            # counted after the registration, which another thread cannot make while the publisher has the lock
+            ++runs;
+        };
+        DataProviderQualifiedDiscovery qualification = DataProviderActionCatalog::sealDiscovery(
+            DataProviderActionCatalog::beginDiscovery((), (app,)));
+        on_exit DataProviderActionCatalog::discardQualifiedDiscovery(qualification);
+        DataProvider::registerStaticInitializer(init);
+        Program tenant = getReader();
+        hash<auto> runner;
+        if (!sandboxed) {
+            runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+            has_lock.get(Limit);
+        }
+        int runs_in_publisher = -1;
+        hash<auto> publisher = start(auto sub () {
+            return DataProviderActionCatalog::publishQualifiedDiscovery(qualification, auto sub () {
+                # the publisher has the lock of the catalog, and the other thread that of the initializers
+                go.push(True);
+                auto rv = sandboxed ? tenant.callFunction("static_init")
+                    : new StaticInitPublisherProvider().getName();
+                runs_in_publisher = runs;
+                return rv;
+            });
+        });
+        # if the two threads wait for each other, their stacks show it, and the wait that can be ended is ended
+        auto result = getResult(publisher);
+        hash<auto> stacks;
+        if (result =~ /did not end/) {
+            stacks = get_all_thread_call_stacks();
+            cancel(sandboxed ? publisher : runner);
+            printf("waiting threads:\n%Y\n", map {$1.key: (map $1.function + " " + $1.file + ":" + $1.line, $1.value)},
+                stacks.pairIterator());
+        }
+        assertEq(sandboxed ? "done" : "static-init-publisher", result, "the publisher");
+        assertEq(0, runs_in_publisher, "the initializer did not run in the publisher");
+        if (!sandboxed) {
+            assertEq("done", getResult(runner), "the thread that runs the initializers");
+            assertEq(registered, DataProviderActionCatalog::getApp(registered).name,
+                "registered by the other thread after the publisher");
+        }
+        # those that are left run at the next check
+        DataProvider::checkStaticInit();
+        DataProvider::checkStaticInit();
+        assertEq(1, runs);
+        assertEq(1, later_runs, "the initializer registered meanwhile");
+        assertEq(registered, DataProviderActionCatalog::getApp(registered).name);
+    }
+
+    #! The provider that a publisher creates has what the initializers make
+    publisherRunsTest() {
+        DataProvider::checkStaticInit();
+        string app = registerApp("StaticInitPublisherApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string registered = "StaticInitPublisherInit_" + get_random_string(8);
+        on_exit removeApp(registered);
+        DataProviderQualifiedDiscovery qualification = getQualification(app);
+        on_exit DataProviderActionCatalog::discardQualifiedDiscovery(qualification);
+        int tid = 0;
+        DataProvider::registerStaticInitializer(sub () {
+            StaticInitPublisherTest::registerAppIntern(registered);
+            tid = gettid();
+        });
+        *string found;
+        hash<auto> publisher = start(auto sub () {
+            return DataProviderActionCatalog::publishQualifiedDiscovery(qualification, auto sub () {
+                string name = new StaticInitPublisherProvider().getName();
+                found = DataProviderActionCatalog::getApp(registered).name;
+                return name;
+            });
+        });
+        assertEq("static-init-publisher", getResult(publisher));
+        assertEq(registered, found, "registered when the provider was created");
+        assertEq(publisher.tid, tid, "the publisher's thread ran the initializer");
+        checkFree();
+    }
+
+    #! An initializer that raises an exception: the check raises it, the others run at the next check
+    failingTest(bool in_publisher) {
+        DataProvider::checkStaticInit();
+        string app = registerApp("StaticInitPublisherApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        DataProviderQualifiedDiscovery qualification = getQualification(app);
+        on_exit DataProviderActionCatalog::discardQualifiedDiscovery(qualification);
+        int runs = 0;
+        DataProvider::registerStaticInitializer(sub () { throw "STATIC-INIT-TEST", "failed"; });
+        DataProvider::registerStaticInitializer(sub () { ++runs; });
+        code check = string sub () { return new StaticInitPublisherProvider().getName(); };
+        hash<auto> thread = start(auto sub () {
+            return in_publisher
+                ? DataProviderActionCatalog::publishQualifiedDiscovery(qualification, check)
+                : check();
+        });
+        assertEq("STATIC-INIT-TEST: failed", getResult(thread));
+        assertEq(0, runs);
+        checkFree();
+        assertEq(1, runs, "the initializer after the failed one");
+    }
+
+    #! The thread that runs the initializers checks them again: those registered meanwhile run at once
+    nestedTest() {
+        DataProvider::checkStaticInit();
+        list<string> ran = ();
+        DataProvider::registerStaticInitializer(sub () {
+            ran += "first";
+            DataProvider::registerStaticInitializer(sub () { ran += "second"; });
+            DataProvider::checkStaticInit();
+            DataProvider::registerStaticInitializer(sub () { ran += "third"; });
+            new StaticInitPublisherProvider();
+            ran += "end of first";
+        });
+        assertEq("done", getResult(start(auto sub () { DataProvider::checkStaticInit(); return "done"; })));
+        assertEq(("first", "second", "third", "end of first"), ran);
+        checkFree();
+    }
+
+    #! An initializer publishes a discovery: its publisher holds both locks and runs those registered meanwhile
+    nestedPublisherTest() {
+        DataProvider::checkStaticInit();
+        string app = registerApp("StaticInitPublisherApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string registered = "StaticInitPublisherInit_" + get_random_string(8);
+        on_exit removeApp(registered);
+        *string found;
+        DataProvider::registerStaticInitializer(sub () {
+            DataProviderQualifiedDiscovery qualification = getQualification(app);
+            on_exit DataProviderActionCatalog::discardQualifiedDiscovery(qualification);
+            DataProvider::registerStaticInitializer(sub () {
+                StaticInitPublisherTest::registerAppIntern(registered);
+            });
+            DataProviderActionCatalog::publishQualifiedDiscovery(qualification, auto sub () {
+                new StaticInitPublisherProvider();
+                found = DataProviderActionCatalog::getApp(registered).name;
+            });
+        });
+        assertEq("done", getResult(start(auto sub () { DataProvider::checkStaticInit(); return "done"; })));
+        assertEq(registered, found, "registered when the provider was created");
+        checkFree();
+    }
+
+    #! A cancelled thread waits for the lock of the initializers; the cancellation is delivered after the wait
+    cancelledTest() {
+        DataProvider::checkStaticInit();
+        Queue running();
+        Queue go();
+        bool ended = False;
+        DataProvider::registerStaticInitializer(sub () {
+            # so that the other thread finds an initializer that has not run
+            DataProvider::registerStaticInitializer(sub () {});
+            running.push(True);
+            go.get(Limit);
+            ended = True;
+        });
+        hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+        running.get(Limit);
+        Queue ready();
+        Queue cancelled();
+        bool ended_before = False;
+        bool still_cancelled = False;
+        hash<auto> waiter = start(auto sub () {
+            ready.push(True);
+            defer_thread_cancel(sub () {
+                cancelled.get(Limit);
+                # this thread comes to the lock with the cancellation pending; the other one can go on only now
+                go.push(True);
+            });
+            string rv = "done";
+            try {
+                DataProvider::checkStaticInit();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err + ": " + ex.desc;
+            }
+            ended_before = ended;
+            still_cancelled = thread_cancelled();
+            clear_thread_cancel();
+            return rv;
+        });
+        ready.get(Limit);
+        cancel_thread(waiter.tid);
+        cancelled.push(True);
+        string result = getResult(waiter);
+        assertRegex("^(done|THREAD-CANCELLED: )", result, "the cancelled thread");
+        assertEq(-1, result.find("mutex lock"), "the wait for the lock did not end by the cancellation");
+        assertTrue(ended_before, "the other thread's initializer ended first");
+        assertTrue(still_cancelled, "the cancellation is not lost");
+        assertEq("done", getResult(runner), "the thread that runs the initializers");
+        checkFree();
+    }
+
+    #! An initializer ends its thread: no lock stays held
+    threadExitTest() {
+        DataProvider::checkStaticInit();
+        DataProvider::registerStaticInitializer(sub () { thread_exit; });
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            DataProvider::checkStaticInit();
+        }();
+        assertEq(0, ended.waitForZero(Limit), "the thread ended");
+        checkFree();
+    }
+
+    #! Another thread can run static initializers, and one of them can register an app: both locks are free
+    private checkFree() {
+        string registered = "StaticInitPublisherFree_" + get_random_string(8);
+        on_exit removeApp(registered);
+        DataProvider::registerStaticInitializer(sub () { StaticInitPublisherTest::registerAppIntern(registered); });
+        assertEq("done", getResult(start(auto sub () { DataProvider::checkStaticInit(); return "done"; })),
+            "the locks are free");
+        assertEq(registered, DataProviderActionCatalog::getApp(registered).name);
+    }
+
+    #! Returns the qualification of a discovery of the app
+    private DataProviderQualifiedDiscovery getQualification(string app) {
+        return DataProviderActionCatalog::sealDiscovery(DataProviderActionCatalog::beginDiscovery((), (app,)));
+    }
+
+    #! Removes an app if it is registered
+    private removeApp(string app) {
+        if (DataProviderActionCatalog::getApp(app)) {
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+        }
+    }
+
+    #! Runs code in a thread
+    private hash<auto> start(code c) {
+        Queue result();
+        int tid = background sub () {
+            try {
+                result.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return {"tid": tid, "result": result};
+    }
+
+    #! Returns the result of the thread, or a text if it does not end in time
+    private auto getResult(hash<auto> thread) {
+        try {
+            return thread.result.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            return "the thread did not end: " + ex.err;
+        }
+    }
+
+    #! Ends the wait of a thread, so that the process can end
+    private cancel(hash<auto> thread) {
+        try {
+            cancel_thread(thread.tid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended
+        }
+    }
+
+    #! Returns a sandboxed Program with a function that checks the static initializers
+    private Program getReader() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        p.parse("%requires DataProvider
+auto sub static_init() {
+    try {
+        DataProvider::checkStaticInit();
+        return 'done';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "static-init-reader");
+        p.setSandboxManager(new SandboxManager());
+        return p;
+    }
+
+    #! Registers an app with a random name
+    private static string registerApp(string prefix) {
+        string app = prefix + "_" + get_random_string(8);
+        registerAppIntern(app);
+        return app;
+    }
+
+    static registerAppIntern(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "static init publisher test",
+            "desc": "static init publisher test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+    }
+}

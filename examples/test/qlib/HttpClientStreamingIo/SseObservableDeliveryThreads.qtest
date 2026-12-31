@@ -144,6 +144,8 @@ class Handler inherits Observer {
         #! called with an event: before the test gets it, and afterwards
         *code before;
         *code after;
+        #! counted down by the event for the end, before anything that a cancelled thread cannot do
+        *Counter ended;
     }
 
     private {
@@ -158,6 +160,9 @@ class Handler inherits Observer {
 
     update(string event_id, hash<auto> data_) {
         if (event_id == EVENT_SSE_CLOSED) {
+            if (ended) {
+                ended.dec();
+            }
             *code c = before;
             message(name);
             if (c) {
@@ -236,6 +241,10 @@ sub set_after(string name, *code after) {
 
 sub set_before(string name, *code before) {
     handlers{name}.before = before;
+}
+
+sub set_ended(string name, *Counter ended) {
+    handlers{name}.ended = ended;
 }
 
 sub set_drain_hook(string name, code c) {
@@ -724,29 +733,72 @@ sub raise_in_event(string name, string event) {
         assertEq(("connected", "one", "two", "<closed>"), rec.getEvents(name)[n..]);
     }
 
-    cancelTest() {
-        Program p = getApp("cancel");
-        # before the events are read: the hook and the event are there before the stream starts, as the first look for
-        # events can still go on when the stream has reported that it is connected
-        list<string> l = addStreams(p, "ca", 1);
-        p.callFunction("set_drain_hook", l[0], sub () { cancel_thread(gettid(), "test"); });
-        handles{l[0]}.send("a");
-        activate(l[0]);
-        assertTrue(rec.waitEvents(l[0], 2));
-        assertEq(("connected", "<closed>"), rec.getEvents(l[0]), "the end is reported");
-        checkRestart(p, l[0]);
-        # by an observer
-        l += openStreams(p, "ca", 1);
-        p.callFunction("set_after", l[1], sub (string msg) {
-            if (msg == "cancel") {
-                cancel_thread(gettid(), "test");
-            }
+    #! Cancels the current thread from another one; returns when the request is there
+    /** A thread cannot cancel itself.  The wait does not see the request, so the caller goes on until its next
+        cancellation point.
+    */
+    static cancelThisThread() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid, "test");
+            }();
+            done.waitForZero(60s);
         });
-        handles{l[1]}.send("cancel");
-        handles{l[1]}.send("b");
-        assertTrue(rec.waitEvents(l[1], 3));
-        assertEq(("connected", "cancel", "<closed>"), rec.getEvents(l[1]));
-        checkRestart(p, l[1]);
+        if (!thread_cancelled()) {
+            throw "TEST-ERROR", "the thread is not cancelled";
+        }
+    }
+
+    #! Checks the report of the end of a stream whose delivery thread was cancelled, and starts the stream again
+    /** @param p the application
+        @param name the name of the stream
+        @param deferred if the observer's code runs with the cancellation deferred
+        @param ended counted down by the observer when it is called with the end
+        @param events the events before the end
+    */
+    private checkCancelled(Program p, string name, bool deferred, Counter ended, list<string> events) {
+        assertEq(0, ended.waitForZero(HangGuard), "the observer is called with the end");
+        if (deferred) {
+            assertTrue(rec.waitEvents(name, events.size() + 1), "the observer does its work");
+            events += "<closed>";
+        }
+        p.callFunction("set_ended", name);
+        assertEq(events, rec.getEvents(name));
+        checkRestart(p, name);
+    }
+
+    cancelTest() {
+        # the code of a sandboxed application never runs with the cancellation deferred: its observer is called with the
+        # end, but its first cancellation point (the lock of the recorder) raises THREAD-CANCELLED
+        foreach bool deferred in ((True, False)) {
+            Program app = deferred ? getApp() : getApp("cancel");
+            # before the events are read: the hook and the event are there before the stream starts, as the first look
+            # for events can still go on when the stream has reported that it is connected
+            list<string> names = addStreams(app, "ca", 1);
+            Counter ended(1);
+            app.callFunction("set_ended", names[0], ended);
+            app.callFunction("set_drain_hook", names[0], \SseObservableDeliveryThreadsTest::cancelThisThread());
+            handles{names[0]}.send("a");
+            activate(names[0]);
+            checkCancelled(app, names[0], deferred, ended, ("connected",));
+            # by an observer
+            names += openStreams(app, "ca", 1);
+            ended = new Counter(1);
+            app.callFunction("set_ended", names[1], ended);
+            app.callFunction("set_after", names[1], sub (string msg) {
+                if (msg == "cancel") {
+                    SseObservableDeliveryThreadsTest::cancelThisThread();
+                }
+            });
+            handles{names[1]}.send("cancel");
+            handles{names[1]}.send("b");
+            checkCancelled(app, names[1], deferred, ended, ("connected", "cancel"));
+            drop(app, names);
+        }
+        Program p = getApp("cancel");
         # the report of the end of a start raises an exception, which is printed as nobody can handle it: the delivery
         # task ends, and the next one works
         list<string> l1 = addStreams(p, "ca", 1);
@@ -755,7 +807,7 @@ sub raise_in_event(string name, string event) {
         assertTrue(rec.waitLast(l1[0], "<closed>"));
         p.callFunction("no_raise", l1[0]);
         checkRestart(p, l1[0]);
-        drop(p, l + l1);
+        drop(p, l1);
     }
 
     #! Ends the poll operation of a stream from outside

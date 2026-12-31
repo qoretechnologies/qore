@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.74
 %requires Logger >= 1.7
 %requires(reexport) LemlistRestClient
 %requires json
@@ -38,7 +38,7 @@
 module LemlistDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Lemlist sales outreach and email campaign services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -738,6 +738,9 @@ module LemlistDataProvider {
     All the public symbols in the module are defined in the LemlistDataProvider namespace.
 
     @section lemlistdataproviderrelnotes Release Notes
+
+    @subsection lemlistdataproviderv1_8 LemlistDataProvider v1.8
+    - a webhook that Lemlist does not have any more is no error when a trigger stops
 
     @subsection lemlistdataproviderv1_7 LemlistDataProvider v1.7
     - a trigger that is stopped or deleted during its start deletes its webhook at Lemlist, a delivery that comes

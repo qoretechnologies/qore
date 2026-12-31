@@ -30,6 +30,7 @@
 # strict argument handling
 # enable all warnings
 
+%requires RestClientIo >= 1.42
 %requires(reexport) DataProvider >= 3.70
 %requires(reexport) DeelRestClient
 %requires Logger >= 1.12
@@ -37,7 +38,7 @@
 module DeelDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5.0";
+    version = "1.6";
     desc = "User module providing a data provider API for Deel global workforce management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";

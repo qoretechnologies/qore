@@ -648,15 +648,26 @@ public class ConditionTable {
         }
     }
 
-    #! Runs all rows
+    #! Returns the rows of one part: each row is in exactly one of the parts
+    /** @param rows all rows
+        @param part the number of the part, from 1
+        @param parts the number of parts
+    */
+    static list<hash<ConditionRow>> getPart(list<hash<ConditionRow>> rows, int part, int parts) {
+        return map $1, rows, $# % parts == part - 1;
+    }
+
+    #! Runs all rows, or the rows of one part
     /** @param t the test
         @param label the name of the provider and operation
         @param d the data
         @param change updates or deletes the records that fit the condition and returns their number
         @param requests returns the numbers of reads and changes since the last call: \c reads and \c changes
+        @param part the part of the rows to run, from 1
+        @param parts the number of parts that run all rows together, each in a test of its own
     */
     static check(Test t, string label, hash<ConditionData> d, code<int(hash<auto>)> change,
-            code<hash<auto>()> requests) {
+            code<hash<auto>()> requests, int part = 1, int parts = 1) {
         ConditionTable::values = {};
         AbstractDataProvider::clearTemplateCallbacks();
         AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
@@ -665,10 +676,19 @@ public class ConditionTable {
         });
         on_exit AbstractDataProvider::clearTemplateCallbacks();
 
+        list<hash<ConditionRow>> all_rows = ConditionTable::getRefused(d) + ConditionTable::getValid(d);
+        list<hash<ConditionRow>> rows = ConditionTable::getPart(all_rows, part, parts);
+        # no row is lost between the parts, and none is in two of them
+        list<string> labels = ();
+        for (int i = 1; i <= parts; ++i) {
+            labels += map $1.label, ConditionTable::getPart(all_rows, i, parts);
+        }
+        t.assertEq(sort((map $1.label, all_rows)), sort(labels), label + ": the parts have all conditions");
+
         # the results of all rows are compared at once: there are about a thousand
         list<string> wrong = ();
         int n = 0;
-        foreach hash<ConditionRow> row in (ConditionTable::getRefused(d) + ConditionTable::getValid(d)) {
+        foreach hash<ConditionRow> row in (rows) {
             ++n;
             requests();
             ConditionTable::resolved = 0;
@@ -704,7 +724,7 @@ public class ConditionTable {
         }
         hash<auto> none = requests();
         t.assertEq(0, none.reads + none.changes, label + ": no request after the refusal by the type");
-        t.assertGt(500, n, label + ": number of conditions");
+        t.assertGt(500 / parts, n, label + ": number of conditions");
     }
 }
 }

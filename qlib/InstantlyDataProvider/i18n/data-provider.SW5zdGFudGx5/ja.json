@@ -4083,6 +4083,18 @@
           "source": "This event is triggered when a reply is received to a campaign email.",
           "message": "このイベントは、キャンペーンメールへの返信を受信したときにトリガーされます。"
         },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "キャンペーンID"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "イベントを監視するキャンペーン"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "イベントを監視する Instantly キャンペーンの ID。省略するとすべてのキャンペーンを監視します。"
+        },
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.display_name": {
           "source": "Email bounced",
           "message": "メールのバウンス"
@@ -4094,6 +4106,18 @@
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.desc": {
           "source": "This event is triggered when a campaign email bounces.",
           "message": "このイベントは、キャンペーンメールがバウンスしたときにトリガーされます。"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "キャンペーンID"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "イベントを監視するキャンペーン"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "イベントを監視する Instantly キャンペーンの ID。省略するとすべてのキャンペーンを監視します。"
         },
         "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.display_name": {
           "source": "Lead interested",
@@ -4107,6 +4131,18 @@
           "source": "This event is triggered when a lead's interest status changes to interested.",
           "message": "このイベントは、リードの興味・関心ステータスが「関心あり」に変わったときにトリガーされます。"
         },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "キャンペーンID"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "イベントを監視するキャンペーン"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "イベントを監視する Instantly キャンペーンの ID。省略するとすべてのキャンペーンを監視します。"
+        },
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.display_name": {
           "source": "Campaign completed",
           "message": "キャンペーン完了"
@@ -4118,6 +4154,18 @@
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.desc": {
           "source": "This event is triggered when a campaign finishes sending all its emails.",
           "message": "このイベントは、キャンペーンのすべてのメールの送信が完了したときにトリガーされます。"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "キャンペーンID"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "イベントを監視するキャンペーン"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "イベントを監視する Instantly キャンペーンの ID。省略するとすべてのキャンペーンを監視します。"
         }
       }
     }

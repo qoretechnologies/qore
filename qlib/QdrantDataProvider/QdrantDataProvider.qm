@@ -37,7 +37,7 @@
 module QdrantDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Qdrant vector database instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -461,6 +461,10 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
     @endverbatim
 
     @section qdrantdataprovider_relnotes Release Notes
+
+    @subsection qdrantdataprovider_v1_6 QdrantDataProvider v1.6
+    - @ref QdrantDataProvider::QdrantCollectionTableDataProvider "Collection searches" now support null tests,
+      exclude missing fields from negated comparisons, include both bounds of \c between and reject empty logical groups
 
     @subsection qdrantdataprovider_v1_5 QdrantDataProvider v1.5
     - direct bulk create and upsert calls use the point batches and default wait setting of

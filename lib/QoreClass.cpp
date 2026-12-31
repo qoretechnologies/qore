@@ -9151,7 +9151,7 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
         return nullptr;
     }
     {
-        std::lock_guard<std::mutex> lock(runtime_default_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         if (index < runtime_default_types.size() && runtime_default_types[index]) {
             return runtime_default_types[index];
         }
@@ -9190,7 +9190,7 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
     }
     // a type that could not be made is looked up again
     if (rv && !QoreTypeInfo::isRefused(rv)) {
-        std::lock_guard<std::mutex> lock(runtime_default_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         if (runtime_default_types.size() < type_params.size()) {
             runtime_default_types.resize(type_params.size(), nullptr);
         }
@@ -9686,6 +9686,11 @@ AncestryRegistry& ancestry_registry() {
     static AncestryRegistry* r = new AncestryRegistry;
     return *r;
 }
+
+//! a child of fork() gets the lock of the registry free, and the links complete: it is taken while a module adds the
+//! base classes of its classes and when a class is dropped; never destroyed, like the registry (qore#8458)
+QoreNeverDestroyed<QoreForkStdMutex> ancestry_registry_fork_handler(ancestry_registry().lck,
+    QFLR_CLASS_ANCESTRY_REGISTRY, "class_ancestry_registry");
 }
 
 #ifdef DEBUG
@@ -19790,25 +19795,41 @@ bool BuiltinExternalConstructorValueVariant::evalConstructorRunningBaseClassCons
 
 bool BuiltinConstructorRunningBaseClassesValueVariant::evalConstructor(const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), false, xsink);
 }
 
 bool BuiltinConstructorRunningBaseClassesValueVariant::evalLexicalConstructor(const QoreClass& thisclass,
         QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), true, xsink);
 }
 
 bool BuiltinExternalConstructorRunningBaseClassesValueVariant::evalConstructor(const QoreClass& thisclass,
         QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), false, xsink);
 }
 
 bool BuiltinExternalConstructorRunningBaseClassesValueVariant::evalLexicalConstructor(const QoreClass& thisclass,
         QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), true, xsink);
 }
 
@@ -19823,7 +19844,11 @@ QORE_INTERN_ALWAYS_INLINE bool BuiltinConstructorValueVariant::evalConstructorIm
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;
 
-    constructor(self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    constructor(self, *args, ceh.getRuntimeConfig(), xsink);
     return !qore_constructor_has_event(xsink);
 }
 
@@ -19878,7 +19903,11 @@ QORE_INTERN_ALWAYS_INLINE bool BuiltinExternalConstructorValueVariant::evalConst
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;
 
-    constructor(*qmethod, ptr, self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    constructor(*qmethod, ptr, self, *args, ceh.getRuntimeConfig(), xsink);
     return !qore_constructor_has_event(xsink);
 }
 
@@ -21749,7 +21778,11 @@ QoreValue LexicalForwardingMethodVariant::evalLexicalMethod(QoreObject* self, Co
             qore_class_private::get(*getClass())->methodID, xsink), xsink);
         if (*xsink) return QoreValue();
         assert(pd);
-        return lexical_method(self, *pd, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+        QoreBuiltinArgs args(ceh.getArgs(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return lexical_method(self, *pd, *args, ceh.getRuntimeConfig(), xsink);
     });
 }
 
@@ -21761,9 +21794,30 @@ QoreValue BuiltinNormalMethodVariantBase::evalMethod(QoreObject* self, CodeEvalu
         return QoreValue();
     }
     return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-        return qore_object_private::evalBuiltinMethodWithPrivateData(*self, *qmethod, this, ceh.getArgs(),
+        QoreBuiltinArgs args(ceh.getArgs(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return qore_object_private::evalBuiltinMethodWithPrivateData(*self, *qmethod, this, *args,
             ceh.getRuntimeConfig(), xsink);
     });
+}
+
+void qore_set_function_args_by_identity(QoreNamespace& ns, const char* name) {
+    FunctionEntry* fe = qore_ns_private::get(ns)->func_list.findNode(name);
+    assert(fe);
+    QoreFunction* f = fe->getFunction();
+    assert(f->numVariants() == 1);
+    assert(dynamic_cast<BuiltinFunctionValueVariant*>(f->first()));
+    static_cast<BuiltinFunctionValueVariant*>(f->first())->args_by_identity = true;
+}
+
+void qore_set_method_args_by_identity(const QoreMethod* m) {
+    assert(m);
+    MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
+    assert(f->numVariants() == 1);
+    assert(dynamic_cast<BuiltinMethodVariant*>(f->first()));
+    static_cast<BuiltinMethodVariant*>(static_cast<MethodVariantBase*>(f->first()))->args_by_identity = true;
 }
 
 // inlined in both callers, so that the ordinary call pays no extra call for the shared body; an instance for each
@@ -21785,7 +21839,11 @@ QORE_INTERN_ALWAYS_INLINE QoreValue BuiltinNormalMethodVariantBase::evalPseudoMe
         }
     }
     return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-        return evalImpl(nullptr, (AbstractPrivateData*)&arg, args, rc, xsink);
+        QoreBuiltinArgs builtin_args(args, xsink, args_by_identity);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return evalImpl(nullptr, (AbstractPrivateData*)&arg, *builtin_args, rc, xsink);
     });
 }
 

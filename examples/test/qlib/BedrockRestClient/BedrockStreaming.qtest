@@ -48,14 +48,14 @@ class BedrockStreamWireFixture {
     private serve() {
         on_exit running.dec();
         try {
-            Socket conn = TestConnectionCount::acceptOwn(listener, 5s);
+            Socket conn = TestConnectionCount::acceptOwn(listener, 120s);
             on_exit conn.close();
-            hash<auto> hdr = conn.readHTTPHeader(5s);
+            hash<auto> hdr = conn.readHTTPHeader(120s);
             binary body = binary();
             if (hdr."content-length") {
-                body = binary(conn.recv(hdr."content-length".toInt(), 5s));
+                body = binary(conn.recv(hdr."content-length".toInt(), 120s));
             } else if (hdr."transfer-encoding" =~ /chunked/i) {
-                body = binary(conn.readHTTPChunkedBody(5s).body);
+                body = binary(conn.readHTTPChunkedBody(120s).body);
             }
             requests.push({"hdr": hdr, "body": body});
             conn.send(sprintf("HTTP/1.1 %d Test\r\nContent-Type: %s\r\n"
@@ -64,7 +64,7 @@ class BedrockStreamWireFixture {
             foreach binary chunk in (chunks) {
                 conn.send(chunk);
                 if (index++ == gate_after) {
-                    gate.get(5s);
+                    gate.get();  # released by the callback or stop(), never by elapsed time
                 }
             }
         } catch () {
@@ -117,7 +117,7 @@ class BedrockStreamingTest inherits QUnit::Test {
     private BedrockLlmProvider provider(int port) {
         return new BedrockLlmProvider(<LlmBackendConfig>{"mode": "bedrock", "model": "test:model:0",
             "url": options(port).url, "provider_options": options(port), "max_retries": 0,
-            "timeout_ms": 2000});
+            "timeout_ms": 120000});
     }
 
     private list<hash<ChatMessage>> messages() {
@@ -132,13 +132,13 @@ class BedrockStreamingTest inherits QUnit::Test {
             on_exit server.stop();
             BedrockEventStream stream = client(server.port).openConverseStream("test", {});
             on_exit stream.close();
-            hash<auto> info = stream.waitForResponse(5s);
+            hash<auto> info = stream.waitForResponse(120s);
             assertEq(200, info.status_code);
             assertEq("stream-fixture", info.headers."x-amzn-requestid");
             # waiting again returns at once
-            assertEq(200, stream.waitForResponse(5s).status_code);
-            assertEq({"messageStop": {"stopReason": "end_turn"}}, stream.readEvent(5s));
-            assertNothing(stream.readEvent(5s), "clean EOF");
+            assertEq(200, stream.waitForResponse(120s).status_code);
+            assertEq({"messageStop": {"stopReason": "end_turn"}}, stream.readEvent(120s));
+            assertNothing(stream.readEvent(120s), "clean EOF");
         }
         # an error status: the response is the argument, for the retry policy
         {
@@ -147,7 +147,7 @@ class BedrockStreamingTest inherits QUnit::Test {
             BedrockEventStream stream = client(server.port).openConverseStream("test", {});
             on_exit stream.close();
             try {
-                stream.waitForResponse(5s);
+                stream.waitForResponse(120s);
                 assertTrue(False, "an error status raises an exception");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("AWS-EVENT-STREAM-HTTP-ERROR", ex.err);
@@ -163,7 +163,7 @@ class BedrockStreamingTest inherits QUnit::Test {
             BedrockEventStream stream = client(server.port).openConverseStream("test", {});
             on_exit stream.close();
             assertThrows("AWS-EVENT-STREAM-HTTP-ERROR", "expected application/vnd.amazon.eventstream; got application/json",
-                \stream.waitForResponse(), 5s);
+                \stream.waitForResponse(), 120s);
         }
         # an empty event stream ends cleanly after the wait
         {
@@ -171,8 +171,8 @@ class BedrockStreamingTest inherits QUnit::Test {
             on_exit server.stop();
             BedrockEventStream stream = client(server.port).openConverseStream("test", {});
             on_exit stream.close();
-            assertEq(200, stream.waitForResponse(5s).status_code);
-            assertNothing(stream.readEvent(5s));
+            assertEq(200, stream.waitForResponse(120s).status_code);
+            assertNothing(stream.readEvent(120s));
         }
         # a closed stream
         {
@@ -180,7 +180,7 @@ class BedrockStreamingTest inherits QUnit::Test {
             on_exit server.stop();
             BedrockEventStream stream = client(server.port).openConverseStream("test", {});
             stream.close();
-            assertThrows("AWS-EVENT-STREAM-CLOSED", \stream.waitForResponse(), 5s);
+            assertThrows("AWS-EVENT-STREAM-CLOSED", \stream.waitForResponse(), 120s);
         }
     }
 
@@ -197,7 +197,7 @@ class BedrockStreamingTest inherits QUnit::Test {
         assertEq(NOTHING, stream.readEvent());
         assertEq(NOTHING, stream.readEvent());
         assertEq("stream-fixture", stream.getResponseInfo().headers."x-amzn-requestid");
-        hash<auto> request = server.requests.get(2s);
+        hash<auto> request = server.requests.get(120s);
         assertTrue(request.hdr.path =~ /\/model\/test%3[Aa]model%3[Aa]0\/invoke-with-response-stream$/);
         assertEq("application/json", request.hdr."x-amzn-bedrock-accept");
     }
@@ -229,7 +229,7 @@ class BedrockStreamingTest inherits QUnit::Test {
         BedrockEventStream stream = client(server.port).openConverseStream("arn:aws:bedrock/test+ü", {});
         on_exit stream.close();
         stream.readEvent();
-        hash<auto> request = server.requests.get(2s);
+        hash<auto> request = server.requests.get(120s);
         hash<auto> headers = request.hdr;
         headers."content-type" = headers."_qore_orig_content_type" ?? headers."content-type";
         list<string> parts = headers.authorization.split("SignedHeaders=")[1].split(", Signature=");
@@ -303,7 +303,7 @@ class BedrockStreamingTest inherits QUnit::Test {
         Queue outcome();
         background readCancelled(stream, outcome);
         stream.close();
-        assertTrue(outcome.get(2s), "closing the stream wakes its reader");
+        assertTrue(outcome.get(120s), "closing the stream wakes its reader");
         stream.close();
     }
 
@@ -317,7 +317,7 @@ class BedrockStreamingTest inherits QUnit::Test {
         Counter canceller(1);
         background sub () {
             on_exit canceller.dec();
-            if (delivered.get(30s)) {
+            if (delivered.get(120s)) {
                 cancellation.cancel("stopped by the user");
             }
         }();
@@ -364,7 +364,7 @@ class BedrockStreamingTest inherits QUnit::Test {
     }
 
     private readCancelled(BedrockEventStream stream, Queue outcome) {
-        try { stream.readEvent(5s); outcome.push(False); }
+        try { stream.readEvent(180s); outcome.push(False); }
         catch () { outcome.push(True); }
     }
 

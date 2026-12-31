@@ -41,8 +41,14 @@
 
 #include <atomic>
 #include <cerrno>
+#include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <system_error>
+#include <thread>
+#include <vector>
 #include <signal.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -55,6 +61,12 @@
 #define FORKEXIT_CAT2(a, b) a ## b
 #define FORKEXIT_CAT(a, b) FORKEXIT_CAT2(a, b)
 #define FORKEXIT_DESC_FUNC FORKEXIT_CAT(FORKEXIT_ID, _qore_module_desc)
+
+#if defined(__GLIBC__) || defined(__APPLE__)
+#define FORKEXIT_HAS_CXA_FINALIZE 1
+//! runs the exit-time handlers of a library that is unloaded, with the lock of the atexit() handlers held
+extern "C" void __cxa_finalize(void* dso);
+#endif
 
 namespace {
 //! the descriptor that the exit-time code writes its marker to, -1 for none
@@ -158,9 +170,105 @@ QoreValue f_arm(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsin
     return QoreValue();
 }
 
-//! request_now(): calls qore_fork_child_exit_quickly() outside of a fork handler, which must have no effect
+//! request_now(): calls qore_fork_child_exit_quickly() in the parent, which must have no effect
 QoreValue f_request_now(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_fork_child_exit_quickly();
+    return QoreValue();
+}
+
+//! the threads that use locks of the C library while the process is copied
+/** Never destroyed: a child created with fork() has a copy of the objects, but not the threads
+*/
+struct LockUsers {
+    std::mutex m;
+    std::condition_variable cond;
+    std::vector<std::thread> threads;
+    std::atomic<bool> stop{false};
+    //! the number of the threads that run
+    int ready = 0;
+
+    //! starts a thread; returns when it runs
+    /** @throw std::system_error the thread cannot be started
+    */
+    template <typename F>
+    void start(F f) {
+        std::unique_lock<std::mutex> l(m);
+        int target = ready + 1;
+        threads.emplace_back([this, f]() {
+            f([this]() {
+                std::lock_guard<std::mutex> l(m);
+                ++ready;
+                cond.notify_all();
+            });
+        });
+        cond.wait(l, [this, target]() { return ready >= target; });
+    }
+
+    //! ends the threads
+    void end() {
+        {
+            std::lock_guard<std::mutex> l(m);
+            stop = true;
+            cond.notify_all();
+        }
+        for (std::thread& t : threads) {
+            t.join();
+        }
+        threads.clear();
+        ready = 0;
+        stop = false;
+    }
+};
+LockUsers& lock_users = *new LockUsers;
+
+//! use_exit_lock(int threads): starts threads that take the lock of the atexit() handlers again and again
+/** @return false if the C library has no function that takes this lock without registering a handler
+*/
+QoreValue f_use_exit_lock(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef FORKEXIT_HAS_CXA_FINALIZE
+    int64 n = get_param_value(args, 0).getAsBigInt();
+    try {
+        for (int64 i = 0; i < n; ++i) {
+            lock_users.start([](auto running) {
+                // no library has this handle, so nothing is run or removed
+                static char no_library;
+                running();
+                while (!lock_users.stop) {
+                    __cxa_finalize(&no_library);
+                }
+            });
+        }
+    } catch (const std::system_error& e) {
+        lock_users.end();
+        return xsink->raiseException("FORKEXIT-ERROR", "cannot start a thread: %s", e.what());
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+//! hold_stream(): starts a thread that holds the lock of the standard output stream until end_lock_users() is called
+QoreValue f_hold_stream(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    try {
+        lock_users.start([](auto running) {
+            flockfile(stdout);
+            running();
+            {
+                std::unique_lock<std::mutex> l(lock_users.m);
+                lock_users.cond.wait(l, []() { return lock_users.stop.load(); });
+            }
+            funlockfile(stdout);
+        });
+    } catch (const std::system_error& e) {
+        return xsink->raiseException("FORKEXIT-ERROR", "cannot start a thread: %s", e.what());
+    }
+    return QoreValue();
+}
+
+//! end_lock_users(): ends the threads that use_exit_lock() and hold_stream() started
+QoreValue f_end_lock_users(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    lock_users.end();
     return QoreValue();
 }
 
@@ -177,6 +285,10 @@ static void forkexit_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsin
         QORE_PARAM_NO_ARG, "fd", boolTypeInfo, QORE_PARAM_NO_ARG, "request");
     module_ns->addBuiltinVariant("request_now", f_request_now, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
     module_ns->addBuiltinVariant("exits_quickly", f_exits_quickly, QCF_NO_FLAGS, QDOM_PROCESS, boolTypeInfo);
+    module_ns->addBuiltinVariant("use_exit_lock", f_use_exit_lock, QCF_NO_FLAGS, QDOM_PROCESS, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads");
+    module_ns->addBuiltinVariant("hold_stream", f_hold_stream, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
+    module_ns->addBuiltinVariant("end_lock_users", f_end_lock_users, QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
     fork_reg = qore_register_fork_handler(FORKEXIT_RANK, FORKEXIT_NAME, nullptr, nullptr, forkexit_fork_child,
         nullptr);
     if (!fork_reg) {

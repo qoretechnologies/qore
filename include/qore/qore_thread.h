@@ -602,7 +602,11 @@ DLLEXPORT int q_deregister_reserved_foreign_thread();
     submitted and apply it with QoreSandboxCaptureHelper around that submitter's work; otherwise the work of a
     sandboxed caller would run with no sandbox at all.
 
-    A thread started with this flag is not counted against the thread limit of the starting code's sandbox.
+    A thread started with this flag is not counted against the thread limit of the starting code's sandbox, and its
+    start is not refused to code that the sandboxes of more than one isolation domain govern together
+    (\c SANDBOX-ISOLATION-ERROR): the thread must keep nothing that governs code of the code that starts it.  A worker
+    of a thread pool counts against the thread limits of the code that submitted the task that it was started for until
+    it ends.
 
     @since %Qore 3.0
 */

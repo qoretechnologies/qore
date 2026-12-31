@@ -486,10 +486,10 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
         string odd = force_encoding("password=Fake9192F1 and text", "X-QORE-9192-NO-SUCH-ENCODING");
         assertEq(sprintf("<masked: string of %d bytes>", odd.size()), http_mask_data(odd));
         assertEq({"note": sprintf("<masked: string of %d bytes>", odd.size())}, http_mask_value({"note": odd}));
-        # a value that cannot be cut for an excerpt is described without its data
+        # a string that is not valid is described without its data in an excerpt too
         string bad = binary_to_string(<e2> + binary("Fake9192F2") + binary(strmul("a", 1100)), "UTF-8");
         auto rv = http_get_masked_excerpt({"x": bad});
-        assertEq("hash of 1 key: (x)", rv);
+        assertEq({"x": sprintf("<masked: invalid string of %d bytes>", bad.size())}, rv);
         # http_mask_value() does not throw, and masks what it cannot check
         string bad_key = binary_to_string(binary("k") + <ff>, "UTF-8");
         rv = http_mask_value({bad_key: "Fake9192F3", "x": 1});
@@ -748,7 +748,9 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
         date start = now_us();
         out = http_get_masked_excerpt(strmul("http://", 4 * 1024 * 1024));
         assertLt(5s, now_us() - start);
-        assertEq(strmul("http://", 14) + "ht...", out);
+        # a string that is too large to be masked whole is described
+        assertEq(sprintf("<omitted: string of %d bytes>", 7 * 4 * 1024 * 1024), out);
+        assertEq(strmul("http://", 14) + "ht...", http_get_masked_excerpt(strmul("http://", 1024)));
     }
 
     linearTime() {

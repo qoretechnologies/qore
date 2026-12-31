@@ -340,6 +340,10 @@ class RestConnectionTlsTest inherits QUnit::Test {
         RestClientIo async_client = conn.getAsync();
         assertEq("Bearer test-token", async_client.restGet("/resource").body);
         assertEq("Bearer test-token", conn.get().restGet("/resource").body);
+        # the clients of the connection share one login, which the operation renews (qore#9811)
+        assertEq(("poll",), keys async_client.startOAuth2PollRefreshToken());
+        # a client with a login of its own returns the request
+        async_client.setOAuth2Options({});
         hash<auto> refresh = async_client.startOAuth2PollRefreshToken();
         assertEq("/token", refresh.path);
         # the token endpoint is another origin, which the opt-out of the client does not apply to: the poll refresh

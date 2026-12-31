@@ -33,14 +33,14 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.30
+%requires HttpServerUtil >= 1.33
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) Logger >= 1.12
 %requires reflection
 
 module RestHandler {
-    version = "1.30";
+    version = "1.31";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -377,6 +377,18 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     read a request that the client sends after its own on the connection, nor close the connection.  A
     @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler "data stream request handler" of a class of a
     restricted Program that gets no socket refuses an HTTP/1.x request when it is created.
+
+    A REST class gets the same socket whether it is registered at the handler or chosen during the request: once the
+    request is handed to a REST class or a stream handler of a restricted Program, the socket sends no response while
+    the server has a response filter (see
+    @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as for a handler of such a
+    Program.  The handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
+    the object; a method of the host that runs code of a restricted Program with the request before it returns prepares
+    the socket itself with
+    @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+    "AbstractHttpRequestHandler::restrictRequestSocket()".
+    The socket stays so until the request ends: a REST class of the host that handed the request on returns its
+    response then, and cannot send it through the socket either while the server has a filter.
 */
 /** @page resthierarchy Implementing Object Hierarchies
 
@@ -569,6 +581,10 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_31 RestHandler v1.31
+    - a REST class gets the same socket whether it is registered at the handler or chosen during the request (see
+      @ref rest_context_argument)
 
     @section rh_1_30 RestHandler v1.30
     - the handling of a request is split into several methods; its behaviour is the same
@@ -1862,6 +1878,39 @@ public namespace RestHandler {
         };
     }
 
+    #! Prepares the socket of a request for an object that is handed the request; returns a response if it is refused
+    /** A class can be chosen while the request is served, so this is decided for each object when it is handed the
+        request, whatever the handler hosted when the request started: an object of a restricted Program never gets the
+        connection's socket of an HTTP/1.x request (qore#7305), and it gets the socket of the request as the server
+        gives it to a handler that hosts its class: while the server has a response filter, the socket sends no
+        response (see @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"; qore#9253)
+
+        @param obj the object, before any code of it gets the request
+        @param s the socket that it gets
+
+        @return the response that refuses the request; @ref nothing if the object can get it
+    */
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_prepare_socket(object obj, Socket s) {
+        if (!SandboxManager::isFromRestrictedProgram(obj)) {
+            return;
+        }
+        if (!HttpServer::AbstractHttpRequestHandler::isRequestSocket(s)) {
+            # a socket that is not open is no connection's, as in RestHandler::handleExternalRequest()
+            return s.isOpen() ? rest_refuse_connection_socket(obj) : NOTHING;
+        }
+        try {
+            HttpServer::AbstractHttpRequestHandler::restrictRequestSocket(s);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed
+            return <HttpServer::HttpHandlerResponseInfo>{
+                "code": 500,
+                "body": sprintf("the REST request is refused: the socket of the request cannot be prepared for %s of a "
+                    "restricted Program", get_class_name(obj)),
+                "close": True,
+            };
+        }
+    }
+
     #! Returns the response that refuses the outermost request on the thread if a class cannot serve it there; nothing if it can
     /** The thread of a persistent session serves only the requests of the owners that opened the session; the class of
         another owner can still be chosen there if a class was replaced or removed after the server decided about the
@@ -2260,6 +2309,11 @@ public namespace RestHandler {
             - A class that is returned runs under the sandbox of the object that returns it and under that of its own
               object.  Code that must know the %Program that it runs for must not rely on
               @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
+            - The handler prepares the socket of the request for the class that this method returns (see
+              @ref rest_context_argument).  A method of the host that runs code of a restricted %Program with the
+              request before it returns prepares the socket itself with
+              @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+              "AbstractHttpRequestHandler::restrictRequestSocket()".
             - see the note of subClass() about classes of different owners and the thread of a persistent session
          */
         *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
@@ -2277,12 +2331,19 @@ public namespace RestHandler {
             if (!args && cx.body.typeCode() == NT_HASH) {
                 args = rh.usesActionArgument() ? cx.body - "action" : cx.body;
             }
+            # also for a class that is handed the request by the code of another class, not by this module; the socket
+            # of a connection is refused where this module hands it on, and is not given to the class below
+            bool request_socket = HttpServer::AbstractHttpRequestHandler::isRequestSocket(s);
+            if (request_socket) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s)) {
+                    return refused;
+                }
+            }
             # the raw socket of an HTTP/1.1 request is given only to the code of a REST class of a Program that no
             # restricted sandbox governs (qore#6843; qore#7305; qore#7577): a handler socket of the server is a view
             # of its own request, and a socket that is not open is no connection's; an open socket of another class
             # is the connection's
-            if (HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) || !s.isOpen()
-                    || !SandboxManager::isFromRestrictedProgram(self)) {
+            if (request_socket || !s.isOpen() || !SandboxManager::isFromRestrictedProgram(self)) {
                 cx.socketobject = s;
             } else {
                 remove cx.socketobject;
@@ -2327,12 +2388,9 @@ public namespace RestHandler {
                         mn, rest_get_masked_args_log_string(rh, cx, args));
                 }
 
-                # a class of a restricted Program never gets the connection's socket of an HTTP/1.x request: decided
-                # when the class is handed the request, whatever the handler hosted when the request started
-                # (qore#7305)
-                if (SandboxManager::isFromRestrictedProgram(cls)
-                        && !HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) && s.isOpen()) {
-                    return rest_refuse_connection_socket(cls);
+                # decided when the class is handed the request, whatever the handler hosted when the request started
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s)) {
+                    return refused;
                 }
                 bool filtered = rh.filtersRequestsFor(cls);
                 if (filtered) {
@@ -2576,6 +2634,10 @@ public namespace RestHandler {
             if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_stream(self, rsh)) {
                 return refused;
             }
+            # the same for the stream handler that a class returned, before streamError() can be called
+            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s)) {
+                return refused;
+            }
             try {
                 # For HTTP/2/3 with Connect protocol streaming (content-type
                 # application/connect+*), the body was pre-read and saved in
@@ -2595,12 +2657,6 @@ public namespace RestHandler {
                 if (!sb && cx."orig-request-body"
                         && cx.hdr."_qore_orig_content_type" == MimeTypeOctetStream) {
                     sb = cx."orig-request-body";
-                }
-                # a stream handler of a restricted Program never gets the connection's socket of an HTTP/1.x request
-                # (qore#7305)
-                if (SandboxManager::isFromRestrictedProgram(rsh)
-                        && !HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) && s.isOpen()) {
-                    return rest_refuse_connection_socket(rsh);
                 }
                 RestStreamRequest req(rsh, listener, rh, s, cx, cx.hdr, sb);
                 return req.handleRequest();
@@ -3861,11 +3917,9 @@ public namespace RestHandler {
                 }
             }
 
-            # a class of a restricted Program never gets the connection's socket of an HTTP/1.x request: decided when
-            # the class is handed the request, whatever the handler hosted when the request started (qore#7305)
-            if (SandboxManager::isFromRestrictedProgram(rcls)
-                    && !HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) && s.isOpen()) {
-                return rest_refuse_connection_socket(rcls);
+            # decided when the class is handed the request, whatever the handler hosted when the request started
+            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s)) {
+                return refused;
             }
             bool filtered = filtersRequestsFor(rcls);
             return rcls.handleRequest(listener, self, s, class_list, method_name,
@@ -4258,6 +4312,9 @@ public namespace RestHandler {
             @throw HTTP-SERVER-ERROR the %Program of a class or of the handler is not known
         */
         private:internal bool servesSessionOwners(hash<auto> cx, string key) {
+            # removeRootPath() and runInValidatorView() are called below, which a subclass can override: this decides
+            # only which thread runs the request.  The object that the dispatch chooses there is compared again, by its
+            # Program, in rest_check_session_code() before any code of it runs
             # only the handler's own code can serve the request, whatever path a schema validator gives; the path
             # matters only for the session of a stream that a class returned which is not registered
             if (!class_hash && AbstractHttpRequestHandler::sessionCodeMatches(self, (), key, "")) {

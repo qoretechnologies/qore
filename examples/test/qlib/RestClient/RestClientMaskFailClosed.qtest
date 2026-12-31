@@ -97,21 +97,34 @@ class FailingMaskIo inherits RestClientIo {
     }
 }
 
-# a client whose method that gives the request headers for the redaction raises an exception after its first call
-# (the error message of the failed request), so in the masking of the exception that leaves the request
+# a client whose method that gives the request headers for the redaction raises an exception after the given number of
+# calls: after the first one (the error message of the failed request) in the masking of the exception that leaves the
+# request
 class FailingEchoHeadersClient inherits RestClient {
     private {
         int calls;
+        int max_calls;
     }
 
-    constructor(hash<auto> opts) : RestClient(opts, True) {
+    constructor(hash<auto> opts, int max_calls = 1) : RestClient(opts, True) {
+        self.max_calls = max_calls;
     }
 
     private *hash<auto> getEchoRequestHeaders(*hash<auto> hdr) {
-        if (++calls > 1) {
+        if (++calls > max_calls) {
             throw "SUBCLASS-HEADERS", "the headers were refused";
         }
         return RestClient::getEchoRequestHeaders(hdr);
+    }
+}
+
+# a client that gives the request headers for the redaction to the test
+class EchoHeadersClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    *hash<auto> getHeaders(*hash<auto> hdr) {
+        return getEchoRequestHeaders(hdr);
     }
 }
 
@@ -304,6 +317,8 @@ class RestClientMaskFailClosedTest inherits QUnit::Test {
             \stringDiagnosticPollTest());
         addTestCase("sync: an echoed credential is withheld when the request headers cannot be read",
             \failedEchoHeadersTest());
+        addTestCase("sync: the request headers are never given without the login of the client",
+            \echoHeadersTest());
         addTestCase("sync: the information of a signed token request does not show the signature when the thread is "
             "cancelled", \signedTokenCancelTest());
         set_return_value(main());
@@ -736,19 +751,49 @@ class RestClientMaskFailClosedTest inherits QUnit::Test {
                 hdr.authorization));
             s.close();
         });
-        FailingEchoHeadersClient rc({"url": "http://127.0.0.1:" + srv.port});
-        *hash<ExceptionInfo> ex;
-        try {
-            rc.get("/x", NOTHING, NOTHING, {"Authorization": "Bearer EchoedSecret9668"});
-        } catch (hash<ExceptionInfo> e) {
-            ex = e;
+        string basic = make_base64_string("user9668:EchoedSecret9668");
+        # the header of the caller, and the login of the client; the headers cannot be read from the second call on, or
+        # not at all
+        foreach *hash<auto> hdr in (({"Authorization": "Bearer EchoedSecret9668"}, NOTHING)) {
+            foreach int max_calls in (1, 0) {
+                FailingEchoHeadersClient rc({"url": (hdr ? "http://" : "http://user9668:EchoedSecret9668@")
+                    + "127.0.0.1:" + srv.port}, max_calls);
+                CollectAppender app();
+                Logger logger("rest", LoggerLevel::getLevelAll());
+                logger.addAppender(app);
+                rc.setLogger(logger);
+                *hash<ExceptionInfo> ex;
+                try {
+                    rc.get("/x", NOTHING, NOTHING, hdr);
+                } catch (hash<ExceptionInfo> e) {
+                    ex = e;
+                }
+                assertTrue(exists ex);
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                string text = allText(ex) + app.msgs.join("\n");
+                assertEq(-1, text.find("EchoedSecret9668"), "the echoed credential is withheld");
+                assertEq(-1, text.find(basic), "the echoed login is withheld");
+                assertEq(-1, text.find("SUBCLASS-HEADERS"), "the error of the masking is not raised");
+                # the outer sites of the request add the masked URL of the client
+                assertEq(0, ex.desc.find(MaskFailedDesc), "the description is withheld");
+                assertEq(max_calls ? 0 : 1, (select app.msgs, $1 =~ /its error is not logged/).size());
+            }
         }
-        assertTrue(exists ex);
-        string text = allText(ex);
-        assertEq(-1, text.find("EchoedSecret9668"), "the echoed credential is withheld");
-        assertEq(-1, text.find("SUBCLASS-HEADERS"), "the error of the masking is not raised");
-        # the outer sites of the request add the masked URL of the client
-        assertEq(0, ex.desc.find(MaskFailedDesc), "the description is withheld");
+    }
+
+    echoHeadersTest() {
+        EchoHeadersClient rc({"url": "http://user:pass@127.0.0.1:1"});
+        string basic = "Basic " + make_base64_string("user:pass");
+        assertEq({"Authorization": basic}, rc.getHeaders());
+        assertEq({"X-A": 1, "Authorization": basic}, rc.getHeaders({"X-A": 1}));
+        # with a header of the caller the client sends no login of its own, also if the header has no value
+        foreach hash<auto> hdr in (({"authorization": "Bearer a"}, {"AUTHORIZATION": NOTHING})) {
+            assertEq(hdr, rc.getHeaders(hdr));
+        }
+        # a client without a user name
+        assertEq({"X-A": 1}, (new EchoHeadersClient({"url": "http://127.0.0.1:1"})).getHeaders({"X-A": 1}));
+        # headers that cannot be read: an error, not the headers without the login
+        assertThrows("INVALID-ENCODING", \rc.getHeaders(), {"X-\xff": "1"});
     }
 
     signedTokenCancelTest() {

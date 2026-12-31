@@ -233,6 +233,19 @@ class PushHandler inherits AbstractHttpRequestHandler {
             push_hdrs = {"x-custom": "v4"};
         } else if (cx.raw_path == "/both-auth-and-host") {
             push_hdrs = {":authority": "explicit.example.com", "Host": "ignored.example.com", "x-custom": "v5"};
+        } else if (cx.raw_path == "/bad-pseudo") {
+            list<string> bad_names = (":method", ":path", ":protocol");
+            hash<string, string> errs();
+            foreach string pn in (bad_names) {
+                try {
+                    s.submitHttp2PushPromise(hi.stream_id, "/pushed", {pn: "val"});
+                    errs{pn} = "NO-ERROR";
+                } catch (hash<ExceptionInfo> ex) {
+                    errs{pn} = ex.err;
+                }
+            }
+            string summary = join(";", (map sprintf("%s=%s", $1.key, $1.value), errs.pairIterator()));
+            return makeResponse(200, summary, {"Content-Type": "text/plain"});
         }
         if (exists push_hdrs) {
             int promised = s.submitHttp2PushPromise(hi.stream_id, "/pushed", push_hdrs);
@@ -273,6 +286,8 @@ class HttpServerH2PushPromiseAuthorityTest inherits QUnit::Test {
             ("/both-auth-and-host", "parent.example.com", NOTHING, NOTHING, "explicit.example.com", "v5"));
         addTestCase("HttpClientIo accepts server PUSH_PROMISE without RST_STREAM or invalid-frame warning",
             \testRealClientAcceptsPushPromise());
+        addTestCase("submitHttp2PushPromise() refuses :method, :path, and :protocol with HTTP-HEADER-ERROR",
+            \testRejectsDisallowedPseudoHeaders());
         set_return_value(main());
     }
 
@@ -424,5 +439,32 @@ class HttpServerH2PushPromiseAuthorityTest inherits QUnit::Test {
         # Server must NOT have received RST_STREAM(PROTOCOL_ERROR) or GOAWAY from client
         list<string> bad = select cap.warnings, $1 =~ /(RST_STREAM|GOAWAY|invalid PUSH_PROMISE)/;
         assertEq((), bad, "no RST_STREAM/GOAWAY/invalid PUSH_PROMISE warnings logged");
+    }
+
+    private testRejectsDisallowedPseudoHeaders() {
+        Logger lg("push-bad-pseudo", LoggerLevel::getLevelError());
+        HttpServer hs(<HttpServerOptionInfo>{"logger": lg});
+        hs.setDefaultHandler("push", new PushHandler());
+        hash<auto> l = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        on_exit hs.stopImmediate();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + l.port, "GET", "/bad-pseudo");
+        assertEq(200, resp.status_code, "handler responded 200");
+        assertRegex(":method=HTTP-HEADER-ERROR", resp.body, ":method rejected with HTTP-HEADER-ERROR");
+        assertRegex(":path=HTTP-HEADER-ERROR", resp.body, ":path rejected with HTTP-HEADER-ERROR");
+        assertRegex(":protocol=HTTP-HEADER-ERROR", resp.body, ":protocol rejected with HTTP-HEADER-ERROR");
     }
 }

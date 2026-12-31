@@ -922,13 +922,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
     return err;
 }
 
-namespace {
-
-//! returns the code of the error if the initializer of a constant ended because of the thread that ran it, or nullptr
-/** The thread was cancelled or left with thread_exit, its Program was interrupted, or it reached a limit of its sandbox
-    or its stack: this says nothing about the value of the constant, which another thread can still compute
-*/
-static const char* constant_init_thread_error(ExceptionSink& xsink) {
+//! see QoreLibIntern.h
+const char* qore_thread_error_code(ExceptionSink& xsink) {
     QoreValue err = xsink.getExceptionErr();
     if (err.getType() != NT_STRING) {
         return nullptr;
@@ -944,9 +939,11 @@ static const char* constant_init_thread_error(ExceptionSink& xsink) {
     return nullptr;
 }
 
+namespace {
+
 //! returns true if the initializer of a constant ended because of the thread that ran it, also with thread_exit
 static bool constant_init_ended_by_thread(ExceptionSink& xsink) {
-    return !xsink.isException() || xsink.isThreadExit() || constant_init_thread_error(xsink);
+    return !xsink.isException() || xsink.isThreadExit() || qore_thread_error_code(xsink);
 }
 
 //! An initializer of a constant that the thread runs; see ConstantEntry::parseCommitRuntimeInit()
@@ -1012,7 +1009,7 @@ static void constant_init_hide_error(const ConstantEntry& ce, ExceptionSink& xsi
     if (!xsink.isException()) {
         return;
     }
-    const char* code = constant_init_thread_error(xsink);
+    const char* code = qore_thread_error_code(xsink);
     const bool thread_exit = xsink.isThreadExit();
     QoreHashNode* arg = code
         ? qore_cancel_scope_redacted_arg(xsink.getExceptionErr(), xsink.getExceptionArg())

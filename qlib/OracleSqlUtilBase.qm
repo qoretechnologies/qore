@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.39
+%requires(reexport) SqlUtil >= 3.42
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.17";
+    version = "1.19";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,17 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle119 OracleSqlUtilBase v1.19
+    - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "OracleTable::describeForeignConstraints()"
+      reading owners, referenced key names, ordered column pairs, enforcement (\c status), validation (\c validated),
+      deferrability, and \c delete_rule directly from Oracle data dictionary views, honoring \c native_case across all
+      identifiers and returning partial descriptions without throwing when a cross-schema referenced key is not
+      visible (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @section oracle118 OracleSqlUtilBase v1.18
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section oracle117 OracleSqlUtilBase v1.17
     - opening a table by a name such as \c Orders now raises \c TABLE-ERROR if there is a table whose quoted name is
@@ -4159,7 +4170,12 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         const OracleOpMap = DefaultOpMap + (
             OP_IN: (
                 "code": string sub (reference<hash<QueryInfo>> info, string cn, softlist arg) {
-                    return OracleTable::getInSql(\info, cn, arg, "ORACLE-DRIVER-ERROR") ?? "1 != 1";
+                    *string sql = OracleTable::getInSql(\info, cn, arg, "ORACLE-DRIVER-ERROR");
+                    if (!exists sql) {
+                        info.where_col_dropped = True;
+                        return "1 != 1";
+                    }
+                    return sql;
                 },
             ),
             OP_SUBSTR: (
@@ -5656,7 +5672,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         softint limit = info.query_hash.limit ?? 0;
         softint offset = info.query_hash.offset ?? 0;
         if (optimizedLimit(info.query_hash)) {
-            doSelectOrderBySqlIntern(info, \sql, coll);
+            doSelectOrderBySqlIntern(\info, \sql, coll);
 
             if (info.query_hash.offset) {
                 sql += " offset %v rows";
@@ -5671,10 +5687,12 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             return;
         }
 
-        string sort = getOrderByExpressionIntern(info, coll);
+        int sort_arg_start = info.args.size();
+        string sort = getOrderByExpressionIntern(\info, coll);
+        *list<auto> sort_args = info.args.size() > sort_arg_start ? info.args[sort_arg_start..] : NOTHING;
 
         if (info.query_hash.forupdate) {
-            doSelectForUpdateWithLimitSqlIntern(\info, \sql, sort, limit, offset);
+            doSelectForUpdateWithLimitSqlIntern(\info, \sql, sort, limit, offset, sort_args);
             return;
         }
 
@@ -5704,8 +5722,8 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
 
         @return the comma-separated \c ORDER BY expressions, without the \c "order by" keywords
     */
-    private string getOrderByExpressionIntern(hash<QueryInfo> info, list<auto> coll) {
-        list<auto> ce = getOrderByListIntern(info, coll);
+    private string getOrderByExpressionIntern(reference<hash<QueryInfo>> info, list<auto> coll) {
+        list<auto> ce = getOrderByListIntern(\info, coll);
         list<string> ol;
         for (int i = 0; i < ce.size(); ++i) {
             string entry = ce[i];
@@ -5748,7 +5766,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             attributed to a single base table in that case
     */
     private doSelectForUpdateWithLimitSqlIntern(reference<hash<QueryInfo>> info, reference<string> sql, string sort,
-            softint limit, softint offset) {
+            softint limit, softint offset, *list<auto> sort_args) {
         # the select generated so far is the select keyword, the select list and the rest of the select from the
         # from clause on
         string select_prefix = SelectKeyword + " " + info.select_list;
@@ -5787,6 +5805,9 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         }
         info.args += limit;
         info.args += offset;
+        if (sort_args) {
+            info.args += sort_args;
+        }
     }
 
     #! NOWAIT and WAIT n are supported by every version; SKIP LOCKED needs Oracle 11g
@@ -6276,6 +6297,80 @@ group by p.index_name", schema.upr(), name.upr());
         }
 
         return new ForeignConstraints(ch);
+    }
+
+    #! Returns read-only foreign constraint catalog descriptions directly from Oracle data dictionary views
+    /** All identifiers (\c name, \c source_owner, \c source_table, \c target_owner, \c target_table,
+        \c referenced_key_owner, \c referenced_key, and column names in \c columns) honor the table's \c native_case
+        option (\c True preserves exact catalog case; \c False folds to lower case) symmetrically for source and
+        target.  When a cross-schema referenced key is not visible in \c all_constraints / \c all_cons_columns, the
+        constraint is still returned with \c source_* and \c referenced_key_* populated and invisible target fields
+        set to @ref nothing.
+
+        @since OracleSqlUtilBase 1.19
+    */
+    private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
+        if (!tablespace) {
+            setTableInfoIntern();
+        }
+        string suffix = dblink ? "@" + dblink : "";
+        string cons = systemView("dba_constraints") + suffix;
+        string cols = systemView("dba_cons_columns") + suffix;
+        *hash<auto> qh = ds.select("select c.constraint_name, c.owner source_owner, c.table_name source_table, "
+            "c.r_owner referenced_key_owner, c.r_constraint_name referenced_key, "
+            "rc.owner target_owner, rc.table_name target_table, "
+            "c.status, c.validated, c.deferrable, c.deferred, c.delete_rule, "
+            "cols1.column_name source_column, "
+            "cols2.owner cols2_target_owner, cols2.table_name cols2_target_table, "
+            "cols2.column_name target_column "
+            "from " + cons + " c "
+            "join " + cols + " cols1 on cols1.owner = c.owner and cols1.constraint_name = c.constraint_name "
+            "left join " + cons + " rc on rc.owner = c.r_owner and rc.constraint_name = c.r_constraint_name "
+            "left join " + cols + " cols2 on cols2.owner = c.r_owner and cols2.constraint_name = c.r_constraint_name "
+            "and cols2.position = cols1.position "
+            "where c.owner = %v and c.table_name = %v and c.constraint_type = 'R' "
+            "order by c.constraint_name, cols1.position", schema.upr(), name.upr());
+        hash<string, hash<ForeignConstraintInfo>> rv();
+        if (!qh.constraint_name) {
+            return rv;
+        }
+        code<string(string)> norm = string sub (string s) {
+            return native_case ? s : s.lwr();
+        };
+        code<*string(auto)> norm_opt = *string sub (auto v) {
+            return exists v && v !== NULL ? norm(string(v)) : NOTHING;
+        };
+        foreach hash<auto> row in (qh.contextIterator()) {
+            string cname = norm(string(row.constraint_name));
+            if (!rv.hasKey(cname)) {
+                auto raw_target_owner = (exists row.target_owner && row.target_owner !== NULL) ? row.target_owner
+                    : ((exists row.cols2_target_owner && row.cols2_target_owner !== NULL)
+                        ? row.cols2_target_owner : row.referenced_key_owner);
+                auto raw_target_table = (exists row.target_table && row.target_table !== NULL)
+                    ? row.target_table : row.cols2_target_table;
+                rv{cname} = <ForeignConstraintInfo>{
+                    "name": cname,
+                    "source_owner": norm_opt(row.source_owner),
+                    "source_table": norm(string(row.source_table)),
+                    "target_owner": norm_opt(raw_target_owner),
+                    "target_table": norm_opt(raw_target_table),
+                    "referenced_key_owner": norm_opt(row.referenced_key_owner),
+                    "referenced_key": norm_opt(row.referenced_key),
+                    "columns": (),
+                    "enforced": row.status == "ENABLED",
+                    "validated": row.validated == "VALIDATED",
+                    "deferrable": row.deferrable == "DEFERRABLE",
+                    "initially_deferred": row.deferred == "DEFERRED",
+                    "on_delete": OracleForeignConstraint::actionFromCatalog(row.delete_rule),
+                    "on_update": NOTHING,
+                };
+            }
+            rv{cname}.columns += <ForeignConstraintColumnPairInfo>{
+                "source_column": norm(string(row.source_column)),
+                "target_column": norm_opt(row.target_column),
+            };
+        }
+        return rv;
     }
 
     private bool supportsCheckDescriptionsImpl() {
@@ -6780,7 +6875,10 @@ group by p.index_name", schema.upr(), name.upr());
             args = (args[1], args[0]);
         }
         string column_name = args[0].field;
-        return getDateComparisonIntern(\info, getColumnNameIntern(info, column_name), column_name, NOTHING, op,
+        if (!getWhereColumnIntern(info, column_name, NOTHING)) {
+            return;
+        }
+        return getDateComparisonIntern(\info, getColumnNameIntern(\info, column_name), column_name, NOTHING, op,
             op == OP_BETWEEN ? (args[1], args[2]) : args[1]);
     }
 

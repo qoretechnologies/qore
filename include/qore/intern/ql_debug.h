@@ -768,8 +768,8 @@ typedef bool (*qore_dbg_conn_close_release_hook_t)(AbstractHttpPollConnectionPri
 DLLLOCAL extern std::atomic<qore_dbg_conn_close_release_hook_t> qore_dbg_conn_close_release_hook;
 
 //! called by AbstractHttpPollConnectionPriv::setClosed() on the first close of a connection: decrements the Counter
-//! armed by dbg_http_submit_after_close()
-DLLLOCAL void qore_dbg_http_note_closed();
+//! armed by dbg_http_submit_after_close() and reports \c "connection-closed" for \a target
+DLLLOCAL void qore_dbg_http_note_closed(const void* target = nullptr);
 //! called by HTTPClient::startPollSendRecv() right before it submits its request on a ready connection: waits until
 //! the Counter armed by dbg_http_submit_after_close() reaches zero (a connection was marked closed), then disarms it
 DLLLOCAL void qore_dbg_http_wait_submit_after_close();

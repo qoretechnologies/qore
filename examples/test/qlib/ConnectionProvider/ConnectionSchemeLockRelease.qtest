@@ -299,17 +299,36 @@ auto sub snapshot(int revision) {
         }
     }
 
+    #! Cancels the current thread from another one; returns when the request is there
+    /** A thread cannot cancel itself.  The wait does not see the request, so the caller goes on until its next
+        cancellation point.
+    */
+    private static cancelThisThread() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid, "test");
+            }();
+            done.waitForZero(AnswerLimit);
+        });
+        if (!thread_cancelled()) {
+            throw "TEST-ERROR", "the thread is not cancelled";
+        }
+    }
+
     #! A thread with a pending cancellation releases the lock
     private cancelTest() {
         hash<string, code<nothing()>> calls = {
             "before the lookup": sub () {
-                cancel_thread(gettid());
+                ConnectionSchemeLockReleaseTest::cancelThisThread();
                 ConnectionSchemeCache::getScheme("http");
             },
             "in the initialization": sub () {
                 string name = sprintf("lock-release-cancel-%d", ++seq);
                 ConnectionSchemeCache::registerPendingScheme(name, sub () {
-                    cancel_thread(gettid());
+                    ConnectionSchemeLockReleaseTest::cancelThisThread();
                     ConnectionSchemeCache::registerScheme(name, HttpConnection::ConnectionScheme);
                 });
                 ConnectionSchemeCache::getScheme(name);
@@ -317,7 +336,7 @@ auto sub snapshot(int revision) {
             "with the lock held": sub () {
                 ConnectionSchemeCache::publishStableRegistrySnapshot(ConnectionSchemeCache::getRegistryRevision(),
                     auto sub () {
-                        cancel_thread(gettid());
+                        ConnectionSchemeLockReleaseTest::cancelThisThread();
                         return ConnectionSchemeCache::getScheme("http");
                     });
             },
@@ -336,12 +355,14 @@ auto sub snapshot(int revision) {
                 } catch (hash<ExceptionInfo> ex) {
                     err = ex.err;
                 }
+                # the request stays until then: the thread would end at its next wait, which releases its locks
+                clear_thread_cancel();
                 result.push(err);
                 checked.waitForZero();
             }();
             {
                 on_exit checked.dec();
-                assertEq("THREAD-CANCEL-ERROR", result.get(), i.key);
+                assertEq("THREAD-CANCELLED", result.get(), i.key);
                 assertNothing(checkOtherThread(), i.key + ": released");
             }
         }

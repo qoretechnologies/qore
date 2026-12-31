@@ -303,14 +303,14 @@ class WooCommerceWebhooks inherits WooCommerceDataProviderBase {
     deleteWebhook(string id) {
         try {
             doDelete(sprintf("webhooks/%s", encode_url(id, True)), {"force": "true"});
-            log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: deleted WooCommerce webhook %s", id);
+            log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: deleted WooCommerce webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
         } catch (hash<ExceptionInfo> ex) {
             if (DataProvider::WebhookDelivery::isStop(ex)) {
                 # the state of the trigger keeps the webhook for the next stop
                 rethrow;
             }
-            log(LoggerLevel::ERROR, "WooCommerceBaseEventDataProvider: error deleting WooCommerce webhook %s: %s", id,
-                http_get_masked_exception_string(ex));
+            DataProvider::WebhookDelivery::logDeletionError(logger, "WooCommerceBaseEventDataProvider", id, ex);
         }
     }
 }

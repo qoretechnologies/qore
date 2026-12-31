@@ -115,7 +115,7 @@ public class KeapCreateCompanyDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("companies", req);
+        return KeapRecords::read("companies", doPost("companies", req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

@@ -370,7 +370,14 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        writer.writeLine(rec);
+        if (data_stream && keep_limited) {
+            keepValue("csv-write", rec);
+            on_error cancelKeptRecord();
+            writer.writeLine(rec);
+            acceptKeptRecord();
+        } else {
+            writer.writeLine(rec);
+        }
         ++created;
         return rec;
     }
@@ -390,10 +397,13 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
     */
     private *hash<GeneratedDataInfo> finishCreateImpl() {
         if (data_stream) {
-            return <GeneratedDataInfo>{
+            hash<GeneratedDataInfo> rv = <GeneratedDataInfo>{
                 "data": data_stream.getData(),
                 "record_count": created,
             };
+            # the data is not kept here anymore
+            releaseAllKept();
+            return rv;
         }
         *OutputStream stream = remove location_stream;
         if (stream && stream != path_output) {

@@ -1,0 +1,75 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Two threads ask the same union at the same time: each gets the results of its own call.
+%modern
+%enable-all-warnings
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class UnionTypeWalksThreadsTest
+
+#! The longest time to wait for a thread, in milliseconds
+const Guard = 120000;
+
+#! A type that names the thread that asks it; one thread can be made to wait
+class ThreadNameType inherits QoreDataType {
+    public {
+        Counter reached(1);
+        Counter released(1);
+        int waiting_tid = -1;
+    }
+
+    constructor() : QoreDataType(StringType) {
+    }
+
+    hash<string, bool> getAcceptTypeHash(*bool simple) {
+        hash<string, bool> rv = {sprintf("thread %d", gettid()): True};
+        # only at the first call
+        if (gettid() == waiting_tid && reached.getCount()) {
+            reached.dec();
+            released.waitForZero(Guard);
+        }
+        return rv;
+    }
+}
+
+class UnionTypeWalksThreadsTest inherits QUnit::Test {
+    constructor() : Test("UnionTypeWalksThreadsTest", "1.0") {
+        addTestCase("two threads ask a union at the same time", \threadTest());
+        set_return_value(main());
+    }
+
+    threadTest() {
+        ThreadNameType named();
+        QoreUnionDataType inner((named, AbstractDataProviderType::get("int")));
+        QoreUnionDataType middle((inner, inner));
+        QoreUnionDataType outer((middle, middle));
+        Queue result();
+        Counter start(1);
+        int tid = background sub () {
+            start.waitForZero(Guard);
+            try {
+                result.push({"names": keys outer.getAcceptTypeHash()});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err});
+            }
+        }();
+        named.waiting_tid = tid;
+        start.dec();
+        # the other thread waits in the middle of its call
+        assertEq(0, named.reached.waitForZero(Guard), "the other thread waits");
+        list<string> names = keys outer.getAcceptTypeHash();
+        assertTrue(inlist(sprintf("thread %d", gettid()), names), "this thread");
+        assertFalse(inlist(sprintf("thread %d", tid), names), "without the name of the other thread");
+        named.released.dec();
+        hash<auto> other = result.get(Guard);
+        assertNothing(other.err, "no error");
+        assertTrue(inlist(sprintf("thread %d", tid), other.names), "the other thread");
+        assertFalse(inlist(sprintf("thread %d", gettid()), other.names), "without the name of this thread");
+    }
+}

@@ -1,0 +1,46 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ShortStringSelectorsTest
+
+#! A string of up to 6 bytes that a value holds without a string object gives the same as one with an object
+/** The element of a buffer<string> is such a string: the operators read its size, which must not need the object
+*/
+class ShortStringSelectorsTest inherits QUnit::Test {
+    public {
+        const Texts = ("abc", "a", "\u00e4x", "abcdef", "");
+    }
+
+    constructor() : QUnit::Test("ShortStringSelectors", "1.0", \ARGV) {
+        addTestCase("selectors from the end of a short string", \selectorsTest());
+        set_return_value(main());
+    }
+
+    selectorsTest() {
+        buffer<string> short_strings = new buffer<string>(Texts);
+        list<int> indexes = (-1, -2);
+        foreach string text in (Texts) {
+            # the same characters in a string with an object
+            string whole = text + strmul("-", 100);
+            whole = whole.substr(0, text.length());
+            int i = $#;
+            assertEq(text, short_strings[i]);
+            assertEq(whole[-1, -2], short_strings[i][-1, -2], text + ": list");
+            assertEq(whole[indexes], short_strings[i][indexes], text + ": list in a variable");
+            assertEq(whole[-1..-2], short_strings[i][-1..-2], text + ": range");
+            assertEq(whole[-1..-2, 0], short_strings[i][-1..-2, 0], text + ": range in a list");
+            assertEq(whole[0, -1..-3], short_strings[i][0, -1..-3], text + ": range at the end of a list");
+            assertEq(whole[0..200, 1], short_strings[i][0..200, 1], text + ": range past the end");
+        }
+        # the values, not only the comparison
+        assertEq("cb", short_strings[0][-1, -2]);
+        assertEq("cba", short_strings[0][-1..-2, 0]);
+        assertEq("x\u00e4", short_strings[2][-1, -2]);
+    }
+}

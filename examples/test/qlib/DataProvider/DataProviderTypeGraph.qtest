@@ -103,6 +103,28 @@ class CountingHashDataType inherits HashDataType {
     }
 }
 
+#! A type that makes a type graph of another type when it is asked for its description
+class GraphingType inherits QoreDataType {
+    private {
+        AbstractDataProviderType other;
+        *hash<DataTypeGraphInfo> graph;
+    }
+
+    constructor(AbstractDataProviderType other) : QoreDataType(StringType) {
+        self.other = other;
+    }
+
+    string getDesc() {
+        graph = other.getInfoGraph();
+        return "a type that makes a type graph";
+    }
+
+    #! Returns the last type graph made
+    *hash<DataTypeGraphInfo> getGraph() {
+        return graph;
+    }
+}
+
 #! Tests that type-graph traversals are bounded
 /** Type graphs are traversed as live objects, so they are not necessarily trees:
     - a type object reachable from more than one parent (a shared subtype in a DAG) must be expanded once, not
@@ -138,6 +160,7 @@ public class DataProviderTypeGraphTest inherits QUnit::Test {
         addTestCase("a cyclic type graph is described with each type once", \graphInfoSizeTest());
         addTestCase("a type graph description refers to each type by its key", \graphInfoReferenceTest());
         addTestCase("a type graph builder describes several types with one type table", \graphBuilderTest());
+        addTestCase("a type makes a type graph while it is described", \graphInDescriptionTest());
         addTestCase("a type graph is restored with its cycles", \graphRestoreTest());
         addTestCase("a reference that gives its type table is restored by get()", \graphReferenceRestoreTest());
         addTestCase("a description is restored with one type per unique key", \infoRestoreSharedTest());
@@ -322,6 +345,50 @@ public class DataProviderTypeGraphTest inherits QUnit::Test {
         assertEq(restored_top, leaf.getFields().top.getType(), "the cycle is restored");
         AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(builder.getGraph(middle_info));
         assertEq("level2", restored.getName());
+    }
+
+    #! A type makes a type graph while it is described: both descriptions have their own form
+    graphInDescriptionTest() {
+        HashDataType place("place");
+        place.addField(new QoreDataField("name", "the name", StringType));
+        HashDataType address("address");
+        address.addField(new QoreDataField("street", "the street", StringType));
+        address.addField(new QoreDataField("place", "the place", place));
+        hash<DataTypeGraphInfo> expected = address.getInfoGraph();
+        assertEq(2, expected.types.size(), "the type graph alone");
+
+        # the type graph is made before and after the description of the same type
+        foreach string order in (("before", "after")) {
+            GraphingType asking(address);
+            QoreDataField asking_field("asking", "a field", asking);
+            QoreDataField address_field("address", "a field", address);
+            HashDataType record("record");
+            record.addField(order == "before" ? asking_field : address_field);
+            record.addField(order == "before" ? address_field : asking_field);
+            hash<DataTypeInfo> info = record.getInfo();
+            assertEq(expected, asking.getGraph(), order + ": the type graph");
+            checkTree(info.fields.address.type, order);
+
+            # in two alternatives of a union
+            HashDataType first("first");
+            first.addField(asking_field);
+            HashDataType second("second");
+            second.addField(address_field);
+            QoreUnionDataType either(order == "before" ? (first, second) : (second, first));
+            info = either.getInfo();
+            assertEq(expected, asking.getGraph(), order + ": the type graph in a union");
+            checkTree(info.union_types[order == "before" ? 1 : 0].fields.address.type, order + ": in a union");
+        }
+        assertEq(expected, address.getInfoGraph(), "the type graph after them");
+    }
+
+    #! Checks that a description has the types it refers to in place
+    private checkTree(hash<DataTypeInfo> info, string text) {
+        assertNothing(info.type_ref, text + ": no reference");
+        assertTrue(info.unique_key.val(), text + ": the key");
+        assertEq(("street", "place"), keys info.fields, text + ": the fields");
+        assertNothing(info.fields.place.type.type_ref, text + ": no reference in a field");
+        assertEq(("name",), keys info.fields.place.type.fields, text + ": the fields of the field's type");
     }
 
     #! A type graph is restored with its cycles: a reference to a type is the restored type itself

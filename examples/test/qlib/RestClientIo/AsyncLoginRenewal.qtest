@@ -1,0 +1,1767 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - asynchronous requests over loopback HTTP that wait for an OAuth2 renewal in the I/O controller
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires AsyncSocketIo
+%requires RestClientIo
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class AsyncLoginRenewalTest
+
+#! A token endpoint that accepts each refresh token once, and an API that accepts only the last token issued
+class TokenServer inherits AbstractHttpRequestHandler {
+    public {
+        #! called with the number of the token request before it is answered; returns True to answer with an error
+        *code<bool(int)> on_token;
+        #! redirects the requests to other paths with status 303 once the login has been renewed
+        bool redirect_after = False;
+        #! the origin of another server for a redirect
+        *string other;
+        #! the requests before the last reset()
+        list<string> before = ();
+        #! the refresh tokens of the token requests before the last reset()
+        list<string> tokens_before = ();
+        #! refuses every request to the API
+        bool refuse_all = False;
+        #! the response to a request for "/api/renewed" once the login has been renewed, if set
+        *hash<HttpResponseInfo> renewed_response;
+        #! the status of every response of the API, if set
+        *int api_status;
+        #! the body of a refused request, if it has another one
+        *hash<auto> refused_body;
+        #! accepts every request to the API after this number of requests, if set
+        *int accept_after;
+        #! a request for "/api/held" gets its answer when there is an element for it
+        Queue release();
+    }
+
+    private {
+        Mutex m();
+        Condition cond();
+        string valid = "not-issued";
+        string refresh = "refresh-0";
+        list<string> tokens = ();
+        list<string> requests = ();
+        list<string> signatures = ();
+        list<string> token_signatures = ();
+    }
+
+    #! the signatures of the token requests since the last reset()
+    list<string> getTokenSignatures() {
+        AutoLock al(m);
+        return token_signatures;
+    }
+
+    list<string> getTokenRequests() {
+        AutoLock al(m);
+        return tokens;
+    }
+
+    list<string> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    list<string> getSignatures() {
+        AutoLock al(m);
+        return signatures;
+    }
+
+    reset() {
+        AutoLock al(m);
+        before = requests;
+        tokens_before = tokens;
+        requests = ();
+        tokens = ();
+        token_signatures = ();
+        valid = "not-issued";
+        refresh = "refresh-0";
+    }
+
+    #! waits until the API has received a number of requests
+    waitForRequests(int n) {
+        AutoLock al(m);
+        while (requests.size() < n) {
+            if (cond.wait(m, 30s) && requests.size() < n) {
+                throw "TEST-ERROR", sprintf("requests: %y", requests);
+            }
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.url.path == "oauth/token") {
+            string given = parse_uri_query("?" + string(body)).params.refresh_token ?? "none";
+            int n;
+            {
+                AutoLock al(m);
+                tokens += given;
+                if (hdr."x-sign") {
+                    token_signatures += hdr."x-sign";
+                }
+                n = tokens.size();
+            }
+            bool fail = on_token ? on_token(n) : False;
+            AutoLock al(m);
+            if (fail || given != refresh) {
+                return makeResponse(400, make_json({"error": "invalid_grant"}), {"Content-Type": MimeTypeJson});
+            }
+            valid = "token-" + n;
+            refresh = "refresh-" + n;
+            return makeResponse(200, make_json({"access_token": valid, "token_type": "Bearer",
+                "refresh_token": refresh, "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+        }
+        if (cx.url.path == "api/held") {
+            release.get(30s);
+        }
+        string token = hdr.authorization ? hdr.authorization.substr(7) : "none";
+        AutoLock al(m);
+        requests += sprintf("%s %s %s %s", hdr.method, cx.url.path, token, body ? string(body) : "-");
+        if (hdr."x-sign") {
+            signatures += hdr."x-sign";
+        }
+        cond.broadcast();
+        # a redirect does not look at the token
+        if (cx.url.path =~ /^redirect\//) {
+            list<string> l = cx.url.path.split("/");
+            return makeResponse(l[1].toInt(), NOTHING, {"Location": (l[2] == "other" ? other : "") + "/api/target"});
+        }
+        if (redirect_after && tokens && cx.url.path != "api/target") {
+            return makeResponse(303, NOTHING, {"Location": "/api/target"});
+        }
+        if (renewed_response && tokens && cx.url.path == "api/renewed") {
+            return renewed_response;
+        }
+        if (api_status) {
+            return makeResponse(api_status, "{}", {"Content-Type": MimeTypeJson});
+        }
+        return (token == valid && !refuse_all) || (accept_after && requests.size() > accept_after)
+            ? makeResponse(200, make_json({"ok": True, "path": cx.url.path}), {"Content-Type": MimeTypeJson})
+            : makeResponse(401, make_json(refused_body ?? {"error": "invalid_token"}),
+                {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A client that raises the error of a renewal that failed
+class RaisingClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool raisesRenewalError() {
+        return True;
+    }
+}
+
+#! A client of an app whose writes stop at a redirect
+class AppWriteClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool rejectWriteRedirects() {
+        return True;
+    }
+}
+
+#! A client that signs its requests as a subclass does: after they were prepared
+class SigningClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    hash<auto> prepareAsyncRequestAttempt(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, bool raw, reference<*auto> negotiate_context, *string shdr, *code signer,
+            *hash<RestClient::RestRequestContext> request_context) {
+        hash<auto> prepared = RestClientIo::prepareAsyncRequestAttempt(method, \path, body, \hdr, raw,
+            \negotiate_context, shdr, signer, request_context);
+        hdr."x-sign" = sprintf("%s %s %s [%s]", method, path, hdr.authorization,
+            (select keys hdr, $1 =~ /^content-/i).join(","));
+        return prepared;
+    }
+}
+
+#! A client that makes an asynchronous request while it renews its login
+class NestedClient inherits RestClientIo::RestClientIo {
+    public {
+        *hash<auto> nested;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> auth_info) {
+        try {
+            nested = {"ok": restDoRequestAsync("GET", "/refused", NOTHING, {"Authorization": "Bearer x"}).get(20s)};
+        } catch (hash<ExceptionInfo> ex) {
+            nested = {"err": ex.err, "status": ex.arg.status_code};
+        }
+        return RestClientIo::getUpdateOptionsAfterLogin(auth_info);
+    }
+}
+
+#! A client whose first token request fails without an answer of the token server
+class FailingClient inherits RestClientIo::RestClientIo {
+    public {
+        #! called before the first token request fails
+        *code<nothing()> on_fail;
+    }
+
+    private {
+        Sequence requests(1);
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private hash<auto> doOAuth2TokenRequest(hash<auto> login) {
+        if (requests.next() == 1) {
+            on_fail();
+            throw "TEST-CONNECTION-ERROR", "the token server was not reached";
+        }
+        return RestClientIo::doOAuth2TokenRequest(login);
+    }
+}
+
+#! A client that runs code when a token request has been started, before the token URL is read
+class StartedClient inherits RestClientIo::RestClientIo {
+    public {
+        *code<nothing()> on_started;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private hash<auto> doOAuth2TokenRequest(hash<auto> login) {
+        if (on_started) {
+            on_started();
+        }
+        return RestClientIo::doOAuth2TokenRequest(login);
+    }
+}
+
+#! Runs code in a thread of the asynchronous I/O controller when another operation has ended
+class ThenOperation inherits AbstractPollOperation {
+    private {
+        AbstractPollOperation op;
+        code<nothing()> action;
+        bool ended = False;
+    }
+
+    constructor(AbstractPollOperation op, code<nothing()> action) {
+        self.op = op;
+        self.action = action;
+    }
+
+    string getGoal() {
+        return "action";
+    }
+
+    string getState() {
+        return ended ? "complete" : "running";
+    }
+
+    bool goalReached() {
+        return ended;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (*hash<SocketPollInfo> info = op.continuePoll()) {
+            return info;
+        }
+        if (!ended) {
+            ended = True;
+            action();
+        }
+    }
+
+    auto getOutput() {
+    }
+}
+
+#! A client that takes every refused response as one that a new login can answer
+class EagerClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the number of refused requests that were looked at
+        Counter asked(AsyncLoginRenewalTest::Requests);
+        #! the renewals
+        Sequence renewals(0);
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+        if (asked.getCount()) {
+            asked.dec();
+        }
+        return resp.status_code == 401;
+    }
+
+    private refreshTokenForRequest(*hash<auto> hdr) {
+        renewals.next();
+        RestClientIo::refreshTokenForRequest(hdr);
+    }
+}
+
+#! A client that ends the report of its login when another thread has just started to renew the login
+class NextRenewalClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    renew() {
+        holdLoginReport();
+        refreshTokenForRequest({"authorization": "Bearer given"});
+        # the other thread has set the flag, but not its thread ID yet
+        oauth2_refreshing = True;
+        on_exit oauth2_refreshing = False;
+        releaseLoginReport();
+    }
+}
+
+#! Signs requests, and tells when it is released
+class Signer {
+    private {
+        Counter released;
+    }
+
+    constructor(Counter released) {
+        self.released = released;
+    }
+
+    destructor() {
+        released.dec();
+    }
+
+    string sign(hash<auto> h) {
+        return "signature";
+    }
+}
+
+class AsyncLoginRenewalTest inherits QUnit::Test {
+    public {
+        #! the number of requests that are refused together
+        const Requests = 10;
+        #! the number of callback workers
+        const Workers = 2;
+    }
+
+    private {
+        #! the asynchronous requests: name -> closure that returns the response
+        const Methods = {
+            "restGetAsync()": auto sub (RestClientIo::RestClientIo client) {
+                return client.restGetAsync("/api").get(30s);
+            },
+            "restDoRequestAsync()": auto sub (RestClientIo::RestClientIo client) {
+                return client.restDoRequestAsync("GET", "/api", NOTHING, NOTHING).get(30s);
+            },
+            "restDoRequestAsyncTarget()": auto sub (RestClientIo::RestClientIo client) {
+                return client.restDoRequestAsyncTarget("GET", <RestRequestTarget>{"path": "/api"}).get(30s);
+            },
+            "restDoRequestAsyncTargetWithNotifier()": auto sub (RestClientIo::RestClientIo client) {
+                EventNotifier notifier();
+                RestClientIo::RestFuture f = client.restDoRequestAsyncTargetWithNotifier("GET",
+                    <RestRequestTarget>{"path": "/api"}, NOTHING, NOTHING, 30000, notifier);
+                # signaled only when the final response is there
+                Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier},), 30s);
+                return f.isDone() ? f.get(0) : {"err": "NOT-DONE"};
+            },
+            "restDoRequestWithTimeout()": auto sub (RestClientIo::RestClientIo client) {
+                return client.restDoRequestWithTimeout("GET", "/api", NOTHING, NOTHING, 30000);
+            },
+            "startPollRequest()": auto sub (RestClientIo::RestClientIo client) {
+                AbstractPollOperation op = client.startPollRequest("GET", "/api");
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                return op.getOutput();
+            },
+        };
+    }
+
+    private {
+        #! the ways to send a request with a method: name -> closure that returns the response
+        const WriteWays = {
+            "synchronous": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRequest(method, "/api/renewed", {"a": 1});
+            },
+            "with a time limit": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRequestWithTimeout(method, "/api/renewed", {"a": 1}, NOTHING, 30000);
+            },
+            "asynchronous": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRequestAsync(method, "/api/renewed", {"a": 1}, NOTHING).get(30s);
+            },
+            "poll operation": auto sub (RestClientIo::RestClientIo client, string method) {
+                AbstractPollOperation op = client.startPollRequest(method, "/api/renewed", {"a": 1});
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                return op.getOutput();
+            },
+            "signed": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.doSignedRequest("X-Sign", string sub (hash<auto> h) { return "sig"; }, method,
+                    "/api/renewed", {"a": 1});
+            },
+            "signed, asynchronous": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.doSignedRequestAsync("X-Sign", string sub (hash<auto> h) { return "sig"; }, method,
+                    "/api/renewed", {"a": 1}).get(30s);
+            },
+            "with a stream": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRawRequestInputStream(method, "/api/renewed", binary("{\"a\":1}"), NOTHING,
+                    NOTHING).info;
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("AsyncLoginRenewal", "1.0") {
+        # before the pool of the callback workers is created
+        AsyncIoController::setMaxCallbackWorkers(Workers);
+        on_exit AsyncIoController::setMaxCallbackWorkers();
+        foreach string name in (keys Methods) {
+            addTestCase(name + ": a refused token is renewed", \methodTest(), name);
+        }
+        addTestCase("the body is sent again", \bodyTest());
+        addTestCase("a signed request is signed again", \signedTest());
+        foreach string way in (keys WriteWays) {
+            addTestCase("a write of an app is redirected after the renewal, " + way, \writeRedirectTest(), way);
+            addTestCase("a typed error after the renewal, " + way, \typedErrorTest(), way);
+        }
+        addTestCase("requests that are refused together share one renewal", \sharedTest());
+        addTestCase("synchronous and asynchronous requests share one renewal", \mixedTest());
+        addTestCase("the token server refuses the renewal", \refusedTest());
+        addTestCase("the token server is not reached", \notReachedTest());
+        addTestCase("a client that raises the error of the renewal", \raisedTest());
+        addTestCase("a login that is shared with other clients", \sharedLoginTest());
+        addTestCase("the renewal needs only one callback worker", \oneWorkerTest());
+        addTestCase("the token server does not answer in time", \timeoutTest());
+        addTestCase("the new token is refused", \refusedAgainTest());
+        addTestCase("a request that is refused late uses the new token", \lateTest());
+        addTestCase("requests without a renewal", \notRenewedTest());
+        addTestCase("a request that is canceled while the login is renewed", \cancelTest());
+        addTestCase("a canceled request does not wait for the renewal", \cancelReleaseTest());
+        foreach timeout limit in (0, 20s) {
+            addTestCase("a client that is deleted while it renews its login, time limit " + limit, \deleteTest(),
+                limit);
+        }
+        addTestCase("requests that wait do not wait for the update_options callback", \callbackTest());
+        addTestCase("a login is reported when another thread renews it right after that", \nextRenewalTest());
+        foreach string how in (("refused", "structured", "raised", "other", "repeated")) {
+            addTestCase("the note about a redirect that answered the original request: " + how, \noteTest(), how);
+        }
+        addTestCase("a request made by the renewal does not wait for it", \nestedTest());
+        addTestCase("a request is renewed only once", \onceTest());
+        addTestCase("the renewals of a client need one thread", \oneThreadTest());
+        addTestCase("the renewal for sandboxed code with a token server of another origin", \restrictedTest());
+        foreach string kind in (("a pinned certificate", "no verification", "a token signer")) {
+            addTestCase("the renewal for sandboxed code with an https token server of another origin and " + kind,
+                \restrictedTlsTest(), kind);
+        }
+        foreach string code in (("class", "update_options", "oauth2_client_assertion_provider",
+            "alt_token_signer")) {
+            addTestCase("the renewal runs code that may not control threads: " + code, \threadRightsTest(), code);
+        }
+        foreach list<auto> args in (((307, "same", True, "POST redirect/307/same", "POST"),
+                (303, "same", True, "GET api/target", "GET"), (302, "same", True, NOTHING, NOTHING),
+                (303, "other", False, NOTHING, NOTHING), (307, "other", True, NOTHING, NOTHING))) {
+            addTestCase(sprintf("redirect with status %d, %s origin", args[0], args[1]), \redirectTest(), args);
+        }
+        addTestCase("a subclass signs the request for the target of a redirect", \signedRedirectTest());
+        addTestCase("the renewal of a shared login is reported to code that may not control threads",
+            \sharedThreadRightsTest());
+        addTestCase("a callback that may not control threads is set while a poll operation renews the login",
+            \lateCallbackTest());
+        addTestCase("a new callback gets the logins that come while the old one runs", \replacedCallbackTest());
+        addTestCase("a borrower sets the scopes during a token request", \borrowedOptionTest(),
+            ({"oauth2_scopes": ("a",)}, False));
+        addTestCase("a borrower sets the absolute form of the token URL", \borrowedOptionTest(),
+            ({"oauth2_token_url": "absolute"}, False));
+        addTestCase("a borrower and the owner set token URLs in turn", \borrowedTurnsTest());
+        addTestCase("a borrower sets another token URL and the one before", \borrowedOptionTest(),
+            ({"oauth2_token_url": "http://127.0.0.1:1/token"}, True));
+        foreach list<auto> args in ((("before", True), ("before", False), ("after", True))) {
+            addTestCase(sprintf("code that was lent the client sets a token URL %s it is read%s", args[0],
+                args[1] ? "" : ", after a token"), \borrowedUrlTest(), args);
+        }
+        addTestCase("the methods of the module take only its own calls", \accessTest());
+        set_return_value(main());
+    }
+
+    private static RestClientIo::RestClientIo getClient(string url, *hash<auto> opts,
+            string cls = "RestClientIo::RestClientIo") {
+        hash<auto> all = {
+            "url": url,
+            "data": "json",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/oauth/token",
+            "oauth2_grant_type": "authorization_code",
+            "token": "given",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_auth_url": url + "/oauth/auth",
+            "oauth2_redirect_url": url + "/redirect",
+            "skip_login": True,
+        };
+        return create_object(cls, all + opts);
+    }
+
+    private run(TokenServer server, code test, string node = "127.0.0.1") {
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit delete srv;
+        srv.setDefaultHandler("test", server);
+        test("http://" + node + ":" + srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": node}).port);
+    }
+
+    private static hash<auto> getResult(RestClientIo::RestFuture f) {
+        try {
+            return {"body": f.get(30s).body};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "status": ex.arg.status_code};
+        }
+    }
+
+    methodTest(string name) {
+        TokenServer server();
+        run(server, sub (string url) {
+            list<auto> reports = ();
+            RestClientIo::RestClientIo client = getClient(url, {
+                "update_options": sub (hash<auto> opts) { push reports, opts; },
+            });
+            code request = Methods{name};
+            auto response = request(client);
+            # the raw Future has the raw response
+            assertEq(200, response.status_code);
+            assertEq(1, reports.size());
+            assertEq("refresh-1", reports[0].oauth2_refresh_token);
+            assertEq("token-1", client.getToken());
+            assertEq(200, request(client).status_code);
+        });
+        assertEq(("refresh-0",), server.getTokenRequests());
+        assertEq(("GET api given -", "GET api token-1 -", "GET api token-1 -"), server.getRequests());
+    }
+
+    bodyTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            assertEq({"ok": True, "path": "api"}, getClient(url).restPostAsync("/api", {"a": 1}).get(30s).body);
+        });
+        assertEq(("POST api given {\"a\":1}", "POST api token-1 {\"a\":1}"), server.getRequests());
+    }
+
+    #! Sends a request that is refused once, and returns the error, or the response without an error
+    private hash<auto> getRepeated(string way, string cls, string method, hash<HttpResponseInfo> response,
+            string expect_api) {
+        TokenServer server();
+        server.renewed_response = response;
+        hash<auto> rv;
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url, NOTHING, cls);
+            code request = WriteWays{way};
+            try {
+                rv.status = request(client, method).status_code;
+            } catch (hash<ExceptionInfo> ex) {
+                rv = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+            }
+        });
+        assertEq(("refresh-0",), server.getTokenRequests(), method);
+        list<string> expected = (
+            method + " api/renewed given {\"a\":1}",
+            method + " api/renewed token-1 {\"a\":1}",
+        );
+        if (expect_api) {
+            expected += expect_api;
+        }
+        assertEq(expected, server.getRequests(), method);
+        return rv;
+    }
+
+    #! the rule for the redirect of a write also holds for the request that is sent again with the new login
+    writeRedirectTest(string way) {
+        hash<HttpResponseInfo> response = AbstractHttpRequestHandler::makeResponse(303, NOTHING,
+            {"Location": "/api/target"});
+        foreach string method in ("POST", "PUT", "PATCH", "DELETE") {
+            hash<auto> result = getRepeated(way, "AppWriteClient", method, response, "");
+            assertEq("REST-RESPONSE-ERROR", result.err, method);
+            assertRegex("may have acted", result.desc, method);
+            assertEq({"status_code": 303}, result.arg, method);
+        }
+        # any other client follows the redirect
+        assertEq({"status": 200}, getRepeated(way, "RestClientIo::RestClientIo", "POST", response,
+            "GET api/target token-1 -"));
+    }
+
+    #! only an answer with a status of an error gives the code of the exception, also to a request that is sent again
+    typedErrorTest(string way) {
+        code get_response = hash<HttpResponseInfo> sub (int status) {
+            return AbstractHttpRequestHandler::makeResponse(status,
+                make_json({"err": "EXAMPLE-ERROR", "desc": "message", "arg": {"status_code": 503}}),
+                {"Content-Type": MimeTypeJson});
+        };
+        hash<auto> result = getRepeated(way, "RestClientIo::RestClientIo", "POST", get_response(400), "");
+        assertEq("EXAMPLE-ERROR", result.err);
+        assertEq({"status_code": 503}, result.arg);
+        # a status below 400 is not the error of the application
+        result = getRepeated(way, "RestClientIo::RestClientIo", "POST", get_response(300), "");
+        assertEq("REST-RESPONSE-ERROR", result.err);
+        assertEq(300, result.arg.status_code);
+        # the write of an app: the server gives neither the code nor the argument
+        result = getRepeated(way, "AppWriteClient", "POST", get_response(400), "");
+        assertEq("REST-REMOTE-ERROR", result.err);
+        assertRegex("HTTP 400", result.desc);
+        assertNothing(result.arg);
+    }
+
+    signedTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            assertEq(200, getClient(url).doSignedRequestAsync("X-Sign", string sub (hash<auto> h) {
+                return sprintf("%s:%s", h.hdr.authorization, h.hdr."x-sign" ?? h.hdr."X-Sign" ?? "none");
+            }, "POST", "/api", {"a": 1}).get(30s).status_code);
+        });
+        assertEq(("Bearer given:none", "Bearer token-1:none"), server.getSignatures());
+        assertEq(1, server.getTokenRequests().size());
+    }
+
+    sharedTest() {
+        TokenServer server();
+        server.on_token = bool sub (int n) {
+            server.waitForRequests(Requests);
+            return False;
+        };
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url);
+            list<auto> futures = map client.restGetAsync("/api"), xrange(0, Requests);
+            map assertEq({"body": {"ok": True, "path": "api"}}, getResult($1)), futures;
+        });
+        assertEq(("refresh-0",), server.getTokenRequests());
+        assertEq(2 * Requests, server.getRequests().size());
+    }
+
+    mixedTest() {
+        TokenServer server();
+        server.on_token = bool sub (int n) {
+            server.waitForRequests(Requests);
+            return False;
+        };
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url);
+            Queue q();
+            for (int i = 0; i < Requests / 2; ++i) {
+                background sub () {
+                    try {
+                        q.push({"body": client.restGet("/api").body});
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push({"err": ex.err});
+                    }
+                }();
+            }
+            list<auto> futures = map client.restGetAsync("/api"), xrange(0, Requests / 2);
+            map assertEq({"body": {"ok": True, "path": "api"}}, getResult($1)), futures;
+            for (int i = 0; i < Requests / 2; ++i) {
+                assertEq({"body": {"ok": True, "path": "api"}}, q.get(30s));
+            }
+        });
+        assertEq(("refresh-0",), server.getTokenRequests());
+    }
+
+    refusedTest() {
+        TokenServer server();
+        Counter waiting(1);
+        server.on_token = bool sub (int n) {
+            waiting.waitForZero(30s);
+            return n == 1;
+        };
+        run(server, sub (string url) {
+            # the server's end waits for the held request
+            on_exit {
+                if (waiting.getCount()) {
+                    waiting.dec();
+                }
+            }
+            RestClientIo::RestClientIo client = getClient(url);
+            # a request whose refusal comes after the end of the renewal starts one itself: all wait before it ends
+            list<auto> ops = map client.startPollRequest("GET", "/api"), xrange(0, Requests);
+            foreach AbstractPollOperation op in (ops) {
+                while (op.getState() != "renewing-login") {
+                    *hash<SocketPollInfo> info = op.continuePoll();
+                    assertTrue(exists info, "the request waits");
+                    if (op.getState() != "renewing-login") {
+                        Socket::poll((info,), 30s);
+                    }
+                }
+            }
+            waiting.dec();
+            foreach AbstractPollOperation op in (ops) {
+                hash<auto> result;
+                try {
+                    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                        Socket::poll((info,), 30s);
+                    }
+                    result = {"body": op.getOutput().body};
+                } catch (hash<ExceptionInfo> ex) {
+                    result = {"err": ex.err, "status": ex.arg.status_code};
+                }
+                assertEq({"err": "REST-RESPONSE-ERROR", "status": 401}, result);
+            }
+            assertEq(1, server.getTokenRequests().size());
+            # not a result for later requests
+            assertEq({"body": {"ok": True, "path": "api"}}, getResult(client.restGetAsync("/api")));
+        });
+        assertEq(("refresh-0", "refresh-0"), server.getTokenRequests());
+    }
+
+    notReachedTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            FailingClient client = cast<FailingClient>(getClient(url, NOTHING, "FailingClient"));
+            client.on_fail = sub () { server.waitForRequests(Requests); };
+            list<auto> futures = map client.restGetAsync("/api"), xrange(0, Requests);
+            list<hash<auto>> results = map getResult($1), futures;
+            # the failure is the result of the request that the renewal was made for; another one renews
+            assertEq(1, (select results, $1.err).size());
+            assertEq({"err": "REST-RESPONSE-ERROR", "status": 401}, (select results, $1.err)[0]);
+            assertEq(Requests - 1, (select results, $1.body.ok).size());
+        });
+        assertEq(("refresh-0",), server.getTokenRequests());
+    }
+
+    sharedLoginTest() {
+        TokenServer server();
+        server.on_token = bool sub (int n) {
+            server.waitForRequests(3 * Requests);
+            return False;
+        };
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url);
+            list<auto> clients = (client, client.copyWithUrl(url), client.copyWithUrl(url));
+            list<auto> futures = ();
+            foreach object c in (clients) {
+                futures += map c.restGetAsync("/api"), xrange(0, Requests);
+            }
+            map assertEq({"body": {"ok": True, "path": "api"}}, getResult($1)), futures;
+        });
+        assertEq(("refresh-0",), server.getTokenRequests());
+    }
+
+    oneWorkerTest() {
+        Counter busy(Workers - 1);
+        Counter release(1);
+        Counter ended(Workers - 1);
+        on_exit {
+            release.dec();
+            ended.waitForZero(30s);
+        }
+        for (int i = 0; i < Workers - 1; ++i) {
+            AsyncIoController::submitTask(sub () {
+                busy.dec();
+                release.waitForZero(60s);
+                ended.dec();
+            });
+        }
+        assertEq(0, busy.waitForZero(30s));
+        sharedTest();
+        refusedTest();
+    }
+
+    raisedTest() {
+        TokenServer server();
+        server.on_token = bool sub (int n) { return True; };
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url, NOTHING, "RaisingClient");
+            string sync;
+            try {
+                client.restGet("/api");
+            } catch (hash<ExceptionInfo> ex) {
+                sync = ex.err;
+            }
+            assertNeq("REST-RESPONSE-ERROR:401", sync);
+            hash<auto> result = getResult(client.restGetAsync("/api"));
+            assertEq(sync, result.err);
+        });
+    }
+
+    timeoutTest() {
+        TokenServer server();
+        Counter release(1);
+        server.on_token = bool sub (int n) {
+            if (n == 1) {
+                release.waitForZero(30s);
+                return True;
+            }
+            return False;
+        };
+        run(server, sub (string url) {
+            on_exit release.dec();
+            RestClientIo::RestClientIo client = getClient(url, {"timeout": 1500});
+            # the request ends with its own time limit, which includes the renewal
+            assertEq("HTTPCLIENT-TIMEOUT", getResult(client.restGetAsync("/api")).err);
+            # the refresh token was not used up: the next request renews
+            assertEq({"body": {"ok": True, "path": "api"}}, getResult(client.restGetAsync("/api")));
+        });
+        assertEq(("refresh-0", "refresh-0"), server.getTokenRequests());
+    }
+
+    refusedAgainTest() {
+        TokenServer server();
+        server.refuse_all = True;
+        run(server, sub (string url) {
+            assertEq({"err": "REST-RESPONSE-ERROR", "status": 401}, getResult(getClient(url).restGetAsync("/api")));
+        });
+        # one renewal and one repetition
+        assertEq(("refresh-0",), server.getTokenRequests());
+        assertEq(("GET api given -", "GET api token-1 -"), server.getRequests());
+    }
+
+    lateTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url);
+            assertEq(200, client.restGetAsync("/api").get(30s).status_code);
+            # the token is new, so there is no other renewal within a minute
+            assertThrows("REST-RESPONSE-ERROR", sub () {
+                client.restDoRequestAsyncTarget("GET", <RestRequestTarget>{"path": "/api"}, NOTHING,
+                    {"Authorization": "Bearer own"}).get(30s);
+            });
+        });
+        assertEq(1, server.getTokenRequests().size());
+    }
+
+    notRenewedTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            # no login that can be renewed
+            assertEq({"err": "REST-RESPONSE-ERROR", "status": 401}, getResult(getClient(url, {
+                "oauth2_refresh_token": NOTHING, "oauth2_grant_type": NOTHING, "oauth2_client_id": NOTHING,
+                "oauth2_client_secret": NOTHING, "oauth2_token_url": NOTHING}).restGetAsync("/api")));
+            assertEq((), server.getTokenRequests());
+            # the caller looks after the token
+            assertEq(401, getClient(url).restDoRequestAsync("GET", "/api", NOTHING, NOTHING, True).get(30s)
+                .status_code);
+        });
+        assertEq((), server.getTokenRequests());
+    }
+
+    cancelTest() {
+        TokenServer server();
+        Counter asked(1);
+        Counter release(1);
+        server.on_token = bool sub (int n) {
+            asked.dec();
+            release.waitForZero(30s);
+            return False;
+        };
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url);
+            RestClientIo::RestFuture f1 = client.restGetAsync("/api");
+            RestClientIo::RestFuture f2 = client.restGetAsync("/api");
+            assertEq(0, asked.waitForZero(30s));
+            assertTrue(f1.cancel());
+            assertThrows("HTTPCLIENT-CANCELLED", \f1.get(), 30s);
+            release.dec();
+            # the renewal goes on
+            assertEq({"body": {"ok": True, "path": "api"}}, getResult(f2));
+            assertEq("token-1", client.getToken());
+        });
+        assertEq(1, server.getTokenRequests().size());
+        assertEq(1, (select server.getRequests(), $1 =~ /token-1/).size());
+    }
+
+    private static code getSigner(Counter released) {
+        Signer signer(released);
+        return string sub (hash<auto> h) { return signer.sign(h); };
+    }
+
+    cancelReleaseTest() {
+        TokenServer server();
+        Counter asked(1);
+        Counter release(1);
+        Counter released(1);
+        server.on_token = bool sub (int n) {
+            asked.dec();
+            release.waitForZero(60s);
+            return False;
+        };
+        run(server, sub (string url) {
+            on_exit release.dec();
+            RestClientIo::RestClientIo client = getClient(url);
+            {
+                RestClientIo::RestFuture f = client.doSignedRequestAsync("X-Sign", getSigner(released), "GET", "/api",
+                    NOTHING);
+                assertEq(0, asked.waitForZero(30s));
+                assertTrue(f.cancel());
+            }
+            # the request is released while the renewal goes on
+            assertEq(0, released.waitForZero(20s));
+        });
+    }
+
+    deleteTest(timeout limit) {
+        TokenServer server();
+        Counter asked(1);
+        Counter release(1);
+        server.on_token = bool sub (int n) {
+            asked.dec();
+            release.waitForZero(60s);
+            return False;
+        };
+        run(server, sub (string url) {
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            *EagerClient client = cast<EagerClient>(getClient(url, {"timeout": limit}, "EagerClient"));
+            list<auto> futures = map client.restGetAsync("/api"), xrange(0, Requests);
+            assertEq(0, asked.waitForZero(30s));
+            # all requests have been refused; one that is still in flight ends with another error
+            assertEq(0, client.asked.waitForZero(30s));
+            delete client;
+            release.dec();
+            # as when the client is deleted while the API has the request; none waits for its time limit
+            foreach object f in (futures) {
+                assertThrows("OBJECT-ALREADY-DELETED", \f.get(), 10s);
+            }
+        });
+        assertEq(1, server.getTokenRequests().size());
+    }
+
+    callbackTest() {
+        TokenServer server();
+        server.on_token = bool sub (int n) {
+            server.waitForRequests(Requests);
+            return False;
+        };
+        Counter called(1);
+        Counter release(1);
+        run(server, sub (string url) {
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            RestClientIo::RestClientIo client = getClient(url, {
+                "update_options": sub (hash<auto> opts) {
+                    called.dec();
+                    release.waitForZero(60s);
+                },
+            });
+            Counter done(Requests - 1);
+            list<auto> futures = map client.restGetAsync("/api"), xrange(0, Requests);
+            foreach object f in (futures) {
+                background sub (object future) {
+                    if (getResult(future) == {"body": {"ok": True, "path": "api"}} && done.getCount()) {
+                        done.dec();
+                    }
+                }(f);
+            }
+            assertEq(0, called.waitForZero(30s));
+            # all but the request that the renewal was made for, while the callback runs
+            assertEq(0, done.waitForZero(20s));
+            assertEq(1, (select futures, !$1.isDone()).size());
+            release.dec();
+            map assertEq({"body": {"ok": True, "path": "api"}}, getResult($1)), futures;
+        });
+        assertEq(("refresh-0",), server.getTokenRequests());
+    }
+
+    nextRenewalTest() {
+        list<auto> reports = ();
+        run(new TokenServer(), sub (string url) {
+            cast<NextRenewalClient>(getClient(url, {
+                "update_options": sub (hash<auto> opts) {
+                    reports += opts.oauth2_refresh_token;
+                },
+            }, "NextRenewalClient")).renew();
+        });
+        assertEq(("refresh-1",), reports);
+    }
+
+    noteTest(string error) {
+        TokenServer server();
+        string path = error == "repeated" ? "/api" : "/redirect/303/same";
+        switch (error) {
+            case "refused": server.refuse_all = True; break;
+            case "structured":
+                server.refuse_all = True;
+                server.refused_body = {"err": "API-ERROR", "desc": {"code": 7}};
+                break;
+            case "repeated": server.redirect_after = server.refuse_all = True; break;
+            case "raised": server.on_token = bool sub (int n) { return True; }; break;
+            default: server.api_status = 503; break;
+        }
+        run(server, sub (string url) {
+            list<auto> descs = ();
+            foreach string how in ("sync", "async", "poll") {
+                server.reset();
+                RestClientIo::RestClientIo client = getClient(url, NOTHING,
+                    error == "raised" ? "RaisingClient" : "RestClientIo::RestClientIo");
+                try {
+                    switch (how) {
+                        case "sync":
+                            client.restPost(path, {"a": 1});
+                            break;
+                        case "async":
+                            client.restPostAsync(path, {"a": 1}).get(30s);
+                            break;
+                        case "poll": {
+                            AbstractPollOperation op = client.startPollRequest("POST", path, {"a": 1});
+                            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                                Socket::poll((info,), 30s);
+                            }
+                            break;
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    push descs, ex.desc;
+                }
+            }
+            assertEq(3, descs.size());
+            if (error == "structured") {
+                # a description that is not a string stays as it is
+                assertEq({"code": 7}, descs[0]);
+            } else {
+                assertEq(error != "other", descs[0] =~ /already answered with status 303/, descs[0]);
+            }
+            assertEq(descs[0], descs[1]);
+            assertEq(descs[0], descs[2]);
+        });
+    }
+
+    onceTest() {
+        TokenServer server();
+        server.refuse_all = True;
+        # ends a client that would go on
+        server.accept_after = 6;
+        run(server, sub (string url) {
+            assertEq({"err": "REST-RESPONSE-ERROR", "status": 401},
+                getResult(getClient(url, NOTHING, "EagerClient").restGetAsync("/api")));
+        });
+        assertEq(("GET api given -", "GET api token-1 -"), server.getRequests());
+    }
+
+    oneThreadTest() {
+        TokenServer server();
+        Counter called(1);
+        *int waiting;
+        run(server, sub (string url) {
+            EagerClient client = cast<EagerClient>(getClient(url, NOTHING, "EagerClient"));
+            server.on_token = bool sub (int n) {
+                if (n == 1) {
+                    client.asked.waitForZero(30s);
+                    # there is a thread for other work while all requests wait for the new login
+                    AsyncIoController::submitTask(sub () { called.dec(); });
+                    waiting = called.waitForZero(20s);
+                }
+                return False;
+            };
+            list<auto> futures = map client.restGetAsync("/api"), xrange(0, Requests);
+            map assertEq({"body": {"ok": True, "path": "api"}}, getResult($1)), futures;
+        });
+        assertEq(0, waiting);
+    }
+
+    #! Adds a listener for a token server on another loopback address than the API's; a sandbox can allow each by itself
+    /** The certificate of the tests is for ::1 and 127.0.0.1: without IPv6, the API gets the address 127.0.0.2
+    */
+    private static hash<auto> addOtherListener(HttpServer srv, *hash<auto> tls) {
+        code<int(string)> add = int sub (string node) {
+            hash<auto> opts = {"service": 0, "node": node} + tls;
+            return srv.addListener(cast<hash<HttpListenerOptionInfo>>(opts)).port;
+        };
+        try {
+            return {"host": "[::1]:" + add("::1"), "range": "::1/128", "api": "127.0.0.1"};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"host": "127.0.0.1:" + add("127.0.0.1"), "range": "127.0.0.1/32", "api": "127.0.0.2"};
+        }
+    }
+
+    restrictedTest() {
+        TokenServer server();
+        # the API does not accept a token of this server
+        TokenServer token_server();
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit delete srv;
+        srv.setDefaultHandler("test", token_server);
+        hash<auto> other = addOtherListener(srv);
+        run(server, sub (string url) {
+            hash<auto> opts = {
+                "url": url,
+                "data": "json",
+                "oauth2_client_id": "client",
+                "oauth2_client_secret": "secret",
+                "oauth2_token_url": "http://" + other.host + "/oauth/token",
+                "oauth2_grant_type": "authorization_code",
+                "token": "given",
+                "oauth2_refresh_token": "refresh-0",
+                "oauth2_auth_url": url + "/oauth/auth",
+                "oauth2_redirect_url": url + "/redirect",
+                "skip_login": True,
+            };
+            foreach bool allowed in ((False, True)) {
+                foreach bool async in ((False, True)) {
+                    Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+                    SandboxManager sm();
+                    sm.setNetworkDefaultPolicy(False);
+                    sm.addNetworkAllowedIPRange(other.api + "/32");
+                    if (allowed) {
+                        sm.addNetworkAllowedIPRange(other.range);
+                    }
+                    p.setSandboxManager(sm);
+                    p.parse("%modern
+%requires RestClientIo
+string sub request(hash<auto> opts, bool async) {
+    RestClientIo client(opts);
+    try {
+        if (async) {
+            client.restGetAsync('/api').get(30s);
+        } else {
+            client.restGet('/api');
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'ok';
+}", "restricted");
+                    token_server.reset();
+                    assertEq("REST-RESPONSE-ERROR", p.callFunction("request", opts, async));
+                    # no thread acts for sandboxed code at another origin, also if its sandbox allows the address
+                    assertEq(allowed && !async ? 1 : 0, token_server.getTokenRequests().size(),
+                        sprintf("allowed: %y async: %y", allowed, async));
+                }
+            }
+        }, other.api);
+    }
+
+    restrictedTlsTest(string kind) {
+        TokenServer server();
+        # the API does not accept a token of this server
+        TokenServer token_server();
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit delete srv;
+        srv.setDefaultHandler("test", token_server);
+        hash<auto> other = addOtherListener(srv, {
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        run(server, sub (string url) {
+            string token_url = "https://" + other.host + "/oauth/token";
+            hash<auto> opts = {
+                "url": url,
+                "data": "json",
+                "oauth2_client_id": "client",
+                "oauth2_client_secret": "secret",
+                "oauth2_token_url": token_url,
+                "oauth2_grant_type": "authorization_code",
+                "token": "given",
+                "oauth2_refresh_token": "refresh-0",
+                "oauth2_auth_url": url + "/oauth/auth",
+                "oauth2_redirect_url": url + "/redirect",
+                "skip_login": True,
+                "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
+            };
+            # so that the client makes the token request with a connection manager of its own for the other origin
+            switch (kind) {
+                case "a pinned certificate":
+                    opts.ssl_pinned_cert = TestCertificates::CertPem;
+                    break;
+                case "no verification":
+                    opts.ssl_verify_mode = SSL_VERIFY_NONE;
+                    break;
+                case "a token signer":
+                    opts.oauth2_alt_token_url = token_url;
+                    break;
+            }
+            foreach int i in (xrange(0, 4)) {
+                bool async = (i % 2).toBool();
+                # if the sandbox allows the address
+                bool allowed = i > 1;
+                Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange(other.api + "/32");
+                if (allowed) {
+                    sm.addNetworkAllowedIPRange(other.range);
+                }
+                p.setSandboxManager(sm);
+                p.parse("%modern
+%requires RestClientIo
+string sub sign(hash<auto> h) {
+    return 'signature';
+}
+string sub request(hash<auto> opts, bool async, bool signer) {
+    RestClientIo client(opts);
+    if (signer) {
+        client.setAltTokenSigner(\\sign(), 'X-Sign');
+    }
+    try {
+        if (async) {
+            client.restGetAsync('/api').get(30s);
+        } else {
+            client.restGet('/api');
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'ok';
+}", "restricted");
+                token_server.reset();
+                assertEq("REST-RESPONSE-ERROR", p.callFunction("request", opts, async, kind == "a token signer"));
+                # as with a token server without TLS: the caller asks for the token itself, and no other thread does
+                assertEq(allowed && !async ? 1 : 0, token_server.getTokenRequests().size(),
+                    sprintf("allowed: %y async: %y", allowed, async));
+                assertEq(allowed && !async && kind == "a token signer" ? ("signature",) : (),
+                    token_server.getTokenSignatures());
+            }
+        }, other.api);
+    }
+
+    threadRightsTest(string code) {
+        TokenServer server();
+        run(server, sub (string url) {
+            foreach string rights in (("sandbox", "option", "both")) {
+                foreach bool async in ((False, True)) {
+                    Program p(PO_NO_CHILD_PO_RESTRICTIONS | (rights == "sandbox" ? 0 : PO_NO_THREAD_CONTROL));
+                    if (rights != "option") {
+                        SandboxManager sm();
+                        sm.setNetworkDefaultPolicy(False);
+                        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+                        p.setSandboxManager(sm);
+                    }
+                    p.parse("%modern
+%requires RestClientIo
+class OwnClient inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+    private hash<auto> doOAuth2TokenRequest(hash<auto> login) {
+        ran = gettid();
+        return RestClientIo::doOAuth2TokenRequest(login);
+    }
+}
+our int ran;
+hash<auto> sub request(hash<auto> opts, bool async, string code) {
+    switch (code) {
+        case 'update_options':
+            opts.update_options = sub (hash<auto> new_opts) { ran = gettid(); };
+            break;
+        case 'oauth2_client_assertion_provider':
+            opts.oauth2_client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
+            opts.oauth2_client_assertion_provider = string sub () { ran = gettid(); return 'assertion'; };
+            break;
+        case 'alt_token_signer':
+            opts.oauth2_alt_token_url = opts.url + opts.oauth2_token_url;
+            break;
+    }
+    ran = 0;
+    RestClientIo client = code == 'class' ? new OwnClient(opts) : new RestClientIo(opts);
+    if (code == 'alt_token_signer') {
+        client.setAltTokenSigner(string sub (hash<auto> h) { ran = gettid(); return 'signature'; }, 'X-Sign');
+    }
+    string rc = 'ok';
+    try {
+        if (async) {
+            client.restGetAsync('/api').get(30s);
+        } else {
+            client.restGet('/api');
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        rc = ex.err;
+    }
+    return {'rc': rc, 'ran': ran ? (ran == gettid() ? 'here' : 'elsewhere') : 'no'};
+}", "restricted");
+                    server.reset();
+                    hash<auto> opts = {
+                        "url": url,
+                        "data": "json",
+                        "oauth2_client_id": "client",
+                        "oauth2_client_secret": "secret",
+                        "oauth2_token_url": "/oauth/token",
+                        "oauth2_grant_type": "authorization_code",
+                        "token": "given",
+                        "oauth2_refresh_token": "refresh-0",
+                        "oauth2_auth_url": url + "/oauth/auth",
+                        "oauth2_redirect_url": url + "/redirect",
+                        "skip_login": True,
+                    };
+                    hash<auto> result = p.callFunction("request", opts, async, code);
+                    string info = sprintf("%s, async: %y", rights, async);
+                    if (async && rights == "both") {
+                        # the caller gets the refused response
+                        assertEq({"rc": "REST-RESPONSE-ERROR", "ran": "no"}, result, info);
+                        assertEq(0, server.getTokenRequests().size(), info);
+                    } else {
+                        assertEq({"rc": "ok", "ran": async ? "elsewhere" : "here"}, result, info);
+                        assertEq(1, server.getTokenRequests().size(), info);
+                    }
+                }
+            }
+        });
+    }
+
+    #! The renewal of a shared login is reported to the callback of its owner, whichever client makes it
+    sharedThreadRightsTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            foreach string rights in (("sandbox", "option", "both")) {
+                foreach string how in (("request", "async request", "poll", "poll, RestClient")) {
+                    Program p(PO_NO_CHILD_PO_RESTRICTIONS | (rights == "sandbox" ? 0 : PO_NO_THREAD_CONTROL));
+                    if (rights != "option") {
+                        SandboxManager sm();
+                        sm.setNetworkDefaultPolicy(True);
+                        p.setSandboxManager(sm);
+                    }
+                    p.parse("%modern
+%requires RestClientIo
+our int ran;
+object sub get(hash<auto> opts, bool io) {
+    return io ? new RestClientIo(opts) : new RestClient(opts, True);
+}
+sub set_callback(object client) {
+    client.setUpdateOptionsCode(sub (hash<auto> opts) { ran = gettid(); });
+}
+int sub get_tid() {
+    return ran ?? 0;
+}", "restricted");
+                    server.reset();
+                    object a = p.callFunction("get", {
+                        "url": url,
+                        "data": "json",
+                        "oauth2_client_id": "client",
+                        "oauth2_client_secret": "secret",
+                        "oauth2_token_url": "/oauth/token",
+                        "oauth2_grant_type": "authorization_code",
+                        "token": "given",
+                        "oauth2_refresh_token": "refresh-0",
+                        "oauth2_auth_url": url + "/oauth/auth",
+                        "oauth2_redirect_url": url + "/redirect",
+                        "skip_login": True,
+                    }, how != "poll, RestClient");
+                    object b = a.copyWithUrl(url);
+                    p.callFunction("set_callback", a);
+                    string rc = "ok";
+                    try {
+                        switch (how) {
+                            case "request": b.restGet("/api"); break;
+                            case "async request": b.restGetAsync("/api").get(30s); break;
+                            case "poll":
+                            case "poll, RestClient": {
+                                auto h = b.startOAuth2PollRefreshToken();
+                                AbstractPollOperation op = h.typeCode() == NT_HASH ? h.poll : h;
+                                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                                    Socket::poll((info,), 30s);
+                                }
+                                break;
+                            }
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        rc = ex.err;
+                    }
+                    int tid = p.callFunction("get_tid");
+                    hash<auto> result = {"rc": rc, "ran": !tid ? "no" : tid == gettid() ? "here" : "elsewhere"};
+                    string info = rights + ", " + how;
+                    if (how != "request" && rights == "both") {
+                        assertEq({"rc": how =~ /^poll/ ? "PERMISSION-DENIED" : "REST-RESPONSE-ERROR", "ran": "no"},
+                            result, info);
+                        assertEq(0, server.getTokenRequests().size(), info);
+                        # the other clients do not wait for the renewal that was not made
+                        if (how != "poll, RestClient") {
+                            b.restGet("/api");
+                        } else {
+                            b.get("/api");
+                        }
+                        assertEq(gettid(), p.callFunction("get_tid"), info);
+                    } else {
+                        assertEq({"rc": "ok", "ran": how == "request" ? "here" : "elsewhere"}, result, info);
+                    }
+                    assertEq(1, server.getTokenRequests().size(), info);
+                }
+            }
+        });
+    }
+
+    private static string poll(AbstractPollOperation op) {
+        try {
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 30s);
+            }
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + (ex.arg.typeCode() == NT_HASH && ex.arg.status_code ? " " + ex.arg.status_code : "");
+        }
+    }
+
+    lateCallbackTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            foreach bool io in ((True, False)) {
+                string info = io ? "RestClientIo" : "RestClient";
+                Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL);
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                p.setSandboxManager(sm);
+                p.parse("%modern
+%requires RestClientIo
+our list<auto> reports;
+object sub get(hash<auto> opts, bool io) {
+    return io ? new RestClientIo(opts) : new RestClient(opts, True);
+}
+sub set_callback(object client) {
+    client.setUpdateOptionsCode(sub (hash<auto> opts) { push reports, {} + {'tid': gettid(), 'opts': opts}; });
+}
+list<auto> sub get_reports() {
+    return reports ?? ();
+}", "restricted");
+                server.reset();
+                object a = p.callFunction("get", {
+                    "url": url,
+                    "data": "json",
+                    "oauth2_client_id": "client",
+                    "oauth2_client_secret": "secret",
+                    "oauth2_token_url": "/oauth/token",
+                    "oauth2_grant_type": "authorization_code",
+                    "token": "given",
+                    "oauth2_refresh_token": "refresh-0",
+                    "oauth2_auth_url": url + "/oauth/auth",
+                    "oauth2_redirect_url": url + "/redirect",
+                    "skip_login": True,
+                }, io);
+                object b = a.copyWithUrl(url);
+                server.on_token = bool sub (int n) {
+                    if (n == 1) {
+                        p.callFunction("set_callback", a);
+                    }
+                    return False;
+                };
+                on_exit remove server.on_token;
+                auto h = b.startOAuth2PollRefreshToken();
+                assertEq("ok", poll(h.typeCode() == NT_HASH ? h.poll : h), info);
+                assertEq(("refresh-0",), server.getTokenRequests(), info);
+                # not called in a thread of the controller
+                assertEq((), p.callFunction("get_reports"), info);
+                # nor by the start of another request there
+                RestClient other({"url": url, "data": "json", "token": "token-1"}, True);
+                Queue started();
+                # the answer is held until the controller has the operation, or it could end in this thread
+                ThenOperation op(other.startPollGet("/api/held"), sub () {
+                    try {
+                        io ? b.restGetAsync("/api") : b.startPollGet("/api");
+                    } catch () {
+                        # RestClient cannot connect there
+                    }
+                    started.push(AsyncIoController::onIoExecutionPath());
+                });
+                hash<SocketPollInfo> poll_info = op.continuePoll();
+                AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
+                    "sock": poll_info.socket,
+                    "spop": op,
+                    "poll_info": poll_info,
+                    "to": 30s,
+                    "owner": "AsyncLoginRenewalTest",
+                });
+                server.release.push(True);
+                assertTrue(started.get(30s), info);
+                assertEq((), p.callFunction("get_reports"), info);
+                # a poll request gets the refusal of the server, and requests no token
+                server.refuse_all = True;
+                assertEq("REST-RESPONSE-ERROR 401", poll(b instanceof RestClient::RestClient
+                    ? b.startPollGet("/api")
+                    : b.startPollRequest("GET", "/api")), info);
+                server.refuse_all = False;
+                assertEq(("refresh-0",), server.getTokenRequests(), info);
+                # the client has the new login, and the start of its request has reported it in this thread
+                assertEq("token-1", b.getToken(), info);
+                list<auto> reports = p.callFunction("get_reports");
+                assertEq(1, reports.size(), info);
+                assertEq(gettid(), reports[0].tid, info);
+                assertEq("refresh-1", reports[0].opts.oauth2_refresh_token, info);
+
+                # once: the next report is that of the next renewal, made by the other client, as each one waits between
+                # two
+                a.getNewToken();
+                assertEq(("refresh-0", "refresh-1"), server.getTokenRequests(), info);
+                reports = p.callFunction("get_reports");
+                assertEq(2, reports.size(), info);
+                assertEq("refresh-2", reports[1].opts.oauth2_refresh_token, info);
+            }
+        });
+    }
+
+    # a callback that replaces another one while that one runs gets the logins from then on
+    replacedCallbackTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            foreach bool io in ((True, False)) {
+                string info = io ? "RestClientIo" : "RestClient";
+                server.reset();
+                list<auto> old_reports = ();
+                list<auto> new_reports = ();
+                Queue called();
+                Queue go();
+                hash<auto> opts = {
+                    "url": url,
+                    "data": "json",
+                    "oauth2_client_id": "client",
+                    "oauth2_client_secret": "secret",
+                    "oauth2_token_url": "/oauth/token",
+                    "oauth2_grant_type": "authorization_code",
+                    "token": "given",
+                    "oauth2_refresh_token": "refresh-0",
+                    "oauth2_auth_url": url + "/oauth/auth",
+                    "oauth2_redirect_url": url + "/redirect",
+                    "skip_login": True,
+                    "update_options": sub (hash<auto> new_opts) {
+                        push old_reports, new_opts.oauth2_refresh_token;
+                        called.push(True);
+                        go.get(30s);
+                    },
+                };
+                object a = io ? new RestClientIo(opts) : new RestClient(opts, True);
+                object b = a.copyWithUrl(url);
+                object c = a.copyWithUrl(url);
+                on_exit go.push(True);
+                Queue ended();
+                background sub () {
+                    try {
+                        auto h = b.startOAuth2PollRefreshToken();
+                        ended.push(poll(h.typeCode() == NT_HASH ? h.poll : h));
+                    } catch (hash<ExceptionInfo> ex) {
+                        ended.push(ex.err);
+                    }
+                }();
+                assertTrue(called.get(30s), info);
+                a.setUpdateOptionsCode(sub (hash<auto> new_opts) {
+                    push new_reports, new_opts.oauth2_refresh_token;
+                });
+                c.getNewToken();
+                # the thread that calls the callback reports this login too
+                go.push(True);
+                assertEq("ok", ended.get(30s), info);
+                assertEq(("refresh-0", "refresh-1"), server.getTokenRequests(), info);
+                assertEq(("refresh-1",), old_reports, info);
+                assertEq(("refresh-2",), new_reports, info);
+            }
+        });
+    }
+
+    # the owner gets a login of its own server, whatever else the borrower has changed
+    borrowedOptionTest(hash<auto> borrowed, bool back) {
+        TokenServer server();
+        run(server, sub (string url) {
+            if (borrowed.oauth2_token_url === "absolute") {
+                borrowed.oauth2_token_url = url + "/oauth/token";
+            }
+            list<auto> reports = ();
+            StartedClient client = cast<StartedClient>(getClient(url, {
+                "update_options": sub (hash<auto> opts) { push reports, opts; },
+            }, "StartedClient"));
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            p.parse("%modern
+%requires RestClientIo
+sub set_opts(object client, hash<auto> opts) {
+    client.setOAuth2Options(opts);
+}", "borrower");
+            client.on_started = sub () {
+                # in a thread of its own, as this one processes the login
+                Queue q();
+                background sub () {
+                    on_exit q.push(True);
+                    p.callFunction("set_opts", client, borrowed);
+                    if (back) {
+                        p.callFunction("set_opts", client, {"oauth2_token_url": url + "/oauth/token"});
+                    }
+                }();
+                q.get(30s);
+            };
+            client.getNewToken();
+            assertEq(("refresh-0",), server.getTokenRequests());
+            assertEq(1, reports.size());
+            assertEq("refresh-1", reports[0].oauth2_refresh_token);
+        });
+    }
+
+    # the URL that is used decides who gets the login
+    borrowedTurnsTest() {
+        TokenServer server();
+        TokenServer other();
+        run(server, sub (string url) {
+            run(other, sub (string other_url) {
+                Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                p.setSandboxManager(sm);
+                p.parse("%modern
+%requires RestClientIo
+sub set_opts(object client, hash<auto> opts) {
+    client.setOAuth2Options(opts);
+}", "borrower");
+                string own = url + "/oauth/token";
+                string lent = other_url + "/oauth/token";
+                foreach hash<auto> h in ((
+                    # the borrower's alternate URL is used, whatever the owner sets for the other one
+                    {"borrower": {"oauth2_alt_token_url": lent}, "owner": {"oauth2_token_url": own}, "reports": 0},
+                    # the owner accepts the URL
+                    {"borrower": {"oauth2_token_url": lent}, "owner": {"oauth2_token_url": lent}, "reports": 1},
+                    # the borrower's URL is not used
+                    {"opts": {"oauth2_alt_token_url": own}, "borrower": {"oauth2_token_url": lent},
+                        "owner": {"oauth2_scopes": ("a",)}, "reports": 1},
+                )) {
+                    string info = sprintf("%y", h);
+                    server.reset();
+                    other.reset();
+                    list<auto> reports = ();
+                    StartedClient client = cast<StartedClient>(getClient(url, {
+                        "update_options": sub (hash<auto> opts) { push reports, opts; },
+                    } + h.opts, "StartedClient"));
+                    client.on_started = sub () {
+                        # in a thread of its own, as this one processes the login
+                        Queue q();
+                        background sub () {
+                            on_exit q.push(True);
+                            p.callFunction("set_opts", client, h.borrower);
+                            client.setOAuth2Options(h.owner);
+                        }();
+                        q.get(30s);
+                    };
+                    client.getNewToken();
+                    assertEq(h.opts ? ("refresh-0",) : (), server.getTokenRequests(), info);
+                    assertEq(h.opts ? () : ("refresh-0",), other.getTokenRequests(), info);
+                    assertEq(h.reports, reports.size(), info);
+                }
+            });
+        });
+    }
+
+    borrowedUrlTest(string when, bool first) {
+        TokenServer server();
+        TokenServer other();
+        run(server, sub (string url) {
+            run(other, sub (string other_url) {
+                list<auto> reports = ();
+                StartedClient client = cast<StartedClient>(getClient(url, {
+                    "update_options": sub (hash<auto> opts) { push reports, opts; },
+                }, "StartedClient"));
+                Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                p.setSandboxManager(sm);
+                p.parse("%modern
+%requires RestClientIo
+sub set_token(object client) {
+    client.setToken('Bearer', 'borrowed');
+}
+sub set_url(object client, string url) {
+    client.setOAuth2Options({'oauth2_token_url': url});
+}", "borrower");
+                code set = sub () {
+                    # in a thread of its own, as this one processes the login
+                    Queue q();
+                    background sub () {
+                        on_exit q.push(True);
+                        if (!first) {
+                            p.callFunction("set_token", client);
+                        }
+                        p.callFunction("set_url", client, other_url + "/oauth/token");
+                    }();
+                    q.get(30s);
+                };
+                if (when == "before") {
+                    client.on_started = set;
+                } else {
+                    server.on_token = bool sub (int n) { set(); return False; };
+                }
+                client.getNewToken();
+                if (when == "before") {
+                    # the login is one of the server that the borrower gave
+                    assertEq((), server.getTokenRequests());
+                    assertEq(("refresh-0",), other.getTokenRequests());
+                    assertEq((), reports);
+                } else {
+                    # the login is one of the owner
+                    assertEq(("refresh-0",), server.getTokenRequests());
+                    assertEq((), other.getTokenRequests());
+                    assertEq(1, reports.size());
+                    assertEq("refresh-1", reports[0].oauth2_refresh_token);
+                }
+            });
+        });
+    }
+
+    nestedTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            NestedClient client = cast<NestedClient>(getClient(url, {
+                "update_options": sub (hash<auto> opts) {},
+            }, "NestedClient"));
+            assertEq({"body": {"ok": True, "path": "api"}}, getResult(client.restGetAsync("/api")));
+            # the raw Future gives the refused response
+            assertEq(401, client.nested.ok.status_code ?? client.nested.status);
+        });
+        assertEq(1, server.getTokenRequests().size());
+    }
+
+    redirectTest(int status, string target, bool renewed, *string repeated, *string method) {
+        TokenServer server();
+        TokenServer server2();
+        run(server2, sub (string url2) {
+            server.other = url2;
+            run(server, sub (string url) {
+                hash<auto> result;
+                *list<auto> redirects;
+                try {
+                    hash<auto> resp = getClient(url).restPostAsync(sprintf("/redirect/%d/%s", status, target),
+                        {"a": 1}).get(30s);
+                    result = {"body": resp.body};
+                    redirects = resp.redirects;
+                } catch (hash<ExceptionInfo> ex) {
+                    result = {"err": ex.err, "status": ex.arg.status_code};
+                }
+                assertEq(repeated ? {"body": {"ok": True, "path": "api/target"}}
+                    : {"err": "REST-RESPONSE-ERROR", "status": 401}, result);
+                # as with a synchronous request
+                server.reset();
+                *list<auto> sync_redirects;
+                try {
+                    hash<auto> resp = getClient(url).restPost(sprintf("/redirect/%d/%s", status, target), {"a": 1});
+                    result = {"body": resp.body};
+                    sync_redirects = resp.redirects;
+                } catch (hash<ExceptionInfo> ex) {
+                    result = {"err": ex.err, "status": ex.arg.status_code};
+                }
+                assertEq(repeated ? {"body": {"ok": True, "path": "api/target"}}
+                    : {"err": "REST-RESPONSE-ERROR", "status": 401}, result);
+                # without the headers, which have the time
+                assertEq((map sprintf("%d %s", $1.status_code, $1.location), sync_redirects),
+                    (map sprintf("%d %s", $1.status_code, $1.location), redirects));
+            });
+        });
+        assertEq(server.before, server.getRequests(), "the same requests as a synchronous one");
+        assertEq(renewed ? 1 : 0, server.tokens_before.size());
+        assertEq(renewed ? 1 : 0, server.getTokenRequests().size());
+        assertEq((), server2.getTokenRequests());
+        if (repeated) {
+            assertRegex("^" + method + " api/target token-1 ", server.getRequests().last());
+            assertRegex("^" + repeated + " token-1 ", server.getRequests()[2]);
+        }
+    }
+
+    signedRedirectTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            hash<auto> resp = getClient(url, NOTHING, "SigningClient").restPostAsync("/redirect/303/same", {"a": 1})
+                .get(30s);
+            assertEq({"ok": True, "path": "api/target"}, resp.body);
+        });
+        assertEq("GET api/target token-1 -", server.getRequests().last());
+        assertEq("GET /api/target Bearer token-1 []", server.getSignatures().last());
+    }
+
+    accessTest() {
+        RestClientIo::RestClientIo client = getClient("http://127.0.0.1:1");
+        assertThrows("PERMISSION-DENIED", \client.raisesRenewalErrorFor(), new Mutex());
+        assertThrows("PERMISSION-DENIED", \client.isRenewingLoginFor(), new Mutex());
+        assertThrows("PERMISSION-DENIED", \client.canRenewTokenFor(), (new Mutex(), {"status_code": 401}, NOTHING,
+            NOTHING));
+    }
+}

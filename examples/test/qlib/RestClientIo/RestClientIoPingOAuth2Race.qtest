@@ -310,6 +310,29 @@ class PingHandler inherits AbstractHttpRequestHandler {
 }
 
 #! A polling ping that gives the test the connection to the token endpoint that it tracks, and that client
+#! A client that does not share its login, as its class makes token requests in its own way
+/** The ping then makes the token request itself, which this test observes; the token request for a shared login is made
+    for all clients that use it (RestClient/SharedLogin.qtest)
+*/
+class OwnLoginClient inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    *string getToken() {
+        return RestClientIo::getToken();
+    }
+}
+
+class OwnLoginConnection inherits RestConnection {
+    constructor(string name, string description, string url, hash<auto> attributes, hash<auto> options)
+            : RestConnection(name, description, url, attributes, options) {
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new OwnLoginClient(getClientCreationOptions(rtopts));
+    }
+}
+
 class TestPingOp inherits RestClientIoPingPollOperation {
     private:internal {
         #! the number of acquisitions of the connection to the OAuth2 token endpoint (startOAuth2ConnectionAsync())
@@ -485,7 +508,7 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
 
     #! Returns a REST connection to the ping target whose token has expired, so that the ping refreshes it first
     private RestConnection newConnection(TokenServer token_server, int ping_port) {
-        return new RestConnection("ping-oauth2-race", "ping-oauth2-race", sprintf("http://127.0.0.1:%d", ping_port),
+        return new OwnLoginConnection("ping-oauth2-race", "ping-oauth2-race", sprintf("http://127.0.0.1:%d", ping_port),
             {}, {
             "data": "json",
             "ping_method": "GET",

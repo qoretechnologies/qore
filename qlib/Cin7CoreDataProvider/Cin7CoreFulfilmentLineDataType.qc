@@ -58,7 +58,7 @@ public class Cin7CoreFulfilmentLineDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
                 "display_name": "Bin",
                 "short_desc": "Bin location",
-                "desc": "The bin location within the warehouse",
+                "desc": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
             },
             "Batch": {
                 "type": SoftStringOrNothingType,
@@ -114,7 +114,13 @@ public class Cin7CoreAdditionalChargeDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
                 "display_name": "Tax",
                 "short_desc": "Tax amount",
-                "desc": "The tax amount for this charge",
+                "desc": "The tax amount for this charge; enter 0 if there is none",
+            },
+            "TaxRule": {
+                "type": SoftStringOrNothingType,
+                "display_name": "Tax rule",
+                "short_desc": "Tax rule of this charge",
+                "desc": "Tax rule to apply to this charge; if it is empty, the tax rule of the sale is used",
             },
             "Total": {
                 "type": SoftFloatOrNothingType,

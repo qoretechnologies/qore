@@ -35,7 +35,7 @@
 module UnstructuredDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Unstructured.io services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -480,6 +480,11 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
     connection created with the default URL keeps working on either deployment.
 
     @section UnstructuredDataProviderRelnotes Release Notes
+
+    @subsection UnstructuredDataProviderv1_7 UnstructuredDataProvider v1.7
+    - the choices of the options of an event action come from the listing actions of the application, with the
+      connection and the values that the form already has
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @subsection UnstructuredDataProviderv1_6 UnstructuredDataProvider v1.6
     - the trigger uses the poll interval and the start date of its form; before, it always used the default

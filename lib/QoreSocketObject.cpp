@@ -5317,7 +5317,7 @@ void QoreSocketObject::closeIo(ExceptionSink* xsink) {
     AutoLocker al(priv->m);
     // a socket with no descriptor gets none from a connection being made (ex: resolving its host) (qore#7003)
     if (!priv->socket->priv->endConnectIfNoDescriptor()) {
-        qore_socket_private::get(*priv->socket)->shutdown_direct();
+        qore_socket_private::get(*priv->socket)->shutdownForClose();
         priv->socket->priv->close();
     }
 }
@@ -6338,6 +6338,31 @@ QoreStringNode* qore_socket_object_private::getAlpnProtocolForAsyncPoll() const 
     return priv->socket->getAlpnProtocol();
 }
 
+bool qore_socket_object_private::hasAlpnProtocolsForAsyncPoll() const {
+    AutoLocker al(priv->m);
+    return qore_socket_private::get(*priv->socket)->hasAlpnProtocols();
+}
+
+qore_socket_object_private::ServerKeyPair qore_socket_object_private::checkServerKeyPairForAsyncPoll(
+        const QoreSSLCertificate* c, const QoreSSLPrivateKey* p) const {
+    // the socket's own objects are used only with the lock
+    AutoLocker al(priv->m);
+    if (!c) {
+        c = priv->cert;
+    }
+    if (!p) {
+        p = priv->pk;
+    }
+    if (!c || !p) {
+        return ServerKeyPair::Missing;
+    }
+    // a mismatch is no error of the next OpenSSL call in this thread
+    ERR_set_mark();
+    const bool ok = X509_check_private_key(c->getData(), p->getData()) == 1;
+    ERR_pop_to_mark();
+    return ok ? ServerKeyPair::Usable : ServerKeyPair::Mismatch;
+}
+
 bool QoreSocketObject::isHttp2() const {
     ExceptionSink xsink;
     bool rv = qore_socket_object_private(this).isHttp2(&xsink);
@@ -6713,9 +6738,9 @@ QoreHashNode* qore_socket_object_private::continuePollOnIoThread(SocketPollOpera
     return nullptr;
 }
 
-int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* xsink) {
+int qore_socket_object_private::flushHttp2PendingDataOnClose(ExceptionSink* xsink) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
-    if (!h2 || !h2->wantWrite()) {
+    if (!h2 || h2->isInherited() || !h2->wantWrite()) {
         return 0;
     }
     return h2->sendPendingData(0, xsink);
@@ -7838,7 +7863,7 @@ int qore_socket_object_private::getSslVerifyMode(ExceptionSink* xsink) const {
         SocketSetupPollOperation::ConfigAction::GetSslVerifyMode), "getSslVerifyMode", "done", xsink);
 }
 
-int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, bool accept_all,
+int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, std::optional<bool> accept_all,
         ExceptionSink* xsink) {
     AutoLocker al(priv->m);
     if (priv->checkValid(xsink)) {
@@ -7846,7 +7871,8 @@ int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, 
     }
     qore_socket_private* sp = qore_socket_private::get(*priv->socket);
     // each has an error only with a TLS session, which is reported in the exception
-    if ((mode && sp->setSslVerifyMode(*mode, xsink)) || sp->acceptAllCertificates(accept_all, xsink)) {
+    if ((mode && sp->setSslVerifyMode(*mode, xsink))
+            || (accept_all && sp->acceptAllCertificates(*accept_all, xsink))) {
         assert(*xsink);
         return -1;
     }

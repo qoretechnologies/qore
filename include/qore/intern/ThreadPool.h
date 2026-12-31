@@ -507,6 +507,8 @@ protected:
     //! true if a failed worker start was reported and no worker has been started since (reportWorkerStartFailure());
     //! read and written with \a m held
     bool start_failure_reported = false;
+    //! Last retry delay for queued work, reset when a worker starts or the queue empties; protected by m
+    int retry_ms = 0;
 
     //! The callback called for every task that the pool cancels (setTaskCancelCallback()), or nullptr
     /** Read and written with \a m held; the manager thread takes it over when it marks the pool stopped (worker()) and
@@ -1117,6 +1119,7 @@ protected:
         fh.splice(fh.end(), node);
         // a later failure is reported again
         start_failure_reported = false;
+        retry_ms = 0;
 #ifdef DEBUG
         // set to an invalid iterator
         tpt->setPos(fh.end());
@@ -1242,6 +1245,7 @@ protected:
             node.front() = tpt;
             // a later failure is reported again
             start_failure_reported = false;
+            retry_ms = 0;
         }
 
         ah.splice(ah.end(), node);
@@ -1403,13 +1407,18 @@ public:
 
     //! Reports a worker that could not be allocated, like reportWorkerStartFailure(), without allocating; \a m must
     //! be held
-    DLLLOCAL void reportWorkerAllocationFailure() {
+    DLLLOCAL void reportWorkerAllocationFailure(bool queued = false) {
         if (start_failure_reported) {
             return;
         }
         start_failure_reported = true;
-        fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be allocated (out of memory); the start is "
-            "retried\n", static_cast<void*>(this));
+        if (queued) {
+            fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be allocated (out of memory); "
+                "the start is retried within %d ms\n", static_cast<void*>(this), retry_ms);
+        } else {
+            fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be allocated (out of memory); the start is "
+                "retried\n", static_cast<void*>(this));
+        }
         fflush(stderr);
     }
 

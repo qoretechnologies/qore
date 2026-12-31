@@ -616,6 +616,31 @@ public class OpenSearchIndexSearchRequestDataType inherits DataProvider::HashDat
                     "To page through more hits, use the `search_after` parameter",
                 "example_value": 0,
             },
+            "highlight": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Highlight",
+                "short_desc": "Highlight matching snippets",
+                "desc": "Retrieves highlighted snippets from one or more fields in the search results.\n\n"
+                    "Common properties of the `highlight` object:\n"
+                    "- `fields`: (Required, object) Maps field names (wildcards supported) to per-field highlighter "
+                        "configuration objects (use `{}` for defaults)\n"
+                    "- `pre_tags`: (Optional, list of strings) Opening tags used to wrap highlighted text "
+                        "(default `[\"<em>\"]`)\n"
+                    "- `post_tags`: (Optional, list of strings) Closing tags used to wrap highlighted text "
+                        "(default `[\"</em>\"]`)\n"
+                    "- `fragment_size`: (Optional, integer) Size of each highlighted fragment in characters "
+                        "(default `100`)\n"
+                    "- `number_of_fragments`: (Optional, integer) Maximum number of fragments to return per field "
+                        "(default `5`; `0` returns the entire field)\n"
+                    "- `type`: (Optional, string) Highlighter type: `unified` (default), `plain`, or `fvh`\n"
+                    "- `order`: (Optional, string) Set to `score` to sort highlighted fragments by score\n"
+                    "- `encoder`: (Optional, string) Encoding for highlighted text: `default` or `html`\n"
+                    "- `require_field_match`: (Optional, boolean) If `true` (default), highlights only fields that "
+                        "matched the query\n"
+                    "- `highlight_query`: (Optional, object) Custom query to use for highlighting instead of the "
+                        "search query",
+                "example_value": {"fields": {"content": {}}},
+            },
             "indices_boost": {
                 "type": SoftAutoListOrNothingType,
                 "display_name": "Indices boost",
@@ -806,11 +831,131 @@ public class OpenSearchIndexSearchRequestDataType inherits DataProvider::HashDat
     }
 }
 
+#! OpenSearch search hit data type
+public class OpenSearchSearchHitDataType inherits DataProvider::HashDataType {
+    public {
+        #! Field descriptions
+        const Fields = {
+            "_index": {
+                "type": StringOrNothingType,
+                "display_name": "Index",
+                "short_desc": "Index name",
+                "desc": "The name of the index containing the matching document",
+            },
+            "_id": {
+                "type": StringOrNothingType,
+                "display_name": "Document ID",
+                "short_desc": "Matching document ID",
+                "desc": "The unique identifier of the matching document",
+            },
+            "_score": {
+                "type": SoftFloatOrNothingType,
+                "display_name": "Score",
+                "short_desc": "Relevance score",
+                "desc": "The relevance score of the matching document, or `null` when not scored",
+            },
+            "_source": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Source",
+                "short_desc": "Document source",
+                "desc": "The original JSON document body stored in the index",
+            },
+            "highlight": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Highlight",
+                "short_desc": "Highlighted snippets",
+                "desc": "Map of field names to lists of highlighted text fragments matching the search query",
+            },
+        };
+    }
+
+    #! Creates the object
+    constructor(Type base_type = AutoHashType) : HashDataType(base_type) {
+        addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
+    }
+}
+
+#! OpenSearch search hits container data type
+public class OpenSearchSearchHitsDataType inherits DataProvider::HashDataType {
+    public {
+        #! Field descriptions
+        const Fields = {
+            "total": {
+                "type": AutoType,
+                "display_name": "Total hits",
+                "short_desc": "Total matching documents",
+                "desc": "Total number of matching documents, returned either as an object with `value` and "
+                    "`relation` or as an integer when `rest_total_hits_as_int` is `true`",
+            },
+            "max_score": {
+                "type": SoftFloatOrNothingType,
+                "display_name": "Max score",
+                "short_desc": "Maximum relevance score",
+                "desc": "Highest relevance score among the matching documents, or `null` when not scored",
+            },
+            "hits": {
+                "type": new ListDataType("OpenSearchSearchHitListDataType", new OpenSearchSearchHitDataType(), True),
+                "display_name": "Hits",
+                "short_desc": "Matching hit documents",
+                "desc": "List of matching document hit objects",
+            },
+        };
+    }
+
+    #! Creates the object
+    constructor(Type base_type = AutoHashOrNothingType) : HashDataType(base_type) {
+        addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
+    }
+}
+
 #! OpenSearch index search API response
 public class OpenSearchIndexSearchResponseDataType inherits DataProvider::HashDataType {
+    public {
+        #! Field descriptions
+        const Fields = {
+            "_scroll_id": {
+                "type": StringOrNothingType,
+                "display_name": "Scroll ID",
+                "short_desc": "ID for next scroll request",
+                "desc": "The scroll ID for subsequent requests. This may change between requests.",
+            },
+            "took": {
+                "type": IntOrNothingType,
+                "display_name": "Time taken",
+                "short_desc": "Request duration in ms",
+                "desc": "How long the request took in milliseconds",
+                "example_value": 15,
+            },
+            "timed_out": {
+                "type": BoolOrNothingType,
+                "display_name": "Timed out?",
+                "short_desc": "Whether request timed out",
+                "desc": "Whether the request timed out",
+                "example_value": False,
+            },
+            "_shards": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Shards",
+                "short_desc": "Shard execution info",
+                "desc": "Shard information",
+            },
+            "hits": {
+                "type": new OpenSearchSearchHitsDataType(),
+                "display_name": "Hits",
+                "short_desc": "Search results",
+                "desc": "The search hits containing total count and the actual hit documents",
+            },
+        };
+    }
+
     #! Creates the object
     constructor() {
-        setDefaultOtherFieldType(new OpenSearchIndexDataTypeBase());
+        addQoreFields(Fields);
+
+        # such as "aggregations", which the request determines
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 }

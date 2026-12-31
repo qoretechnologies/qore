@@ -60,20 +60,39 @@ public class KeapFilesDataProvider inherits KeapDataProviderBase {
             },
             "permission": <DataProviderOptionInfo>{
                 "display_name": "Permission",
-                "short_desc": "Filter by permission level",
+                "short_desc": "Not used any more",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "Filter files by permission level",
+                "desc": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use `is_public` "
+                    "for the public or the private files",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "USER", "desc": "Files owned by the user"},
-                    <AllowedValueInfo>{"value": "COMPANY", "desc": "Files owned by the company"},
+                    <AllowedValueInfo>{"value": "USER", "desc": "Not possible: Keap does not tell who owns a file"},
+                    <AllowedValueInfo>{"value": "COMPANY", "desc": "Not possible: Keap does not tell who owns a file"},
                     <AllowedValueInfo>{"value": "BOTH", "desc": "Both user and company files"},
                 ),
+            },
+            "is_public": <DataProviderOptionInfo>{
+                "display_name": "Is public",
+                "short_desc": "Filter by public access",
+                "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
+                "desc": "Filter files by public access (`True` for public files, `False` for private ones)",
             },
             "limit": <DataProviderOptionInfo>{
                 "display_name": "Limit",
                 "short_desc": "Maximum results",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Maximum number of results to return",
+            },
+        };
+
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "files",
+            "id_option": "file_id",
+            "filters": {
+                "contact_id": <KeapFilterInfo>{"name": "contact_id", "fields": ("contact_id",)},
+                "is_public": <KeapFilterInfo>{"name": "is_public", "fields": ("is_public",)},
             },
         };
 
@@ -121,29 +140,12 @@ public class KeapFilesDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
+        # version 2 of the API does not tell who owns a file
+        if (search_options.permission && search_options.permission != "BOTH") {
+            throw "SEARCH-OPTION-ERROR", sprintf("Keap cannot list the files with the permission %y any more; use the "
+                "option \"is_public\" for the public or the private files", search_options.permission);
         }
-        # If file_id provided, get single record
-        if (search_options.file_id) {
-            hash<auto> result = doGet("files/" + search_options.file_id);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
-        }
-
-        # Build query params
-        hash<auto> params;
-        if (search_options.contact_id) {
-            params.contact_id = search_options.contact_id;
-        }
-        if (search_options.permission) {
-            params.permission = search_options.permission;
-        }
-
-        list<hash<auto>> all_records = fetchAllPages("files", "files", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

@@ -81,12 +81,13 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     "`X-Total-Count` response header",
             },
             "updated_after_utc": <DataProviderOptionInfo>{
-                "display_name": "Updated after (UTC)",
-                "short_desc": "Only return records updated after this UTC timestamp",
+                "display_name": "Updated after",
+                "short_desc": "Only return records updated after this timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only return records that were updated after the given UTC timestamp. "
+                "desc": "Only return records that were updated after the given timestamp. "
                     "Routes the request through Insightly's `/Search` endpoint. "
-                    "Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
+                    "Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in "
+                    "the server's time zone",
             },
             "field_name": <DataProviderOptionInfo>{
                 "display_name": "Field name",
@@ -282,9 +283,9 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     default:
                         throw "INSIGHTLY-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                return response.body;
+                return InsightlyDataProviderBase::markUtcDates(response.body);
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -352,7 +353,10 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+            return False;
+        }
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
             return False;
         }
@@ -382,6 +386,43 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     static string formatUtcIso8601(date d) {
         return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+    }
+
+    #! Returns the body of an answer with the time zone in its UTC dates
+    /** Insightly documents a form without a time zone for the dates in the data of a record
+        (<tt>2026-07-01 08:30:00</tt>), and such a text is read as a date of the server's time zone.  So a date and time
+        without a time zone in a field whose name ends in \c _UTC is returned with it
+        (<tt>2026-07-01T08:30:00Z</tt>).  The date and the time can also have a \c "T" between them, and the seconds a
+        fraction.  A text in any other form and all other fields are not changed
+
+        @param body the body of an answer: a record or a list of records
+
+        @return the body with the time zone in its UTC dates
+    */
+    static auto markUtcDates(auto body) {
+        switch (body.typeCode()) {
+            case NT_LIST:
+                return map InsightlyDataProviderBase::markUtcDates($1), body;
+            case NT_HASH:
+                return body + (map {$1: replace(body{$1}, " ", "T") + "Z"}, keys body,
+                    $1 =~ /_UTC$/ && body{$1}.typeCode() == NT_STRING
+                    && body{$1} =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?$/);
+        }
+        return body;
+    }
+
+    #! Returns the body of a request with its UTC dates in the form that Insightly documents
+    /** Insightly documents the form \c "yyyy-MM-dd HH:mm:ss" for the dates in the data of a record, without a word on a
+        time zone.  Each date in a field whose name ends in \c _UTC is sent in this form, in UTC and without fractions
+        of a second; the other fields are not changed
+
+        @param body the body of a request that creates or updates a record
+
+        @return the body with its UTC dates as strings
+    */
+    static hash<auto> serializeUtcDates(hash<auto> body) {
+        return body + (map {$1: gmtime(body{$1}).format("YYYY-MM-DD HH:mm:SS")}, keys body,
+            $1 =~ /_UTC$/ && body{$1}.typeCode() == NT_DATE);
     }
 
     #! Builds list/search query parameters from a SearchOptions hash

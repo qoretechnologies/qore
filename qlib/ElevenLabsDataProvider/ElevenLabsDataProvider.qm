@@ -29,7 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) ElevenLabsRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 %requires json
@@ -38,7 +38,7 @@
 module ElevenLabsDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for ElevenLabs services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
