@@ -864,6 +864,9 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
             McpClient::McpMethodHeader: "tools/call",
             McpClient::McpNameHeader: McpClient::mcp_encode_header_value("who"),
         };
+        while (!handler.done.empty()) {
+            handler.done.get();
+        }
         int saved_stack = get_default_thread_stack_size();
         set_default_thread_stack_size(1 << 50);
         hash<auto> resp;
@@ -874,15 +877,24 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
         }
         assertTrue(resp.body.result.isError, sprintf("modern tools/call must return isError on failed thread start: %y", resp));
 
-        # re-sending with the same clientOperationId returns the stored task; it must be failed, not working
-        hash<auto> reused = post(url, "tools/call", {"name": "who"}, user, op_meta);
-        assertEq(200, reused.status);
-        string task_id = reused.body.result.task.taskId;
-        assertTrue(task_id.val(), "stored task found via clientOperationId");
-        hash<auto> got = post(url, "tasks/get", {"taskId": task_id}, user);
-        assertEq(200, got.status);
-        assertEq(McpTaskStatus::Failed, got.body.result.status,
+        # the failed task itself remains failed for anyone holding its taskId
+        string failed_id = handler.done.get(10000);
+        hash<auto> failed_task = post(url, "tasks/get", {"taskId": failed_id}, user);
+        assertEq(200, failed_task.status);
+        assertEq(McpTaskStatus::Failed, failed_task.body.result.status,
             "modern task must transition to failed when background thread fails to start");
+
+        # the clientOperationId must have been released so retrying with the same key runs the tool
+        hash<auto> retried = post(url, "tools/call", {"name": "who"}, user, op_meta);
+        assertEq(200, retried.status);
+        string retry_id = retried.body.result.task.taskId;
+        assertTrue(retry_id.val(), "retry created a new task");
+        assertNeq(failed_id, retry_id, "retry with same clientOperationId must not reuse the failed start task");
+        waitFor(handler.done, retry_id);
+        hash<auto> got = post(url, "tasks/get", {"taskId": retry_id}, user);
+        assertEq(200, got.status);
+        assertEq(McpTaskStatus::Completed, got.body.result.status, "retried modern task must complete");
+        assertEq("done by " + user, got.body.result.result.content[0].text, "retried modern task ran the tool");
     }
 
     modernUpdateTaskStartFailureTest() {
@@ -922,10 +934,27 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
         }
         assertTrue(exists resp.body.error, sprintf("tasks/update must return error on failed thread start: %y", resp));
 
+        # state must be restored to input_required with inputRequests intact so the client can retry
         hash<auto> got = post(url, "tasks/get", {"taskId": task_id}, user);
         assertEq(200, got.status);
-        assertEq(McpTaskStatus::Failed, got.body.result.status,
-            "modern task must transition to failed when tasks/update background resume fails to start");
+        assertEq(McpTaskStatus::InputRequired, got.body.result.status,
+            "modern task must return to input_required when tasks/update background resume fails to start");
+        assertEq("elicitation/create", got.body.result.inputRequests.ok.method,
+            "inputRequests must be restored after failed tasks/update thread start");
+
+        # a second tasks/update must succeed and complete the task
+        hash<auto> retry_upd = post(url, "tasks/update", {
+            "taskId": task_id,
+            "inputResponses": {"ok": {"action": "accept"}},
+        }, user);
+        assertEq(200, retry_upd.status);
+        waitFor(handler.done, task_id);
+        hash<auto> completed = post(url, "tasks/get", {"taskId": task_id}, user);
+        assertEq(200, completed.status);
+        assertEq(McpTaskStatus::Completed, completed.body.result.status,
+            "retried tasks/update must complete the task");
+        assertEq("accept for " + user, completed.body.result.result.content[0].text,
+            "retried tasks/update delivered the answer to the tool");
     }
 
     legacyTaskStartFailureTest() {
@@ -944,21 +973,38 @@ public class McpTaskOwnershipTest inherits QUnit::Test {
         assertEq(200, sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 2},
             hdr, user).status);
 
+        hash<auto> call_params = {
+            "name": "legacy_gate",
+            "task": {},
+            "_meta": {"clientOperationId": "bgfail-legacy-op"},
+        };
         int saved_stack = get_default_thread_stack_size();
         set_default_thread_stack_size(1 << 50);
         hash<auto> resp;
         {
             on_exit set_default_thread_stack_size(saved_stack);
             resp = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/call",
-                "params": {"name": "legacy_gate", "task": {}}, "id": 3}, hdr, user);
+                "params": call_params, "id": 3}, hdr, user);
         }
         assertTrue(resp.body.result.isError, sprintf("legacy tools/call must return isError on failed thread start: %y", resp));
 
         hash<auto> listed = legacyPost("tasks/list", {}, session, user, 4);
         assertEq(200, listed.status);
         assertEq(1, listed.body.result.tasks.size(), "one legacy task created in session");
+        string failed_id = listed.body.result.tasks[0].taskId;
         assertEq(McpTaskStatus::Failed, listed.body.result.tasks[0].status,
             "legacy task must transition to failed when background thread fails to start");
+
+        # the clientOperationId must have been released so retrying with the same key runs the tool
+        hash<auto> retried = legacyPost("tools/call", call_params, session, user, 5);
+        assertEq(200, retried.status);
+        string retry_id = retried.body.result.task.taskId;
+        assertTrue(retry_id.val(), "legacy retry created a new task");
+        assertNeq(failed_id, retry_id, "legacy retry with same clientOperationId must not reuse the failed start task");
+        handler.gate.push(True);
+        hash<auto> res = legacyPost("tasks/result", {"taskId": retry_id}, session, user, 6);
+        assertEq(200, res.status);
+        assertEq("done by " + user, res.body.result.content[0].text, "retried legacy task ran the tool");
     }
 
     private hash<auto> send(string to, hash<auto> req, hash<auto> hdr, *string user, *hash<auto> headers) {
