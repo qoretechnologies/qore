@@ -783,8 +783,11 @@ printf(\"RESULT:caught=%%s:tripped=%%d:done=%%s:started=%%d\\n\", caught, dbg.tr
             on_exit {
                 tripped_guard.peerExited("driver exited before tripping worker 1 failure: " + out);
             }
-            string cmd = sprintf("QORE_MODULE_DIR=%s %s %s 2>&1",
-                qlib_dir, qore, driver_script);
+            string mod_dir = ENV.QORE_MODULE_DIR.val()
+                ? qlib_dir + PathSep + ENV.QORE_MODULE_DIR
+                : qlib_dir;
+            string cmd = sprintf("QORE_MODULE_DIR='%s' %s %s 2>&1",
+                mod_dir, qore, driver_script);
             out = backquote(cmd, \rc);
             driver_out.push({"out": out, "rc": rc});
         }();

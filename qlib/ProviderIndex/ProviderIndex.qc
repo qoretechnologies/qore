@@ -2205,12 +2205,13 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
                                 }
                                 batch = batches[next++];
                             }
-                            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo, "index worker %s started for %y", batch.id,
-                                map $1.name, batch.items);
+                            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo,
+                                "index worker %s started for %y", batch.id, map $1.name, batch.items);
                             hash<auto> run = runWorker(batch, command, staging_dir, opts.worker_timeout_ms, generation);
                             # the progress of a build that runs for minutes, for the log of the caller: the apps of the
                             # batch and the seconds it took
-                            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo, "index worker %s finished in %.1f s with exit code %y: %d app(s)%s",
+                            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo,
+                                "index worker %s finished in %.1f s with exit code %y: %d app(s)%s",
                                 batch.id, run.elapsed.durationSecondsFloat(), run.exit_code, run.result.apps.size(),
                                 run.timed_out ? sprintf("; it did not finish within %d ms and was terminated",
                                     opts.worker_timeout_ms) : "");
