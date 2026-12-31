@@ -2,12 +2,26 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# the checks of HttpServerConcurrentStops.qtest: stops of a server and of its listeners that run at the same time
+# the checks of the HttpServerConcurrentStops-<n>.qtest tests: stops of a server and of its listeners that run at the
+# same time
 #   stops-worker.q request <h1|h2|h3> <stop|stopImmediate|stopNoWait|delete|listener> <call>
 #       a request of listener A makes the call while the server stops, or while another call stops listener A:
 #       "stopListenerID" and "stopListener" stop listener B, "own" stops listener A, "server" stops the server
 #   stops-worker.q notification
 #       the stop notification of each listener stops the other ones while the server stops
+#   stops-worker.q direct <release|delete>
+#       HttpListener::stop() of a listener ends while the server's destructor runs, before that stops the listeners: the
+#       last reference to the server was released, or the server was deleted, in another thread
+#   stops-worker.q deleted
+#       a listener is deleted while its stop runs: the server leaves it out and stops the other ones
+#   stops-worker.q cancelled
+#       the thread that stops a listener for stopListenerID() is cancelled before it begins: the server stops it
+#   stops-worker.q cross <first|second>
+#       a request of the listener that was added first or second stops the server, and a request of the other listener
+#       stops the listener of the first request
+#   stops-worker.q release
+#       the last reference to the server is released while stopListenerIDNoWait() stops a TCP listener that has a QUIC
+#       listener
 #   stops-worker.q listener
 #       stopListenerID() has begun when the server stops: it returns when the listener has been removed
 #   stops-worker.q partner
@@ -58,9 +72,11 @@ class HeldListener inherits HttpListener {
         if (before_stop) {
             before_stop(n);
         }
+        # read before the stop, in which the listener can be deleted
+        *code after = after_stop;
         HttpListener::stop(silent);
-        if (after_stop) {
-            after_stop(n);
+        if (after) {
+            after(n);
         }
     }
 }
@@ -68,9 +84,20 @@ class HeldListener inherits HttpListener {
 class HeldServer inherits HttpServer {
     public {
         hash<string, HeldListener> held;
+        #! reaches zero when the deletion of the server begins
+        Counter deleting(1);
+        #! the destructor waits until this reaches zero, if it is set
+        *Counter destructor_go;
     }
 
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    destructor() {
+        deleting.dec();
+        if (destructor_go) {
+            destructor_go.waitForZero(HangGuard);
+        }
     }
 
     private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
@@ -112,6 +139,21 @@ class StopsWorker {
                 break;
             case "notification":
                 notificationTest();
+                break;
+            case "direct":
+                directTest(ARGV[1]);
+                break;
+            case "deleted":
+                deletedTest();
+                break;
+            case "cancelled":
+                cancelledTest();
+                break;
+            case "cross":
+                crossTest(ARGV[1]);
+                break;
+            case "release":
+                releaseTest();
                 break;
             case "listener":
                 listenerTest(False);
@@ -161,6 +203,31 @@ class StopsWorker {
         }
     }
 
+    #! starts a request in a thread of its own; returns when the handler runs it, with the count of the thread
+    private static Counter startRequest(CallHandler h, string proto, int port) {
+        Counter client(1);
+        background sub () {
+            on_exit client.dec();
+            # the response can be lost, as the server closes its connections
+            StopsWorker::getResult(sub () {
+                hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+                    "accept_all_certs": True,
+                    "request_timeout": HangGuard,
+                };
+                if (proto != "h1") {
+                    opts.protocol = proto;
+                }
+                HttpClientIo::HttpClientConnectionManager mgr(opts);
+                on_exit mgr.closeAll();
+                mgr.request(sprintf("http%s://127.0.0.1:%d", proto == "h1" ? "" : "s", port), "GET", "/");
+            });
+        }();
+        if (h.running.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the request does not run";
+        }
+        return client;
+    }
+
     private requestTest(string proto, string stop, string call) {
         CallHandler h();
         HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
@@ -196,26 +263,7 @@ class StopsWorker {
                 throw "ARG-ERROR", sprintf("unknown call: %y", call);
         }
 
-        Counter client(1);
-        background sub () {
-            on_exit client.dec();
-            # the response can be lost, as the server closes its connections
-            StopsWorker::getResult(sub () {
-                hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
-                    "accept_all_certs": True,
-                    "request_timeout": HangGuard,
-                };
-                if (proto != "h1") {
-                    opts.protocol = proto;
-                }
-                HttpClientIo::HttpClientConnectionManager mgr(opts);
-                on_exit mgr.closeAll();
-                mgr.request(sprintf("http%s://127.0.0.1:%d", proto == "h1" ? "" : "s", a.port), "GET", "/");
-            });
-        }();
-        if (h.running.waitForZero(HangGuard)) {
-            throw "TEST-ERROR", "the request does not run";
-        }
+        Counter client = startRequest(h, proto, a.port);
 
         Queue stops();
         if (stop == "stopNoWait") {
@@ -271,6 +319,159 @@ class StopsWorker {
         map report("notification", results), ids;
         report("server", stops);
         printf("listeners: %d\n", server.getListeners().size());
+    }
+
+    private directTest(string how) {
+        Queue handoff();
+        HeldListener l;
+        Counter deleting;
+        Counter go(1);
+        {
+            HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+            hash<auto> li = server.addListener(getListenerOptions(False));
+            server.addListener(getListenerOptions(False));
+            l = server.held{li.id};
+            server.clearHeld();
+            server.destructor_go = go;
+            deleting = server.deleting;
+            # the other thread gets the only reference
+            handoff.push(server);
+            remove server;
+        }
+        Queue stops();
+        background sub () {
+            HeldServer server = handoff.get();
+            stops.push(StopsWorker::getResult(sub () {
+                if (how == "release") {
+                    remove server;
+                } else {
+                    delete server;
+                }
+            }));
+        }();
+        if (deleting.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the destructor of the server does not begin";
+        }
+        Queue results();
+        background sub () {
+            results.push(StopsWorker::getResult(sub () { l.stop(); }));
+        }();
+        report("listener", results);
+        go.dec();
+        report("server", stops);
+    }
+
+    private deletedTest() {
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        list<int> ids = map server.addListener(getListenerOptions(False)).id, xrange(3);
+        HeldListener first = server.held{ids[0]};
+        HeldListener last = server.held{ids[2]};
+        server.clearHeld();
+        # the stop of the first listener is held when it has begun: the server lists it until the stop has ended
+        Counter stopping(1);
+        Counter go(1);
+        int first_id = ids[0];
+        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener x) {
+            if (x.getID() == first_id) {
+                stopping.dec();
+                go.waitForZero(HangGuard);
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook");
+        server.stopListenerIDNoWait(first_id);
+        if (stopping.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the stop of the listener does not begin";
+        }
+        delete first;
+        string listed;
+        string result = StopsWorker::getResult(sub () {
+            listed = (map $1.toInt() - first_id, keys server.getListeners()).join(",");
+        });
+        printf("getListeners(): %s: %s\n", result, listed);
+        Queue stops();
+        background sub () {
+            stops.push(StopsWorker::getResult(sub () { server.stop(); }));
+        }();
+        printf("last listener: %s\n", last.begun.waitForZero(HangGuard) ? "not stopped" : "stopped");
+        go.dec();
+        report("server", stops);
+        printf("listeners: %d\n", server.getListeners().size());
+    }
+
+    private cancelledTest() {
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        int id = server.addListener(getListenerOptions(False)).id;
+        server.addListener(getListenerOptions(False));
+        HeldListener l = server.held{id};
+        server.clearHeld();
+        # the thread that stops the listener for stopListenerID() is cancelled before it begins the stop
+        l.before_stop = sub (int n) {
+            if (!n) {
+                int tid = gettid();
+                Counter cancelled(1);
+                background sub () {
+                    on_exit cancelled.dec();
+                    cancel_thread(tid);
+                }();
+                defer_thread_cancel(sub () { cancelled.waitForZero(HangGuard); });
+            }
+        };
+        Queue results();
+        background sub () {
+            results.push(StopsWorker::getResult(sub () { server.stopListenerID(id); }));
+        }();
+        string result = results.get(HangGuard);
+        printf("listener: %s\n", l.isStopped() ? "stopped" : "not stopped");
+        Queue stops();
+        background sub () {
+            stops.push(StopsWorker::getResult(sub () { server.stop(); }));
+        }();
+        report("server", stops);
+        printf("listeners: %d\n", server.getListeners().size());
+        remove l.before_stop;
+    }
+
+    private crossTest(string order) {
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        list<CallHandler> h = (new CallHandler(), new CallHandler());
+        list<hash<auto>> l = map server.addListener(getListenerOptions(False) + <HttpListenerOptionInfo>{
+            "own_handlers_only": True,
+        }), xrange(2);
+        map server.addHandlerToListenerID(l[$1].id, "call", <HttpHandlerConfigInfo>{"path": "", "handler": h[$1]}),
+            xrange(2);
+        # the request of the listener "s" stops the server, and that of the other one, "o", stops the listener "s"
+        int s = order == "first" ? 0 : 1;
+        int o = 1 - s;
+        server.clearHeld();
+        h[s].call = sub () { server.stop(); };
+        h[o].call = sub () { server.stopListenerID(l[s].id); };
+        list<Counter> clients = map startRequest(h[$1], "h1", l[$1].port), xrange(2);
+        h[s].go.dec();
+        # the stop of the server waits for the other request now, which makes its call while that stop runs
+        usleep(200ms);
+        h[o].go.dec();
+        report("the request that stops the listener", h[o].results);
+        report("the request that stops the server", h[s].results);
+        printf("listeners: %d\n", server.getListeners().size());
+        map $1.waitForZero(HangGuard), clients;
+    }
+
+    private releaseTest() {
+        Queue handoff();
+        {
+            HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+            server.addListener(getListenerOptions(False));
+            hash<auto> li = server.addListener(getListenerOptions(True, True));
+            server.clearHeld();
+            server.stopListenerIDNoWait(li.id);
+            handoff.push(server);
+            remove server;
+        }
+        Queue stops();
+        background sub () {
+            stops.push(StopsWorker::getResult(sub () { handoff.get(); }));
+        }();
+        report("server", stops);
     }
 
     private listenerTest(bool partner) {

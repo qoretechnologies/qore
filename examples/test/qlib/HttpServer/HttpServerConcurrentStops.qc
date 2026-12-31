@@ -21,9 +21,9 @@
     SOFTWARE.
 */
 
-# The cases of the HttpServerConcurrentStops-<n>.qtest tests: stops of a server and of its listeners that run at the same
-# time, also in a request that the stops wait for (qore#7692, qore#10345).  Each test runs the cases of one execution
-# mode, and together they run every case (see addPartCase())
+# The cases of the HttpServerConcurrentStops-<n>.qtest tests: stops of a server and of its listeners that run at the
+# same time, also in a request that the stops wait for (qore#7692, qore#10345).  Each test runs the cases of one
+# execution mode, and together they run every case (see addPartCase())
 
 class HttpServerConcurrentStopsBase inherits QUnit::Test {
     private {
@@ -40,6 +40,7 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
                 {"proto": "h1", "call": "own"},
                 {"proto": "h1", "call": "server"},
                 {"proto": "h2", "call": "stopListenerID"},
+                {"proto": "h3", "call": "stopListenerID"},
             )) {
                 string label = sprintf("%s: %s in a request during %s", i.proto, i.call, stop);
                 addPartCase(1, "ast: " + label, \requestTest(), ("ast", i.proto, stop, i.call));
@@ -60,6 +61,30 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
         addPartCase(2, "ir: stop notifications that stop the other listeners", \notificationTest(), "ir");
         addPartCase(3, "jit: stop notifications that stop the other listeners", \notificationTest(), "jit");
         addPartCase(4, "tiered: stop notifications that stop the other listeners", \notificationTest(), "tiered");
+        foreach string stop in (("release", "delete")) {
+            string label = "HttpListener::stop() ends in the server's destructor after a " + stop;
+            addPartCase(1, "ast: " + label, \directTest(), ("ast", stop));
+            addPartCase(2, "ir: " + label, \directTest(), ("ir", stop));
+            addPartCase(3, "jit: " + label, \directTest(), ("jit", stop));
+            addPartCase(4, "tiered: " + label, \directTest(), ("tiered", stop));
+        }
+        foreach hash<auto> i in ((
+            {"name": "a listener is deleted while its stop runs", "call": \deletedTest()},
+            {"name": "the server stops a listener that stopListenerID() did not stop", "call": \cancelledTest()},
+            {"name": "the server is released while a listener with a QUIC listener stops", "call": \releaseTest()},
+        )) {
+            addPartCase(1, "ast: " + i.name, i.call, "ast");
+            addPartCase(2, "ir: " + i.name, i.call, "ir");
+            addPartCase(3, "jit: " + i.name, i.call, "jit");
+            addPartCase(4, "tiered: " + i.name, i.call, "tiered");
+        }
+        foreach string order in (("first", "second")) {
+            string label = sprintf("the server and its %s listener are stopped in requests", order);
+            addPartCase(1, "ast: " + label, \crossTest(), ("ast", order));
+            addPartCase(2, "ir: " + label, \crossTest(), ("ir", order));
+            addPartCase(3, "jit: " + label, \crossTest(), ("jit", order));
+            addPartCase(4, "tiered: " + label, \crossTest(), ("tiered", order));
+        }
         foreach string how in (("listener", "partner")) {
             string label = how + ": stopListenerID() returns when the listener has been removed";
             addPartCase(1, "ast: " + label, \removedTest(), ("ast", how));
@@ -91,6 +116,38 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
     private notificationTest(string mode) {
         hash<ExecModeHarness::ModeRunResult> r = runWorker(mode, "notification");
         assertEq(strmul("notification: returned\n", 3) + "server: returned\nlisteners: 0\n", r.stdout);
+        assertEq("", r.stderr);
+        assertEq(0, r.rc, "the exit status of the worker");
+    }
+
+    private directTest(string mode, string stop) {
+        hash<ExecModeHarness::ModeRunResult> r = runWorker(mode, "direct", stop);
+        assertEq("listener: returned\nserver: returned\n", r.stdout);
+        assertEq("", r.stderr);
+        assertEq(0, r.rc, "the exit status of the worker");
+    }
+
+    private deletedTest(string mode) {
+        check(runWorker(mode, "deleted"), "getListeners(): returned: 1,2\nlast listener: stopped\nserver: returned\n"
+            "listeners: 0\n");
+    }
+
+    private cancelledTest(string mode) {
+        check(runWorker(mode, "cancelled"), "listener: not stopped\nserver: returned\nlisteners: 0\n");
+    }
+
+    private releaseTest(string mode) {
+        check(runWorker(mode, "release"), "server: returned\n");
+    }
+
+    private crossTest(string mode, string order) {
+        check(runWorker(mode, "cross", order), "the request that stops the listener: returned\n"
+            "the request that stops the server: returned\nlisteners: 0\n");
+    }
+
+    #! checks the output of a worker, which writes nothing to stderr and ends without error
+    private check(hash<ExecModeHarness::ModeRunResult> r, string expected) {
+        assertEq(expected, r.stdout);
         assertEq("", r.stderr);
         assertEq(0, r.rc, "the exit status of the worker");
     }
