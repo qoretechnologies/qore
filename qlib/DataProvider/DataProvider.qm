@@ -132,6 +132,7 @@ module DataProvider {
                             "through, non-matching records are dropped",
                         "type": AbstractDataProviderTypeMap."*bool",
                         "server_expression_handling": True,
+                        "exclusive_with": ("dpql_where",),
                     },
                     "dpql_where": <DataProviderOptionInfo>{
                         "display_name": "DPQL filter",
@@ -143,6 +144,7 @@ module DataProvider {
                         # DPQL text is data: expanding templates in it would break its own template references
                         # and escapes
                         "supports_expressions": False,
+                        "exclusive_with": ("where_cond",),
                     },
                 }, {
                     "loc": "constructor",
