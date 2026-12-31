@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.14";
+    version = "2.14.1";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -269,6 +269,9 @@ module SalesforceRestDataProvider {
     because dynamic children are exposed only when this provider was constructed from a connection.
 
     @section salesforcerestdataprovider_relnotes Release Notes
+
+    @subsection salesforcerestdataprovider_v2_14_1 SalesforceRestDataProvider v2.14.1
+    - the symbol of the expression "not in" is \c not-in, so that it can be used in DPQL; its name is still \c "not in"
 
     @subsection salesforcerestdataprovider_v2_14 SalesforceRestDataProvider v2.14
     - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)

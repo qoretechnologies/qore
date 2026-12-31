@@ -504,7 +504,7 @@ namespace Init {
 public namespace Util {
 #! Message information for display to the user
 public hashdecl UiMessageInfo {
-    #! Optional stable producer identity; required for translated connection-scheme messages
+    #! Optional stable producer identity; required for translated messages of connection schemes and action options
     /** This identity is independent of the message's text and position in a list. */
     *string presentation_id;
 

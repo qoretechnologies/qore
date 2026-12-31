@@ -8461,6 +8461,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 if (info.attr.element_ref_data.val()) {
                     i.value.element_ref_data = info.attr.element_ref_data;
                 }
+                if (info.attr.default_ref_data.val()) {
+                    i.value.default_ref_data = info.attr.default_ref_data;
+                }
                 if (info.attr.required) {
                     i.value.required = True;
                 }
@@ -8585,28 +8588,23 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (!exists i.value.required && info.type.isMandatory()) {
                 i.value.required = True;
             }
-            if (i.value instanceof hash<DataProviderOptionInfo>) {
-                info += i.value{"default_value", "required", "sensitive", "example_value", "remote_default_value",
-                    "ref_data",
-                    "element_ref_data", "preselected", "required_groups", "exclusive_with",
-                    "depends_on", "has_dependents", "on_change", "metadata", "messages", "icon", "image",
-                    "server_expression_handling", "ui_type", "input_field_names"}
-                    + additional_fields;
-            } else {
-                info += i.value{"default_value", "required", "sensitive", "example_value", "remote_default_value",
-                    "ref_data",
-                    "element_ref_data", "preselected", "required_groups", "exclusive_with",
-                    "validation_regex", "validation_regex_desc", "depends_on", "has_dependents", "on_change",
-                    "metadata", "icon",
-                    "image", "supports_templates", "supports_custom_values", "server_expression_handling",
-                    "ui_type", "input_field_names"} +
-                    additional_fields;
-                if (i.value.option_type_name
-                    && info.type.getTag("qore.external_name") != i.value.option_type_name) {
-                    info.type = info.type.copyWithTags(info.type.getTags() + {
-                        "qore.external_name": i.value.option_type_name,
-                    });
-                }
+            if (i.value.messages) {
+                # the declaration lost its type with that of the fields
+                info.messages = map cast<hash<UiMessageInfo>>($1), i.value.messages;
+            }
+            # one list for every form of a declaration: the fields are plain hashes here, also those that were declared
+            # as DataProviderOptionInfo
+            info += i.value{"default_value", "required", "sensitive", "example_value", "remote_default_value",
+                "ref_data", "element_ref_data", "default_ref_data", "preselected", "required_groups",
+                "exclusive_with", "validation_regex", "validation_regex_desc", "depends_on", "has_dependents",
+                "on_change", "metadata", "icon", "image", "readonly", "disabled", "supports_templates",
+                "supports_custom_values", "server_expression_handling", "ui_type", "input_field_names"}
+                + additional_fields;
+            if (i.value.option_type_name
+                && info.type.getTag("qore.external_name") != i.value.option_type_name) {
+                info.type = info.type.copyWithTags(info.type.getTags() + {
+                    "qore.external_name": i.value.option_type_name,
+                });
             }
             # an option without a value for supports_expressions keeps the default (True)
             if (exists i.value.supports_expressions && !additional_fields.hasKey("supports_expressions")) {

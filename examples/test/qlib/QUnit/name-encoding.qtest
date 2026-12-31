@@ -1,0 +1,159 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the test with the names runs in child processes of its own binary in the default mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%try-module xml
+%define NO_XML
+%endtry
+
+%exec-class NameEncodingTest
+
+#! Tests the output of QUnit for names, reasons and values that are not valid in their encoding, and for valid ones
+/** The test with these names runs in a qore process of its own.  Its output is compared as binary data, as output that
+    has invalid text is not valid itself.
+*/
+class NameEncodingTest inherits QUnit::Test {
+    private {
+        const Script = "%modern
+%requires QUNIT_PATH
+%exec-class NamedTest
+class NamedTest inherits QUnit::Test {
+    private {
+        # a byte that begins a character of two bytes, and one that cannot be its second one
+        const Bad = force_encoding(binary_to_string(<c328>), \"UTF-8\");
+        # names that cannot be converted to the encoding of the output
+        const BadAscii = force_encoding(binary_to_string(<61e9>), \"US-ASCII\");
+        const BadUtf16 = force_encoding(binary_to_string(<d8000041>), \"UTF-16BE\");
+    }
+    constructor() : Test(\"NamedTest\", \"1.0\", \\ARGV) {
+        addTestCase(\"names\", \\names());
+        addTestCase(\"case \" + Bad, \\failName());
+        addTestCase(\"été ステップ\", \\failValidName());
+        addTestCase(\"value\", \\failValue());
+        addTestCase(\"US-ASCII\", \\failNamed(), BadAscii);
+        addTestCase(\"UTF-16\", \\failNamed(), BadUtf16);
+        addTestCase(\"skip\", \\skip());
+        set_return_value(main());
+    }
+    names() {
+        assertEq(1, 1, \"ok \" + Bad);
+        assertEq(1, 1, \"été ステップの例\");
+        assertEq(1, 1, BadAscii);
+        assertEq(1, 1, BadUtf16);
+        assertSkip(\"omitted \" + Bad);
+    }
+    failNamed(string name) {
+        assertEq(1, 2, name);
+    }
+    failName() {
+        assertEq(1, 2, \"failed \" + Bad);
+    }
+    failValidName() {
+        assertEq(1, 2, \"été ステップの例\");
+    }
+    failValue() {
+        assertEq(\"text\", \"value \" + Bad);
+    }
+    skip() {
+        testSkip(\"reason \" + Bad);
+    }
+}
+";
+        const Bad = <c328>;
+        FsUtil::TmpDir tmp_dir("qunit-name-encoding-");
+        string path;
+    }
+
+    constructor() : Test("name encoding", "1.0", \ARGV) {
+        path = tmp_dir.path + "/named.qtest";
+        File f("UTF-8");
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(replace(Script, "QUNIT_PATH", get_module_hash().QUnit.filename));
+        f.close();
+        addTestCase("names of assertions", \assertionNames());
+        addTestCase("names, reasons and values in the reports", \reports());
+        addTestCase("junit report", \junitReport());
+        set_return_value(main());
+    }
+
+    assertionNames() {
+        # the names of assertions that succeed or are skipped are shown only with verbosity 2 and more
+        list<binary> lines = (
+            binary("+ OK: \"NamedTest\" assertion \"ok <c3>(\"\n"),
+            binary("+ OK: \"NamedTest\" assertion \"été ステップの例\"\n"),
+            binary("+ OK: \"NamedTest\" assertion \"a<e9>\"\n"),
+            binary("+ OK: \"NamedTest\" assertion \"<d8><00><00>A\"\n"),
+            binary("+ SKIP: \"NamedTest\" assertion \"omitted <c3>(\"\n"),
+        );
+        foreach *string args in ((NOTHING, "-v", "-vv")) {
+            hash<auto> res = runTest(args);
+            foreach binary line in (lines) {
+                assertEq(args === "-vv", has(res, line), sprintf("args %y line %d", args, $#));
+            }
+        }
+    }
+
+    reports() {
+        foreach *string args in ((NOTHING, "-v", "-vv")) {
+            hash<auto> res = runTest(args);
+            string label = sprintf("args %y", args);
+            # five test cases fail, none ends with an error, and those after them still run
+            assertEq(5, res.rc, label);
+            assertTrue(has(res, binary("\nRan 7 test cases, 1 succeeded, 5 failed, 1 skipped (")), label);
+            # the names of failed assertions and of test cases, and the reason of a skip, are given as they are
+            assertTrue(has(res, binary("FAILURE: case ") + Bad + binary(": 1 assertion")), label);
+            assertTrue(has(res, binary("Assertion \"failed ") + Bad + binary("\" failure at ")), label);
+            assertTrue(has(res, binary("FAILURE: été ステップ: 1 assertion")), label);
+            assertTrue(has(res, binary("Assertion \"été ステップの例\" failure at ")), label);
+            assertTrue(has(res, binary("(reason ") + Bad + binary(")\n")), label);
+            # names that cannot be converted are given as the text of their bytes
+            assertTrue(has(res, binary("Assertion \"a<e9>\" failure at ")), label);
+            assertTrue(has(res, binary("Assertion \"<d8><00><00>A\" failure at ")), label);
+            # the values of a failed comparison
+            assertTrue(has(res, binary("Expected: \"text\" (UTF-8 size 4)")), label);
+            assertTrue(has(res, binary("Actual: \"value ") + Bad + binary("\" (UTF-8 size 8)")), label);
+        }
+    }
+
+    junitReport() {
+%ifdef NO_XML
+        testSkip("the xml module is not available");
+%else
+        hash<auto> res = runTest("--format=junit");
+        assertEq(5, res.rc);
+        hash<auto> suite = parse_xml(force_encoding(res.out, "UTF-8")).testsuites.testsuite;
+        assertEq(("names", "case <c3>(", "été ステップ", "value", "US-ASCII", "UTF-16", "skip"),
+            map $1."^attributes^".name, suite.testcase);
+        assertTrue(exists suite.testcase[1].failure);
+        assertTrue(exists suite.testcase[6].skipped);
+%endif
+    }
+
+    private bool has(hash<auto> res, binary text) {
+        return binary(res.out).find(text) >= 0;
+    }
+
+    private hash<auto> runTest(*string args) {
+        string cmd;
+        # the library path is set again because a shell can remove it from its environment (macOS)
+        foreach string var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") {
+            if (ENV{var}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                cmd += sprintf("%s='%s' ", var, ENV{var});
+            }
+        }
+        # only the standard output is read: it is the junit report with --format=junit
+        cmd += sprintf("'%s' --charset=UTF-8 '%s' %s", TestInterpreter::qore_interpreter(), path, args ?? "");
+        int rc;
+        string out = backquote(cmd, \rc);
+        return {"rc": rc, "out": out};
+    }
+}

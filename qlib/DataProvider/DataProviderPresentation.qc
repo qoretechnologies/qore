@@ -68,6 +68,14 @@ public class DataProviderPresentation {
         */
         const PresentationFields = ("display_name", "short_desc", "desc", "validation_regex_desc");
 
+        #! The members of the messages of an action option that are presentation text
+        /** A message (@ref Util::UiMessageInfo "UiMessageInfo") is translated if it has a \c presentation_id; see
+            @ref optionUiMessageId()
+
+            @since %DataProvider 3.76
+        */
+        const UiMessagePresentationFields = ("title", "content");
+
         #! The documentation (Doxygen) commands that are not allowed in presentation texts
         /** A presentation text is shown as plain text or Markdown by a user interface, which shows a documentation
             command such as <tt>\@ref Class "Class"</tt> verbatim.  @ref findDocumentationMarkup() finds these
@@ -321,6 +329,31 @@ public class DataProviderPresentation {
         return "app." + identitySegment(app) + ".action."
             + identitySegment(action) + ".option."
             + identitySegment(option) + "." + field;
+    }
+
+    #! Returns a stable presentation message id for a text of a message that a form shows with an action option
+    /** @param app exact technical app identifier
+        @param action exact technical action identifier
+        @param option exact technical option identifier
+        @param presentation_id the \c presentation_id of the message (@ref Util::UiMessageInfo "UiMessageInfo"),
+            unique among the messages of the option
+        @param field one of @ref UiMessagePresentationFields
+        @return stable symbolic message id
+
+        @throw DATA-PROVIDER-PRESENTATION-ERROR if an identity is empty or \a field is unsupported
+
+        @since %DataProvider 3.76
+    */
+    static string optionUiMessageId(string app, string action, string option,
+            string presentation_id, string field) {
+        if (!inlist(field, UiMessagePresentationFields)) {
+            throw "DATA-PROVIDER-PRESENTATION-ERROR",
+                sprintf("unsupported presentation field %y of a message", field);
+        }
+        return "app." + identitySegment(app) + ".action."
+            + identitySegment(action) + ".option."
+            + identitySegment(option) + ".message."
+            + identitySegment(presentation_id) + "." + field;
     }
 
     #! Returns a stable presentation message id for a field nested in an action option's type
@@ -593,7 +626,9 @@ public class DataProviderPresentation {
         The members of @ref PresentationFields are extracted from the app, its
         actions, their options and path variables, the allowed values of the
         options, and the fields reachable through the options' types, with
-        their allowed values. The Qore app also owns the built-in expression registry texts,
+        their allowed values. The members of @ref UiMessagePresentationFields
+        are extracted from the messages of the options that have a
+        \c presentation_id. The Qore app also owns the built-in expression registry texts,
         including the metadata of optional operators.
 
         @param app provider app metadata
@@ -923,8 +958,8 @@ string desc = DataProviderPresentation::describeMessageId(
         while (i < parts.size()) {
             string part = parts[i];
             if (i + 1 < parts.size()
-                    && inlist(part, ("app", "action", "option", "union", "field", "type", "allowed-value",
-                        "element-allowed-value", "expression", "expression-group"))) {
+                    && inlist(part, ("app", "action", "option", "union", "field", "type", "message",
+                        "allowed-value", "element-allowed-value", "expression", "expression-group"))) {
                 # a segment that does not decode is shown as it is
                 string value = parts[i + 1];
                 try {
@@ -1054,6 +1089,20 @@ string desc = DataProviderPresentation::describeMessageId(
                     return optionMessageId(catalog_app, action.action,
                         option_name, field);
                 });
+            if (option.messages.typeCode() == NT_LIST) {
+                foreach hash<auto> message in (option.messages) {
+                    # a message without an identity is shown in the language of its producer
+                    if (!message.presentation_id.val()) {
+                        continue;
+                    }
+                    string presentation_id = message.presentation_id;
+                    addRecordMessages(\messages, message,
+                        *string sub (string field) {
+                            return optionUiMessageId(catalog_app, action.action,
+                                option_name, presentation_id, field);
+                        }, UiMessagePresentationFields);
+                }
+            }
             foreach string allowed_values_key in (
                     ("allowed_values", "element_allowed_values")) {
                 if (option{allowed_values_key}.typeCode() != NT_LIST) {
@@ -1213,7 +1262,8 @@ string desc = DataProviderPresentation::describeMessageId(
     }
 
     private static addRecordMessages(reference<hash<auto>> messages,
-            hash<auto> record, code<*string(string)> id_builder) {
+            hash<auto> record, code<*string(string)> id_builder,
+            list<string> fields = PresentationFields) {
         # Keep optional presentation-field discovery independent of the
         # producer's hashdecl.  Some valid records intentionally declare only
         # a subset of these fields.
@@ -1221,7 +1271,7 @@ string desc = DataProviderPresentation::describeMessageId(
         foreach hash<auto> entry in (record.pairIterator()) {
             presentation{entry.key} = entry.value;
         }
-        foreach string field in (PresentationFields) {
+        foreach string field in (fields) {
             if (presentation{field}.typeCode() != NT_STRING
                     || !presentation{field}.toString().val()) {
                 continue;
@@ -1836,7 +1886,12 @@ public class DataProviderPresentationCatalog {
     }
 
     #! Projects localized action-option presentation while preserving option identity
-    /** @param app provider application metadata
+    /** The \c title and \c content of the option's messages that have a \c presentation_id are projected in the same
+        way, and each of these messages has its own producer provenance; the option is marked with
+        \c presentation_incomplete if a message has no translation.  A message without a \c presentation_id keeps its
+        text, and its \c presentation_language is the language of its producer.
+
+        @param app provider application metadata
         @param action provider action metadata
         @param option_name exact technical option identifier
         @param option provider option metadata
@@ -1849,12 +1904,40 @@ public class DataProviderPresentationCatalog {
             string option_name, hash<auto> option) {
         string catalog_app =
             DataProviderPresentation::actionCatalogApp(app, action);
-        return project(option, option_name,
-            DataProviderPresentation::actionSourceLocale(app, action),
+        string source_locale = DataProviderPresentation::actionSourceLocale(app, action);
+        hash<auto> rv = project(option, option_name, source_locale,
             string sub (string field) {
                 return DataProviderPresentation::optionMessageId(catalog_app,
                     action.action, option_name, field);
             });
+        # read from the open copy, as a typed option can have no member for messages
+        if (rv.messages.typeCode() != NT_LIST) {
+            return rv;
+        }
+        list<hash<auto>> messages = ();
+        foreach hash<auto> message in (rv.messages) {
+            if (!message.presentation_id.val()) {
+                hash<auto!> unidentified = {};
+                foreach hash<auto> entry in (message.pairIterator()) {
+                    unidentified{entry.key} = entry.value;
+                }
+                unidentified.presentation_language = source_locale;
+                push messages, unidentified;
+                continue;
+            }
+            string presentation_id = message.presentation_id;
+            hash<auto> projected = project(message, presentation_id, source_locale,
+                string sub (string field) {
+                    return DataProviderPresentation::optionUiMessageId(catalog_app, action.action, option_name,
+                        presentation_id, field);
+                }, DataProviderPresentation::UiMessagePresentationFields);
+            if (projected.presentation_incomplete) {
+                rv.presentation_incomplete = True;
+            }
+            push messages, projected;
+        }
+        rv.messages = messages;
+        return rv;
     }
 
     #! Projects a localized field nested directly below an action option
@@ -2048,7 +2131,8 @@ public class DataProviderPresentationCatalog {
     }
 
     private hash<auto> project(hash<auto> source, string technical_identity,
-            string source_locale, code<*string(string)> id_builder) {
+            string source_locale, code<*string(string)> id_builder,
+            list<string> fields = DataProviderPresentation::PresentationFields) {
         # Copy into an open hash so typed provider records and uniform
         # producer hashes can carry projection metadata without weakening
         # their authoritative source types.
@@ -2063,7 +2147,7 @@ public class DataProviderPresentationCatalog {
 
         # read the members from the open copy: a typed record has only the members of its hashdecl, and each
         # iteration replaces only the member that it has read
-        foreach string field in (DataProviderPresentation::PresentationFields) {
+        foreach string field in (fields) {
             if (rv{field}.typeCode() != NT_STRING) {
                 continue;
             }
