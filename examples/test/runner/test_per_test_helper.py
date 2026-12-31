@@ -79,6 +79,73 @@ class PerTestHelperHelpAndStaticTest(unittest.TestCase):
         self.assertNotRegex(code, r"\btest_has_mark\b")
         self.assertNotRegex(code, r"\bps\b[^\n]*-o\s+command=")
 
+    def test_helper_kill_group_noop_after_child_reaped_and_signals_blocked(self):
+        # Verify (1) kill_group() and on_signal() do nothing once child_reaped is True (with os.killpg/os.kill
+        # replaced by a recorder so no real signal is ever sent), (2) forwarded signals are blocked and
+        # child_reaped is set before the final os.waitpid(child_pid, 0), and (3) the fallback waitpid loop sets
+        # child_reaped before cleanup runs.
+        script_text = RUN_TESTS.read_text()
+        m = re.search(r"^TEST_HELPER_SCRIPT='\n(.*?)\n'$", script_text, re.M | re.S)
+        self.assertIsNotNone(m, "TEST_HELPER_SCRIPT not found in run_tests.sh")
+        helper_src = m.group(1)
+
+        # Extract the exact child_reaped / kill_group / on_signal definitions from TEST_HELPER_SCRIPT.
+        m_defs = re.search(
+            r"^(child_reaped = False\n.*?^def on_signal\(signum, _frame\):\n(?:    [^\n]*\n)+)",
+            helper_src, re.M | re.S,
+        )
+        self.assertIsNotNone(m_defs, "kill_group / on_signal definitions not found in TEST_HELPER_SCRIPT")
+
+        calls = []
+
+        class FakeOs:
+            @staticmethod
+            def killpg(pgid, sig):
+                calls.append(("killpg", pgid, sig))
+
+            @staticmethod
+            def kill(pid, sig):
+                calls.append(("kill", pid, sig))
+
+            @staticmethod
+            def getppid():
+                return 99999
+
+        ns = {
+            "os": FakeOs,
+            "signal": signal,
+            "IS_LINUX": False,
+            "shell_pid": 99999,
+            "child_pid": 424242,
+        }
+        exec(compile(m_defs.group(1), "TEST_HELPER_SCRIPT", "exec"), ns)
+
+        # Before child_reaped is set, kill_group() signals child_pid's process group.
+        ns["kill_group"](signal.SIGTERM)
+        self.assertEqual([("killpg", 424242, signal.SIGTERM)], calls)
+
+        # Once child_reaped is True, neither kill_group() nor on_signal() sends any signal.
+        calls.clear()
+        ns["child_reaped"] = True
+        ns["kill_group"](signal.SIGKILL)
+        ns["on_signal"](signal.SIGTERM, None)
+        ns["IS_LINUX"] = True
+        ns["shell_pid"] = 1
+        ns["on_signal"](signal.SIGHUP, None)
+        self.assertEqual([], calls, "kill_group() / on_signal() must not signal after child_reaped is True")
+
+        # Structural checks: SIG_BLOCK + child_reaped = True precede the final os.waitpid(child_pid, 0),
+        # and the fallback waitpid loop sets child_reaped = True before cleanup's kill_group(SIGKILL).
+        final_idx = helper_src.index("_, child_status = os.waitpid(child_pid, 0)")
+        block_idx = helper_src.rindex("signal.pthread_sigmask(signal.SIG_BLOCK, fwd_sigs)", 0, final_idx)
+        reaped_idx = helper_src.rindex("child_reaped = True", 0, final_idx)
+        self.assertLess(block_idx, final_idx)
+        self.assertLess(reaped_idx, final_idx)
+
+        fallback_idx = helper_src.index("p, st = os.waitpid(child_pid, 0)")
+        cleanup_idx = helper_src.index("if suppress_report:")
+        self.assertIn("child_reaped = True", helper_src[fallback_idx:cleanup_idx])
+
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs tests through the helper with a timeout command")
 class PerTestHelperBehaviorTest(unittest.TestCase):
@@ -552,6 +619,132 @@ class PerTestHelperBehaviorTest(unittest.TestCase):
             self.assertEqual(0, res.returncode, res.output)
             self.assertIn("fallback-ok", res.output)
             self.assertIn("per-test subreaper helper unavailable", res.output)
+
+    @unittest.skipUnless(IS_LINUX, "Linux interrupted missing helper-done check")
+    def test_interrupted_run_missing_helper_done_reports_only_after_test_start(self):
+        # When the per-test helper dies during an interrupted run after starting the test (test-pid is non-empty and
+        # helper-done is missing after wait $test_pid), runner_signaled() prints the normal-path failure message
+        # without signaling the reaped test_group.  When the helper dies before writing test-pid (no test ran), the
+        # failure message must not be printed.
+        with tempfile.TemporaryDirectory(prefix="qore-helper-int-dead-") as directory:
+            tree = RunnerTree(directory)
+            helper_pid_file = tree.root / "helper.pid"
+            trap_report = tree.root / "trap.state"
+            # Test ignores SIGTERM, records the helper PID (os.getppid()), and waits so the harness can interrupt
+            # run_tests.sh and then SIGKILL the helper while runner_signaled() is in wait $test_pid.
+            tree.add_test("hang_for_helper_kill.qtest", f"""\
+                import os, signal, time
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                tmp = {str(helper_pid_file) + '.tmp'!r}
+                with open(tmp, 'w') as f:
+                    f.write(str(os.getppid()) + '\\n')
+                os.replace(tmp, {str(helper_pid_file)!r})
+                time.sleep(60)
+                """)
+            env = tree.env(
+                QORE_TEST_RUNNER_TRAP_REPORT=str(trap_report),
+                QORE_TEST_ALLOW_BUILD_MISMATCH="1",
+            )
+            runner = start_in_session(
+                ["sh", str(RUN_TESTS)], cwd=tree.root, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            self.addCleanup(runner.stdout.close)
+            self.addCleanup(end_session, runner)
+            try:
+                deadline = time.monotonic() + 15
+                while not helper_pid_file.is_file() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(helper_pid_file.is_file(), "test did not write helper.pid")
+                helper_pid = int(helper_pid_file.read_text().strip())
+
+                # Interrupt run_tests.sh and wait until runner_signaled() reports it is waiting on $test_pid.
+                runner.send_signal(signal.SIGTERM)
+                deadline = time.monotonic() + 15
+                while (not trap_report.is_file() or "waiting" not in trap_report.read_text()) \
+                        and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(trap_report.is_file() and "waiting" in trap_report.read_text(),
+                                "runner_signaled() did not enter wait")
+
+                # Kill the helper abruptly so helper-done is never written.
+                try:
+                    os.kill(helper_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                out, _ = runner.communicate(timeout=20)
+            finally:
+                if runner.poll() is None:
+                    end_session(runner)
+
+            failure_msg = (
+                "*** FAILURE: the per-test helper did not finish cleanup (it was killed or aborted); "
+                "processes the test started may still be running ***"
+            )
+            self.assertIn(failure_msg, out)
+            self.assertNotEqual(0, runner.returncode, out)
+
+            # Verify runner_signaled() does NOT print the failure message when test-pid is missing or empty
+            # (interrupted while the helper was still starting, before any test ran), in both the post-wait
+            # (test_pid empty, test_group set) and active-wait (test_pid live) paths.
+            script_text = RUN_TESTS.read_text()
+            m_sig = re.search(r"^(runner_signaled\(\) \{.*?^\})", script_text, re.M | re.S)
+            self.assertIsNotNone(m_sig, "runner_signaled() not found in run_tests.sh")
+            ev_missing = tree.root / "ev-missing"
+            ev_empty = tree.root / "ev-empty"
+            ev_started = tree.root / "ev-started"
+            ev_missing.mkdir()
+            ev_empty.mkdir()
+            ev_started.mkdir()
+            (ev_empty / "test-pid").write_text("")
+            (ev_started / "test-pid").write_text("12345\n")
+
+            def run_trap_case(ev_dir: Path, live_pid: bool) -> subprocess.CompletedProcess:
+                lines = [
+                    "TEST_HELPER_TOOL=python3",
+                    "PLAIN_TIMEOUT=0",
+                    "MEASURE_TIME=0",
+                    "TIMEOUT_CMD=timeout",
+                    "TEST_INTERRUPT_WAIT=1",
+                    f"TEST_EVENT_DIR={str(ev_dir)!r}",
+                    "test_starting=0",
+                    "watchdog_starting=0",
+                    "watchdog_pid=",
+                    "QORE_TEST_RUNNER_TRAP_REPORT=",
+                    "end_test_survivors() { :; }",
+                    "end_test_group() { echo UNEXPECTED_GROUP_KILL; }",
+                    "signal_test_group() { :; }",
+                    "test_is_shell_child() { return 1; }",
+                    "remove_runner_files() { :; }",
+                    m_sig.group(1),
+                ]
+                if live_pid:
+                    lines.extend([
+                        "sh -c 'exit 0' &",
+                        "test_pid=$!",
+                        "test_group=$test_pid",
+                    ])
+                else:
+                    lines.extend([
+                        "test_pid=",
+                        "test_group=99999",
+                    ])
+                lines.append("runner_signaled TERM 15 job")
+                return subprocess.run(["sh", "-c", "\n".join(lines)], capture_output=True, text=True, timeout=15)
+
+            for ev_dir in (ev_missing, ev_empty):
+                for live_pid in (False, True):
+                    res_no_start = run_trap_case(ev_dir, live_pid)
+                    self.assertEqual(143, res_no_start.returncode, res_no_start.stderr)
+                    self.assertNotIn(failure_msg, res_no_start.stdout)
+                    self.assertNotIn("UNEXPECTED_GROUP_KILL", res_no_start.stdout)
+
+            # Control: when test-pid is non-empty and helper-done is absent, both paths emit the message.
+            for live_pid in (False, True):
+                res_started = run_trap_case(ev_started, live_pid)
+                self.assertEqual(143, res_started.returncode, res_started.stderr)
+                self.assertIn(failure_msg, res_started.stdout)
+                self.assertNotIn("UNEXPECTED_GROUP_KILL", res_started.stdout)
 
 
 if __name__ == "__main__":
