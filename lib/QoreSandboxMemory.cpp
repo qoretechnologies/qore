@@ -35,6 +35,7 @@
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_thread_intern.h"
@@ -133,6 +134,13 @@ static void qore_sb_flag_over_limit() {
     int tid = q_gettid();
     if (tid > 0 && tid < MAX_QORE_THREADS) {
         thread_list.requestSandboxLimitSelf(tid);
+    }
+}
+
+void qore_sb_recheck_intern() {
+    if (qore_sb_mem.charge->findOverLimit()) {
+        // what the thread has borrowed and not used is taken off when the limit is checked (qore_sb_find_over_limit())
+        qore_sb_flag_over_limit();
     }
 }
 
@@ -289,13 +297,26 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
 }
 
 void qore_sb_count_refusal() {
-    if (const QoreSandboxCharge* charge = qore_sb_mem.charge) {
-        for (QoreSandboxMemoryAccount* account : charge->accounts) {
-            if (account->limit.load(std::memory_order_relaxed) > 0) {
-                account->refusals.fetch_add(1, std::memory_order_relaxed);
-                return;
-            }
+    const QoreSandboxCharge* charge = qore_sb_mem.charge;
+    if (!charge) {
+        return;
+    }
+    // of nested sandboxes, the request fails because of the one with the least memory left
+    QoreSandboxMemoryAccount* tightest = nullptr;
+    int64_t least = 0;
+    for (QoreSandboxMemoryAccount* account : charge->accounts) {
+        int64_t limit = account->limit.load(std::memory_order_relaxed);
+        if (limit <= 0) {
+            continue;
         }
+        int64_t left = limit - account->used.load(std::memory_order_relaxed);
+        if (!tightest || left < least) {
+            tightest = account;
+            least = left;
+        }
+    }
+    if (tightest) {
+        tightest->refusals.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -374,6 +395,68 @@ void qore_sb_binary_free(const void* node, size_t size) {
     (void)size;
     if (entry.size) {
         qore_sb_release(entry.charge, entry.size);
+    }
+}
+
+// serializes the threads that take the same string at the same time; every other change of a string's charge is made by
+// the only holder of a reference to it.  A leaf lock: no other lock is taken while it is held
+static QoreNeverDestroyed<std::mutex> sb_adopt_lock_storage;
+static std::mutex& sb_adopt_lock = sb_adopt_lock_storage.value;
+static QoreNeverDestroyed<QoreForkStdMutex> sb_adopt_fork_handler{sb_adopt_lock, QFLR_LEAF, "sandbox_adopted_strings"};
+
+static void sb_adopt_string(const QoreStringNode* node) {
+    const qore_string_private* str = qore_string_private::get(*node);
+    // a view has no storage of its own: it holds that of its parent
+    while (str->view_parent) {
+        str = qore_string_private::get(*str->view_parent);
+    }
+    QoreSandboxChargeRecord& record = const_cast<qore_string_private*>(str)->sb;
+    QoreSandboxCharge* current = qore_sb_mem.charge;
+    size_t size = str->allocated;
+    {
+        std::lock_guard<std::mutex> lock(sb_adopt_lock);
+        if (record.charge || !size) {
+            return;
+        }
+        record.charge = current;
+        record.charged = size;
+    }
+    qore_sb_charge(current, size);
+}
+
+static void sb_adopt_value(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_STRING:
+            // a short string is stored in the value itself
+            if (v.hasNode()) {
+                sb_adopt_string(v.get<const QoreStringNode>());
+            }
+            break;
+        case NT_BINARY:
+            qore_sb_adopt_binary(*v.get<const BinaryNode>());
+            break;
+    }
+}
+
+void qore_sb_adopt_intern(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_HASH: {
+            ConstHashIterator i(v.get<const QoreHashNode>());
+            while (i.next()) {
+                sb_adopt_value(i.get());
+            }
+            break;
+        }
+        case NT_LIST: {
+            ConstListIterator i(v.get<const QoreListNode>());
+            while (i.next()) {
+                sb_adopt_value(i.getValue());
+            }
+            break;
+        }
+        default:
+            sb_adopt_value(v);
+            break;
     }
 }
 

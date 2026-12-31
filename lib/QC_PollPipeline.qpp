@@ -49,6 +49,7 @@
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/WebSocketFrameCodec.h"
 #include "qore/intern/ql_websocket.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 // the step type of the pipeline, for the operations of the ops class that are written outside the class
 using StepType = PollPipelinePriv::StepType;
@@ -3481,7 +3482,7 @@ nothing PollPipeline::abort() {
     @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
 */
 auto PollPipeline::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns the current pipeline result hash

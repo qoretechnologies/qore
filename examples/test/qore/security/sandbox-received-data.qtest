@@ -1,0 +1,410 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires WebSocketClient
+%requires WebSocketHandler
+
+%exec-class SandboxReceivedDataTest
+
+#! answers each message with a large one of the same type
+class LargeAnswerConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+    gotMessage(string msg) {
+        send(strmul("z", SandboxReceivedDataTest::Size));
+    }
+    gotMessage(binary msg) {
+        send(binary(strmul("z", SandboxReceivedDataTest::Size)));
+    }
+}
+
+class LargeAnswerHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new LargeAnswerConnection(self);
+    }
+}
+
+#! data read from a socket counts toward the memory limit of the sandbox (qore#10368)
+/** The data is received by the I/O thread, which serves every program; it is charged to the call that takes it.
+*/
+class SandboxReceivedDataTest inherits QUnit::Test {
+    public {
+        #! the size of the data
+        const Size = 6 * 1024 * 1024;
+    }
+
+    private {
+        #! code of a sandbox with a WebSocket client of its own
+        const ClientSource = "%modern
+%requires WebSocketClient
+our Queue q;
+our WebSocketClient c;
+hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
+    q = new Queue();
+    c = new WebSocketClient(sub (*data m) {
+        if (m) {
+            int used = sm.getMemoryUsage();
+            q.push({\"type\": m.type(), \"size\": m.size(), \"used\": used});
+        }
+    }, {\"url\": \"ws://127.0.0.1:\" + port, \"timeout\": 5m, \"connect_timeout\": 5m});
+    c.connect();
+    on_exit c.disconnect();
+    c.send(bin ? binary(\"a\") : \"a\");
+    return q.get(5m);
+}
+";
+        #! what is charged beside the data at most: a thread borrows memory in steps
+        const Spare = 512 * 1024;
+
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        Socket listener();
+        int port;
+    }
+
+    constructor() : QUnit::Test("SandboxReceivedDataTest", "1.0", \ARGV) {
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("auto sub call(code c) { return c(); }", "sandboxed");
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+
+        foreach string how in (keys getReads()) {
+            addTestCase(how + ": the data counts", \countedTest(), how);
+            addTestCase(how + ": more than the limit", \overLimitTest(), how);
+        }
+        addTestCase("HTTPClient: the body of a response, more than the limit", \clientTest());
+        addTestCase("HTTPClient: binary chunks that a receive callback keeps", \chunkTest());
+        addTestCase("messages that a WebSocket client of the sandbox receives", \webSocketTest());
+        addTestCase("a size to receive that is larger than the limit is refused first", \sizeTest());
+        addTestCase("the memory is given back after an error and after a read that times out", \errorTest());
+        addTestCase("the memory is given back after a read that is canceled", \canceledTest());
+        addTestCase("data that is given to the host counts once", \hostTest());
+        addTestCase("data that the host has received does not count", \hostDataTest());
+        addTestCase("small reads", \smallTest());
+        set_return_value(main());
+    }
+
+    #! each way to read data: what is sent, and what reads it
+    private static hash<string, hash<auto>> getReads() {
+        code raw = sub (Socket s) { s.send(strmul("z", Size)); };
+        code chunked = sub (Socket s) {
+            s.sendHTTPResponse(200, "OK", "1.1", {"Transfer-Encoding": "chunked"}, "");
+            s.send(sprintf("%x\r\n", Size) + strmul("z", Size) + "\r\n0\r\n\r\n");
+        };
+        return {
+            "recv() with a size": {"send": raw, "read": auto sub (Socket s) { return s.recv(Size, 5m); }},
+            "recvBinary() with a size": {"send": raw, "read": auto sub (Socket s) { return s.recvBinary(Size, 5m); }},
+            "readHTTPChunkedBody()": {"send": chunked, "read": auto sub (Socket s) {
+                s.readHTTPHeader(5m);
+                return s.readHTTPChunkedBody(5m);
+            }},
+            "readHTTPChunkedBodyBinary()": {"send": chunked, "read": auto sub (Socket s) {
+                s.readHTTPHeader(5m);
+                return s.readHTTPChunkedBodyBinary(5m);
+            }},
+            "readHTTPChunk()": {"send": chunked, "read": auto sub (Socket s) {
+                s.readHTTPHeader(5m);
+                return s.readHTTPChunk(5m);
+            }},
+        };
+    }
+
+    #! returns a client whose peer sends with the code
+    private Socket connected(code send) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, 5m);
+        # accepted here: a thread could get the connection of the call before, whose client did not wait for the data
+        Socket peer = listener.accept(5m);
+        background sub () {
+            try {
+                send(peer);
+                peer.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client has closed the connection
+            }
+        }();
+        return s;
+    }
+
+    #! the bytes in a value or in the body of a hash
+    private static int bytes(auto v) {
+        return v.typeCode() == NT_HASH ? v.body.size() : v.size();
+    }
+
+    countedTest(string how) {
+        hash<auto> h = getReads(){how};
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(4 * Size);
+        int before = sm.getMemoryUsage();
+        hash<auto> r = {};
+        p.callFunction("call", sub () {
+            auto v = h.read(s);
+            r.size = bytes(v);
+            r.used = sm.getMemoryUsage() - before;
+            remove v;
+            r.after = sm.getMemoryUsage() - before;
+        });
+        assertEq(Size, r.size);
+        assertGe(Size, r.used, "the data counts");
+        # a buffer can grow in steps; the data counts once
+        assertLt(2 * Size, r.used, "it does not count twice");
+        assertLt(Spare, r.after, "the memory is given back with the value");
+    }
+
+    overLimitTest(string how) {
+        hash<auto> h = getReads(){how};
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(Size / 2);
+        assertThrows("SANDBOX-MEMORY-LIMIT", sub () {
+            p.callFunction("call", sub () {
+                auto v = h.read(s);
+                # the limit is checked at the next point where the call can be canceled
+                usleep(1);
+            });
+        });
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    #! the client's I/O thread appends to a text that belongs to the call already
+    clientTest() {
+        foreach int limit in (4 * Size, Size / 2) {
+            background sub () {
+                try {
+                    Socket s = listener.accept(5m);
+                    s.readHTTPHeader(5m);
+                    s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain", "Connection": "close"},
+                        strmul("z", Size));
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client has closed the connection
+                }
+            }();
+            HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": 5m});
+            sm.setMemoryLimit(limit);
+            int size;
+            code get = sub () {
+                p.callFunction("call", sub () {
+                    string body = c.get("/");
+                    usleep(1);
+                    size = body.size();
+                });
+            };
+            if (limit > Size) {
+                get();
+                assertEq(Size, size);
+            } else {
+                assertThrows("SANDBOX-MEMORY-LIMIT", get);
+            }
+            delete c;
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    chunkTest() {
+        const int Chunk = 64 * 1024;
+        foreach int limit in (4 * Size, Size / 2) {
+            background sub () {
+                try {
+                    Socket s = listener.accept(5m);
+                    s.readHTTPHeader(5m);
+                    s.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                        "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+                    string chunk = sprintf("%x\r\n%s\r\n", Chunk, strmul("z", Chunk));
+                    for (int i = 0; i < Size / Chunk; ++i) {
+                        s.send(chunk);
+                    }
+                    s.send("0\r\n\r\n");
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client has closed the connection
+                }
+            }();
+            HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": 5m});
+            sm.setMemoryLimit(limit);
+            int size;
+            int used;
+            code get = sub () {
+                p.callFunction("call", sub () {
+                    list<binary> chunks();
+                    c.sendWithRecvCallback(sub (hash<auto> h) {
+                        if (h.data) {
+                            chunks += h.data;
+                            size += h.data.size();
+                        }
+                    }, "", "GET", "/");
+                    used = sm.getMemoryUsage();
+                });
+            };
+            if (limit > Size) {
+                get();
+                assertEq(Size, size);
+                assertGe(Size, used);
+            } else {
+                assertThrows("SANDBOX-MEMORY-LIMIT", get);
+                assertLt(Size, size);
+            }
+            delete c;
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    webSocketTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("large", new LargeAnswerHandler());
+        int ws_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        SandboxManager wsm();
+        wsm.setNetworkDefaultPolicy(True);
+        wsm.setFilesystemDefaultPolicy(True);
+        wsm.setUncontrolledApiPolicy(True);
+        wsm.setMemoryLimit(8 * Size);
+        Program wp(PO_NO_CHILD_PO_RESTRICTIONS);
+        wp.setSandboxManager(wsm);
+        wp.parse(ClientSource, "client");
+        foreach bool bin in (False, True) {
+            hash<auto> r = wp.callFunction("ask", ws_port, wsm, bin);
+            assertEq({"type": bin ? "binary" : "string", "size": Size}, r{"type", "size"});
+            assertGe(Size, r.used, r.type + ": the message counts");
+            # the buffers of the client can hold the data once more
+            assertLt(3 * Size, r.used, r.type);
+        }
+        # what the client keeps for itself is small
+        assertLt(4 * Spare, wsm.getMemoryUsage(), "the memory is given back");
+    }
+
+    sizeTest() {
+        # the peer sends nothing: the call would wait for the data otherwise
+        Queue done();
+        Socket s = connected(sub (Socket peer) { done.get(); });
+        on_exit { done.push(True); s.close(); }
+        sm.setMemoryLimit(Size / 2);
+        foreach hash<auto> i in ({"Socket::recv()": auto sub () { return s.recv(Size, 5m); },
+                "Socket::recvBinary()": auto sub () { return s.recvBinary(Size, 5m); }}.pairIterator()) {
+            assertThrows("SANDBOX-MEMORY-LIMIT", i.key, sub () { p.callFunction("call", i.value); });
+        }
+        # the host has no limit
+        assertThrows("SOCKET-TIMEOUT", sub () { s.recv(Size, 1ms); });
+    }
+
+    errorTest() {
+        hash<auto> h = getReads()."recvBinary() with a size";
+        sm.setMemoryLimit(4 * Size);
+        {
+            Socket s = connected(h.send);
+            on_exit s.close();
+            assertThrows("PLANTED", sub () {
+                p.callFunction("call", sub () {
+                    auto v = h.read(s);
+                    throw "PLANTED", sprintf("%d", v.size());
+                });
+            });
+        }
+        assertLt(Spare, sm.getMemoryUsage(), "after an error");
+        {
+            # half of the data arrives
+            Queue done();
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size / 2)); done.get(); });
+            on_exit { done.push(True); s.close(); }
+            assertThrows("SOCKET-TIMEOUT", sub () {
+                p.callFunction("call", sub () { s.recvBinary(Size, 500ms); });
+            });
+        }
+        assertLt(Spare, sm.getMemoryUsage(), "after a read that ended early");
+    }
+
+    #! the call is canceled while its second read waits for data that never comes
+    canceledTest() {
+        foreach bool bin in (False, True) {
+            Queue done();
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size / 2)); done.get(); });
+            on_exit { done.push(True); s.close(); }
+            Counter reading(1);
+            Counter canceled(1);
+            background sub () {
+                on_exit canceled.dec();
+                reading.waitForZero();
+                sm.requestInterrupt();
+            }();
+            sm.setMemoryLimit(4 * Size);
+            int first;
+            {
+                # the interrupt is for this call only, also if an assertion fails
+                on_exit {
+                    canceled.waitForZero();
+                    sm.clearInterrupt();
+                }
+                assertThrows("PROGRAM-INTERRUPTED", sub () {
+                    p.callFunction("call", sub () {
+                        auto v = s.recvBinary(Size / 4, 5m);
+                        first = v.size();
+                        reading.dec();
+                        v = bin ? s.recvBinary(Size, 5m) : s.recv(Size, 5m);
+                    });
+                });
+            }
+            assertEq(Size / 4, first);
+            assertLt(Spare, sm.getMemoryUsage(), "after a canceled read");
+            # the sandbox goes on
+            assertEq(1, p.callFunction("call", int sub () { return 1; }));
+        }
+    }
+
+    hostTest() {
+        hash<auto> h = getReads()."recvBinary() with a size";
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(4 * Size);
+        auto v = p.callFunction("call", auto sub () { return h.read(s); });
+        assertEq(Size, v.size());
+        int used = sm.getMemoryUsage();
+        assertGe(Size, used, "the sandbox has made it, and pays while it is alive");
+        assertLt(2 * Size, used);
+        # given to the sandbox again
+        int again;
+        p.callFunction("call", sub () { auto x = v; again = x.size() ? sm.getMemoryUsage() : 0; });
+        assertLt(used + Spare, again, "not charged twice");
+        remove v;
+        assertLt(Spare, sm.getMemoryUsage());
+    }
+
+    hostDataTest() {
+        hash<auto> h = getReads()."recvBinary() with a size";
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(4 * Size);
+        auto v = h.read(s);
+        int used;
+        p.callFunction("call", sub () { auto x = v; used = x.size() ? sm.getMemoryUsage() : 0; });
+        assertLt(Spare, used);
+        assertEq(Size, v.size());
+    }
+
+    smallTest() {
+        Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+        on_exit s.close();
+        # all of the data together does not fit, each piece does
+        sm.setMemoryLimit(Size / 2);
+        int total;
+        p.callFunction("call", sub () {
+            while (total < Size) {
+                total += s.recvBinary(65536, 5m).size();
+            }
+        });
+        assertEq(Size, total);
+        assertLt(Spare, sm.getMemoryUsage());
+    }
+}

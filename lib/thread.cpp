@@ -33108,6 +33108,8 @@ static int qore_cond_wait_cancellable_intern(void* cond, QoreCondBroadcastFn bro
 #endif
     int rc = wait();
     thread_list.unregisterCondWait(tid, m);
+    // memory that another thread, such as an I/O thread, charged to this thread's call during the wait
+    qore_sb_recheck();
     // woken by a request, or a request made while waking up
     if (qore_check_cancel(xsink, operation)) {
         return QORE_COND_RESULT_INTERRUPTED;

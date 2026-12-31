@@ -49,6 +49,7 @@
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_url_authority.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 // Forward declarations for QPP type references
 extern QoreClass* QC_ABSTRACTHTTPPOLLCONNECTION;
@@ -5579,7 +5580,7 @@ nothing Http1ClientPollOperationBase::setConnectTimeout(int connect_timeout_ms) 
 /** @return any output data from the inner operation
 */
 auto Http1ClientPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed

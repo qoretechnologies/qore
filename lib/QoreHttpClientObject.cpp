@@ -94,6 +94,7 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_url_authority.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10203,7 +10204,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 }
                 ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
                 ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
-                cb_arg->setKeyValue("data", cb_data, xsink);
+                cb_arg->setKeyValue("data", qore_sb_adopted(cb_data), xsink);
                 cb_arg->setKeyValue("chunked", true, xsink);
                 args->push(cb_arg.release(), xsink);
                 ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
@@ -10567,7 +10568,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         ReferenceHolder<QoreListNode> args(
                             new QoreListNode(autoTypeInfo), xsink);
                         ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
-                        cb_arg->setKeyValue("data", cb_data, xsink);
+                        cb_arg->setKeyValue("data", qore_sb_adopted(cb_data), xsink);
                         cb_arg->setKeyValue("chunked", false, xsink);
                         args->push(cb_arg.release(), xsink);
                         // See comment on the 3-space-indent sibling site below —
@@ -11142,6 +11143,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         }
     }
 
+    // an I/O thread has received the body
+    qore_sb_adopted(ans->getKeyValue("body"));
+
     // Populate info hash with response body
     if (info) {
         QoreValue bv = ans->getKeyValue("body");
@@ -11394,7 +11398,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         }
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
         ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
-        cb_arg->setKeyValue("data", cb_data, xsink);
+        cb_arg->setKeyValue("data", qore_sb_adopted(cb_data), xsink);
         cb_arg->setKeyValue("chunked", true, xsink);
         args->push(cb_arg.release(), xsink);
         ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
@@ -11439,7 +11443,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
             }
             ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
             ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
-            cb_arg->setKeyValue("data", cb_data, xsink);
+            cb_arg->setKeyValue("data", qore_sb_adopted(cb_data), xsink);
             cb_arg->setKeyValue("chunked", false, xsink);
             args->push(cb_arg.release(), xsink);
             ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);

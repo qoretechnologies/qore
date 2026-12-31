@@ -41,8 +41,10 @@
 #include <utility>
 #include <vector>
 
+class BinaryNode;
 class ExceptionSink;
 class QoreSandboxManager;
+class QoreValue;
 
 //! What a sandbox can have waiting in the queues of the async I/O controller; see QoreAsyncQueueSlot
 enum QoreAsyncQueueKind : unsigned {
@@ -496,10 +498,50 @@ DLLLOCAL int64_t qore_sb_memory_limit();
 */
 DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation);
 
-//! Counts a refusal that the caller raises itself for the innermost sandbox with a memory limit
+//! Counts a refusal that the caller raises itself for the sandbox with the least memory left of its limit
 /** See QoreSandboxMemoryAccount::refusals; qore_sb_check_alloc() and qore_sb_raise_memory_limit() count their own
 */
 DLLLOCAL void qore_sb_count_refusal();
+
+//! Marks the current thread as over a memory limit if its call is (see qore_sb_recheck())
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_recheck_intern();
+
+//! Lets the current thread's next cancellation point find a limit that other threads exceeded for its call (qore#10368)
+/** Storage that grows in another thread, such as a text that an I/O thread receives, is charged to the call that it
+    belongs to; only the thread of that call can be stopped for it, and it is not told while it waits.  Called after a
+    wait
+*/
+static inline void qore_sb_recheck() {
+    if (qore_sb_mem.charge) {
+        qore_sb_recheck_intern();
+    }
+}
+
+//! Charges the buffer of a binary value to the current thread's call, if it is not charged yet
+DLLLOCAL void qore_sb_adopt_binary(const BinaryNode& b);
+
+//! Charges the data for qore_sb_adopted()
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_intern(const QoreValue& v);
+
+//! Charges data that an I/O thread received to the current thread's call, which takes it, and returns it (qore#10368)
+/** An I/O thread serves every program, so it has no call that the data could be charged to while it arrives.
+
+    @param v a string, a binary value, or a hash or list with such values, of which one level is charged.  A value that
+    is charged already stays charged as it is, so it is never charged twice
+
+    @return \a v
+
+    Nothing is raised: as with any other storage, the next check of the limits finds an account that is over its limit
+
+    @note only for data that was received for the caller, never for a value that the host gives to a sandboxed call
+*/
+template <class T>
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE T qore_sb_adopted(T v) {
+    if (qore_sb_mem.charge) {
+        qore_sb_adopt_intern(v);
+    }
+    return v;
+}
 
 //! Returns the product of two sizes for a check, SIZE_MAX if it does not fit in a size_t
 DLLLOCAL inline size_t qore_sb_mul(size_t a, size_t b) {

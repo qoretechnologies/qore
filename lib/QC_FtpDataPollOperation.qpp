@@ -39,6 +39,7 @@
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 /** @cond INTERNAL */
 
@@ -894,7 +895,7 @@ bool FtpDataPollOperation::goalReached() {
 /** @return binary data received from the data channel, or NOTHING for send operations
 */
 *binary FtpDataPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True when the transfer is complete

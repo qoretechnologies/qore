@@ -1036,7 +1036,7 @@ static QoreValue socket_exec_recv_poll(QoreObject* self, QoreSocketObject* s, So
     if (*xsink || socket_exec_check_canceled(*result, recv_poller, owner_name, xsink)) {
         return QoreValue();
     }
-    return recv_poller->getOutput();
+    return qore_sb_adopted(recv_poller->getOutput());
 }
 
 static QoreValue socket_exec_recv_value(QoreObject* self, QoreSocketObject* s, int64 size, int timeout_ms,
@@ -1047,6 +1047,12 @@ static QoreValue socket_exec_recv_value(QoreObject* self, QoreSocketObject* s, i
             xsink->raiseException("SOCKET-RECV-ERROR",
                 "requested receive size " QLLD " exceeds the maximum supported size",
                 size);
+            s->deref(xsink);
+            return QoreValue();
+        }
+        // exactly this size is received, and it is the I/O thread that allocates it
+        if (qore_sb_check_alloc(static_cast<size_t>(size), xsink, to_string ? "Socket::recv()"
+                : "Socket::recvBinary()")) {
             s->deref(xsink);
             return QoreValue();
         }

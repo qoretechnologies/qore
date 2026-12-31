@@ -474,8 +474,20 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
 - For memory that a library allocates itself, a module has `q_sb_check_alloc()` (check only) and a handle
   (`q_sb_charge_create()`, `q_sb_charge_set()`, `q_sb_charge_destroy()`) that charges the size that the module gives.
 - The check acts on the charge of the current thread. The asynchronous I/O thread has none, so a size is checked in
-  the method that the caller calls, not where the I/O thread allocates; what poll operations allocate on the I/O
-  thread is not charged.
+  the method that the caller calls, not where the I/O thread allocates. What poll operations allocate on the I/O
+  thread is charged when it is handed over:
+  - `qore_sb_adopted()` charges a string or a binary, or those in a hash or list one level down, to the call that takes
+    it. It is used where a result leaves the I/O thread's hands: at the end of `socket_exec_recv_poll()`, where
+    WebSocket frames are taken, and in the `getOutput()` methods of poll operations. The nodes of a hash that the I/O
+    thread made are not charged.
+  - Data that has a charge keeps it, so data that a call passes to its host and gets back counts once. Data that the
+    host took itself has no charge and gets none when it is passed to a call.
+  - A string is shared between threads while it is charged, so `sb_adopt_lock` serializes the callers.
+  - Storage that is charged to a call already can grow on the I/O thread (the text of a chunked body). Only the call's
+    own thread can be stopped, so it looks for a limit that was exceeded after each cancellable condition wait
+    (`qore_sb_recheck()`).
+  - `Socket::recv()` and `Socket::recvBinary()` with a size check the size before they wait.
+  - While a body or a message of unknown size arrives, only the options for its maximum size limit it.
 - A conversion that has no `ExceptionSink` cannot refuse: a `number` whose digits do not fit is given in scientific
   notation there, which is the same value.
 - Decompression asks before each growth, as a small input can have a very large result:
