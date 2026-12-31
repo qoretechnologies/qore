@@ -98,7 +98,9 @@ class JITFunctionSplitBase inherits QUnit::Test {
         addPartCase(2, "a function that is split is no callee of a batch", \testBatchCallee());
         addPartCase(3, "a function whose whole native code is over the LLVM budget is split and runs natively",
             \testLlvmBudget());
-        addPartCase(3, "a function whose split is over the LLVM budget too stays on the IR tier after one retry",
+        addPartCase(3, "a function clearly over the LLVM budget is split on its first promotion without a wasted "
+            "whole lowering", \testLlvmBudgetPreSplit());
+        addPartCase(3, "a function whose split is over the LLVM budget too stays on the IR tier without retrying",
             \testLlvmBudgetSplitFails());
         addPartCase(3, "negative: a function over the LLVM budget is not retried with the split disabled",
             \testLlvmBudgetNoSplit());
@@ -264,8 +266,73 @@ printf(\"rv:%%d\\n\", t);
         }
     }
 
-    #! a function whose split is over the LLVM budget too stays on the IR tier after exactly one retry, though it is
-    #! called many times (qore#7994)
+    #! a function clearly over the default LLVM budget is split directly on its first promotion without a wasted
+    #! whole-function lowering, while a smaller function that fits is not falsely split (qore#10101)
+    testLlvmBudgetPreSplit() {
+        TmpDir tmp("qore-jit-split-");
+        code make_loop_fn = string sub (int n) {
+            string code = "%modern\nclass Big {\n    int run(list<hash<auto>> l) {\n        int t = 0;\n";
+            for (int i = 0; i < n; ++i) {
+                code += sprintf("        foreach hash<auto> h in (l) { if (h.a > %d) { t += h.b + %d; } "
+                    "else if (h.c == \"x%d\") { t -= 1; } }\n", i, i, i);
+            }
+            code += "        return t;\n    }\n}\n"
+                "list<hash<auto>> l = map (\"a\": $1 % 50, \"b\": $1, \"c\": \"x\" + ($1 % 7)), xrange(20);\n"
+                "Big b(); int total = 0; for (int i = 0; i < 3; ++i) { total += b.run(l); }\n"
+                "printf(\"total=%d\\n\", total);\n";
+            return code;
+        };
+
+        # 120 loops: under the IR budget (6727 IR insts), over the default 112000 LLVM budget (~156024 effective) ->
+        # split directly on the first promotion (compiled once, no wasted whole attempt)
+        string over_path = write(tmp, "pre-split-120.qr", make_loop_fn(120));
+        string over_ast = runScript(over_path, "ast").out;
+        foreach string mode in (("jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(over_path, mode);
+            string trace = r.trace.join("\n");
+            assertEq(over_ast, r.out, mode + " (120 loops): results");
+            assertEq((), traceLines(r.trace, "run", " is over the LLVM budget whole"),
+                mode + " (120 loops): no wasted whole attempt: " + trace);
+            assertEq(1, traceLines(r.trace, "run", " \\([0-9]+ IR instructions; estimated over the LLVM budget\\)$")
+                .size(), mode + " (120 loops): split directly from pre-lowering estimate: " + trace);
+            assertTrue(exists getSplit(r.trace, "run"), mode + " (120 loops): split: " + trace);
+            assertEq(1, traceLines(r.trace, "run", " on background thread").size(),
+                mode + " (120 loops): compiled once: " + trace);
+            assertEq(1, traceLines(r.trace, "run", " and promoted to JIT tier").size(),
+                mode + " (120 loops): promoted to JIT tier: " + trace);
+        }
+
+        # Negative: with QORE_JIT_MAX_LLVM_INSTRUCTIONS=0 (no LLVM budget), 120 loops is not pre-split
+        {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(over_path, "jit", "QORE_JIT_MAX_LLVM_INSTRUCTIONS=0");
+            string trace = r.trace.join("\n");
+            assertEq(over_ast, r.out, "no-budget (120 loops): results");
+            assertEq((), traceLines(r.trace, "run", "estimated over the LLVM budget"),
+                "no-budget (120 loops): not pre-split: " + trace);
+            assertFalse(exists getSplit(r.trace, "run"), "no-budget (120 loops): compiled whole: " + trace);
+            assertEq(1, traceLines(r.trace, "run", " on background thread").size(),
+                "no-budget (120 loops): compiled once: " + trace);
+        }
+
+        # Negative: 80 loops fits the default 112000 budget (~98624 effective) -> must NOT be falsely split
+        string fit_path = write(tmp, "pre-split-80.qr", make_loop_fn(80));
+        string fit_ast = runScript(fit_path, "ast").out;
+        {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(fit_path, "tiered");
+            string trace = r.trace.join("\n");
+            assertEq(fit_ast, r.out, "80 loops: results");
+            assertEq((), traceLines(r.trace, "run", "estimated over the LLVM budget"),
+                "80 loops: not pre-split: " + trace);
+            assertFalse(exists getSplit(r.trace, "run"), "80 loops: compiled whole: " + trace);
+            assertEq(1, traceLines(r.trace, "run", " on background thread").size(),
+                "80 loops: compiled once: " + trace);
+            assertEq(1, traceLines(r.trace, "run", " and promoted to JIT tier").size(),
+                "80 loops: promoted to JIT tier: " + trace);
+        }
+    }
+
+    #! a function whose split is over the LLVM budget too stays on the IR tier without retrying, though it is
+    #! called many times (qore#7994, qore#10101)
     testLlvmBudgetSplitFails() {
         TmpDir tmp("qore-jit-split-");
         string path = write(tmp, "llvm-budget-fails.qr", getCode(100, LlvmBudgetBlocks, 30));
@@ -275,11 +342,12 @@ printf(\"rv:%%d\\n\", t);
                 + LlvmBudgetTooSmall);
             string trace = r.trace.join("\n");
             assertEq(ast, r.out, mode + ": results");
-            assertEq(1, traceLines(r.trace, "big", " is over the LLVM budget whole").size(), mode + ": released for "
-                "a split once: " + trace);
-            assertEq(1, traceLines(r.trace, "big", " \\([0-9]+ IR instructions; over the LLVM budget whole\\)$")
-                .size(), mode + ": split once: " + trace);
-            assertEq(2, traceLines(r.trace, "big", " on background thread").size(), mode + ": compiled twice, not "
+            # clearly over 15000 before lowering: split directly on the first promotion (no wasted whole compile)
+            assertEq((), traceLines(r.trace, "big", " is over the LLVM budget whole"), mode + ": no wasted whole "
+                "compile: " + trace);
+            assertEq(1, traceLines(r.trace, "big", " \\([0-9]+ IR instructions; estimated over the LLVM budget\\)$")
+                .size(), mode + ": split directly once: " + trace);
+            assertEq(1, traceLines(r.trace, "big", " on background thread").size(), mode + ": compiled once, not "
                 "again: " + trace);
             assertEq((), traceLines(r.trace, "big", " and promoted to JIT tier"), mode + ": not promoted");
             assertEq(1, (select r.trace, regex($1, "^\\[JIT\\] skipped native compilation of 'big@[^']*' "

@@ -10081,6 +10081,468 @@ size_t QoreIRToLLVM::getExitCleanupInlineCap() {
 }
 
 // documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
+    auto add_sat = [](size_t a, size_t b) -> size_t {
+        const size_t max_val = std::numeric_limits<size_t>::max();
+        return b > max_val - a ? max_val : a + b;
+    };
+    auto mul_sat = [](size_t a, size_t b) -> size_t {
+        if (!a || !b) {
+            return 0;
+        }
+        const size_t max_val = std::numeric_limits<size_t>::max();
+        return a > max_val / b ? max_val : a * b;
+    };
+
+    const size_t inline_temps = QoreIRToLLVM::getTempReleaseInlineTemps();
+    const bool has_dbg_step = func.source_dpgm_addr != 0;
+
+    size_t real_lb = 0;
+    size_t err_edges = 0;
+    size_t boxed_temps_lb = 0;
+    size_t n_returns = 0;
+    size_t n_throws = 0;
+    size_t n_on_exit = 0;
+    size_t n_catch = 0;
+
+    // Upper bound on temp_release_budget_releases for the first inline_temps temporaries,
+    // tracking statement-level PushTempMark/DiscardTemps scopes.
+    size_t active_inline_temps = 0;
+    size_t inline_release_ub = 0;
+    std::vector<size_t> mark_depths;
+    mark_depths.reserve(8);
+
+    auto record_boxed_temp = [&]() {
+        if (boxed_temps_lb < inline_temps) {
+            ++active_inline_temps;
+        }
+        ++boxed_temps_lb;
+    };
+    auto record_err_edge = [&]() {
+        ++err_edges;
+        if (active_inline_temps) {
+            inline_release_ub = add_sat(inline_release_ub, active_inline_temps);
+        }
+    };
+
+    for (const auto& block : func.blocks) {
+        if (!block || block->debug_flow) {
+            continue;
+        }
+        for (const auto& inst_ptr : block->instructions) {
+            const QoreIRInstruction* inst = inst_ptr.get();
+            if (!inst) {
+                continue;
+            }
+            switch (inst->opcode) {
+                // Constants and zero-cost metadata
+                case QoreIROpcode::ConstInt:
+                case QoreIROpcode::ConstFloat:
+                case QoreIROpcode::ConstBool:
+                case QoreIROpcode::ConstBoolBoxed:
+                case QoreIROpcode::ConstNothing:
+                case QoreIROpcode::ConstNull:
+                case QoreIROpcode::ConstDate:
+                case QoreIROpcode::ConstChar:
+                case QoreIROpcode::ConstEnum:
+                case QoreIROpcode::Phi:
+                case QoreIROpcode::ScopeEnter:
+                case QoreIROpcode::ScopeExit:
+                    break;
+
+                case QoreIROpcode::PushTempMark:
+                    mark_depths.push_back(active_inline_temps);
+                    break;
+
+                case QoreIROpcode::DiscardTemps:
+                    real_lb = add_sat(real_lb, 5);
+                    if (!mark_depths.empty()) {
+                        const size_t base_depth = mark_depths.back();
+                        mark_depths.pop_back();
+                        if (active_inline_temps > base_depth) {
+                            inline_release_ub = add_sat(inline_release_ub, active_inline_temps - base_depth);
+                            active_inline_temps = base_depth;
+                        }
+                    } else if (active_inline_temps) {
+                        inline_release_ub = add_sat(inline_release_ub, active_inline_temps);
+                        active_inline_temps = 0;
+                    }
+                    record_err_edge();
+                    break;
+
+                case QoreIROpcode::DiscardTempsKeep:
+                case QoreIROpcode::UnwindTemps:
+                    real_lb = add_sat(real_lb, 2);
+                    if (active_inline_temps) {
+                        inline_release_ub = add_sat(inline_release_ub, active_inline_temps);
+                    }
+                    if (inst->opcode == QoreIROpcode::DiscardTempsKeep && !mark_depths.empty()) {
+                        const size_t base_depth = mark_depths.back();
+                        mark_depths.pop_back();
+                        if (active_inline_temps > base_depth + 1) {
+                            active_inline_temps = base_depth + 1;
+                        }
+                    }
+                    break;
+
+                case QoreIROpcode::DebugStatement: {
+                    const auto* dinst = static_cast<const QoreIRDebugStatementInstruction*>(inst);
+                    if (has_dbg_step
+                            && !(dinst->nest_flags & (QORE_IR_DEBUG_NEST_UNWIND | QORE_IR_DEBUG_NEST_END))) {
+                        real_lb = add_sat(real_lb, 11);
+                        record_err_edge();
+                    }
+                    break;
+                }
+                case QoreIROpcode::DebugBlock:
+                    if (has_dbg_step && inst->loc && inst->cached_start_line >= 0) {
+                        real_lb = add_sat(real_lb, 11);
+                        record_err_edge();
+                    }
+                    break;
+
+                case QoreIROpcode::Return:
+                    ++n_returns;
+                    real_lb = add_sat(real_lb, 3);
+                    break;
+                case QoreIROpcode::ReturnNothing:
+                    ++n_returns;
+                    real_lb = add_sat(real_lb, 1);
+                    break;
+
+                case QoreIROpcode::Throw:
+                case QoreIROpcode::Rethrow:
+                    ++n_throws;
+                    real_lb = add_sat(real_lb, 10);
+                    break;
+                case QoreIROpcode::ThreadExit:
+                    ++n_throws;
+                    real_lb = add_sat(real_lb, 6);
+                    break;
+
+                case QoreIROpcode::OnBlockExit:
+                    ++n_on_exit;
+                    real_lb = add_sat(real_lb, 8);
+                    break;
+
+                case QoreIROpcode::LandingPad:
+                case QoreIROpcode::CatchException:
+                case QoreIROpcode::CatchCleanup:
+                    ++n_catch;
+                    real_lb = add_sat(real_lb, 24);
+                    break;
+
+                case QoreIROpcode::CheckException:
+                    if (inst->release_check != QoreIRReleaseCheck::Kept) {
+                        real_lb = add_sat(real_lb, 5);
+                        record_err_edge();
+                    }
+                    break;
+
+                // Lightweight control / load / ref ops
+                case QoreIROpcode::Br:
+                case QoreIROpcode::BrIf:
+                case QoreIROpcode::LoadLocal:
+                case QoreIROpcode::LoadArg:
+                case QoreIROpcode::LoadImplicitArg:
+                case QoreIROpcode::LoadImplicitArgv:
+                case QoreIROpcode::LoadImplicitElement:
+                case QoreIROpcode::Incref:
+                case QoreIROpcode::Decref:
+                case QoreIROpcode::DecrefNoThrow:
+                case QoreIROpcode::UninstantiateLocal:
+                case QoreIROpcode::InstantiateLocal:
+                case QoreIROpcode::ReleaseOwnedTemp:
+                case QoreIROpcode::ListSetLength:
+                    real_lb = add_sat(real_lb, 1);
+                    break;
+
+                case QoreIROpcode::StoreLocal: {
+                    const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
+                    const QoreTypeInfo* ti = linst->local ? linst->local->getTypeInfo() : nullptr;
+                    const bool native_scalar = ti == bigIntTypeInfo || ti == floatTypeInfo || ti == boolTypeInfo;
+                    if (native_scalar) {
+                        real_lb = add_sat(real_lb, 1);
+                    } else {
+                        real_lb = add_sat(real_lb, 16);
+                        record_err_edge();
+                    }
+                    break;
+                }
+
+                // Native scalar arithmetic, comparisons, and simple checks
+                case QoreIROpcode::AddInt:
+                case QoreIROpcode::SubInt:
+                case QoreIROpcode::MulInt:
+                case QoreIROpcode::DivInt:
+                case QoreIROpcode::ModInt:
+                case QoreIROpcode::AndInt:
+                case QoreIROpcode::OrInt:
+                case QoreIROpcode::XorInt:
+                case QoreIROpcode::ShlInt:
+                case QoreIROpcode::ShrInt:
+                case QoreIROpcode::UnaryMinusInt:
+                case QoreIROpcode::AddFloat:
+                case QoreIROpcode::SubFloat:
+                case QoreIROpcode::MulFloat:
+                case QoreIROpcode::DivFloat:
+                case QoreIROpcode::UnaryMinusFloat:
+                case QoreIROpcode::EqInt:
+                case QoreIROpcode::NeInt:
+                case QoreIROpcode::LtInt:
+                case QoreIROpcode::LeInt:
+                case QoreIROpcode::GtInt:
+                case QoreIROpcode::GeInt:
+                case QoreIROpcode::CmpInt:
+                case QoreIROpcode::EqFloat:
+                case QoreIROpcode::NeFloat:
+                case QoreIROpcode::LtFloat:
+                case QoreIROpcode::LeFloat:
+                case QoreIROpcode::GtFloat:
+                case QoreIROpcode::GeFloat:
+                case QoreIROpcode::CmpFloat:
+                case QoreIROpcode::Not:
+                case QoreIROpcode::IsNullOrNothing:
+                case QoreIROpcode::AddAssignInt:
+                case QoreIROpcode::SubAssignInt:
+                case QoreIROpcode::MulAssignInt:
+                case QoreIROpcode::DivAssignInt:
+                case QoreIROpcode::ModAssignInt:
+                case QoreIROpcode::AndAssignInt:
+                case QoreIROpcode::OrAssignInt:
+                case QoreIROpcode::XorAssignInt:
+                case QoreIROpcode::ShlAssignInt:
+                case QoreIROpcode::ShrAssignInt:
+                case QoreIROpcode::AddAssignFloat:
+                case QoreIROpcode::SubAssignFloat:
+                case QoreIROpcode::MulAssignFloat:
+                case QoreIROpcode::DivAssignFloat:
+                case QoreIROpcode::AddAssignLocalInt:
+                case QoreIROpcode::IncrementLocalInt:
+                case QoreIROpcode::BranchIfLtLocalInt:
+                case QoreIROpcode::ListSize:
+                case QoreIROpcode::ListGetInt:
+                case QoreIROpcode::ListGetFloat:
+                case QoreIROpcode::ListSetInt:
+                case QoreIROpcode::ListSetFloat:
+                case QoreIROpcode::ListGetValueNoRef:
+                case QoreIROpcode::ListGetValueNoRefUnchecked:
+                case QoreIROpcode::GuardInt:
+                case QoreIROpcode::GuardFloat:
+                case QoreIROpcode::GuardNotNothing:
+                case QoreIROpcode::SwitchInt:
+                    real_lb = add_sat(real_lb, 2);
+                    break;
+
+                // String literals, typed string comparisons, scalar coercions
+                case QoreIROpcode::ConstString:
+                case QoreIROpcode::ToInt:
+                case QoreIROpcode::ToFloat:
+                case QoreIROpcode::EqString:
+                case QoreIROpcode::NeString:
+                case QoreIROpcode::LtString:
+                case QoreIROpcode::LeString:
+                case QoreIROpcode::GtString:
+                case QoreIROpcode::GeString:
+                case QoreIROpcode::CmpString:
+                    real_lb = add_sat(real_lb, 3);
+                    break;
+
+                case QoreIROpcode::ToBool:
+                    real_lb = add_sat(real_lb, 6);
+                    record_err_edge();
+                    break;
+
+                // Dynamic arithmetic and boxed comparisons
+                case QoreIROpcode::AddAny:
+                case QoreIROpcode::SubAny:
+                case QoreIROpcode::MulAny:
+                case QoreIROpcode::DivAny:
+                case QoreIROpcode::ModAny:
+                case QoreIROpcode::AndAny:
+                case QoreIROpcode::OrAny:
+                case QoreIROpcode::XorAny:
+                case QoreIROpcode::ShlAny:
+                case QoreIROpcode::ShrAny:
+                case QoreIROpcode::UnaryPlusAny:
+                case QoreIROpcode::UnaryMinusAny:
+                case QoreIROpcode::AddString:
+                case QoreIROpcode::StringConcat:
+                case QoreIROpcode::AddNumber:
+                case QoreIROpcode::SubNumber:
+                case QoreIROpcode::MulNumber:
+                case QoreIROpcode::DivNumber:
+                case QoreIROpcode::AddTimeout:
+                case QoreIROpcode::SubTimeout:
+                case QoreIROpcode::ToString:
+                    real_lb = add_sat(real_lb, 18);
+                    record_boxed_temp();
+                    record_err_edge();
+                    break;
+
+                case QoreIROpcode::AddAssignAny:
+                case QoreIROpcode::SubAssignAny:
+                case QoreIROpcode::MulAssignAny:
+                case QoreIROpcode::DivAssignAny:
+                case QoreIROpcode::ModAssignAny:
+                case QoreIROpcode::AndAssignAny:
+                case QoreIROpcode::OrAssignAny:
+                case QoreIROpcode::XorAssignAny:
+                case QoreIROpcode::ShlAssignAny:
+                case QoreIROpcode::ShrAssignAny:
+                case QoreIROpcode::EqAny:
+                case QoreIROpcode::NeAny:
+                case QoreIROpcode::EqHard:
+                case QoreIROpcode::NeHard:
+                case QoreIROpcode::LtAny:
+                case QoreIROpcode::LeAny:
+                case QoreIROpcode::GtAny:
+                case QoreIROpcode::GeAny:
+                case QoreIROpcode::CmpAny:
+                    real_lb = add_sat(real_lb, 18);
+                    record_err_edge();
+                    break;
+
+                // Boxed hash / container / call / construction / lvalue operations
+                case QoreIROpcode::HashKeyAccess:
+                case QoreIROpcode::HashKeyAccessHash:
+                case QoreIROpcode::HashKeyAccessHashGuarded:
+                case QoreIROpcode::HashDerefDynamic:
+                case QoreIROpcode::ListIndexAccess:
+                case QoreIROpcode::ListIndexDynamic:
+                case QoreIROpcode::ListGetValue:
+                case QoreIROpcode::MakeHash:
+                case QoreIROpcode::MakeHashConstKeys:
+                case QoreIROpcode::MakeList:
+                case QoreIROpcode::NewHashDecl:
+                case QoreIROpcode::NewHashDeclFromHash:
+                case QoreIROpcode::NewComplexHash:
+                case QoreIROpcode::NewComplexList:
+                case QoreIROpcode::NewComplexBuffer:
+                case QoreIROpcode::NewObject:
+                case QoreIROpcode::Sprintf:
+                    real_lb = add_sat(real_lb, 24);
+                    record_boxed_temp();
+                    record_err_edge();
+                    break;
+
+                case QoreIROpcode::Call:
+                case QoreIROpcode::CallDirect:
+                case QoreIROpcode::CallMethod:
+                case QoreIROpcode::CallMethodDirect:
+                case QoreIROpcode::InvokeMethodDirect:
+                case QoreIROpcode::CallStatic:
+                case QoreIROpcode::CallStaticDirect:
+                case QoreIROpcode::DotEvalMethodDirect:
+                case QoreIROpcode::InvokeDotEvalMethodDirect:
+                case QoreIROpcode::CallClosureDirect:
+                case QoreIROpcode::Invoke:
+                case QoreIROpcode::DotEvalAny:
+                case QoreIROpcode::DotEvalString:
+                case QoreIROpcode::DotEvalDate:
+                case QoreIROpcode::DotEvalList:
+                case QoreIROpcode::DotEvalHash:
+                case QoreIROpcode::DotEvalObject: {
+                    real_lb = add_sat(real_lb, 24);
+                    const QoreIRValueFacts* facts = inst->result.isValid() ? func.getValueFacts(inst->result) : nullptr;
+                    if (!facts || (facts->representation != QoreIRValueRepresentation::NativeInt
+                            && facts->representation != QoreIRValueRepresentation::NativeFloat
+                            && facts->representation != QoreIRValueRepresentation::NativeBool)) {
+                        record_boxed_temp();
+                    }
+                    record_err_edge();
+                    break;
+                }
+
+                case QoreIROpcode::HashKeyAccessInt:
+                case QoreIROpcode::HashKeyStore:
+                case QoreIROpcode::HashKeyStoreDynamic:
+                case QoreIROpcode::HashSetKeyValue:
+                case QoreIROpcode::HashSetKeyValueFold:
+                case QoreIROpcode::ListIndexStore:
+                case QoreIROpcode::ListAppend:
+                case QoreIROpcode::ListAppendElement:
+                case QoreIROpcode::ListPush:
+                case QoreIROpcode::ListSetValue:
+                case QoreIROpcode::CastAny:
+                case QoreIROpcode::CastList:
+                case QoreIROpcode::CastHash:
+                case QoreIROpcode::CastObject:
+                case QoreIROpcode::CastEnum:
+                case QoreIROpcode::CastComplexHash:
+                case QoreIROpcode::LValuePathAssign:
+                case QoreIROpcode::LValuePathCompound:
+                case QoreIROpcode::LValuePathUnary:
+                case QoreIROpcode::LValuePathBinaryMut:
+                case QoreIROpcode::LValuePathTernary:
+                case QoreIROpcode::DotEvalInt:
+                case QoreIROpcode::DotEvalFloat:
+                case QoreIROpcode::RegexMatchAny:
+                case QoreIROpcode::RegexMatchBool:
+                case QoreIROpcode::RegexNMatchBool:
+                case QoreIROpcode::RegexExtractAny:
+                case QoreIROpcode::RegexExtractList:
+                case QoreIROpcode::RegexSubstAny:
+                case QoreIROpcode::RegexSubstString:
+                    real_lb = add_sat(real_lb, 22);
+                    record_err_edge();
+                    break;
+
+                // Iterators (create + next + cancel poll + cleanup; each emits 2 exception checks)
+                case QoreIROpcode::IteratorCreate:
+                case QoreIROpcode::IteratorCreateReverse:
+                case QoreIROpcode::IteratorCreateIterate:
+                case QoreIROpcode::IteratorNext:
+                    real_lb = add_sat(real_lb, 32);
+                    record_err_edge();
+                    record_err_edge();
+                    break;
+                case QoreIROpcode::IteratorRelease:
+                    real_lb = add_sat(real_lb, 10);
+                    break;
+
+                default:
+                    real_lb = add_sat(real_lb, 2);
+                    break;
+            }
+        }
+    }
+
+    // Conservative lower bound on ExitPhiInputsAttr (excess PHI operands of inline exit cleanup in size-reference mode).
+    size_t phi_lb = 0;
+    const size_t phi_budget = QoreIRToLLVM::getExitCleanupPhiInputBudget();
+    const size_t inline_cap = QoreIRToLLVM::getExitCleanupInlineCap();
+    const size_t big_fn_threshold = QoreIRToLLVM::getBigFunctionThreshold();
+    const size_t temp_code_budget = QoreIRToLLVM::getTempCodeBudget();
+    if (phi_budget && inline_cap && inline_temps && !big_fn_threshold
+            && !n_on_exit && !n_catch && !is_run_once_init_function(func.name)
+            && (!temp_code_budget || inline_release_ub <= temp_code_budget)
+            && boxed_temps_lb > 0 && err_edges > 0) {
+        // Standard epilogue emits at most 6 cleanup calls, plus 1 per return/throw exit.
+        const size_t calls_ub = 6 + n_returns + n_throws;
+        size_t split_lb = std::min(inline_temps, boxed_temps_lb);
+        split_lb = std::min(split_lb, inline_cap / calls_ub);
+        const size_t cleanup_phi_budget = QoreIRToLLVM::getCleanupPhiBudget();
+        if (cleanup_phi_budget) {
+            split_lb = std::min(split_lb, cleanup_phi_budget / calls_ub);
+        }
+        // Conservative 90% factor on unconditional exception edges merging at the error epilogue.
+        const size_t fan_in_lb = (err_edges * 90) / 100;
+        const size_t raw_phi = mul_sat(split_lb, fan_in_lb);
+        if (raw_phi > phi_budget) {
+            phi_lb = raw_phi - phi_budget;
+        }
+    }
+
+    return add_sat(real_lb, phi_lb);
+}
+
+// documented in QoreJIT.h
+size_t qore_jit_estimate_llvm_size_lower_bound(const QoreIRFunction& func) {
+    return QoreIRToLLVM::estimateLLVMSizeLowerBound(func);
+}
+
+// documented in QoreIRToLLVM.h
 QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Function* llvm_func,
         const std::vector<ExitCleanupCall>& calls, size_t big_fn_threshold) {
     ExitCleanupGating rv;

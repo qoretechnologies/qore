@@ -466,6 +466,9 @@ public:
         size_reference_mode = v;
     }
 
+    //! Conservative lower bound on the JIT LLVM size-budget cost of compiling \a func whole (qore#10101)
+    static size_t estimateLLVMSizeLowerBound(const QoreIRFunction& func);
+
     //! The prefix of the QORE_IR_OPT_STATS lines of the LLVM lowering of a function
     /** "IR-OPT-LLVM" for the code that compiles, and "IR-OPT-LLVM-REFERENCE" in the size reference mode
         (setSizeReferenceMode()), whose code is only measured and then discarded: a function with a reduction that the

@@ -12439,13 +12439,14 @@ static bool isInstanceMethodFastEntryIrEligible(const UserVariantBase* uvb, cons
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
-//! Returns true if the function \a ir is split into bounded functions for its native compilation (qore#6379)
+//! Returns true if the function \a ir is split into bounded functions for its native compilation (qore#6379, qore#10101)
 /** By default the functions that the budgets keep on the IR tier: those of at least
-    QoreJIT::getSplitMinIRInstructions() IR instructions, and those over QoreJIT::getMaxJITHandlerCost(); none over
-    QoreJIT::getMaxSplitIRInstructions().  The same predicate keeps such a function out of the batches of its callers
-    (collectBatchCallees())
+    QoreJIT::getSplitMinIRInstructions() IR instructions, those over QoreJIT::getMaxJITHandlerCost(), and those of at
+    least QoreJIT::getSplitTargetIRInstructions() IR instructions whose pre-lowering LLVM size lower bound exceeds
+    QoreJIT::getMaxJITLLVMInstructions(); none over QoreJIT::getMaxSplitIRInstructions().  The same predicate keeps
+    such a function out of the batches of its callers (collectBatchCallees())
 */
-static bool jit_split_candidate(const QoreIRFunction& ir) {
+static bool jit_split_candidate(const QoreIRFunction& ir, bool* over_llvm_budget_est = nullptr) {
     const size_t split_min = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
     if (!split_min) {
         return false;
@@ -12459,7 +12460,20 @@ static bool jit_split_candidate(const QoreIRFunction& ir) {
         return true;
     }
     const size_t handler_budget = static_cast<size_t>(QoreJIT::getMaxJITHandlerCost());
-    return handler_budget && ir.getHandlerCostEstimate() > handler_budget;
+    if (handler_budget && ir.getHandlerCostEstimate() > handler_budget) {
+        return true;
+    }
+    const size_t split_target = static_cast<size_t>(QoreJIT::getSplitTargetIRInstructions());
+    if (count >= split_target) {
+        const uint64_t llvm_budget = QoreJIT::getMaxJITLLVMInstructions(QoreJIT::getEffectiveJITOptLevel(ir.pgm));
+        if (llvm_budget && qore_jit_estimate_llvm_size_lower_bound(ir) > llvm_budget) {
+            if (over_llvm_budget_est) {
+                *over_llvm_budget_est = true;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 //! Returns true if the code of the Program can be compiled to native code: it runs in JIT or tiered mode (qore#8273)
@@ -12933,7 +12947,8 @@ void UserVariantBase::attemptJITCompilation() const {
     // released for a split by a compile over QORE_JIT_MAX_LLVM_INSTRUCTIONS (retryJITCompilationSplit(), qore#7994): the
     // flag was set before the claim was released, so the compare-exchange above sees it
     const bool split_next = jit_split_next.load(std::memory_order_acquire);
-    if (statements && (split_next || jit_split_candidate(*ir))) {
+    bool split_over_llvm_est = false;
+    if (statements && (split_next || jit_split_candidate(*ir, &split_over_llvm_est))) {
         // without loop-invariant code motion, which hoists values that a region cannot take in, as for the
         // candidates of the outlining of qcc; lowered as the body that native code is compiled from (ir is the
         // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
@@ -12986,7 +13001,8 @@ void UserVariantBase::attemptJITCompilation() const {
         }
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             qore_stderr_printf("[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
-                split_next ? "; over the LLVM budget whole" : "");
+                split_next ? "; over the LLVM budget whole"
+                    : (split_over_llvm_est ? "; estimated over the LLVM budget" : ""));
         }
         QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
             std::function<void()>(), true);
