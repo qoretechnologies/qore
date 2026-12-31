@@ -189,6 +189,9 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
         assertEq("bool", MongoDbCollectionDataProvider::mongoLiteralBsonType(True, False));
         assertEq("date", MongoDbCollectionDataProvider::mongoLiteralBsonType(2026-01-01T10:00:00.123Z, False));
         assertNothing(MongoDbCollectionDataProvider::mongoLiteralBsonType(2026-01-01T10:00:00.123456Z, False));
+        assertNothing(MongoDbCollectionDataProvider::mongoLiteralBsonType(1D, False));
+        assertNothing(MongoDbCollectionDataProvider::mongoLiteralBsonType(5s, False));
+        assertNothing(MongoDbCollectionDataProvider::mongoLiteralBsonType(P1Y, False));
         assertNothing(MongoDbCollectionDataProvider::mongoLiteralBsonType("abc", False));
         assertEq("string", MongoDbCollectionDataProvider::mongoLiteralBsonType("abc", True));
 
@@ -219,13 +222,21 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             },),
         }, False, \u));
 
-        # Non-numeric !(flag == True) translates cleanly
-        assertEq({"flag": {"$ne": True, "$type": "bool", "$not": {"$type": "array"}}},
+        # Non-2-valued !(f op lit) stays local on schemaless collections (a document may store NaN in f)
+        assertNothing(MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_NOT,
+            "args": (<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "flag"}, True),
+            },),
+        }, False, \u));
+        # 2-valued !(f != NULL) translates cleanly to f == NULL
+        assertEq({"val": {"$eq": NULL, "$not": {"$type": "array"}}},
             MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
                 "exp": DP_SEARCH_OP_NOT,
                 "args": (<DataProviderExpression>{
-                    "exp": DP_SEARCH_OP_EQ,
-                    "args": (<DataProviderFieldReference>{"field": "flag"}, True),
+                    "exp": DP_SEARCH_OP_NE,
+                    "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
                 },),
             }, False, \u));
 
@@ -259,7 +270,7 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             "args": (<DataProviderFieldReference>{"field": "label"}, "^Alpha$"),
         }, True, \u));
 
-        # 4. Mutations (updateRecords / deleteRecords) with DPQL expression stay refused BEFORE server call
+        # 4. 2.x searchRecords(<DataProviderExpression>) and mutations stay refused BEFORE server call
         MongoClient unreachable("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50");
         MongoDatabase udb = unreachable.getDatabase("u_db");
         MongoDbCollectionDataProvider udp(unreachable, udb, "u_coll");
@@ -267,10 +278,14 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             "exp": DP_SEARCH_OP_EQ,
             "args": (<DataProviderFieldReference>{"field": "val"}, 5),
         };
-        assertThrows("UPDATE-RECORDS-ERROR", "not evaluated", sub () {
+        assertFalse(udp.supportsSearchExpressions());
+        assertThrows("INVALID-OPERATION", sub () {
+            udp.searchRecords(dpql_cond);
+        });
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-OPERATION", sub () {
             udp.updateRecords({"val": 6}, dpql_cond);
         });
-        assertThrows("DELETE-RECORDS-ERROR", "not evaluated", sub () {
+        assertThrows("DELETE-RECORDS-ERROR", "INVALID-OPERATION", sub () {
             udp.deleteRecords(dpql_cond);
         });
 %endif
@@ -307,20 +322,38 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
         # Must match ONLY docs 1 (int 5) and 2 (float 5.0), NOT doc 7 (array [1, 5]) or doc 16 (string "5")!
         assertEq((1, 2), (map $1._id, native_res));
 
-        # 2. Direct read-only searchRecords(<DataProviderExpression>...)
-        list<hash<auto>> sr_res = collect(live_prov.searchRecords(<DataProviderExpression>{
-            "exp": DP_SEARCH_OP_BETWEEN,
-            "args": (<DataProviderFieldReference>{"field": "val"}, 5, 10),
-        }, {"sort": {"_id": 1}}));
-        assertEq((1, 2, 3), (map $1._id, sr_res));
+        # 2. searchQuery({"limit": 0}) without order_by, with offset, with group_by, and with order_by must return 0 docs
+        assertEq((), collect(live_prov.searchQuery(<DataProviderQuery>{"limit": 0})));
+        assertEq((), collect(live_prov.searchQuery(<DataProviderQuery>{"limit": 0, "offset": 2})));
+        assertEq((), collect(live_prov.searchQuery(<DataProviderQuery>{
+            "group_by": (<DataProviderFieldReference>{"field": "grp"},),
+            "output": (
+                <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
+                <DataProviderQueryOutput>{"name": "cnt", "aggregate": DataProviderAggregate::Count},
+            ),
+            "limit": 0,
+        })));
+        assertEq((), collect(live_prov.searchQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "_id"}},),
+            "order_by": (<DataProviderQueryOrder>{"name": "id", "desc": False},),
+            "limit": 0,
+        })));
+        assertEq((), collect(live_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_BETWEEN,
+                "args": (<DataProviderFieldReference>{"field": "val"}, 5, 10),
+            },
+            "limit": 0,
+        })));
 
-        # 3. Direct searchRecords with untranslatable DPQL expression throws WHERE-ERROR
-        assertThrows("WHERE-ERROR", sub () {
-            live_prov.searchRecords(<DataProviderExpression>{
-                "exp": DP_SEARCH_OP_EQ,
-                "args": (<DataProviderFieldReference>{"field": "nested.b"}, 1),
-            });
-        });
+        # 3. Native pushed BETWEEN in searchQuery (allow_local=False)
+        list<hash<auto>> between_res = sort(collect(live_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_BETWEEN,
+                "args": (<DataProviderFieldReference>{"field": "val"}, 5, 10),
+            },
+        })), int sub (hash<auto> a, hash<auto> b) { return a._id <=> b._id; });
+        assertEq((1, 2, 3), (map $1._id, between_res));
 
         # 4. Regex ALWAYS stays local (even with source_text=True) and produces exact ReferenceMemoryProvider result
         hash<DataProviderQuery> q_re = <DataProviderQuery>{
@@ -400,12 +433,37 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             {"name": "val == 0.1n", "push": False, "where": <DataProviderExpression>{
                 "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "val"}, 0.1n),
             }},
-            # Date with exact ms pushes; date with sub-ms stays local
+            # Date with exact ms pushes; date with sub-ms and relative dates stay local
             {"name": "ts == 2026-01-01T10:00:00.000Z", "push": True, "where": <DataProviderExpression>{
                 "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "ts"}, 2026-01-01T10:00:00.000Z),
             }},
             {"name": "ts == 2026-01-01T10:00:00.000500Z", "push": False, "where": <DataProviderExpression>{
                 "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "ts"}, 2026-01-01T10:00:00.000500Z),
+            }},
+            {"name": "ts == 1D (relative date)", "push": False, "where": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "ts"}, 1D),
+            }},
+            # Non-2-valued NOT stays local (schemaless collection may store NaN in any field) and matches reference;
+            # 2-valued !(val != NULL) pushes cleanly
+            {"name": "!(flag == True)", "push": False, "where": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NOT, "args": (<DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "flag"}, True),
+                },),
+            }},
+            {"name": "!(flag != True)", "push": False, "where": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NOT, "args": (<DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_NE, "args": (<DataProviderFieldReference>{"field": "flag"}, True),
+                },),
+            }},
+            {"name": "!(ts < 2026-01-01T10:30:00.000Z)", "push": False, "where": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NOT, "args": (<DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_LT, "args": (<DataProviderFieldReference>{"field": "ts"}, 2026-01-01T10:30:00.000Z),
+                },),
+            }},
+            {"name": "!(val != NULL)", "push": True, "where": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NOT, "args": (<DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_NE, "args": (<DataProviderFieldReference>{"field": "val"}, NULL),
+                },),
             }},
             # Dotted field stays local
             {"name": "nested.b == 1", "push": False, "where": <DataProviderExpression>{
@@ -425,6 +483,21 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
                 collect(live_prov.searchQuery(q, local_opts)),
                 sprintf("%s: result match vs ReferenceMemoryProvider", c.name));
         }
+
+        # !(label == "Alpha") stays local even with source_text=True (schemaless NaN safety) and matches reference
+        hash<DataProviderQuery> q_not_txt = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NOT, "args": (<DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "label"}, "Alpha"),
+                },),
+            },
+        };
+        assertFalse(live_prov.getQueryCapabilities(q_not_txt).supports_where);
+        assertFalse(live_prov.getQueryCapabilities(q_not_txt, <DataProviderQueryOptions>{"source_text": True}).supports_where);
+        assertEq(
+            sort((map $1._id, collect(ref_prov.searchQuery(q_not_txt, local_opts)))),
+            sort((map $1._id, collect(live_prov.searchQuery(q_not_txt, local_opts))))
+        );
 %endif
     }
 
@@ -545,15 +618,42 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
                             "args": (<DataProviderFieldReference>{"field": f}, 1, 15),
                         };
                     } else if (ckind == 8) {
-                        bool is_ex = next_rand(2) == 0;
+                        int nkind = next_rand(6);
+                        hash<DataProviderExpression> inner;
+                        if (nkind == 0) {
+                            inner = <DataProviderExpression>{
+                                "exp": DP_OP_EXISTS,
+                                "args": (<DataProviderFieldReference>{"field": f},),
+                            };
+                        } else if (nkind == 1) {
+                            inner = <DataProviderExpression>{
+                                "exp": next_rand(2) == 0 ? DP_SEARCH_OP_EQ : DP_SEARCH_OP_NE,
+                                "args": (<DataProviderFieldReference>{"field": f}, NULL),
+                            };
+                        } else if (nkind == 2) {
+                            inner = <DataProviderExpression>{
+                                "exp": next_rand(2) == 0 ? DP_SEARCH_OP_EQ : DP_SEARCH_OP_NE,
+                                "args": (<DataProviderFieldReference>{"field": f}, next_rand(2) == 0),
+                            };
+                        } else if (nkind == 3) {
+                            inner = <DataProviderExpression>{
+                                "exp": cmp_ops[next_rand(cmp_ops.size())],
+                                "args": (<DataProviderFieldReference>{"field": f}, dt_vals[next_rand(dt_vals.size())]),
+                            };
+                        } else if (nkind == 4) {
+                            inner = <DataProviderExpression>{
+                                "exp": cmp_ops[next_rand(cmp_ops.size())],
+                                "args": (<DataProviderFieldReference>{"field": f}, str_vals[next_rand(str_vals.size())]),
+                            };
+                        } else {
+                            inner = <DataProviderExpression>{
+                                "exp": DP_SEARCH_OP_EQ,
+                                "args": (<DataProviderFieldReference>{"field": f}, 5),
+                            };
+                        }
                         push c_list, <DataProviderExpression>{
                             "exp": DP_SEARCH_OP_NOT,
-                            "args": (<DataProviderExpression>{
-                                "exp": is_ex ? DP_OP_EXISTS : DP_SEARCH_OP_EQ,
-                                "args": is_ex
-                                    ? (<DataProviderFieldReference>{"field": f},)
-                                    : (<DataProviderFieldReference>{"field": f}, next_rand(2) == 0 ? NULL : 5),
-                            },),
+                            "args": (inner,),
                         };
                     } else {
                         push c_list, <DataProviderExpression>{
@@ -574,20 +674,30 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
                 <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "_id"}},
                 <DataProviderQueryOutput>{"name": "grp", "expression": <DataProviderFieldReference>{"field": "grp"}},
             );
-            q.order_by = (<DataProviderQueryOrder>{"name": "id", "desc": False},);
-            int slice_mode = next_rand(3);
-            if (slice_mode == 1) {
-                q.limit = next_rand(6);
-            } else if (slice_mode == 2) {
-                q.limit = next_rand(5) + 1;
-                q.offset = next_rand(3);
+            bool with_order = next_rand(3) != 0;
+            if (with_order) {
+                q.order_by = (<DataProviderQueryOrder>{"name": "id", "desc": False},);
+                int slice_mode = next_rand(3);
+                if (slice_mode == 1) {
+                    q.limit = next_rand(6);
+                } else if (slice_mode == 2) {
+                    q.limit = next_rand(5) + 1;
+                    q.offset = next_rand(3);
+                }
+            } else if (next_rand(3) == 0) {
+                # Exercise limit=0 without order_by in the randomized loop too
+                q.limit = 0;
             }
 
             list<hash<auto>> expected = collect(ref_prov.searchQuery(q, ref_opts));
             hash<DataProviderQueryPlan> plan = live_prov.planQuery(q, run_opts);
             list<hash<auto>> actual = collect(live_prov.searchQuery(q, plan.executable ? run_opts : ref_opts));
-            assertEq(expected, actual, sprintf("random MongoDB differential query #%d (source_text=%y) failed: %y",
-                iter, plan.executable && run_opts.source_text, q));
+            if (!with_order) {
+                expected = sort(expected, int sub (hash<auto> a, hash<auto> b) { return a.id <=> b.id; });
+                actual = sort(actual, int sub (hash<auto> a, hash<auto> b) { return a.id <=> b.id; });
+            }
+            assertEq(expected, actual, sprintf("random MongoDB differential query #%d (source_text=%y, with_order=%y) failed: %y",
+                iter, plan.executable && run_opts.source_text, with_order, q));
         }
 %endif
     }
