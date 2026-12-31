@@ -423,11 +423,9 @@ public:
         if (deleted) {
             return;
         }
-        if (send_waiting > 0 || recv_waiting > 0) {
-            xsink->raiseException("CHANNEL-ERROR",
-                "Channel deleted while %d thread%s blocked on it",
-                send_waiting + recv_waiting,
-                (send_waiting + recv_waiting) == 1 ? " is" : "s are");
+        if (int blocked = send_waiting + recv_waiting + (handoff_waiting ? 1 : 0)) {
+            xsink->raiseException("CHANNEL-ERROR", "Channel deleted while %d thread%s blocked on it", blocked,
+                blocked == 1 ? " is" : "s are");
         }
         deleted = true;
         closed = true;
@@ -643,6 +641,7 @@ private:
         QoreValue rv = unbuffered_value;
         unbuffered_value = QoreValue();
         unbuffered_has_value = false;
+        handoff_waiting = false;
         ++handoffs_completed;
         send_cond.broadcast();
         return rv;
@@ -779,7 +778,15 @@ private:
             int64 wait_ms = nextWaitMs(deadline, timeout_ms);
             // without the exception sink: whether the value was delivered is decided here, once and with the lock held,
             // and an exception means that it was not
-            int rc = wait_ms ? send_cond.waitWithInterrupt(&lck, wait_ms) : QORE_COND_RESULT_TIMEOUT;
+            int rc = QORE_COND_RESULT_TIMEOUT;
+            if (wait_ms) {
+                handoff_waiting = true;
+                rc = send_cond.waitWithInterrupt(&lck, wait_ms);
+                // after the handoff, the flag is that of the sender that has filled the slot again
+                if (handoffs_completed == handoff) {
+                    handoff_waiting = false;
+                }
+            }
             if (handoffs_completed != handoff || deleted) {
                 // a cancellation of a thread whose value was taken is raised at its next cancellation point
                 break;
@@ -827,6 +834,9 @@ private:
 
     // Unbuffered mode
     uint64_t handoffs_completed = 0;
+    //! the sender whose value is in the slot waits until it is taken (not counted in send_waiting, which is the number
+    //! of the senders that a free slot can wake up)
+    bool handoff_waiting = false;
     QoreValue unbuffered_value;
     bool unbuffered_has_value = false;
 
