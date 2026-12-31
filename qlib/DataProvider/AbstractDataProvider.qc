@@ -6553,9 +6553,12 @@ if (provider.supportsRequestObservation()) {
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
 
+        @note A subclass implements @ref updateConnectionTokenImpl(); it cannot have a method of this name that accepts
+        the same argument.
+
         @since %DataProvider 3.76
     */
-    bool updateConnectionToken(hash<ConnectionTokenInfo> info) {
+    final bool updateConnectionToken(hash<ConnectionTokenInfo> info) {
         SandboxManager::checkObjectOwnedByCaller(self, "update the connection token of");
         return updateConnectionTokenImpl(info);
     }

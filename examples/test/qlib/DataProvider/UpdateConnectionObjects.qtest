@@ -148,6 +148,7 @@ public class UpdateConnectionObjectsTest inherits QUnit::Test {
         addTestCase("default refusal and explicit opt-in", \testDefaultRefusalAndOptIn());
         addTestCase("sandbox ownership on updateConnectionObjects and updateConnectionToken", \testSandboxOwnership());
         addTestCase("RestClient and RestClientIo setToken and updateToken", \testRestClientTokenUpdates());
+        addTestCase("a class cannot replace updateConnectionToken()", \finalTokenMethodTest());
         set_return_value(main());
     }
 
@@ -486,5 +487,31 @@ string sub try_update_tok(object prov) {
                 assertEq(-1, msg.find("secret-ref-062f1335"), "refresh token must not be logged");
             }
         }
+    }
+
+    #! The token of a changed connection reaches only the method that every provider has
+    finalTokenMethodTest() {
+        code parse = *string sub (string signature) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            try {
+                p.parse("%requires DataProvider
+class Own inherits DataProvider::AbstractDataProvider {
+    string getName() { return 'own'; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{'type': 'Own'}; }
+    " + signature + " { return True; }
+}", "own");
+                return NOTHING;
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.desc;
+            }
+        };
+        # the same method, and others that a call with a token could select
+        foreach string params in (("hash<ConnectionTokenInfo> info", "hash<auto> info", "auto info",
+                "hash<ConnectionTokenInfo> info, *string other")) {
+            assertRegex("Own::updateConnectionToken\\(.*method final .*AbstractDataProvider::updateConnectionToken",
+                parse("bool updateConnectionToken(" + params + ")") ?? "no error", params);
+        }
+        # the method for subclasses
+        assertNothing(parse("private bool updateConnectionTokenImpl(hash<ConnectionTokenInfo> info)"));
     }
 }
