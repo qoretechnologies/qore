@@ -977,6 +977,15 @@ private:
     */
     DLLLOCAL void releaseParkedItems(QoreProgram* pgm, std::vector<AsyncWorkItem>& items, ExceptionSink* xsink);
 
+    //! Counts the workers that wait without an item to take as service threads, with m held (qore#10408)
+    /** In a child process without a main thread only (see QoreThreadList::addServiceThreads()): called when a worker
+        begins or ends its wait and when the queue changes.  One waiting worker for each queued item is not counted, so
+        an item that is queued keeps the child alive, as it is processed before the end of any other process
+
+        @return true if the process has no other thread left; the caller then ends it without the lock
+    */
+    DLLLOCAL bool countServiceWorkersLocked();
+
     //! Waits on idle_cond for waitForIdle(), with the dispatcher's lock held; counted for dbgWaitIdleWaiter() in a
     //! debug build
     DLLLOCAL void idleWait() {
@@ -1009,6 +1018,8 @@ private:
     QoreCondition idle_cond;                //!< Signaled when queue drains and processing completes
     std::deque<AsyncWorkItem> async_queue;  //!< Pending async work items
     int active_workers = 0;                 //!< Number of running worker threads
+    int waiting_workers = 0;                //!< Number of workers waiting for an item
+    int service_workers = 0;                //!< Number of workers counted in countServiceWorkersLocked()
     int active_processing = 0;             //!< Number of workers currently processing items
     //! Number of workers currently inside a DT_CONTINUE_POLL dispatch
     /** Subset of @ref active_processing.  waitForIdle()/flushCallbacks() must
@@ -2178,6 +2189,14 @@ public:
 
     //! Returns the number of cached operations
     DLLLOCAL int getCacheSize() const;
+
+    //! Returns true if the threads do not keep a child process without a main thread alive (qore#10408)
+    /** True for the default controller of the process.  The threads of a controller that its owner stops keep such a
+        child alive, as those of a ThreadPool do, and a controller that the process has from its parent has no threads
+    */
+    DLLLOCAL bool hasServiceThreads() const {
+        return external_lifecycle_threads && !forked();
+    }
 
     //! Sets the autostop flag
     DLLLOCAL void setAutostop(bool autostop);

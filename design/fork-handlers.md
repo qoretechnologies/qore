@@ -782,6 +782,33 @@ Besides the locks:
   up without calling the drivers, so that the child neither uses nor ends the parent's sessions; see
   `design/dbi-fork.md`.
 
+## The end of a child without a main thread
+
+A child that a thread other than the main thread created has no main thread to end it: it ends when its last thread
+that runs Qore code has ended (qore#7613).  `QoreThreadList::releaseIntern()` decides this with the thread list's
+lock held, and `QoreThreadList::afterLastRelease()` ends the process once, without the lock.
+
+The threads of the default asynchronous I/O controller have TIDs, but wait for work without end, so they do not count
+(qore#10408): in such a child, and only there, they are counted as **service threads**
+(`QoreThreadList::addServiceThreads()`), and the child ends when no other thread is left.
+
+- An I/O thread is a service thread from its start to its end.
+- A callback worker is one only while it waits without an item to take: `QoreCallDispatchLane` leaves out one waiting
+  worker for each queued item (`countServiceWorkersLocked()`, called for each change of the queue and at the begin and
+  end of each wait).  The callbacks and tasks that are queued or running when the last other thread ends therefore run
+  to their end, as at the end of any other process, and so does a thread that they start.
+- A timer that is not due, or an I/O operation that has not ended, does not keep the child alive.  Neither does one that
+  an I/O thread has just taken and whose callback is not queued yet: that callback does not run if the last other thread
+  ends at this moment.
+- Either the release of the last other TID or the change that makes the last other thread a service thread ends the
+  child: both are decided under the thread list's lock, so exactly one thread does it, holding no lock of the
+  dispatcher.
+- The threads of a `ThreadPool` or of a controller that its owner stops are ordinary threads: they keep the child alive
+  until they are stopped, as they do in any other process.
+
+`examples/test/qore/threads/fork-child-async-io.qtest` checks the end of children that a background thread, a thread of
+a `ThreadPool`, a callback worker and the main thread fork.
+
 ## What is not covered
 
 - Per-object locks that a thread of the parent held at the moment of the fork: object r-sections, variable locks,

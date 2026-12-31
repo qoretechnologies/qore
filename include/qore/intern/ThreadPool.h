@@ -776,8 +776,13 @@ public:
     }
 
     //! Marks the pool as the one that an async I/O controller runs tasks in; called before the first task is submitted
-    DLLLOCAL void setIoTaskPool() {
+    /** @param service true if the threads that wait for tasks do not keep a child process without a main thread alive
+        (see AsyncIoControllerPriv::hasServiceThreads())
+    */
+    DLLLOCAL void setIoTaskPool(bool service) {
+        AutoLocker al(m);
         io_task_pool = true;
+        service_pool = service;
     }
 
     //! Returns true for the task pool of an async I/O controller
@@ -788,6 +793,23 @@ public:
 protected:
     //! see setIoTaskPool(); not changed once the pool has a task
     bool io_task_pool = false;
+
+    //! see setIoTaskPool(); read and written with \a m held
+    bool service_pool = false;
+
+    //! the number of threads counted in countServiceThreadsLocked(); read and written with \a m held
+    int service_threads = 0;
+
+    //! Counts the pool's own thread and its idle workers as service threads while no task is queued (qore#10408)
+    /** In a child process without a main thread only (see QoreThreadList::addServiceThreads()), and only for a pool
+        whose threads do not keep such a child alive (setIoTaskPool()): called with \a m held when a task is queued,
+        when a worker becomes idle or leaves the idle ones, before the pool's own thread waits and when the pool stops.
+        None is counted while a task is queued, so that it keeps the child alive, as it is run before the end of any
+        other process
+
+        @return true if the process has no other thread left; the caller then ends it without the lock
+    */
+    DLLLOCAL bool countServiceThreadsLocked();
 
     int max,        // maximum number of threads in pool (if <= 0 then unlimited)
         minidle,     // minimum number of idle threads
@@ -1684,6 +1706,8 @@ public:
             reserved_sbx = task_sbx;
         }
         task.release();
+        // fewer threads wait without a task, which never ends the process
+        (void)countServiceThreadsLocked();
 
         // Increment thread_counter at submit time (on the calling thread) so that
         // QoreProgramHelper::~QoreProgramHelper() waits for queued tasks before
@@ -1704,6 +1728,10 @@ public:
     }
 
     DLLLOCAL int done(ThreadPoolThread* tpt) {
+        // true if only threads that wait for work are left in a child process without a main thread
+        bool process_ended = false;
+        // true if the worker waits for the next task
+        bool requeued = false;
         {
             AutoLocker al(m);
             // allow the thread to be removed from the active list by ThreadPool::worker() to avoid race conditions
@@ -1725,8 +1753,15 @@ public:
                 fh.push_back(tpt);
                 if (waiting || (release_ms && (int)fh.size() > minidle))
                     cond.signal();
-                return 0;
+                requeued = true;
+                process_ended = countServiceThreadsLocked();
             }
+        }
+        if (process_ended) {
+            endChildProcess();
+        }
+        if (requeued) {
+            return 0;
         }
         // the thread leaves the pool and ends: it releases its slot, and wakes the pools waiting for one, when it ends
         // (ThreadPoolThread::releaseSlot()), without any lock
@@ -1734,6 +1769,11 @@ public:
     }
 
     DLLLOCAL void worker(ExceptionSink* xsink);
+
+    //! Ends the child process after countServiceThreadsLocked() returned true; called without a lock
+    /** Returns only if another thread ends the process already
+    */
+    DLLLOCAL static void endChildProcess();
 
     //! Takes the worker running the current task out of the pool; see ThreadPool::detachCurrentThread()
     /** @return true if the current thread is a worker of this pool and is detached from it (or already was), false
