@@ -52,7 +52,7 @@ class TenantClass inherits AbstractRestClass {
     }
 
     hash<auto> post(hash<auto> cx, *hash<auto> ah) {
-        return RestHandler::makeResponse(200, {'trailers': cx.trailers, 'body': cx.body});
+        return RestHandler::makeResponse(200, {'trailers': cx.trailers, 'body': cx.body, 'accept': cx.hdr.accept});
     }
 }
 
@@ -88,6 +88,13 @@ class ProbeRestHandler inherits RestHandler {
             *data body) {
         late = !exists body;
         return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+#! withholds header fields of its own from the code that it calls
+class WithholdingRestHandler inherits ProbeRestHandler {
+    private *list<string> getDispatchWithheldHeaders() {
+        return ("X-Checksum", "Accept");
     }
 }
 
@@ -151,6 +158,7 @@ class RestHandlerLateTrailersTest inherits QUnit::Test {
         addTestCase("a handler that filters its requests", \filteringHandlerTest());
         addTestCase("a class below a class of restricted code", \belowTenantTest());
         addTestCase("the credential fields that the handler keeps", \keptTest());
+        addTestCase("the header fields that the handler withholds", \withheldTest());
         addTestCase("no trailer fields", \noTrailersTest());
         set_return_value(main());
     }
@@ -327,6 +335,27 @@ class RestHandlerLateTrailersTest inherits QUnit::Test {
         rest.setRequestCredentialHeaders("Authorization");
         rest.addClass(t.callFunction("tenant_class"));
         assertEq({"x-checksum": "1"}, rawCall(rest).trailers, "the platform's authenticator");
+    }
+
+    #! the class gets neither the header fields nor the trailer fields that the handler withholds from it
+    withheldTest() {
+        Program t = tenantProgram();
+        hash<auto> other = {"referer": "https://host/page?token=SECRETQ&keep=1", "x-api-key": "SECRETK"};
+        foreach string proto in (Protocols) {
+            foreach bool late in (proto == "h1" ? (True,) : (True, False)) {
+                string label = proto + (late ? ": read late" : ": read early");
+                ProbeRestHandler rest();
+                rest.addClass(t.callFunction("tenant_class"));
+                hash<auto> r = call(rest, proto, "/tenant", Fields, late);
+                assertEq(other + {"x-checksum": "1"}, r.trailers, label);
+                assertEq(MimeTypeJson, r.accept, label);
+                rest = new WithholdingRestHandler();
+                rest.addClass(t.callFunction("tenant_class"));
+                r = call(rest, proto, "/tenant", Fields, late);
+                assertEq(other, r.trailers, label);
+                assertNothing(r.accept, label);
+            }
+        }
     }
 
     noTrailersTest() {

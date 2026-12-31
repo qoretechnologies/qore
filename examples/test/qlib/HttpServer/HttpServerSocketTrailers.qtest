@@ -35,6 +35,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires RestHandler
+%requires McpServerHandler
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
 %requires json
@@ -149,6 +150,17 @@ object sub make_request(HttpListenerInterface listener, AbstractHttpRequestHandl
     return new ProbeRequest(listener, handler, s, cx, hdr, body, ids);
 }
 
+# the server does not call the method for the handler's own code
+class OwnNamesHandler inherits ProbeHandler {
+    private *list<string> getDispatchWithheldHeaders() {
+        throw 'OWN-NAMES-ERROR', 'called';
+    }
+}
+
+AbstractHttpRequestHandler sub own_names_handler() {
+    return new OwnNamesHandler();
+}
+
 AbstractHttpRequestHandler sub handler(*AbstractAuthenticator auth) {
     return new ProbeHandler(auth);
 }
@@ -248,6 +260,35 @@ class HostSocketHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! as above, and withholds a header field of its own from the code that it calls
+class WithholdingSocketHandler inherits HostSocketHandler {
+    constructor(Program p) : HostSocketHandler(p) {
+    }
+
+    private *list<string> getDispatchWithheldHeaders() {
+        return ("X-Session",);
+    }
+}
+
+#! an MCP handler of trusted code that gives the socket of its request to restricted code
+class HostMcpHandler inherits McpServerHandler {
+    private:internal {
+        Program p;
+    }
+
+    constructor(Program p) : McpServerHandler(new Logger("mcp", LoggerLevel::getLevelError()),
+            new PermissiveAuthenticator()) {
+        self.p = p;
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        AbstractHttpRequestHandler::restrictRequestSocket(s, self);
+        return p.callFunction("response", p.callFunction("read_trailers", s, cx."header-info", hdr.how));
+    }
+}
+
 #! a REST handler of trusted code that gives its class the session and the stream of the request
 class HostRestHandler inherits RestHandler {
     private:internal {
@@ -315,6 +356,7 @@ class HttpServerSocketTrailersTest inherits QUnit::Test {
         addTestCase("only withheld fields", \onlyWithheldTest());
         addTestCase("a REST class of restricted code", \restClassTest());
         addTestCase("the credential fields that the handler keeps", \keptTest());
+        addTestCase("the header fields that the handler withholds", \withheldTest());
         addTestCase("an invalid trailer line", \invalidLineTest());
         set_return_value(main());
     }
@@ -424,6 +466,21 @@ class HttpServerSocketTrailersTest inherits QUnit::Test {
             h = new HostSocketHandler(p);
             h.setRequestCredentialHeaders("Authorization");
             assertEq({"authorization": "Bearer SECRETA", "x-checksum": "abc"}, rawCall(h, how, fields).trailers, how);
+        }
+    }
+
+    #! the header fields that the handler withholds from the code that it calls are withheld from the trailers too
+    withheldTest() {
+        Program p = handlerProgram(True);
+        string fields = "x-SESSION: SECRETS\r\nMcp-Session-Id: SECRETM\r\nX-Checksum: abc\r\n";
+        foreach string how in (Reads) {
+            assertEq({"mcp-session-id": "SECRETM", "x-checksum": "abc"},
+                rawCall(new WithholdingSocketHandler(p), how, fields).trailers, how);
+            assertEq({"x-session": "SECRETS", "x-checksum": "abc"},
+                rawCall(new HostMcpHandler(p), how, fields).trailers, how);
+            # the code of a restricted handler itself gets the header fields, and so the trailer fields
+            assertEq({"x-session": "SECRETS", "mcp-session-id": "SECRETM", "x-checksum": "abc"},
+                rawCall(p.callFunction("own_names_handler"), how, fields).trailers, how);
         }
     }
 

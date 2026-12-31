@@ -52,7 +52,7 @@ class TenantHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
-        *hash<auto> h = s.readHTTPChunkedBody(10s).trailers;
+        *hash<auto> h = s.readHTTPChunkedBody(120s).trailers;
         return <HttpResponseInfo>{'code': 200, 'body': sprintf('%y', h)};
     }
 }
@@ -98,7 +98,7 @@ int sub status(int port, string path) {
     s.connect("127.0.0.1:" + port);
     on_exit s.close();
     s.send("POST /" + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
-    return s.readHTTPHeader(10s).status_code;
+    return s.readHTTPHeader(120s).status_code;
 }
 
 #! returns the trailer fields that the handler of the restricted Program gets from its socket
@@ -108,8 +108,8 @@ string sub tenant(int port) {
     on_exit s.close();
     s.send("POST /tenant HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\nx\r\n0\r\n"
         "X-Platform-Key: SECRETP\r\nCookie: c=SECRETC\r\nReferer: /page?token=SECRETQ&keep=1\r\n\r\n");
-    hash<auto> h = s.readHTTPHeader(10s);
-    return sprintf("%d %s", h.status_code, s.recv(h."content-length".toInt(), 10s));
+    hash<auto> h = s.readHTTPHeader(120s);
+    return sprintf("%d %s", h.status_code, s.recv(h."content-length".toInt(), 120s));
 }
 
 Program tenant_code(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);

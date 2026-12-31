@@ -589,6 +589,9 @@ Content-Length: 16
       filtered as those of any other body (see @ref rest_request_credentials)
     - the socket of a request that a REST class of a restricted %Program gets gives the trailer fields of the request
       without the credentials that the class does not get
+    - a REST class that gets the request filtered gets neither the header fields nor the trailer fields that the
+      handler withholds with @ref HttpServer::AbstractHttpRequestHandler::getDispatchWithheldHeaders()
+      "AbstractHttpRequestHandler::getDispatchWithheldHeaders()"
 
     @section rh_1_31 RestHandler v1.31
     - a REST class gets the same socket whether it is registered at the handler or chosen during the request (see
@@ -3775,7 +3778,7 @@ public namespace RestHandler {
             @since RestHandler 1.6.8
         */
         final hash<auto> getRestClassContext(hash<auto> cx) {
-            hash<HttpFilteredRequestInfo> filtered = filterRequestForHandler(cx, cx.hdr ?? {});
+            hash<HttpFilteredRequestInfo> filtered = filterRequestForCode(cx, cx.hdr ?? {});
             for (int i = rest_query_args.size() - 1; i >= 0; --i) {
                 if (rest_query_args[i].handler === self) {
                     rest_query_args[i].filtered = True;
