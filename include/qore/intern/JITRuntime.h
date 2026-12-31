@@ -1748,7 +1748,8 @@ void* qore_rt_iterator_create_iterate_throwing(uint64_t iterable_bits, Exception
 /** See QoreIROpcode::IteratorCreateSource.
 
     @param kind the QoreIRIteratorSourceKind
-    @param flags the QoreIRListSelectorFlag flags of a list of indices
+    @param flags the QoreIRListSelectorFlag flags of a list of indices, or the QoreIRIteratorValueFlag flags of a
+    value
     @return the opaque iterator pointer, or nullptr if there is nothing to iterate or an exception was raised
 */
 void* qore_rt_iterator_create_source(uint64_t operand_bits, int64_t kind, int64_t flags, uint64_t first_bits,
@@ -2077,6 +2078,13 @@ double qore_rt_list_get_float_unchecked(uint64_t list_val, int64_t index);
 
 //! Get the immutable entry array when the compiler has proven list type and loop stability.
 const uint64_t* qore_rt_list_get_data_unchecked(uint64_t list_val);
+
+//! Returns the list that a loop reads through the address of its values: \a list_val, or, for a list that a weak
+//! reference designates, which another thread can change in place, a copy of it, made with the lock of the changes
+//! through weak references held and kept in \a slot (which releases the copy of an earlier run of the loop); raises
+//! MEMORY-ALLOCATION-ERROR and returns NOTHING (a list of size 0, so that the loop reads no entry) if the copy cannot
+//! be allocated
+uint64_t qore_rt_list_loop_source(uint64_t list_val, uint64_t* slot, ExceptionSink* xsink);
 
 //! Raise the type error of the assignment to the variable of a typed foreach loop if the element has another type.
 /** @param value_kind the type of the loop: 0 int, 1 float, 2 bool, 3 string

@@ -378,8 +378,9 @@ int ForEachStatement::execRef(QoreValue& return_value, ExceptionSink* xsink) {
         }
         ++i;
 
-        // break out of loop if appropriate
-        if (!l_tlist || i == l_tlist->size()) {
+        // break out of loop if appropriate; the body can have made the list shorter than the position through a weak
+        // reference to it
+        if (!l_tlist || i >= l_tlist->size()) {
             break;
         }
     }
@@ -514,8 +515,9 @@ int ForEachStatement::execRef(RuntimeConfig& rc, QoreValue& return_value, Except
         }
         ++i;
 
-        // break out of loop if appropriate
-        if (!l_tlist || i == l_tlist->size()) {
+        // break out of loop if appropriate; the body can have made the list shorter than the position through a weak
+        // reference to it
+        if (!l_tlist || i >= l_tlist->size()) {
             break;
         }
     }

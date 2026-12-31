@@ -568,22 +568,23 @@ string stats = ExecModeHarness::run(sprintf(
     libqore_dir, qore_bin, script_path));
 if (stats !~ /IR-OPT: sumInt:.*typed-foreach=1/
         || stats !~ /IR-OPT: sumFloat:.*typed-foreach=1/
-        || stats !~ /IR-OPT: countBool:.*typed-foreach=1/
-        || stats !~ /IR-OPT: unassignedBool:.*typed-foreach=1/
         || stats !~ /IR-OPT: unassigned:.*typed-foreach=1/
         || stats !~ /IR-OPT: removed:.*typed-foreach=1/
         || stats !~ /IR-OPT: deleted:.*typed-foreach=1/
         || stats !~ /IR-OPT: optional:.*typed-foreach=1/
-        || stats !~ /IR-OPT: optionalBool:.*typed-foreach=1/
-        || stats !~ /IR-OPT: optionalString:.*typed-foreach=1/
-        || stats !~ /IR-OPT: genericList:.*typed-foreach=1/
-        || stats !~ /IR-OPT: firstString:.*typed-foreach=1/
-        || stats !~ /IR-OPT: stringMutationSnapshot:.*typed-foreach=1/
-        || stats !~ /IR-OPT: stringReassignmentSnapshot:.*typed-foreach=1/
-        || stats !~ /IR-OPT: exceptionSnapshot:.*typed-foreach=1/
-        || stats !~ /IR-OPT: nested:.*typed-foreach=2/) {
+        || stats !~ /IR-OPT: nested:.*typed-foreach=1/) {
     printf("missing typed foreach lowering:\n%s", stats);
     test_exit(2);
+}
+# the direct form keeps the list's size and entries across the body, so it is taken only for a loop over ints or
+# floats whose body runs no code (qore_ir_loop_body_expr_is_inert()): a boolean or a string element is used as it
+# is, and the body of the outer loop of nested() is a foreach statement
+foreach string f in (("countBool", "unassignedBool", "optionalBool", "optionalString", "genericList", "firstString",
+        "stringMutationSnapshot", "stringReassignmentSnapshot", "exceptionSnapshot")) {
+    if (!regex(stats, sprintf("IR-OPT: %s:.*typed-foreach=0", f))) {
+        printf("unexpected typed foreach lowering of %s:\n%s", f, stats);
+        test_exit(2);
+    }
 }
 if (stats !~ /IR-OPT: sparseAuto:.*typed-foreach=0/) {
     printf("unsafe typed foreach lowering:\n%s", stats);

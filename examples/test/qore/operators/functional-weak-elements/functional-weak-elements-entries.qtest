@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in children that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class FunctionalWeakElementsEntriesTest
+
+#! map, select and foldl over a list whose entries have another type than its declared element type give the result
+#! types and errors of each mode
+/** The loops of entries.q run over a list<int> and a list<float> that a method override returns with string entries,
+    and over the same lists with entries of the declared type; only the type of each result or the error is printed.
+    Over the entries of the declared type, the ir, jit and tiered modes, the IR tier of the tiered mode and executables
+    made by qcc at -O0 and -O3 give the output of the AST; over the entries of another type, each mode gives the result
+    of its own named limit (the constants below give the reason of each).
+*/
+class FunctionalWeakElementsEntriesTest inherits QUnit::Test {
+    public {
+        #! the qcc optimization levels
+        const OptLevels = ("-O0", "-O3");
+
+        #! the environment of a run in which every function is compiled at its first call
+        const CompileEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+    }
+
+    private {
+        string qore_bin;
+        #! the library path of the qcc compiles and of the executables
+        string lib_env;
+    }
+
+    constructor() : QUnit::Test("FunctionalWeakElementsEntriesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        addTestCase("functional operators over entries of another type", \entryTest());
+        set_return_value(main());
+    }
+
+    #! the functions of entries.q with the loops, which the jit run must compile natively
+    const LoopFunctions = ("int_entries", "float_entries");
+
+    #! the first ten rows (the lists with entries of another type) of the AST interpreter
+    const AstWrongEntries = (
+        "int map: RUNTIME-TYPE-ERROR", "int map-select: RUNTIME-TYPE-ERROR", "int map ?:: RUNTIME-TYPE-ERROR",
+        "int select: list<string>", "int foldl: string",
+        "float map: RUNTIME-TYPE-ERROR", "float map-select: RUNTIME-TYPE-ERROR", "float map ?:: RUNTIME-TYPE-ERROR",
+        "float select: list<string>", "float foldl: string",
+    );
+
+    #! the first ten rows in the IR interpreter (the ir mode and the IR tier of the tiered mode)
+    /** Named limit: the direct forms of map, map with select, select and foldl over a call used directly as the source
+        read the entries with ListGetInt and ListGetFloat, which convert them.  A map whose expression is a
+        conditional expression with the element itself as a branch gives up the direct form and raises as the AST
+        interpreter does
+    */
+    const IrWrongEntries = (
+        "int map: list<int>", "int map-select: list<int>", "int map ?:: RUNTIME-TYPE-ERROR",
+        "int select: list<int>", "int foldl: integer",
+        "float map: list<float>", "float map-select: list<float>", "float map ?:: RUNTIME-TYPE-ERROR",
+        "float select: list<float>", "float foldl: float",
+    );
+
+    #! the first ten rows in native code (the jit mode and the qcc executables)
+    /** Named limit: map and map with select keep the element beside its converted value, and the checked store
+        refuses it as the AST interpreter does; select stores the converted value; foldl gives the element itself.  A
+        map whose expression is a conditional expression with the element itself as a branch gives up the direct form
+        and raises as in the IR interpreter
+    */
+    const NativeWrongEntries = (
+        "int map: RUNTIME-TYPE-ERROR", "int map-select: RUNTIME-TYPE-ERROR", "int map ?:: RUNTIME-TYPE-ERROR",
+        "int select: list<int>", "int foldl: string",
+        "float map: RUNTIME-TYPE-ERROR", "float map-select: RUNTIME-TYPE-ERROR", "float map ?:: RUNTIME-TYPE-ERROR",
+        "float select: list<float>", "float foldl: string",
+    );
+
+    #! Checks the output \a out of \a label: the first ten rows against \a wrong, the others against the AST's
+    private checkRows(string label, string out, list<string> wrong, string expected) {
+        list<string> lines = out.split("\n");
+        list<string> exp = expected.split("\n");
+        assertEq(wrong, lines[0..9], label + ": the rows with entries of another type");
+        assertEq(exp[10..], lines[10..], label + ": the other rows");
+    }
+
+    #! Returns the output of the script \a path in \a mode
+    private string runMode(string path, string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -b --enable-debug "
+            "--exec-mode=%s %s", lib_env, CompileEnv, qore_bin, mode, path), NOTHING,
+            mode == "jit" ? "QORE_JIT_TIMING=1" : NOTHING);
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+        if (mode == "jit") {
+            # the loops ran as native code
+            foreach string func in (LoopFunctions) {
+                assertTrue((select r.trace, $1.find("compiled '" + func) >= 0).size() > 0,
+                    sprintf("jit: %s compiled (trace: %y)", func, r.trace));
+            }
+        }
+        return r.stdout;
+    }
+
+    entryTest() {
+        TmpDir dir("qore-functional-weak-entries-");
+        string src = join_paths(dir.path, "entries.q");
+        copy_file(get_script_dir() + "/entries.q", src);
+        string expected = runMode(src, "ast");
+        # every row of entries.q, each compared in every mode below
+        int rows = (select expected.split("\n"), $1 != "").size();
+        printf("entries.q: %d rows\n", rows);
+        assertEq(20, rows, "the rows of the AST");
+        checkRows("ast", expected, AstWrongEntries, expected);
+        # in the tiered mode, the first call of each function, which gets the entries of another type, runs on the IR
+        # tier
+        checkRows("ir", runMode(src, "ir"), IrWrongEntries, expected);
+        checkRows("jit", runMode(src, "jit"), NativeWrongEntries, expected);
+        checkRows("tiered", runMode(src, "tiered"), IrWrongEntries, expected);
+        checkRows("IR tier", ExecModeHarness::run_ir_tier(sprintf("%s %s -b --enable-debug --exec-mode=tiered %s",
+            lib_env, qore_bin, src)), IrWrongEntries, expected);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (OptLevels) {
+            string exe = join_paths(dir.path, "entries" + opt);
+            hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(sprintf("%s %s %s -o %s %s",
+                lib_env, qcc_bin, opt, exe, src));
+            assertEq(0, c.rc, sprintf("qcc %s: exit status (output: %y)", opt, c.out));
+            # -b must be the first argument of a compiled program
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", lib_env, exe));
+            assertEq(0, r.rc, sprintf("qcc %s executable: exit status (output: %y)", opt, r.out));
+            checkRows("qcc " + opt, r.stdout, NativeWrongEntries, expected);
+        }
+    }
+}

@@ -59,6 +59,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreTeardownSafeTls.h"
+#include "qore/intern/QoreWeakContainer.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -568,6 +569,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_list_get_int_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_int_unchecked) },
     { "qore_rt_list_get_float_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_float_unchecked) },
     { "qore_rt_list_get_data_unchecked", reinterpret_cast<void*>(&qore_rt_list_get_data_unchecked) },
+    { "qore_rt_list_loop_source", reinterpret_cast<void*>(&qore_rt_list_loop_source) },
     { "qore_rt_check_typed_foreach_element",
         reinterpret_cast<void*>(&qore_rt_check_typed_foreach_element) },
     { "qore_rt_load_local_aot", reinterpret_cast<void*>(&qore_rt_load_local_aot) },
@@ -12359,6 +12361,67 @@ extern "C" DLLEXPORT const uint64_t* qore_rt_list_get_data_unchecked(uint64_t li
     return reinterpret_cast<const uint64_t*>(qore_list_private::get(*list)->entry);
 }
 
+//! releases the copy that an earlier run of a loop kept in \a slot, with no lock held, and returns \a list_val
+static uint64_t qore_rt_list_loop_source_direct(uint64_t list_val, uint64_t* slot, ExceptionSink* xsink) {
+    if (*slot != toBits(QoreValue())) {
+        QoreValue old = fromBits(*slot);
+        *slot = toBits(QoreValue());
+        old.discard(xsink);
+    }
+    return list_val;
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_list_loop_source(uint64_t list_val, uint64_t* slot, ExceptionSink* xsink) {
+    const QoreValue v = fromBits(list_val);
+    if (v.getType() != NT_LIST) {
+        return qore_rt_list_loop_source_direct(list_val, slot, xsink);
+    }
+    // no weak reference designates a container now and none was ever pinned: then none can designate this list
+    // while the loop holds its reference.  The count first (sequentially consistent, as the share tests read it),
+    // then the flag (acquire): a pin made in another thread before the list reached this one is seen, as the flag is
+    // set with release before the pin, and the list is handed over with synchronization or through the count
+    if (!qore_weak_container_holders.load(std::memory_order_seq_cst)
+            && !qore_weak_ever_pinned.load(std::memory_order_acquire)) {
+        return qore_rt_list_loop_source_direct(list_val, slot, xsink);
+    }
+    const QoreListNode* list = v.get<const QoreListNode>();
+    // the loop holds a reference to the list (its local variable's), taken before this test; a list that a weak
+    // reference designates or that was ever pinned can be changed in place through one, so it is read from a copy.
+    // A weak assignment from a variable that holds this list finds it shared and designates a copy (pinWeakSource()),
+    // and no code can name the loop's own variable to make one while the loop reads it
+    if (!qore_stable_view_needs_copy(*list)) {
+        return qore_rt_list_loop_source_direct(list_val, slot, xsink);
+    }
+#ifdef DEBUG
+    // no code runs while a thread holds such a lock, and the loop starts in code
+    assert(!qore_thread_holds_weak_write());
+#endif
+    QoreListNode* copy = nullptr;
+    try {
+        // the changes made through weak references take this lock (LValueHelper::lockWeakWrite()): none can move the
+        // values while they are copied; the copy only takes references, so no code runs with the lock held.  The
+        // copy is right also if the last weak reference went away meanwhile.  A list of a registered graph is not
+        // changed in place through a weak reference (LValueHelper::lockWeakList())
+        QoreWeakReadGuard guard(true);
+        copy = list->copy();
+    } catch (const std::bad_alloc&) {
+        // MEMORY-ALLOCATION-ERROR, as the other helpers raise it (QORE_RT_CATCH_ALLOCATION_FAILURE())
+        qore_rt_raise_allocation_failure(xsink);
+    }
+    if (!copy) {
+        // the loop gets no list: its size is 0, so that a loop whose exception check is deferred reads no entry
+        // before the check; the copy of an earlier run is released
+        qore_rt_list_loop_source_direct(toBits(QoreValue()), slot, xsink);
+        return toBits(QoreValue());
+    }
+    QoreValue old = fromBits(*slot);
+    *slot = toBits(QoreValue(copy));
+    // the copy of an earlier run of the loop, released with no lock held (the release of an object that only the
+    // copy still holds runs its destructor here)
+    old.discard(xsink);
+    return *slot;
+}
+
 extern "C" DLLEXPORT void qore_rt_check_typed_foreach_element(int32_t value_kind, uint64_t value,
         ExceptionSink* xsink) {
     const QoreValue val = fromBits(value);
@@ -13781,6 +13844,30 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_float_checked(uint64_t list_val
     return toBits(result.release());
 }
 
+//! Returns element \a i of \a l, with a reference of its own in \a hold if it is not a hash
+/** The native map and select forms below hold the element while its member is read, and end at the list's current
+    size, as the AST interpreter does
+*/
+static QORE_ALWAYS_INLINE QoreValue qore_rt_held_map_element(const QoreListNode* l, size_t i, ValueHolder& hold) {
+    QoreValue elem = l->retrieveEntry(i);
+    if (elem.hasNode() && elem.getType() != NT_HASH) {
+        hold = elem.refSelf();
+    }
+    return elem;
+}
+
+//! Appends the value of \a val to the result of a map; returns -1 if an exception was raised (memory)
+/** The storage is grown before the value is taken from the holder, so that the value is released if it fails
+*/
+static QORE_ALWAYS_INLINE int qore_rt_append_held_map_result(qore_list_private* priv, QoreListNode& result,
+        ValueHolder& val, ExceptionSink* xsink) {
+    if (priv) {
+        return priv->pushHeld(val, xsink);
+    }
+    result.push(val.release(), xsink);
+    return *xsink ? -1 : 0;
+}
+
 // Fully specialized hash-key map operations (single runtime call per entire map)
 // note: the map hash-key helpers below use the checking key accessor so that accessing an unknown
 // member of a hashdecl-typed hash raises INVALID-MEMBER, as with the reference (AST)
@@ -13811,13 +13898,14 @@ static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* k
         if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
             return toBits(QoreValue());
         }
-        if (i >= sz) {
+        if (i >= l->size()) {
             break;
         }
+        ValueHolder elem_hold(xsink);
+        QoreValue elem = qore_rt_held_map_element(l, i, elem_hold);
         // the element is read as $1.key reads it: the member of an object (and the target of a weak reference) as
         // well as the key of a hash, and NOTHING for any other value
-        ValueHolder val(fromBits(qore_rt_hash_key_access_impl(toBits(l->retrieveEntry(i)), key, 0, false, xsink,
-            false)), xsink);
+        ValueHolder val(fromBits(qore_rt_hash_key_access_impl(toBits(elem), key, 0, false, xsink, false)), xsink);
         if (*xsink) {
             return toBits(QoreValue());
         }
@@ -13844,8 +13932,12 @@ static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* k
         } else if (common_type && !QoreTypeInfo::matchCommonType(value_type, type)) {
             common_type = false;
         }
-        qore_rt_append_map_result(result_priv, **result, val.release(), xsink);
-        if (!result_priv && *xsink) {
+        if (qore_rt_append_held_map_result(result_priv, **result, val, xsink)) {
+            return toBits(QoreValue());
+        }
+        // the element is released after its value has been taken, as the AST interpreter releases it
+        elem_hold = QoreValue();
+        if (*xsink) {
             return toBits(QoreValue());
         }
     }
@@ -13891,7 +13983,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val
     ReferenceHolder<QoreListNode> result(new QoreListNode, xsink);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
     size_t found = 0;
-    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) -> bool {
+    QoreElementCancelCheck cancel;
+    for (size_t i = 0;; ++i) {
+        if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+            return toBits(QoreValue());
+        }
+        if (i >= l->size()) {
+            break;
+        }
         QoreValue elem = l->retrieveEntry(i);
         QoreValue val;
         if (elem.getType() == NT_HASH) {
@@ -13905,7 +14004,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val
         } else {
             val = qore_rt_get_weak_hash_int_member(elem, key, xsink);
             if (*xsink) {
-                return true;
+                return toBits(QoreValue());
             }
         }
         // a key can have no value: the declared type does not prove the type of the hash (ex: an override of the called
@@ -13914,13 +14013,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val
         found += has_value;
         qore_rt_append_map_result(result_priv, **result, has_value ? QoreValue(val.getAsBigInt()) : QoreValue(),
             xsink);
-        return false;
-    })) {
-        return toBits(QoreValue());
+        if (!result_priv && *xsink) {
+            return toBits(QoreValue());
+        }
     }
     // the common type of ints is int, that of NOTHING is nothing, and that of both is *int, as for no values; the type
     // is set only here, so that it is looked up once
-    qore_list_private::get(**result)->complexTypeInfo = qore_get_complex_list_type(!sz || (found && found != sz)
+    const size_t n = result->size();
+    qore_list_private::get(**result)->complexTypeInfo = qore_get_complex_list_type(!n || (found && found != n)
         ? bigIntOrNothingTypeInfo : found ? bigIntTypeInfo : nothingTypeInfo);
     return toBits(result.release());
 }
@@ -13937,7 +14037,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t l
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
-    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) -> bool {
+    QoreElementCancelCheck cancel;
+    for (size_t i = 0;; ++i) {
+        if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+            return toBits(QoreValue());
+        }
+        if (i >= l->size()) {
+            break;
+        }
         QoreValue elem = l->retrieveEntry(i);
         int64_t value;
         if (elem.getType() == NT_HASH) {
@@ -13946,13 +14053,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t l
         } else {
             value = qore_rt_get_weak_hash_int(elem, key, xsink);
             if (*xsink) {
-                return true;
+                return toBits(QoreValue());
             }
         }
         qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_add(value, offset)), xsink);
-        return false;
-    })) {
-        return toBits(QoreValue());
     }
     return toBits(result.release());
 }
@@ -13977,10 +14081,11 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
         if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
             return toBits(QoreValue());
         }
-        if (i >= size) {
+        if (i >= list->size()) {
             break;
         }
-        QoreValue element = list->retrieveEntry(i);
+        ValueHolder element_hold(xsink);
+        QoreValue element = qore_rt_held_map_element(list, i, element_hold);
         ValueHolder key_value(xsink);
         if (element.getType() == NT_HASH) {
             key_value = fromBits(qore_rt_hash_key_access_hash_impl(toBits(element), key,
@@ -14002,6 +14107,11 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
             if (!result_priv && *xsink) {
                 return toBits(QoreValue());
             }
+            key_value = QoreValue();
+            element_hold = QoreValue();
+            if (*xsink) {
+                return toBits(QoreValue());
+            }
             continue;
         }
 
@@ -14010,8 +14120,14 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
         if (*xsink) {
             return toBits(QoreValue());
         }
-        qore_rt_append_map_result(result_priv, **result, mapped.release(), xsink);
-        if (!result_priv && *xsink) {
+        if (qore_rt_append_held_map_result(result_priv, **result, mapped, xsink)) {
+            return toBits(QoreValue());
+        }
+        // the element is released after the value of the expression has been taken, as the AST interpreter releases
+        // it
+        key_value = QoreValue();
+        element_hold = QoreValue();
+        if (*xsink) {
             return toBits(QoreValue());
         }
     }
@@ -14042,7 +14158,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t li
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
-    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) -> bool {
+    QoreElementCancelCheck cancel;
+    for (size_t i = 0;; ++i) {
+        if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+            return toBits(QoreValue());
+        }
+        if (i >= l->size()) {
+            break;
+        }
         QoreValue elem = l->retrieveEntry(i);
         int64_t value;
         if (elem.getType() == NT_HASH) {
@@ -14051,13 +14174,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t li
         } else {
             value = qore_rt_get_weak_hash_int(elem, key, xsink);
             if (*xsink) {
-                return true;
+                return toBits(QoreValue());
             }
         }
         qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_mul(value, scale)), xsink);
-        return false;
-    })) {
-        return toBits(QoreValue());
     }
     return toBits(result.release());
 }
@@ -14157,7 +14277,7 @@ static uint64_t qore_rt_hash_map_two_keys_impl(uint64_t list_val, const char* ke
         if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
             return toBits(QoreValue());
         }
-        if (i >= size) {
+        if (i >= list->size()) {
             break;
         }
         QoreValue elem = list->retrieveEntry(i);
@@ -14250,13 +14370,12 @@ static uint64_t qore_rt_select_hash_key_positive_int_impl(uint64_t list_val,
     const QoreTypeInfo* element_type = QoreTypeInfo::getUniqueReturnComplexList(list_type);
     ReferenceHolder<QoreListNode> result(
         new QoreListNode(element_type ? element_type : autoTypeInfo), xsink);
-    size_t sz = l->size();
     QoreElementCancelCheck cancel;
     for (size_t i = 0;; ++i) {
         if (cancel.check(xsink, QORE_SELECT_CANCEL_OP)) {
             return toBits(QoreValue());
         }
-        if (i >= sz) {
+        if (i >= l->size()) {
             break;
         }
         QoreValue elem = l->retrieveEntry(i);
@@ -28859,6 +28978,38 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_iterate(uint64_t iterable_bit
     return iter;
 }
 
+namespace {
+//! Gives the elements of another iterator, each weak reference as its target with a reference of its own, as
+//! ListGetValue reads an element (QoreIRIteratorValueFlag::WeakTargets)
+class QoreFunctionalWeakTargetOperator : public FunctionalOperatorInterface {
+public:
+    QoreFunctionalWeakTargetOperator(FunctionalOperatorInterface* n_iter) : iter(n_iter) {
+    }
+
+    virtual ~QoreFunctionalWeakTargetOperator() {
+        delete iter;
+    }
+
+    virtual const QoreTypeInfo* getValueTypeImpl() const {
+        return iter->getValueType();
+    }
+
+    virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
+        if (iter->getNext(val, xsink)) {
+            return true;
+        }
+        if (!*xsink && qore_rt_is_weak_reference_type(val->getType())) {
+            // the entry, if the iterator gave a reference to it, is released when the target replaces it
+            val.setValue(qore_rt_take_weak_reference_target(*val), true);
+        }
+        return false;
+    }
+
+private:
+    FunctionalOperatorInterface* iter;
+};
+}
+
 extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits, int64_t kind, int64_t flags,
         uint64_t first_bits, uint64_t second_bits, ExceptionSink* xsink) {
     // the operand belongs to the frame, which releases it once the iterator is made: an iterator that keeps it holds
@@ -28897,6 +29048,9 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits,
             } else {
                 iter = FunctionalOperatorInterface::getFunctionalIteratorForValue(value_type, operand, true,
                     "foreach statement", xsink);
+                if (iter && !*xsink && (flags & static_cast<int64_t>(QoreIRIteratorValueFlag::WeakTargets))) {
+                    iter = new QoreFunctionalWeakTargetOperator(iter);
+                }
             }
             break;
     }

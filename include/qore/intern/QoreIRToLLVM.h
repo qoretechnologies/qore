@@ -83,6 +83,10 @@ enum QoreFinalizeLoop : int {
 //! cancellation, once (debug builds only; dbg_force_finalize_cancel()); process-wide: it fires in whichever lowering
 //! first reaches that loop at that index, on any thread, which can be a callee of the batch of another function
 DLLLOCAL void qore_dbg_force_finalize_cancel(int loop, int64_t index);
+
+//! Returns the number of unchecked list reads that the native lowerings emitted as checked reads, as they did not find
+//! the list that their loop reads (QoreIRToLLVM::directListReadFromSource(); debug builds only; process-wide)
+DLLLOCAL int64 qore_dbg_loop_source_fallbacks();
 #endif
 
 //! The metadata that marks the reference that the prologue of a fast entry takes to a boxed argument
@@ -867,6 +871,51 @@ private:
 
     // Typed collection state proven or materialized while lowering the current function.
     std::unordered_map<uint32_t, llvm::Value*> typed_list_data_ptrs;
+    //! the frame slot of the copy that qore_rt_list_loop_source() made of a list read by a loop (or NOTHING): the
+    //! reads of the list's entries that do not use typed_list_data_ptrs read the copy when there is one
+    std::unordered_map<uint32_t, llvm::Value*> loop_source_slots;
+#ifdef DEBUG
+    //! the qore_rt_list_loop_source() call that writes each loop-source slot, and each read of a slot with the call
+    //! that wrote it: every such call dominates its reads (checked when the function is complete), so a read never
+    //! finds the copy of an earlier run of the loop or a slot that its loop's size read did not set on its path
+    std::unordered_map<llvm::Value*, llvm::Instruction*> loop_source_calls;
+    std::vector<std::pair<llvm::Instruction*, llvm::Instruction*>> loop_source_reads;
+    //! the temporary scope open when each loop-source slot was registered (its mark's alloca count and scope id), or
+    //! none: the scope releases the copy when it ends, so it is still open at each read of the slot's list
+    struct LoopSourceOwner {
+        bool scoped = false;
+        size_t invoke_alloca_count = 0;
+        uint32_t scope_id = 0;
+    };
+    std::unordered_map<llvm::Value*, LoopSourceOwner> loop_source_owners;
+    //! asserts that the temporary scope that releases the loop-source slot \a slot has not ended at the read \a inst
+    DLLLOCAL void assertLoopSourceOwnerOpen(llvm::Value* slot, const QoreIRInstruction* inst) const;
+#endif
+
+    //! Returns the list that a loop reads in place of \a list_boxed, the value \a id: the copy in its loop-source slot
+    //! if qore_rt_list_loop_source() made one, otherwise the list itself
+    llvm::Value* loopSourceList(uint32_t id, llvm::Value* list_boxed, const QoreIRInstruction* inst);
+
+    //! Returns true if an unchecked read of the entries of the list value \a id reads the list that its loop reads: the
+    //! address of the values that the loop's size read took, or the list in the loop-source slot of \a id
+    /** Otherwise the read is emitted as a checked read (the index checked, a boxed value referenced): the list that it
+        would read could be the original of a list that a weak reference designates, which another thread can change in
+        place.  Each such read is counted (qore_dbg_loop_source_fallbacks())
+    */
+    bool directListReadFromSource(uint32_t id, const QoreIRInstruction* inst);
+
+    //! Returns the value of the list that the unchecked list read \a inst reads: the list whose size bounds its loop
+    //! (QoreIRInstruction::bounded_list_source_id), or its own operand
+    static uint32_t directListReadSourceId(const QoreIRInstruction* inst);
+
+    //! Returns the list that a loop that reads the entries of \a list_boxed through an address taken once reads: a copy
+    //! that qore_rt_list_loop_source() makes of a list that a weak reference can change in place, or the list itself
+    /** The copy is kept in a slot of the frame, released at the next run of the loop and on every way out of the
+        frame (registerInvokeCleanupAlloca()); \a slot_out, if given, receives the slot.  The copy can fail (out of
+        memory): the exception of \a inst is raised then, before the loop starts
+    */
+    llvm::Value* emitLoopSource(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            llvm::Value* list_boxed, llvm::Value** slot_out = nullptr);
     std::unordered_set<uint32_t> fixed_typed_list_outputs;
     std::unordered_set<uint32_t> reserve_typed_list_outputs;
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;

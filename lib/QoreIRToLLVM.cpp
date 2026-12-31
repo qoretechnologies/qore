@@ -33,6 +33,7 @@
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreIRAnalysis.h"
 #include "qore/intern/QoreIRToLLVM.h"
+#include <llvm/IR/Dominators.h>
 #include "qore/intern/JITRuntime.h"
 #include "qore/intern/QoreException.h"
 
@@ -3736,7 +3737,12 @@ bool QoreIRToLLVM::lowerSelectorSegmentNext(const QoreIRIteratorNextInstruction*
     builder->SetInsertPoint(value_block);
     llvm::Value* index = builder->CreateLoad(i64_type, cursor_at(QORE_RT_SEGMENT_INDEX), "segment_index");
     llvm::Value* step = builder->CreateLoad(i64_type, cursor_at(QORE_RT_SEGMENT_STEP), "segment_step");
-    llvm::Value* size = builder->CreateLoad(i64_type, cursor_at(QORE_RT_SEGMENT_SIZE), "segment_size");
+    // the size and the values of the list are read at each step: the code that runs between two steps can change
+    // the list in place (through a weak reference to it) and move its values, as the iterator reads them at each
+    // step (QoreSquareBracketsOperatorNode::doSquareBrackets())
+    auto size_fn = module.getOrInsertFunction("qore_rt_list_size",
+        llvm::FunctionType::get(i64_type, {i64_type}, false));
+    llvm::Value* size = builder->CreateCall(size_fn, {seg.seq}, "segment_size");
     builder->CreateStore(builder->CreateAdd(index, step), cursor_at(QORE_RT_SEGMENT_INDEX));
     builder->CreateStore(builder->CreateSub(count, llvm::ConstantInt::get(i64_type, 1)),
         cursor_at(QORE_RT_SEGMENT_COUNT));
@@ -3746,8 +3752,9 @@ bool QoreIRToLLVM::lowerSelectorSegmentNext(const QoreIRIteratorNextInstruction*
     builder->CreateCondBr(builder->CreateICmpULT(index, size), read_block, outside_block,
         llvm::MDBuilder(ctx).createBranchWeights(1 << 20, 1));
     builder->SetInsertPoint(read_block);
-    llvm::Value* data = builder->CreateIntToPtr(
-        builder->CreateLoad(i64_type, cursor_at(QORE_RT_SEGMENT_DATA), "segment_data"), ptr_type);
+    auto data_fn = module.getOrInsertFunction("qore_rt_list_get_data_unchecked",
+        llvm::FunctionType::get(ptr_type, {i64_type}, false));
+    llvm::Value* data = builder->CreateCall(data_fn, {seg.seq}, "segment_data");
     llvm::Value* entry = builder->CreateLoad(i64_type, builder->CreateInBoundsGEP(i64_type, data, index),
         "segment_entry");
     builder->CreateBr(merge_block);
@@ -23016,6 +23023,115 @@ llvm::Value* QoreIRToLLVM::emitPendingExceptionTest() {
             "has_exception");
 }
 
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::loopSourceList(uint32_t id, llvm::Value* list_boxed, const QoreIRInstruction* inst) {
+    auto it = loop_source_slots.find(id);
+    if (it == loop_source_slots.end()) {
+        return list_boxed;
+    }
+    auto* copy = builder->CreateLoad(i64_type, it->second, "loop_source_copy_value");
+#ifndef DEBUG
+    (void)inst;
+#else
+    assertLoopSourceOwnerOpen(it->second, inst);
+    auto call = loop_source_calls.find(it->second);
+    assert(call != loop_source_calls.end());
+    loop_source_reads.emplace_back(call->second, copy);
+#endif
+    llvm::Value* none = builder->CreateICmpEQ(copy, llvm::ConstantInt::get(i64_type, VAL_NOTHING));
+    return builder->CreateSelect(none, list_boxed, copy, "loop_source_list");
+}
+
+#ifdef DEBUG
+//! the number of unchecked list reads that found neither the address of their loop's values nor its loop-source slot
+//! and were emitted as checked reads (dbg_loop_source_fallbacks())
+static std::atomic<int64> loop_source_fallbacks{0};
+
+int64 qore_dbg_loop_source_fallbacks() {
+    return loop_source_fallbacks.load(std::memory_order_relaxed);
+}
+#endif
+
+// documented in QoreIRToLLVM.h
+uint32_t QoreIRToLLVM::directListReadSourceId(const QoreIRInstruction* inst) {
+    return inst->bounded_list_source_id != UINT32_MAX ? inst->bounded_list_source_id : inst->operands[0].id;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::directListReadFromSource(uint32_t id, const QoreIRInstruction* inst) {
+    if (typed_list_data_ptrs.count(id) || loop_source_slots.count(id)) {
+#ifndef DEBUG
+        (void)inst;
+#else
+        // a read through the address taken from the copy, or of the copy itself, while the copy is held
+        auto slot = loop_source_slots.find(id);
+        if (slot != loop_source_slots.end()) {
+            assertLoopSourceOwnerOpen(slot->second, inst);
+        }
+#endif
+        return true;
+    }
+#ifdef DEBUG
+    loop_source_fallbacks.fetch_add(1, std::memory_order_relaxed);
+#endif
+    return false;
+}
+
+#ifdef DEBUG
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::assertLoopSourceOwnerOpen(llvm::Value* slot, const QoreIRInstruction* inst) const {
+    auto owner = loop_source_owners.find(slot);
+    assert(owner != loop_source_owners.end());
+    if (!owner->second.scoped) {
+        return;
+    }
+    bool open = false;
+    // the marks of the read's scope: a block lowered after its scope's end has them in closed_temp_cleanup_marks
+    for (const TempCleanupMark& mark : getTempScopeMarks(inst)) {
+        if (mark.invoke_alloca_count == owner->second.invoke_alloca_count
+                && mark.scope_id == owner->second.scope_id) {
+            open = true;
+            break;
+        }
+    }
+    // a scope that ended before the loop has released the copy that the loop reads
+    assert(open);
+}
+#endif
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitLoopSource(llvm::Module& module, llvm::Function* llvm_func,
+        const QoreIRInstruction* inst, llvm::Value* list_boxed, llvm::Value** slot_out) {
+    llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+    llvm::Value* source_slot = ab.CreateAlloca(i64_type, nullptr, "loop_source_copy");
+    ab.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), source_slot);
+    registerInvokeCleanupAlloca(source_slot);
+#ifdef DEBUG
+    {
+        LoopSourceOwner owner;
+        if (!temp_cleanup_marks.empty()) {
+            owner.scoped = true;
+            owner.invoke_alloca_count = temp_cleanup_marks.back().invoke_alloca_count;
+            owner.scope_id = temp_cleanup_marks.back().scope_id;
+        }
+        loop_source_owners[source_slot] = owner;
+    }
+#endif
+    auto source_fn = module.getOrInsertFunction("qore_rt_list_loop_source",
+            llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
+    llvm::CallInst* source = builder->CreateCall(source_fn, {list_boxed, source_slot, xsink_arg}, "loop_source");
+#ifdef DEBUG
+    loop_source_calls[source_slot] = source;
+#endif
+    // the copy can fail (out of memory): the loop does not start then; where the exception checks are deferred, the
+    // helper returns NOTHING, whose size is 0, so that the loop reads no entry before the check
+    emitExceptionCheck(module, llvm_func, inst);
+    if (slot_out) {
+        *slot_out = source_slot;
+    }
+    return source;
+}
+
 void QoreIRToLLVM::emitExceptionCheck(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, bool force_function_error) {
     // code of the AST interpreter that the instruction ran can have assigned a local that a cache holds before it
@@ -25231,6 +25347,12 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     aot_hash_string_extraction_overlap_reuses = 0;
     aot_hash_string_extraction_cross_block_reuses = 0;
     typed_list_data_ptrs.clear();
+    loop_source_slots.clear();
+#ifdef DEBUG
+    loop_source_calls.clear();
+    loop_source_reads.clear();
+    loop_source_owners.clear();
+#endif
     fixed_typed_list_outputs.clear();
     reserve_typed_list_outputs.clear();
     native_call_result_kinds.clear();
@@ -26071,7 +26193,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     || inst_ptr->opcode == QoreIROpcode::ListGetFloat
                     || inst_ptr->opcode == QoreIROpcode::ListGetValueNoRefUnchecked)
                     && !inst_ptr->operands.empty()) {
-                direct_typed_list_read_sources.insert(inst_ptr->operands[0].id);
+                direct_typed_list_read_sources.insert(directListReadSourceId(inst_ptr.get()));
             } else if (inst_ptr->opcode == QoreIROpcode::TypedForeachNextInt
                     || inst_ptr->opcode == QoreIROpcode::TypedForeachNextFloat
                     || inst_ptr->opcode == QoreIROpcode::TypedForeachNextBool
@@ -28685,6 +28807,15 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // hasn't been finalized yet (unfinalised metadata causes spurious "!dbg attachment
     // points at wrong subprogram" errors).  Module-level verification runs after all
     // functions are lowered and the shared DIBuilder is finalized by the caller.
+#ifdef DEBUG
+    // a read of a loop-source slot is dominated by the call that writes it (loop_source_reads)
+    if (!loop_source_reads.empty()) {
+        llvm::DominatorTree dt(*llvm_func);
+        for (const auto& [call, read] : loop_source_reads) {
+            assert(dt.dominates(call, read));
+        }
+    }
+#endif
     // Verify the generated LLVM IR
     {
         std::string verify_error;
@@ -43536,13 +43667,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
+            const bool direct_source = direct_typed_list_read_sources.count(inst->operands[0].id);
+            const bool hoist_data = direct_source
+                && qore_ir_use_typed_map_fusion(aot_mode, "QORE_DISABLE_AOT_TYPED_LIST_DATA_HOIST");
+            if (direct_source) {
+                // the loop reads the list's entries without a check, through the address of its values taken here or
+                // at each read: a list that a weak reference designates, which another thread can change in place,
+                // is read from a copy (also when the address is not taken here)
+                llvm::Value* source_slot;
+                list_boxed = emitLoopSource(module, llvm_func, inst, list_boxed, &source_slot);
+                loop_source_slots[inst->operands[0].id] = source_slot;
+            }
             auto helper = module.getOrInsertFunction("qore_rt_list_size",
                     llvm::FunctionType::get(i64_type, {i64_type}, false));
             llvm::Value* result = builder->CreateCall(helper, {list_boxed});
             values[inst->result.id] = result;
-            if (direct_typed_list_read_sources.count(inst->operands[0].id)
-                    && qore_ir_use_typed_map_fusion(aot_mode,
-                        "QORE_DISABLE_AOT_TYPED_LIST_DATA_HOIST")) {
+            if (hoist_data) {
                 // A declared list can still be NOTHING before assignment or after
                 // remove/delete. ListSize returns zero for it, so only fetch the
                 // hoisted data pointer on the nonempty path, just as an in-loop
@@ -43579,8 +43719,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* idx_int = ensureIntTypeInline(idx, inst->operands[1].id);
             llvm::Value* result;
             llvm::Value* boxed_source;
-            if (qore_ir_use_typed_map_fusion(aot_mode,
-                    "QORE_DISABLE_AOT_DIRECT_TYPED_LIST_READS")) {
+            if (qore_ir_use_typed_map_fusion(aot_mode, "QORE_DISABLE_AOT_DIRECT_TYPED_LIST_READS")
+                    && directListReadFromSource(directListReadSourceId(inst), inst)) {
                 auto data_helper = module.getOrInsertFunction("qore_rt_list_get_data_unchecked",
                         llvm::FunctionType::get(ptr_type, {i64_type}, false));
                 if (auto* data_fn = llvm::dyn_cast<llvm::Function>(data_helper.getCallee())) {
@@ -43588,9 +43728,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     data_fn->addFnAttr(llvm::Attribute::WillReturn);
                     data_fn->setMemoryEffects(llvm::MemoryEffects::readOnly());
                 }
-                auto data_it = typed_list_data_ptrs.find(inst->operands[0].id);
+                const uint32_t source_id = directListReadSourceId(inst);
+                auto data_it = typed_list_data_ptrs.find(source_id);
                 llvm::Value* data = data_it != typed_list_data_ptrs.end()
-                    ? data_it->second : builder->CreateCall(data_helper, {list_boxed});
+                    ? data_it->second
+                    : builder->CreateCall(data_helper, {loopSourceList(source_id, list_boxed, inst)});
                 llvm::Value* entry = builder->CreateInBoundsGEP(i64_type, data, idx_int);
                 boxed_source = builder->CreateLoad(i64_type, entry);
                 nanboxed_values.insert(inst->result.id);
@@ -43623,8 +43765,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* idx_int = ensureIntTypeInline(idx, inst->operands[1].id);
             llvm::Value* result;
             llvm::Value* boxed_source;
-            if (qore_ir_use_typed_map_fusion(aot_mode,
-                    "QORE_DISABLE_AOT_DIRECT_TYPED_LIST_READS")) {
+            if (qore_ir_use_typed_map_fusion(aot_mode, "QORE_DISABLE_AOT_DIRECT_TYPED_LIST_READS")
+                    && directListReadFromSource(directListReadSourceId(inst), inst)) {
                 auto data_helper = module.getOrInsertFunction("qore_rt_list_get_data_unchecked",
                         llvm::FunctionType::get(ptr_type, {i64_type}, false));
                 if (auto* data_fn = llvm::dyn_cast<llvm::Function>(data_helper.getCallee())) {
@@ -43632,9 +43774,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     data_fn->addFnAttr(llvm::Attribute::WillReturn);
                     data_fn->setMemoryEffects(llvm::MemoryEffects::readOnly());
                 }
-                auto data_it = typed_list_data_ptrs.find(inst->operands[0].id);
+                const uint32_t source_id = directListReadSourceId(inst);
+                auto data_it = typed_list_data_ptrs.find(source_id);
                 llvm::Value* data = data_it != typed_list_data_ptrs.end()
-                    ? data_it->second : builder->CreateCall(data_helper, {list_boxed});
+                    ? data_it->second
+                    : builder->CreateCall(data_helper, {loopSourceList(source_id, list_boxed, inst)});
                 llvm::Value* entry = builder->CreateInBoundsGEP(i64_type, data, idx_int);
                 boxed_source = builder->CreateLoad(i64_type, entry);
                 nanboxed_values.insert(inst->result.id);
@@ -43702,8 +43846,21 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* idx_int = ensureIntTypeInline(idx, inst->operands[1].id);
             llvm::Value* result;
-            if (qore_ir_use_typed_map_fusion(aot_mode,
-                    "QORE_DISABLE_AOT_DIRECT_TYPED_BOXED_LIST_READS")) {
+            const bool direct = qore_ir_use_typed_map_fusion(aot_mode,
+                "QORE_DISABLE_AOT_DIRECT_TYPED_BOXED_LIST_READS");
+            if (direct && !directListReadFromSource(directListReadSourceId(inst), inst)) {
+                // the read did not find the list that its loop reads (the copy of a list that a weak reference
+                // designates): it takes a reference of its own to the entry, read with a check of the index, as the
+                // list can be changed by another thread
+                auto helper = module.getOrInsertFunction("qore_rt_list_get_value",
+                        llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+                result = builder->CreateCall(helper, {list_boxed, idx_int, xsink_arg});
+                values[inst->result.id] = result;
+                nanboxed_values.insert(inst->result.id);
+                trackResultForCleanup(result, inst->result.id, llvm_func);
+                return true;
+            }
+            if (direct) {
                 auto data_helper = module.getOrInsertFunction("qore_rt_list_get_data_unchecked",
                         llvm::FunctionType::get(ptr_type, {i64_type}, false));
                 if (auto* data_fn = llvm::dyn_cast<llvm::Function>(data_helper.getCallee())) {
@@ -43711,9 +43868,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     data_fn->addFnAttr(llvm::Attribute::WillReturn);
                     data_fn->setMemoryEffects(llvm::MemoryEffects::readOnly());
                 }
-                auto data_it = typed_list_data_ptrs.find(inst->operands[0].id);
+                const uint32_t source_id = directListReadSourceId(inst);
+                auto data_it = typed_list_data_ptrs.find(source_id);
                 llvm::Value* data = data_it != typed_list_data_ptrs.end()
-                    ? data_it->second : builder->CreateCall(data_helper, {list_boxed});
+                    ? data_it->second
+                    : builder->CreateCall(data_helper, {loopSourceList(source_id, list_boxed, inst)});
                 llvm::Value* entry = builder->CreateInBoundsGEP(i64_type, data, idx_int);
                 result = builder->CreateLoad(i64_type, entry);
             } else {
@@ -51969,6 +52128,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && data_it != typed_list_data_ptrs.end();
             llvm::Value* at_end = at_initial_end;
             if (!stable_snapshot) {
+                // the live reads read the copy that the loop's source made of a list that another thread can change
+                // through a weak reference (qore_rt_list_loop_source()), when there is one
+                list_boxed = loopSourceList(next_inst->iterator.id, list_boxed, next_inst);
                 auto size_helper = module.getOrInsertFunction("qore_rt_list_size",
                         llvm::FunctionType::get(i64_type, {i64_type}, false));
                 llvm::Value* size = builder->CreateCall(size_helper, {list_boxed});
