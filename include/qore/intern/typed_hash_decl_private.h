@@ -206,9 +206,9 @@ public:
         delete typeInfo;
         delete orNothingTypeInfo;
         delete parse_parent;
-        while (code_init_lists) {
-            std::unique_ptr<const CodeInitMembers> p(code_init_lists);
-            code_init_lists = p->next;
+        for (const CodeInitMembers* i = code_init_lists.load(std::memory_order_acquire); i;) {
+            std::unique_ptr<const CodeInitMembers> p(i);
+            i = p->next;
         }
         if (!dynamic_paths) {
             delete location_path.load(std::memory_order_relaxed);
@@ -1076,7 +1076,8 @@ public:
     }
 
     //! returns true if a local member initializer of the hashdecl is code (see HashDeclMemberInfo::initIsCode())
-    /** The members do not change once the hashdecl is in use, so the result is computed once
+    /** The members do not change once the hashdecl is in use, so the result is computed once; while a module is loaded,
+        a member that is added or gets its default value makes it invalid (see invalidateCodeInitCache())
     */
     DLLLOCAL bool hasCodeInit() const {
         int8_t rv = code_init.load(std::memory_order_relaxed);
@@ -1636,7 +1637,10 @@ protected:
     */
     mutable std::atomic<const CodeInitMembers*> code_init_members{nullptr};
     //! Owns every list made, so that one that is read stays valid; changed with code_init_members_lock held
-    mutable const CodeInitMembers* code_init_lists = nullptr;
+    /** Stored before code_init_members, also with a release store: a child process of fork() made between the two owns
+        a complete list that it does not use
+    */
+    mutable std::atomic<const CodeInitMembers*> code_init_lists{nullptr};
     //! Serializes the making of a list; not needed to read or to invalidate it
     mutable QoreForkSafeMutex code_init_members_lock;
 

@@ -1879,7 +1879,7 @@ QORE_INTERN_NOINLINE const std::vector<const char*>& typed_hash_decl_private::ma
     if (const CodeInitMembers* made = code_init_members.load(std::memory_order_relaxed)) {
         return made->names;
     }
-    std::unique_ptr<CodeInitMembers> l(new CodeInitMembers{{}, code_init_lists});
+    std::unique_ptr<CodeInitMembers> l(new CodeInitMembers{{}, code_init_lists.load(std::memory_order_relaxed)});
     for (const auto& i : members.member_list) {
         if (i.second && i.second->initIsCode()) {
             l->names.push_back(i.first);
@@ -1888,9 +1888,10 @@ QORE_INTERN_NOINLINE const std::vector<const char*>& typed_hash_decl_private::ma
 #ifdef DEBUG
     qore_dbg_prepare_point("hashdecl_code_init");
 #endif
-    code_init_lists = l.release();
-    code_init_members.store(code_init_lists, std::memory_order_release);
-    return code_init_lists->names;
+    const CodeInitMembers* rv = l.release();
+    code_init_lists.store(rv, std::memory_order_release);
+    code_init_members.store(rv, std::memory_order_release);
+    return rv->names;
 }
 
 bool typed_hash_decl_private::inSourceProgram() const {
