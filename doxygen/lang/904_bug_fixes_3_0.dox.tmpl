@@ -595,6 +595,8 @@
       arguments (such as \c list<hash<Foo>> for \c softlist<int>, or \c list<int> for \c softlist<list<int>>) during
       parse-time or runtime @ref overloading "overload resolution", preventing \c RUNTIME-TYPE-ERROR and debug
       assertion failures (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>)
+    - the type @ref code_type "code" is matched once for each level of nested @ref softlist_complex_type "softlist<...>"
+      types and unions with them
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
