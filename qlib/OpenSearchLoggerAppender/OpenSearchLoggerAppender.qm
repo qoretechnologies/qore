@@ -541,6 +541,7 @@ class BulkQueue {
 
     @par Example:
     @code{.py}
+%requires Logger
     OpenSearchLoggerAppender appender("os-appender",
         new LoggerLayoutPattern("%d [%p] %c - %m%n"),
         {

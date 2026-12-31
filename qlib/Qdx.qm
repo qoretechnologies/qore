@@ -2409,6 +2409,7 @@ code = add_doxygen_namespaces(code, ("Qore", "Qore::Logger"));
         @return formatted diagnostics string for logging
         @par Example:
         @code{.py}
+%requires astparser
 AstParser parser();
 parser.parseString(code);
 *list diagnostics = parser.getDiagnostics();

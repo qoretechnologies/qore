@@ -1915,6 +1915,7 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
 
         @par Example:
         @code{.py}
+%requires DataProvider
 list<hash<auto>> actions = ProviderIndexUtil::getIndexedActionInfo(DataProviderActionCatalog::getActions("Csv"));
         @endcode
 
@@ -2025,6 +2026,7 @@ if (!exists actions) {
 
         @par Example:
         @code{.py}
+%requires DataProvider
 *hash<auto> info = ProviderIndexUtil::tryGetIndexedFactoryInfo("swagger");
 if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
     # the index predates factory info: load the factory instead
@@ -2310,6 +2312,7 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetAppFailur
 
         @par Example:
         @code{.py}
+%requires DataProvider
 # restore only the actions that send messages
 list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $1.action),
     ProviderIndexUtil::tryGetActionSummariesForApp("Slack") ?? (), $1.action_code == DPAT_SEND_MESSAGE;

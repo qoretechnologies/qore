@@ -32,6 +32,7 @@ public namespace QLS {
 
     @par Example
     @code{.py}
+%requires json
 # run a server on in-memory pipes and send it the initialize request
 StreamPipe requests();
 StreamPipe responses();
