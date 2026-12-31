@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.74";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2610,6 +2610,19 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_75 DataProvider v3.75
+    - a trigger on an @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" without
+      a start date starts at the time of the service, if the answers of the service give it; it started at the local
+      time, and with a local clock that is ahead, what happened in the first time after the start was not reported
+    - @ref DataProvider::AbstractTimestampWatchDataProvider::isOlderThanLook() "isOlderThanLook()" and the start of the
+      next look use the time of the service, too
+    - added
+      @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
+      "AbstractWatchDataProviderBase::getServiceClockOffset()"
+      and
+      @ref DataProvider::AbstractWatchDataProviderBase::getServiceTime()
+      "AbstractWatchDataProviderBase::getServiceTime()"
 
     @section dataprovider_v3_74 DataProvider v3.74
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than

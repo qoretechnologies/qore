@@ -162,6 +162,9 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         */
         *WatchCheckpointCommit current_commit;
 
+        #! The REST client of the provider, which knows the time of the service; see @ref getServiceClockOffset()
+        *object service_client;
+
         #! True if the valid commit object is for one item, which commits once
         bool commit_per_item = False;
 
@@ -325,6 +328,41 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
         return !exists start_date || start_date >= position
             || (stored_start_date.typeCode() == NT_DATE && start_date >= stored_start_date);
+    }
+
+    #! Returns how far the clock of the service is from the local one
+    /** The local clock can be ahead.  A position in the feed that is taken from it is then later than the time of the
+        service, and what happens there in between would never be reported.
+
+        The number comes from the REST client of the provider (see
+        @ref DataProvider::AbstractDataProvider::getRestClientForGenericCall()
+        "AbstractDataProvider::getRestClientForGenericCall()"), which takes it from the answers of the service, so
+        call this method after a request.
+
+        @return a relative date/time value to add to a local time, negative if the local clock is ahead; 0 if the
+        provider has no REST client, or if no answer has given the time of the service yet
+
+        @see getServiceTime()
+
+        @since DataProvider 3.75
+    */
+    private date getServiceClockOffset() {
+        if (!service_client && self instanceof AbstractDataProvider) {
+            service_client = cast<AbstractDataProvider>(self).getRestClientForGenericCall();
+        }
+        *object client = service_client;
+        return client && client.hasCallableMethod("getServiceClockOffset")
+            ? client.getServiceClockOffset()
+            : 0s;
+    }
+
+    #! Returns the current time of the service, as far as it is known, otherwise the local time
+    /** @see getServiceClockOffset()
+
+        @since DataProvider 3.75
+    */
+    private date getServiceTime() {
+        return now_us() + getServiceClockOffset();
     }
 
     #! Returns the polling interval in seconds

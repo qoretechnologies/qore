@@ -217,6 +217,11 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         #! the time when the current look started
         date look_start;
 
+        #! how far the start of the feed was moved to the clock of the service, in microseconds
+        /** Set from the start until the first look has read its list, if the start is the local time
+        */
+        *int start_offset;
+
         #! the IDs of the records without a date that the current look listed
         hash<string, bool> look_ids = {};
 
@@ -293,6 +298,44 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             configured_start_date = start_date;
         }
         last_check = start_date ?? now();
+        # a date that the user chose is never changed
+        start_offset = exists start_date ? NOTHING : 0;
+    }
+
+    #! Moves the start of the feed from the local time to the time of the service
+    /** @return @ref True if the start is earlier now, so that records can be missing in a list that was read before
+    */
+    private:internal bool correctStart() {
+        if (!exists start_offset) {
+            return False;
+        }
+        # only the difference is added, as a provider can have changed the start to the time zone of its records
+        int diff = getServiceClockOffset().durationMicroseconds() - start_offset;
+        if (diff) {
+            last_check += microseconds(diff);
+            # the start stays a whole second: a record of the start second can have a time without a fraction
+            last_check -= microseconds(get_microseconds(last_check));
+            start_offset += diff;
+        }
+        return diff < 0;
+    }
+
+    #! Calls @ref fetchRecords(), and enters the feed at the time of the service in the first look
+    private:internal list<hash<auto>> fetchRecordsOfLook() {
+        # the client can know the time of the service from an earlier request
+        correctStart();
+        list<hash<auto>> records = fetchRecords(getScanDate());
+        if (correctStart() && !isStopping()) {
+            # the local clock is ahead: the list lacks the records since the start
+            remove look_scan_date;
+            records = fetchRecords(getScanDate());
+        }
+        if (!isStopping()) {
+            remove start_offset;
+        }
+        # the next look asks for records from this time on
+        look_start += getServiceClockOffset();
+        return records;
     }
 
     #! Returns the configuration that defines which scan this provider follows
@@ -566,6 +609,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
         scan_date = checkpoint.scan_date;
         last_check = checkpoint.last_check;
+        remove start_offset;
         last_ids = restored;
     }
 
@@ -613,7 +657,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         list<hash<WatchItemInfo>> items = ();
         # the points in time of the records by their IDs, in microseconds since 1970-01-01Z
         hash<string, hash<string, bool>> seen = {};
-        list<hash<auto>> records = fetchRecords(getScanDate());
+        list<hash<auto>> records = fetchRecordsOfLook();
         # after the request: a provider can find out there that the list of all records is too long
         string undated = getUndatedRecords();
         foreach hash<auto> record in (records) {
@@ -842,7 +886,8 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         the provider leaves out both, and the next look lists both.
 
         @param record the record as returned by the service
-        @param start the time before the first request
+        @param start the local time before the first request; since DataProvider 3.75, the time of the service at that
+        moment is used, if it is known (see @ref getServiceClockOffset()), so call the method after the requests
 
         @return @ref False if the date of the record is later than \a start minus @ref LookMargin; always @ref True for
         the example data, which has no next look
@@ -854,7 +899,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             return True;
         }
         *date record_date = getWatchRecordTimestamp(record);
-        return !exists record_date || record_date <= start - LookMargin;
+        return !exists record_date || record_date <= start + getServiceClockOffset() - LookMargin;
     }
 
     #! Logs an error in the feed that no exception was raised for

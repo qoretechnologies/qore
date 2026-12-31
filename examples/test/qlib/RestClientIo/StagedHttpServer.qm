@@ -42,6 +42,8 @@ public class StagedServer {
         list<hash<auto>> requests = ();
         #! the answers by path; the value is an answer or a closure that gets the request header and returns one
         hash<auto> answers = {};
+        #! a closure that gets the request header and returns the answer for a path without an answer
+        *code<hash<StagedAnswer>(hash<auto>)> any_answer;
         #! the answer to the requests for all other paths; without one it is a 404 response
         *hash<StagedAnswer> other_answer;
         #! is zero when the client has closed a connection whose response has the wait_close option
@@ -148,7 +150,7 @@ public class StagedServer {
             on_exit lck.unlock();
             requests += hdr;
         }
-        auto a = answers{hdr.path};
+        auto a = answers{hdr.path} ?? any_answer;
         if (a.typeCode() == NT_CLOSURE) {
             a = a(hdr);
         }
