@@ -44,6 +44,13 @@ string sub set_last(int i) {
     try { l[-1] = 7; } catch (hash<ExceptionInfo> ex) { return ex.err; }
     return sprintf(\"%y\", l);
 }
+int sub leaf_plain(int i) { return i * 2 + 1; }
+int sub leaf_size(list<int> l) { return l.size(); }
+int sub leaf_element(list<int> l, int i) { return l[i] ?? -5; }
+int sub leaf_key(hash<string, int> h) { return h.key ?? -5; }
+string sub leaf_text(int i) { return \"v\" + i; }
+list<int> sub leaf_list(int i) { return (i, i + 1); }
+int sub leaf_count(int n) { return n ? leaf_count(n - 1) + 1 : 0; }
 ";
 
         #! the code that calls: each function gives the result of the call and its own option after it
@@ -70,7 +77,24 @@ list<int> sub call_in_try(int i) {
     return (v, OPT);
 }
 list<int> sub call_there_and_back(int i) { int v = there_and_back(i); return (v, OPT); }
+int sub use_leaf_plain(int i) { return leaf_plain(i) + leaf_plain(i + 1); }
+int sub use_leaf_size(int i) { return leaf_size((i, 2, 3)); }
+int sub use_leaf_element(int i) { return leaf_element((1, 2, i), -1); }
+int sub use_leaf_key(int i) { return leaf_key({\"key\": i}); }
+string sub use_leaf_text(int i) { return leaf_text(i) + \"-\" + leaf_text(i + 1); }
+int sub use_leaf_list(int i) {
+    int v;
+    foreach int e in (leaf_list(i)) { v += e; }
+    return v + leaf_list(i)[1];
+}
+int sub use_leaf_count(int i) { return leaf_count(i); }
 ";
+
+        #! the functions that use a called function that reads no option with a builtin call
+        const Uses = (
+            "use_leaf_plain", "use_leaf_size", "use_leaf_element", "use_leaf_key", "use_leaf_text", "use_leaf_list",
+            "use_leaf_count",
+        );
 
         #! the calls whose called code gives twice the argument plus its option
         const Calls = (
@@ -78,6 +102,9 @@ list<int> sub call_there_and_back(int i) { int v = there_and_back(i); return (v,
             "call_inherited", "call_final", "call_constructor", "call_closure", "call_reference",
             "call_static_reference", "call_in_map", "call_in_try",
         );
+
+        #! the functions of Uses whose native code calls the called function directly if both have the same options
+        const Direct = ("use_leaf_plain", "use_leaf_element", "use_leaf_count");
 
         #! the number of times that each call is made, so that it runs on every tier
         const Count = 60;
@@ -97,13 +124,14 @@ list<int> sub call_there_and_back(int i) { int v = there_and_back(i); return (v,
             string name = callee_negative ? "called code with negative offsets" : "calling code with negative offsets";
             addTestCase(name, \testCalls(), (callee_negative,));
         }
+        addTestCase("direct native calls", \testDirect());
 
         set_return_value(main());
     }
 
     testCalls(bool callee_negative) {
         string file = tmp.path + DirSep + (callee_negative ? "callee" : "caller") + ".q";
-        File::saveTextFile(file, getProgram(callee_negative));
+        writeFile(file, getProgram(callee_negative));
         string expected = getExpected(callee_negative);
 
         foreach string mode in (ExecModeHarness::ExecModes) {
@@ -125,8 +153,53 @@ list<int> sub call_there_and_back(int i) { int v = there_and_back(i); return (v,
         }
     }
 
+    #! native code calls a function directly if it has the options of the calling code, and only then
+    testDirect() {
+        string same = getNativeCode("same", True, True);
+        string other = getNativeCode("other", True, False);
+        foreach string use in (Direct) {
+            string callee = use.substr(4);
+            string direct = "call i64 @[^ (]*" + callee + "_[^ (]*_fast";
+            assertRegex(direct, getBody(same, use), use + ": same options");
+            assertNRegex(direct, getBody(other, use), use + ": other options");
+        }
+    }
+
+    #! returns the LLVM IR of the program before optimization
+    private string getNativeCode(string name, bool callee_negative, bool caller_negative) {
+        string file = tmp.path + DirSep + name + ".q";
+        writeFile(file, getProgram(callee_negative, caller_negative));
+        string exe = tmp.path + DirSep + name;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_DUMP_IR_BEFORE_OPT=1 %s -O3 -o %s %s 2>&1", libqore_dir,
+            TestInterpreter::require_qcc_compiler(), exe, file));
+        assertTrue(is_file(exe), name + ": compiled");
+        return out;
+    }
+
+    #! returns the native code of a function in the LLVM IR of the program
+    private string getBody(string code, string name) {
+        *string body;
+        int start = -1;
+        # the function can have a standard and a direct entry
+        while ((start = code.find("define ", start + 1)) >= 0) {
+            string line = code.substr(start, code.find("\n", start) - start);
+            if (line.find(name + "_") >= 0) {
+                body = (body ?? "") + code.substr(start, code.find("\n}", start) - start);
+            }
+        }
+        assertTrue(exists body, name + ": native code");
+        return body ?? "";
+    }
+
+    private writeFile(string file, string text) {
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+    }
+
     #! returns the program: the called code, the calling code, and top-level code with the options of the calling code
-    private string getProgram(bool callee_negative) {
+    private string getProgram(bool callee_negative, *bool caller_negative) {
+        bool caller = caller_negative ?? !callee_negative;
         string on = "%negative-offsets\n";
         string off = "%no-negative-offsets\n";
         string main = sprintf("
@@ -137,13 +210,17 @@ for (int i = 1; i <= %d; ++i) {
         foreach string call in (Calls) {
             main += sprintf("    line += sprintf(\"%s=%%d %%d\\n\", %s(i)[0], %s(i)[1]);\n", call, call, call);
         }
+        foreach string use in (Uses) {
+            main += sprintf("    line += sprintf(\"%s=%%y\\n\", %s(i));\n", use, use);
+        }
         main += "    line += sprintf(\"there_and_back=%d %d\\n\", call_there_and_back(i)[0], call_there_and_back(i)[1]);
     line += sprintf(\"top-level=%d %d\\n\", plain(i), OPT);
     line += sprintf(\"set_last=%s\\n\", set_last(i));
 }
 printf(\"%s\", line);
 ";
-        return "%modern\n" + replace((callee_negative ? on : off) + Callee + (callee_negative ? off : on) + Caller
+        # %modern does not allow the options that it implies to be changed
+        return "%new-style\n%require-types\n%strict-args\n" + replace((callee_negative ? on : off) + Callee + (caller ? on : off) + Caller
             + main, "OPT", Opt);
     }
 
@@ -154,6 +231,9 @@ printf(\"%s\", line);
         foreach string call in (Calls) {
             rv += sprintf("%s=%d %d\n", call, Count * 2 + callee, caller);
         }
+        rv += sprintf("use_leaf_plain=%d\nuse_leaf_size=3\nuse_leaf_element=%d\nuse_leaf_key=%d\nuse_leaf_text=\"v%d-v%d\"\n"
+            "use_leaf_list=%d\nuse_leaf_count=%d\n", Count * 4 + 4, callee_negative ? Count : -5, Count, Count,
+            Count + 1, Count * 3 + 2, Count);
         rv += sprintf("there_and_back=%d %d\n", caller * 10 + callee, caller);
         rv += sprintf("top-level=%d %d\n", Count * 2 + callee, caller);
         return rv + sprintf("set_last=%s\n", callee_negative ? "[1, 2, 7]" : "NEGATIVE-LIST-INDEX");

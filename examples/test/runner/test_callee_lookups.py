@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+"""The code generator looks up the callee of a call only where the parse options of both functions are compared.
+
+The tables of the functions compiled together (BatchCalleeInfo) hold the entries and the facts of each function.  Code
+that calls a function directly, or that uses its code or its facts, runs with the options of the calling code, so such a
+lookup is made with qore_aot_find_nested_callee() (lib/QoreAOT.cpp) or QoreIRToLLVM::findBatchCallee(), which find only a
+function whose options are those of the calling code (qore_ir_call_keeps_parse_options()).
+
+The other lookups read or write the entry that a function has itself, or follow one of these.  They are counted in
+OWN_ENTRY by what they look up: a new one is looked at, and is added here only if it is not for a call.
+"""
+
+import re
+import unittest
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+
+LOOKUP = re.compile(r"\b(\w*batch_callee(?:s|_map))\s*(?:\.|->)\s*(?:find|at|count|contains)\s*\(([^()]*)\)")
+
+# file: {what is looked up: number of lookups}
+OWN_ENTRY = {
+    "lib/QoreAOT.cpp": {
+        "abstract_variant": 1,
+        "call.variant": 2,
+        "candidate.first": 1,
+        "closure_variant": 1,
+        "variant": 31,
+        "variants[callee_id]": 1,
+        "variants[i]": 1,
+    },
+    "lib/QoreIRToLLVM.cpp": {
+        "current_ir_func->source_variant": 1,
+        "func.source_variant": 1,
+        "variant": 2,
+    },
+    "lib/QoreJIT.cpp": {
+        "callee.variant": 7,
+    },
+}
+
+
+class CalleeLookupsTest(unittest.TestCase):
+    def test_lookups(self):
+        for path in sorted(p for d in ("lib", "include/qore/intern") for p in (ROOT / d).glob("*.[ch]*")):
+            found = Counter(key for _, key in LOOKUP.findall(path.read_text(encoding="utf-8")))
+            name = path.relative_to(ROOT).as_posix()
+            self.assertEqual(OWN_ENTRY.get(name, {}), dict(found),
+                name + ": the lookups of callees changed; see the description of this test")
+
+    def test_pattern(self):
+        self.assertEqual([("aot_batch_callee_map", "callee")],
+            LOOKUP.findall("auto info = aot_batch_callee_map->find(callee);"))
+        self.assertEqual([("batch_callees", "call.variant")], LOOKUP.findall("batch_callees.find(call.variant)"))
+        self.assertEqual([], LOOKUP.findall("qore_aot_find_nested_callee(batch_callees, func, callee)"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15663,8 +15663,23 @@ private:
     bool cancelled = false;
 };
 
-static std::string qoreAOTBodyContractHash(const BatchCalleeInfo& info) {
+//! Adds the parse options that the code of a function runs with to a contract: a direct call depends on them
+/** See qore_ir_call_keeps_parse_options(): a caller compiled in another object links to the entry of the function only if
+    the options are still those that it was compiled with.
+*/
+static void qoreAOTAddRunParseOptions(AOTBodyContractHasher& hash, const AbstractQoreFunctionVariant* variant) {
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const QoreParseOptions* po = uvb ? uvb->getUniformParseOptions() : nullptr;
+    hash.addU64(po ? 1 : 0);
+    if (po) {
+        hash.addU64(static_cast<uint64_t>(po->getLo()));
+        hash.addU64(static_cast<uint64_t>(po->getHi()));
+    }
+}
+
+static std::string qoreAOTBodyContractHash(const AbstractQoreFunctionVariant* variant, const BatchCalleeInfo& info) {
     AOTBodyContractHasher hash;
+    qoreAOTAddRunParseOptions(hash, variant);
     size_t check_count = 0;
     auto cancelled = [&check_count]() {
         return ++check_count % 100 == 0
@@ -15912,8 +15927,10 @@ static std::string qoreAOTBodyContractHash(const BatchCalleeInfo& info) {
     return hash.digest();
 }
 
-static std::string qoreAOTFastEntryContractHash(const BatchCalleeInfo& info) {
+static std::string qoreAOTFastEntryContractHash(const AbstractQoreFunctionVariant* variant,
+        const BatchCalleeInfo& info) {
     AOTBodyContractHasher hash("qore-aot-fast-entry-contract-v1");
+    qoreAOTAddRunParseOptions(hash, variant);
     size_t item_i = 0;
     auto cancelled = [&item_i]() {
         ++item_i;
@@ -16029,7 +16046,7 @@ static bool resolveAOTBatchBodyDependencyProvenance(
                 info.call_ref_path.c_str(), variant);
         }
         if (info.hasBodyContract() && info.body_contract_hash.empty()) {
-            info.body_contract_hash = qoreAOTBodyContractHash(info);
+            info.body_contract_hash = qoreAOTBodyContractHash(variant, info);
             if (info.body_contract_hash.empty()) {
                 return false;
             }
@@ -16179,7 +16196,6 @@ static bool finalizeAOTBatchBodyContracts(
     std::unordered_map<std::string, Replacement> replacements;
     size_t check_count = 0;
     for (auto& [variant, info] : batch_callees) {
-        (void)variant;
         if (++check_count % 100 == 0
                 && qore_check_cancel(nullptr, "AOT body contract finalization")) {
             return false;
@@ -16189,7 +16205,7 @@ static bool finalizeAOTBatchBodyContracts(
         }
         std::string new_hash;
         if (info.hasBodyContract()) {
-            new_hash = qoreAOTBodyContractHash(info);
+            new_hash = qoreAOTBodyContractHash(variant, info);
             if (new_hash.empty()) {
                 return false;
             }
@@ -18972,7 +18988,6 @@ static bool finalizeAOTBatchFastEntrySymbols(llvm::Module& module,
         std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& batch_callees) {
     size_t entry_i = 0;
     for (auto& [variant, info] : batch_callees) {
-        (void)variant;
         if (entry_i++ && !(entry_i % 100)
                 && qore_check_cancel(nullptr, "AOT fast-entry contract symbol generation")) {
             return false;
@@ -18981,7 +18996,7 @@ static bool finalizeAOTBatchFastEntrySymbols(llvm::Module& module,
                 || info.preloaded_fast_entry) {
             continue;
         }
-        std::string contract_hash = qoreAOTFastEntryContractHash(info);
+        std::string contract_hash = qoreAOTFastEntryContractHash(variant, info);
         if (contract_hash.empty()) {
             return false;
         }
@@ -22817,7 +22832,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
             QoreIRExactBoxedReturnQuery query =
                 [&](const AbstractQoreFunctionVariant* callee)
                     -> const QoreTypeInfo* {
-                    auto info = aot_batch_callee_map->find(callee);
+                    auto info = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     if (info == aot_batch_callee_map->end()
                             || !info->second.never_returns_nothing
                             || info->second.return_kind
@@ -22850,7 +22865,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
         if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_LIST_SIZE_CALL_FOLD")) {
             QoreIRFreshListSizeQuery list_size_query =
                 [&](const AbstractQoreFunctionVariant* callee, size_t arg) {
-                    auto info = aot_batch_callee_map->find(callee);
+                    auto info = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     return info != aot_batch_callee_map->end()
                         && arg < info->second.param_noescape.size()
                         && info->second.param_noescape[arg]
@@ -22871,7 +22886,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
             QoreIRFreshHashKeyQuery hash_key_query =
                 [&](const AbstractQoreFunctionVariant* callee, size_t arg,
                         std::string& key) {
-                    auto info = aot_batch_callee_map->find(callee);
+                    auto info = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     if (info == aot_batch_callee_map->end()
                             || arg >= info->second.param_noescape.size()
                             || !info->second.param_noescape[arg]
@@ -22926,7 +22941,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 && call->func->numVariants() == 1) {
                             callee = call->func->first();
                         }
-                        auto found = aot_batch_callee_map->find(callee);
+                        auto found = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                         if (!callee || found == aot_batch_callee_map->end()
                                 || call->has_ref_args
                                 || !found->second.approach_b_eligible
@@ -23053,7 +23068,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             HashKeyDynamicValue;
                     bool closure_call = call
                         && call->opcode == QoreIROpcode::CallClosureDirect;
-                    auto found = aot_batch_callee_map->find(callee);
+                    auto found = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     size_t nargs = call
                         && call->operands.size() >= arg_offset
                         ? call->operands.size() - arg_offset : 0;
@@ -23988,7 +24003,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         return false;
                     }
                     size_t nargs = call->operands.size();
-                    auto found = aot_batch_callee_map->find(callee);
+                    auto found = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     if (found == aot_batch_callee_map->end()
                             || !found->second.approach_b_eligible
                             || !found->second.never_returns_nothing
@@ -24134,7 +24149,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             }
                         }
                     }
-                    auto found = aot_batch_callee_map->find(callee);
+                    auto found = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     bool generic_no_binding = found != aot_batch_callee_map->end()
                         && call && expr
                         && found->second.forwarded_return_param >= 0
@@ -24252,7 +24267,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
         if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_NOESCAPE_LIST_PUSH")) {
             QoreIRParamNoEscapeQuery query =
                 [&](const AbstractQoreFunctionVariant* callee, size_t arg) {
-                    auto info = aot_batch_callee_map->find(callee);
+                    auto info = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     return info != aot_batch_callee_map->end()
                         && arg < info->second.param_noescape.size()
                         && info->second.param_noescape[arg];
@@ -24265,7 +24280,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
             QoreIRCollectionProducerQuery query =
                 [&](const AbstractQoreFunctionVariant* callee,
                         const QoreIRCallDirectInstruction* call) {
-                    auto info = aot_batch_callee_map->find(callee);
+                    auto info = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     if (info == aot_batch_callee_map->end() || !call
                             || !info->second.approach_b_eligible
                             || info->second.return_kind
@@ -24341,7 +24356,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             || call->has_ref_args) {
                         return false;
                     }
-                    auto info = aot_batch_callee_map->find(call->variant);
+                    auto info = qore_aot_find_nested_callee(*aot_batch_callee_map, func, call->variant);
                     if (info == aot_batch_callee_map->end()
                             || !info->second.approach_b_eligible
                             || !info->second.implicit_self_method
@@ -24417,7 +24432,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     call)->expr;
                         }
                     }
-                    auto info = aot_batch_callee_map->find(callee);
+                    auto info = qore_aot_find_nested_callee(*aot_batch_callee_map, func, callee);
                     if (info == aot_batch_callee_map->end() || !call || !expr
                             || !info->second.approach_b_eligible
                             || info->second.return_kind
