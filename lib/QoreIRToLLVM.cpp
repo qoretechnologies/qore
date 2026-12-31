@@ -4176,6 +4176,126 @@ llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Functi
 }
 
 // documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitListSizeInline(llvm::Module& module, llvm::Function* func, llvm::Value* value) {
+    auto call_helper = [&]() -> llvm::Value* {
+        auto helper = module.getOrInsertFunction("qore_rt_list_size",
+            llvm::FunctionType::get(i64_type, {i64_type}, false));
+        return builder->CreateCall(helper, {value});
+    };
+    return emitWithValueLayout(module, func, i64_type, [&](const QoreValueLayout& l) -> llvm::Value* {
+        llvm::Type* i8 = llvm::Type::getInt8Ty(ctx);
+        llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "lsz_node", func);
+        llvm::BasicBlock* list_bb = llvm::BasicBlock::Create(ctx, "lsz_list", func);
+        llvm::BasicBlock* call_bb = llvm::BasicBlock::Create(ctx, "lsz_call", func);
+        llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "lsz_done", func);
+        // a plain node pointer: the tag of a pointer (QoreValue::TAG16_POINTER, which is private) in bits 63-48
+        llvm::Value* is_ptr = builder->CreateICmpEQ(builder->CreateLShr(value, 48),
+            llvm::ConstantInt::get(i64_type, 0xFFFA));
+        builder->CreateCondBr(is_ptr, node_bb, call_bb, llvm::MDBuilder(ctx).createBranchWeights(1000, 1));
+
+        builder->SetInsertPoint(node_bb);
+        llvm::Value* ptr = builder->CreateIntToPtr(
+            builder->CreateAnd(value, llvm::ConstantInt::get(i64_type, 0xFFFFFFFFFFFFULL)), ptr_type);
+        // only a list: a weak reference to a list, or any other node, takes the helper
+        llvm::Value* is_list = builder->CreateICmpEQ(emitNodeTypeInline(module, ptr, l),
+            llvm::ConstantInt::get(i32_type, NT_LIST));
+        builder->CreateCondBr(is_list, list_bb, call_bb, llvm::MDBuilder(ctx).createBranchWeights(1000, 1));
+
+        builder->SetInsertPoint(list_bb);
+        llvm::Value* priv = builder->CreateLoad(ptr_type, builder->CreateGEP(i8, ptr,
+            builder->CreateZExt(valueLayoutField(module, offsetof(QoreValueLayout, list_priv_offset),
+                l.list_priv_offset), i64_type)));
+        // the size is read at each use, as QoreListNode::size() reads it
+        llvm::Value* inline_size = builder->CreateAlignedLoad(i64_type, builder->CreateGEP(i8, priv,
+            builder->CreateZExt(valueLayoutField(module, offsetof(QoreValueLayout, list_length_offset),
+                l.list_length_offset), i64_type)), llvm::MaybeAlign(8), "list_size_inline");
+        builder->CreateBr(done_bb);
+
+        builder->SetInsertPoint(call_bb);
+        llvm::Value* called_size = call_helper();
+        call_bb = builder->GetInsertBlock();
+        builder->CreateBr(done_bb);
+
+        builder->SetInsertPoint(done_bb);
+        llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "list_size");
+        phi->addIncoming(inline_size, list_bb);
+        phi->addIncoming(called_size, call_bb);
+        return phi;
+    }, call_helper);
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitListIntElementInline(llvm::Module& module, llvm::Function* func, llvm::Value* list,
+        llvm::Value* index, const std::function<llvm::Value*()>& helper) {
+    return emitWithValueLayout(module, func, i64_type, [&](const QoreValueLayout& l) -> llvm::Value* {
+        llvm::Type* i8 = llvm::Type::getInt8Ty(ctx);
+        llvm::BasicBlock* node_bb = llvm::BasicBlock::Create(ctx, "lel_node", func);
+        llvm::BasicBlock* list_bb = llvm::BasicBlock::Create(ctx, "lel_list", func);
+        llvm::BasicBlock* range_bb = llvm::BasicBlock::Create(ctx, "lel_range", func);
+        llvm::BasicBlock* elem_bb = llvm::BasicBlock::Create(ctx, "lel_element", func);
+        llvm::BasicBlock* call_bb = llvm::BasicBlock::Create(ctx, "lel_call", func);
+        llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "lel_done", func);
+        auto likely = [&]() { return llvm::MDBuilder(ctx).createBranchWeights(1000, 1); };
+        // a plain node pointer: the tag of a pointer (QoreValue::TAG16_POINTER, which is private) in bits 63-48
+        llvm::Value* is_ptr = builder->CreateICmpEQ(builder->CreateLShr(list, 48),
+            llvm::ConstantInt::get(i64_type, 0xFFFA));
+        builder->CreateCondBr(is_ptr, node_bb, call_bb, likely());
+
+        builder->SetInsertPoint(node_bb);
+        llvm::Value* ptr = builder->CreateIntToPtr(
+            builder->CreateAnd(list, llvm::ConstantInt::get(i64_type, 0xFFFFFFFFFFFFULL)), ptr_type);
+        llvm::Value* is_list = builder->CreateICmpEQ(emitNodeTypeInline(module, ptr, l),
+            llvm::ConstantInt::get(i32_type, NT_LIST));
+        builder->CreateCondBr(is_list, list_bb, call_bb, likely());
+
+        builder->SetInsertPoint(list_bb);
+        llvm::Value* priv = builder->CreateLoad(ptr_type, builder->CreateGEP(i8, ptr,
+            builder->CreateZExt(valueLayoutField(module, offsetof(QoreValueLayout, list_priv_offset),
+                l.list_priv_offset), i64_type)));
+        // the word is read first and sequentially consistent, as the helper reads it: a list that a weak reference
+        // designates can be changed by another thread, also its length, and is read by the helper under the lock of
+        // these changes (qore#9670); the whole word, with the mark of a list that was pinned, as the helper tests it
+        llvm::LoadInst* holders = builder->CreateAlignedLoad(i32_type, builder->CreateGEP(i8, priv,
+            builder->CreateZExt(valueLayoutField(module, offsetof(QoreValueLayout, list_holders_offset),
+                l.list_holders_offset), i64_type)), llvm::MaybeAlign(4));
+        holders->setAtomic(llvm::AtomicOrdering::SequentiallyConsistent);
+        builder->CreateCondBr(builder->CreateICmpEQ(holders, llvm::ConstantInt::get(i32_type, 0)), range_bb,
+            call_bb, likely());
+
+        builder->SetInsertPoint(range_bb);
+        // the length and the address of the values are read at each use, as the helper reads them
+        llvm::Value* length = builder->CreateAlignedLoad(i64_type, builder->CreateGEP(i8, priv,
+            builder->CreateZExt(valueLayoutField(module, offsetof(QoreValueLayout, list_length_offset),
+                l.list_length_offset), i64_type)), llvm::MaybeAlign(8), "list_length_inline");
+        // one unsigned compare: a negative index (which the helper may count from the end) is out of range here, and
+        // the address of the element is made only after the test
+        builder->CreateCondBr(builder->CreateICmpULT(index, length), elem_bb, call_bb, likely());
+
+        builder->SetInsertPoint(elem_bb);
+        llvm::Value* entries = builder->CreateAlignedLoad(ptr_type, builder->CreateGEP(i8, priv,
+            builder->CreateZExt(valueLayoutField(module, offsetof(QoreValueLayout, list_entry_offset),
+                l.list_entry_offset), i64_type)), llvm::MaybeAlign(8), "list_entries_inline");
+        llvm::Value* element = builder->CreateAlignedLoad(i64_type, builder->CreateInBoundsGEP(i64_type, entries,
+            index), llvm::MaybeAlign(8), "list_element_inline");
+        // only an inline int is taken as it is, as qore_rt_own_list_element() returns it: any other element (a node,
+        // which takes a reference, a float, NOTHING, a string) is read by the helper
+        builder->CreateCondBr(emitIsBoxedInt48(element), done_bb, call_bb, likely());
+        elem_bb = builder->GetInsertBlock();
+
+        builder->SetInsertPoint(call_bb);
+        llvm::Value* called = helper();
+        call_bb = builder->GetInsertBlock();
+        builder->CreateBr(done_bb);
+
+        builder->SetInsertPoint(done_bb);
+        llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "list_element");
+        phi->addIncoming(element, elem_bb);
+        phi->addIncoming(called, call_bb);
+        return phi;
+    }, helper);
+}
+
+// documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::emitValueIsLiveTest(llvm::Module& module, llvm::Function* func, llvm::Value* value) {
     llvm::Type* i1 = llvm::Type::getInt1Ty(ctx);
     auto helper = [&]() -> llvm::Value* {
@@ -44188,9 +44308,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 list_boxed = emitLoopSource(module, llvm_func, inst, list_boxed, &source_slot);
                 loop_source_slots[inst->operands[0].id] = source_slot;
             }
-            auto helper = module.getOrInsertFunction("qore_rt_list_size",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            // the length of a list node is read inline; any other value calls qore_rt_list_size()
+            llvm::Value* result = emitListSizeInline(module, llvm_func, list_boxed);
             values[inst->result.id] = result;
             if (hoist_data) {
                 // A declared list can still be NOTHING before assignment or after
@@ -54104,9 +54223,26 @@ bool QoreIRToLLVM::tryEmitListIndexAccess(const QoreIRInstruction* inst, llvm::M
         const QoreTypeInfo* idx_type = facts ? facts->type_info : nullptr;
         may_be_list = !idx_type || QoreTypeInfo::parseAcceptsReturns(idx_type, NT_LIST);
     }
+    // the element of a list whose elements are declared int or *int is read inline when it is an inline int (see
+    // emitListIntElementInline()); the declared type only chooses the form and proves nothing: any other value is read
+    // by the helper.  For other lists the tests would only add to the call that most of their elements need
+    bool int_elements = false;
+    if (current_ir_func) {
+        const QoreIRValueFacts* list_facts = current_ir_func->getValueFacts(inst->operands[0]);
+        const QoreTypeInfo* element_type = list_facts && list_facts->type_info
+            ? QoreTypeInfo::getUniqueReturnComplexList(list_facts->type_info) : nullptr;
+        int_elements = element_type == bigIntTypeInfo || element_type == bigIntOrNothingTypeInfo;
+    }
+    auto read_element = [&](llvm::Value* idx_int) -> llvm::Value* {
+        auto call_helper = [&]() -> llvm::Value* {
+            return builder->CreateCall(helper, {list_boxed, idx_int, string_index_char, xsink_arg});
+        };
+        return int_elements ? emitListIntElementInline(module, llvm_func, list_boxed, idx_int, call_helper)
+            : call_helper();
+    };
     if (!may_be_list) {
         llvm::Value* idx_int = ensureIntTypeInline(idx_val, inst->operands[1].id);
-        values[inst->result.id] = builder->CreateCall(helper, {list_boxed, idx_int, string_index_char, xsink_arg});
+        values[inst->result.id] = read_element(idx_int);
         return true;
     }
 
@@ -54118,8 +54254,9 @@ bool QoreIRToLLVM::tryEmitListIndexAccess(const QoreIRInstruction* inst, llvm::M
     builder->CreateCondBr(emitIsBoxedInt48(idx_val), int_block, any_block,
         llvm::MDBuilder(ctx).createBranchWeights(1 << 20, 1));
     builder->SetInsertPoint(int_block);
-    llvm::Value* int_result = builder->CreateCall(helper, {list_boxed, unboxInt(idx_val), string_index_char,
-        xsink_arg});
+    llvm::Value* int_result = read_element(unboxInt(idx_val));
+    // the inline read ends in a block of its own
+    int_block = builder->GetInsertBlock();
     builder->CreateBr(merge_block);
     builder->SetInsertPoint(any_block);
     auto dynamic_helper = module.getOrInsertFunction("qore_rt_list_index_dynamic",

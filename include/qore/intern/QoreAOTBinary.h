@@ -984,14 +984,21 @@ constexpr uint16_t QORE_AOT_BODY_PARSE_OPTIONS_VERSION = 65;
 //!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454 and read cleanly,
 //!        so QORE_AOT_BINARY_MIN_VERSION stays at v65)
 constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
-//! v67 (comparisons in the form of a reference's target type; allocation checks of native code, qore#8958):
+//! v67 (comparisons in the form of a reference's target type; allocation checks of native code, qore#8958; the inline
+//! size and element read of a list):
 //!      - adds the opcodes EqReferenceInt, EqReferenceFloat, EqReferenceBool, NeReferenceInt, NeReferenceFloat and
 //!        NeReferenceBool (456-461) at the end of QoreIROpcode / aot_opcode_layouts
 //!      - native code calls helpers that report a failed allocation (qore_rt_make_string_len_v2() and the other
 //!        helpers with this suffix), which a libqore of an earlier format does not have
+//!      - native code reads the size and the elements of a list itself, at the offsets that the list_length_offset
+//!        and list_entry_offset fields of qore_rt_value_layout give; a libqore of an earlier format has no such
+//!        fields
 //!        (a v66 reader refuses a v67 image by its version first; v65 and v66 images use only opcodes 0..455 and the
-//!        earlier helpers, which remain, and read cleanly, so QORE_AOT_BINARY_MIN_VERSION stays at v65)
+//!        earlier helpers, which remain, do not read the new fields, and read cleanly, so QORE_AOT_BINARY_MIN_VERSION
+//!        stays at v65)
 constexpr uint16_t QORE_AOT_REFERENCE_COMPARISONS_VERSION = 67;
+//! First format version whose native code reads the size and the elements of a list itself (see v67 above)
+constexpr uint16_t QORE_AOT_LIST_LENGTH_OFFSET_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;

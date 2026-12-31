@@ -528,6 +528,17 @@ struct QoreValueLayout {
     uint32_t object_status_offset;
     //! the status of a deleted object
     int32_t deleted_status;
+    //! the byte offset of qore_list_private::length (a size_t), which the inline size of a list reads
+    /** AOT code of format v67 (QORE_AOT_LIST_LENGTH_OFFSET_VERSION) and later reads this field; the format number
+        covers it, as a libqore of an earlier format has no such field
+    */
+    uint32_t list_length_offset;
+    //! the byte offset of qore_list_private::entry (the address of the values), which the inline element read of a
+    //! list reads
+    /** AOT code of format v67 (QORE_AOT_LIST_LENGTH_OFFSET_VERSION) and later reads this field, as it does
+        list_length_offset
+    */
+    uint32_t list_entry_offset;
 };
 
 //! The layout read by AOT code (see QoreValueLayout); filled by qore_init_value_layout()

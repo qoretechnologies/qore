@@ -3509,6 +3509,17 @@ private:
     //! test of qore_rt_value_is_live(), qore#7760), made inline with the layout of the libqore that runs the code
     //! (qore#7850; see emitWithValueLayout())
     llvm::Value* emitValueIsLiveTest(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! returns the size of the list \a value as an i64, as qore_rt_list_size() gives it: a value that is a node of type
+    //! NT_LIST has its length read inline with the layout of the libqore that runs the code (see
+    //! emitWithValueLayout()); any other value, also a weak reference to a list, calls qore_rt_list_size()
+    llvm::Value* emitListSizeInline(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! returns element \a index (an i64) of the list \a list as a NaN-boxed i64, as \a helper gives it: the element is
+    //! read inline with the layout of the libqore that runs the code (see emitWithValueLayout()) only if \a list is a
+    //! node of type NT_LIST that no weak reference designates, \a index is in its range and the element is an inline
+    //! int, which needs no reference; any other case gives the result of \a helper, which reads the element as the
+    //! runtime does
+    llvm::Value* emitListIntElementInline(llvm::Module& module, llvm::Function* func, llvm::Value* list,
+        llvm::Value* index, const std::function<llvm::Value*()>& helper);
     //! emits a test that reads fields of nodes inline (QoreValueLayout): \a inline_test emits it with the offsets of
     //! valueLayoutField(), \a helper with the runtime helper that makes the same test; returns its result of type
     //! \a type
