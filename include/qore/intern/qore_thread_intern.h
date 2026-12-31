@@ -1397,7 +1397,8 @@ DLLLOCAL bool runtime_parse_options_match(const QoreParseOptions& po);
 //! (QoreIROpcode::SetCodeParseOptions)
 /** The code of a module compiled ahead of time also keeps the restrictions that the module inherited from the Program
     that loaded it, as the options that the function starts with have them (attachAOTEntryStatementBlock()): those of
-    the Program that compiled the code, also when the code runs in another Program.  The
+    the Program that the function's frame names, which is the one that compiled the code or, for some calls into
+    another Program, that Program, with an override that has the restrictions of the call.  The
     options are restored by the runtime's call of the function; code whose options change is never called directly by
     native code (qore_ir_call_keeps_parse_options()).  As when a function is entered, the RuntimeConfig is unchanged.
 */
