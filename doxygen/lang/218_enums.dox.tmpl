@@ -225,7 +225,9 @@ enum Level {
 
     An or-nothing enum type (ex: <tt>*Color</tt>) accepts \c NOTHING, so a parse-time check of an or-nothing
     base type value (ex: <tt>*int</tt>) assigned to it passes; a value other than \c NOTHING still raises
-    \c RUNTIME-TYPE-ERROR at run time.
+    \c RUNTIME-TYPE-ERROR at run time.  This also applies to an or-nothing type made from a
+    @ref typedef_keyword "typedef" of an enum (ex: <tt>*Alias</tt>) and from a type parameter whose type argument is an
+    enum (<tt>*T</tt>).
 
     An enum value is equal to its base type value with the @ref logical_equality_operator "== operator", but not
     with the @ref logical_absolute_equality_operator "=== operator", as the types differ.
@@ -243,7 +245,8 @@ enum Level {
     \c auto variable, or of the result of an operator, is the common type of its values: an enum type and any
     other type (another enum type, or the enum's base type) have no common type, so that such a container keeps its
     enum values: <tt>("x", Status::Active)</tt> is a \c list<auto>, while
-    <tt>(Status::Active, Status::Inactive)</tt> is a \c list<enum<Status>>.
+    <tt>(Status::Active, Status::Inactive)</tt> is a \c list<enum<Status>>.  An enum type and \c NOTHING have the
+    or-nothing enum type as their common type: <tt>(Status::Active, NOTHING)</tt> is a \c list<*enum<Status>>.
     @endparblock
 
     @par Example: Type Compatibility

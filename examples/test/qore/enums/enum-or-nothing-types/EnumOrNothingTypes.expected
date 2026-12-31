@@ -1,0 +1,73 @@
+variable the enum: 1 enum<Color>
+alias of an alias the enum: 1 enum<Color>
+or-nothing alias the enum: 1 enum<Color>
+parameter the enum: 1 enum<Color>
+return value the enum: 1 enum<Color>
+member the enum: 1 enum<Color>
+hashdecl member the enum: 1 enum<Color>
+union the enum: 1 enum<Color>
+variable int: RUNTIME-TYPE-ERROR
+alias of an alias int: RUNTIME-TYPE-ERROR
+or-nothing alias int: RUNTIME-TYPE-ERROR
+parameter int: RUNTIME-OVERLOAD-ERROR
+return value int: RUNTIME-TYPE-ERROR
+member int: RUNTIME-TYPE-ERROR
+hashdecl member int: RUNTIME-TYPE-ERROR
+union int: RUNTIME-TYPE-ERROR
+variable string: RUNTIME-TYPE-ERROR
+alias of an alias string: RUNTIME-TYPE-ERROR
+or-nothing alias string: RUNTIME-TYPE-ERROR
+parameter string: RUNTIME-OVERLOAD-ERROR
+return value string: RUNTIME-TYPE-ERROR
+member string: RUNTIME-TYPE-ERROR
+hashdecl member string: RUNTIME-TYPE-ERROR
+union string: RUNTIME-TYPE-ERROR
+variable another enum: RUNTIME-TYPE-ERROR
+alias of an alias another enum: RUNTIME-TYPE-ERROR
+or-nothing alias another enum: RUNTIME-TYPE-ERROR
+parameter another enum: RUNTIME-OVERLOAD-ERROR
+return value another enum: RUNTIME-TYPE-ERROR
+member another enum: RUNTIME-TYPE-ERROR
+hashdecl member another enum: RUNTIME-TYPE-ERROR
+union another enum: RUNTIME-TYPE-ERROR
+no value: null nothing
+NULL: null nothing
+*T: 2 enum<Color>
+*T no value: null nothing
+*T another type: RUNTIME-TYPE-ERROR
+callable accepted: null nothing
+callable refused: RUNTIME-TYPE-ERROR
+list: list<*enum<Color>>
+list, no value first: list<*enum<Color>>
+list of constants: list<*enum<Color>>
+list with a base type value: list<auto>
+list of int: list<*int>
+hash: hash<string, *enum<Color>>
+element: 1 enum<Color>
+element past the end: null nothing
+slice: list<*enum<Color>>
+shift: 1 enum<Color>
+pop: 2 enum<Color>
+hash of variables: hash<string, enum<Name>>
+hash of variables, one without a value: hash<string, *enum<Name>>
+or nothing: *enum<Color>
+mandatory: enum<Color>
+mandatory of a mandatory type: enum<Color>
+int parameter: 2
+enum parameter: 2 enum<Color>
+enum parameter without a value: True
+refused: True
+parameter of another enum: RUNTIME-OVERLOAD-ERROR
+hashdecl member: 2 enum<Color>
+direct calls: 2 refused
+switch: ab CD
+find: 2 0
+startsWith: True False
+substr: Cd
+typedef of int: 5 integer
+typedef of int, a string: RUNTIME-TYPE-ERROR
+*T of a class: "Plain" string
+*T of a class, an int: RUNTIME-TYPE-ERROR
+module: enum<Mode> nothing
+module, a string: RUNTIME-TYPE-ERROR
+module function, a string: True

@@ -1,0 +1,20 @@
+without a debugger
+a default argument: 5
+a default argument, another type argument: RUNTIME-TYPE-ERROR
+a default argument, any type argument: "a"
+an lvalue: 6
+an lvalue, another type argument: RUNTIME-TYPE-ERROR
+a value: 5
+a value, another type argument: RUNTIME-TYPE-ERROR
+a type parameter: "a"
+a type parameter, another type argument: RUNTIME-TYPE-ERROR
+with a debugger
+a default argument: 5
+a default argument, another type argument: RUNTIME-TYPE-ERROR
+a default argument, any type argument: "a"
+an lvalue: 6
+an lvalue, another type argument: RUNTIME-TYPE-ERROR
+a value: 5
+a value, another type argument: RUNTIME-TYPE-ERROR
+a type parameter: "a"
+a type parameter, another type argument: RUNTIME-TYPE-ERROR

@@ -531,7 +531,17 @@ const char* QoreExternalMemberVarBase::getAccessString() const {
 }
 
 QoreValue QoreExternalStaticMember::getValue() const {
-    return reinterpret_cast<const QoreVarInfo*>(this)->getRuntimeReferencedValue();
+    ExceptionSink xsink;
+    QoreValue rv = qore_reflection_static_member_value(*this, &xsink);
+    // this API cannot report an exception; a failed initializer yields no value, as a failed read does
+    xsink.clear();
+    return rv;
+}
+
+QoreValue qore_reflection_static_member_value(const QoreExternalStaticMember& member, ExceptionSink* xsink) {
+    QoreVarInfo* vi = const_cast<QoreVarInfo*>(reinterpret_cast<const QoreVarInfo*>(&member));
+    // this can be the first access to the variable, which runs its initializer
+    return vi->initForRead(xsink) ? QoreValue() : vi->getRuntimeReferencedValue();
 }
 
 int QoreExternalStaticMember::setValue(const QoreValue val, const QoreProgram* writer, ExceptionSink* xsink) const {

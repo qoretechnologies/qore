@@ -3410,6 +3410,15 @@ uint64_t qore_rt_cast_by_generic_type_path_aot(QoreAOTContext* ctx, uint64_t inn
 uint64_t qore_rt_cast_by_generic_type_path_aot_throwing(QoreAOTContext* ctx, uint64_t inner_bits,
     const char* type_path, int64_t or_nothing, ExceptionSink* xsink);
 
+//! AOT variant for the type path of a class with type arguments, also with type parameters
+/** The type is resolved once and then read from the caches of the context, except for a path with a type parameter of a
+    function or method, which is resolved for each cast
+*/
+uint64_t qore_rt_cast_by_class_type_path_aot(QoreAOTContext* ctx, uint64_t inner_bits, const char* type_path,
+    int64_t or_nothing, ExceptionSink* xsink);
+uint64_t qore_rt_cast_by_class_type_path_aot_throwing(QoreAOTContext* ctx, uint64_t inner_bits,
+    const char* type_path, int64_t or_nothing, ExceptionSink* xsink);
+
 //! Switch case match: calls CaseNode::matches() which unwraps TAG_ENUM before isEqualHard()
 //! \param case_node_ptr pointer to the CaseNode (cast to void* for C ABI)
 //! \param switch_val_bits NaN-boxed switch value
