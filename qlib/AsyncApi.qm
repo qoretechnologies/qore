@@ -104,6 +104,8 @@ module AsyncApi {
       - \c {oneOf: [text, list of text]} accepts a text; it was refused, as both alternatives took it
       - a \c oneOf of two objects is refused if both accept the text in a property as it is, also if one of them has
         a \c oneOf of a text and a list for it; the object was accepted
+      - a text that is sent is not checked as a date for the format \c date: with such an alternative in an \c anyOf, a
+        text that is no date is sent as it is; it was refused, or sent as a list if another alternative takes a list
     - <b>behaviour change</b>: every schema of a composition, and every \c not, accepts the value with its lists: a text
       for \c {allOf: [text, list of text]} is refused, where a list was sent, as is a single value whose list a
       \c not of the elements excludes
