@@ -448,8 +448,8 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         if (old_type == type) {
             return;
         }
-        # a replaced entry loses any built-in mark; the host re-marks a built-in type after replacing it, so a type
-        # the host forgets to re-mark is hidden from tenant-isolated code, never shown (qore#10127)
+        # a replaced entry loses any built-in mark; the host re-marks a built-in type after replacing it, so the
+        # type reads do not show tenant-isolated code a type that the host forgets to mark again (qore#10127)
         DataProviderTypeEntryPrivate::setBuiltin(entry, False);
         # the ID of the replaced type no longer finds the entry, which has another type
         if (exists old_id && old_id != entry.getEpheremalTypeId() && tmap{old_id} == entry) {
