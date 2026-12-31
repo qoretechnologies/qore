@@ -48,6 +48,14 @@ run_case("on_exit-first-file", ("%modern\non_exit { " + stmt("handler") + "}\n" 
 run_case("on_exit-exception", ("%modern\non_exit " + stmt("handler") + stmt("first") + "%no-filesystem\n"
     + stmt("second") + "throw \"STOP\";\n",));
 
+# an option that only selects language behavior is read at run time too
+string sub set_last_stmt(string label) {
+    return "try { l[-1] = 7; printf(\"" + label + "=%y\n\", l); } catch (hash<ExceptionInfo> ex) { printf(\"" + label
+        + "=%s\n\", ex.err); }\n";
+}
+run_case("language-option", ("%modern\nlist<int> l = (1, 2, 3);\n%no-negative-offsets\n" + set_last_stmt("off")
+    + "%negative-offsets\n" + set_last_stmt("on"),));
+
 # the top-level code of this program: a restriction and an option that allows more after a statement; the on_exit
 # handlers run at the end, each with the options of the statement that declares it
 on_exit printf("own-handler1=%y %y\n", Program::hasParseOption("no-filesystem"),

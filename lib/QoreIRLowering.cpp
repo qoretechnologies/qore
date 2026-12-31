@@ -5462,13 +5462,12 @@ static bool qore_ir_block_may_return(const StatementBlock* block) {
     return false;
 }
 
-//! Returns true if two statements have the same options, other than options that only the parser reads
-/** The parse-time semantics of the statements are in their lowered code; their run-time options (the restrictions,
-    the positive options) are those that the code reads at run time (qore#6293)
+//! Returns true if two statements have the same options
+/** All of them: options that only select language behavior (QoreParseOptions::FREE_OPTIONS) are read at run time too, as
+    PO_NEGATIVE_OFFSETS is by an assignment to an element of a list, and a program can read each option (qore#6293)
 */
 static bool qore_ir_statement_parse_options_equal(const AbstractStatement* a, const AbstractStatement* b) {
-    const QoreParseOptions mask = ~QoreParseOptions::FREE_OPTIONS;
-    return (a->pwo.parse_options & mask) == (b->pwo.parse_options & mask);
+    return a->pwo.parse_options == b->pwo.parse_options;
 }
 
 //! Returns true if the statements of a block do not all have the same options; see
