@@ -24,10 +24,14 @@
     and classes, to builtin generic classes, and with one cast that gets objects of different types; its output must be
     the one in generic-class-casts.expected in every execution mode, on the IR tier, in programs compiled with
     qcc -O0 and -O3, and when its code is in a compiled module.
+
+    The casts of generic-class-casts-stored.q are read from the compiled file in a compiled program: casts of lvalues,
+    of default arguments, and those of code that runs with a debugger attached.
 */
 class GenericClassCastsTest inherits QUnit::Test {
     private {
         const Name = "generic-class-casts";
+        const StoredName = "generic-class-casts-stored";
 
         #! the declaration that makes a module of the fixture; its code runs when the main program calls it
         const ModuleHeader = "%modern
@@ -47,8 +51,8 @@ run_casts();
 ";
 
         string qore_bin = TestInterpreter::qore_interpreter();
-        string fixture = get_script_dir() + "/" + Name + "/" + Name + ".q";
-        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/" + Name + "/" + Name + ".expected");
+        string fixture = path(Name, ".q");
+        string expected = ReadOnlyFile::readTextFile(path(Name, ".expected"));
     }
 
     constructor() : QUnit::Test("casts to generic classes", "1.0", \ARGV) {
@@ -57,35 +61,49 @@ run_casts();
             addTestCase("execution mode " + mode, sub () {
                 assertEq(expected, ExecModeHarness::run(command(execution_mode, fixture)));
             });
+            # code with a debugger attached does not have to run as native code
+            addTestCase("stored casts, execution mode " + mode, sub () {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(execution_mode,
+                    path(StoredName, ".q")));
+                assertEq(0, r.rc, "exit status: " + r.out);
+                assertEq(ReadOnlyFile::readTextFile(path(StoredName, ".expected")), r.stdout, "stdout");
+                assertEq("", r.stderr, "stderr");
+            });
         }
         addTestCase("IR tier", sub () {
             assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered", fixture)));
         });
         foreach int level in ((0, 3)) {
             int opt = level;
-            addTestCase(sprintf("qcc -O%d", opt), sub () { checkQcc(opt); });
+            addTestCase(sprintf("qcc -O%d", opt), sub () { checkQcc(opt, Name); });
+            addTestCase(sprintf("stored casts, qcc -O%d", opt), sub () { checkQcc(opt, StoredName, "-g "); });
             addTestCase(sprintf("compiled module, -O%d", opt), sub () { checkModule(opt); });
         }
 
         set_return_value(main());
     }
 
+    #! the path of a file of a fixture
+    private static string path(string name, string ending) {
+        return get_script_dir() + "/" + Name + "/" + name + ending;
+    }
+
     private string command(string mode, string program, string env = "") {
         return sprintf("%s%s --enable-debug --exec-mode=%s %s", env, shellQuote(qore_bin), mode, shellQuote(program));
     }
 
-    private checkQcc(int opt) {
+    private checkQcc(int opt, string name, string options = "") {
         TmpDir tmp("qore-generic-class-casts-");
-        string program = tmp.path + "/" + Name;
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%d -o %s %s",
-            shellQuote(TestInterpreter::require_qcc_compiler()), opt, shellQuote(program), shellQuote(fixture)),
-            NOTHING, "QORE_JIT_TIMING=1");
+        string program = tmp.path + "/" + name;
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%d %s-o %s %s",
+            shellQuote(TestInterpreter::require_qcc_compiler()), opt, options, shellQuote(program),
+            shellQuote(path(name, ".q"))), NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, "the fixture compiles: " + r.out);
         assertTrue(is_file(program), "the program is made");
         # the program runs in its default environment
         r = ExecModeHarness::run_command(shellQuote(program), NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, "exit status: " + r.out);
-        assertEq(expected, r.stdout, "stdout");
+        assertEq(ReadOnlyFile::readTextFile(path(name, ".expected")), r.stdout, "stdout");
         assertEq("", r.stderr, "stderr");
     }
 
