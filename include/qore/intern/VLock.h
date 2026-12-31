@@ -156,6 +156,11 @@ public:
 
 #ifdef DEBUG
     DLLLOCAL void show(class VLock* nvl) const;
+
+    //! returns the number of locks that the list of the thread has
+    DLLLOCAL size_t dbgSize() const {
+        return size();
+    }
 #endif
 
 private:
