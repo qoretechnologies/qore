@@ -780,6 +780,10 @@ module SharePointDataProvider {
     - @ref SharePointDataProvider::SharePointDataProvider "SharePointDataProvider": the main data
       provider class
 
+    @note A search of list items with a condition that is not given to the service, such as one with another operator
+    than equality or with a date, compares the text that the service sends for a number or a date column as text, while
+    an update or a delete reads it as a number or a date, so it can change an item that the search does not find.
+
     @section sharepointdataproviderrelnotes Release Notes
 
     @subsection sharepointdataproviderv1_7 SharePointDataProvider v1.7

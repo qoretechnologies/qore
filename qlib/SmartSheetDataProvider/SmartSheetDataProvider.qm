@@ -654,6 +654,10 @@ module SmartSheetDataProvider {
 
     To use this module, use \c "%requires SmartSheetDataProvider" in your code.
 
+    @note A search of rows compares the text of a cell with a number or a date as text, while an update or a delete
+    reads it as a number or a date, so it can change a row that the search does not find: a search for the date
+    \c 2026-01-15 does not find a cell with that date, and an update with the same condition changes its row.
+
     @section smartsheetdataproviderrelnotes Release Notes
 
     @subsection smartsheetdataproviderv1_5 SmartSheetDataProvider v1.5
