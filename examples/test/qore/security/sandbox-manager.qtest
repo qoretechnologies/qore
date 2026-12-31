@@ -1077,7 +1077,13 @@ sub connectToLocalhost() {
         }
         assertEq(True, caught, "Connection to localhost was blocked");
 
-        # Test with allowed destination - use default allow policy
+        # Test with allowed destination - use default allow policy against a local loopback listener
+        Socket srv();
+        srv.bindINET("127.0.0.1", 0, True, AF_INET);
+        srv.listen();
+        on_exit srv.close();
+        int allowed_port = srv.getSocketInfo(False).port;
+
         SandboxManager sm2();
         sm2.setNetworkDefaultPolicy(True);
 
@@ -1086,30 +1092,43 @@ sub connectToLocalhost() {
 
         p2.parse("
 %modern
-sub connectToPublic() {
+bool sub connectToAllowed(int port) {
     Socket s();
-    # This will likely fail to connect but should not be blocked by security
-    try {
-        s.connect('93.184.216.34:80', 100);  # example.com IP
-    } catch (ex) {
-        # Connection timeout/refused is expected, not security block
-        if (ex.err == 'NETWORK-ACCESS-DENIED') {
-            throw ex;
-        }
+    on_exit s.close();
+    s.connect(sprintf('127.0.0.1:%d', port), 5000);
+    return True;
+}
+list<string> sub checkNonLocalAllowed() {
+    list<string> rv = ();
+    foreach string addr in (('192.0.2.1', '2001:db8::1')) {
+        SandboxManager::checkNetworkConnect(addr, 80);
+        rv += addr;
     }
+    return rv;
 }
         ", "network_allowed");
 
-        caught = False;
-        try {
-            p2.callFunction("connectToPublic");
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "NETWORK-ACCESS-DENIED") {
-                caught = True;
-            }
-            # Other exceptions (timeout, refused) are OK
-        }
-        assertEq(False, caught, "Connection to public IP was not blocked");
+        assertEq(True, p2.callFunction("connectToAllowed", allowed_port),
+            "Connection to allowed local listener succeeded without being blocked");
+        # Verify default-allow also accepts non-loopback IPv4 and IPv6 addresses without opening a socket or DNS
+        assertEq(("192.0.2.1", "2001:db8::1"), p2.callFunction("checkNonLocalAllowed"),
+            "Default-allow policy accepts non-loopback numeric IPv4 and IPv6 addresses");
+
+        # Counterpart: default-deny policy refuses the same non-loopback numeric addresses
+        SandboxManager sm3();
+        sm3.setNetworkDefaultPolicy(False);
+        Program p3(PO_NO_CHILD_PO_RESTRICTIONS);
+        p3.setSandboxManager(sm3);
+        p3.parse("
+%modern
+sub checkAddr(string addr) {
+    SandboxManager::checkNetworkConnect(addr, 80);
+}
+        ", "network_denied_nonlocal");
+        assertThrows("NETWORK-ACCESS-DENIED", \p3.callFunction(), ("checkAddr", "192.0.2.1"),
+            "Default-deny policy blocks non-loopback numeric IPv4 address");
+        assertThrows("NETWORK-ACCESS-DENIED", \p3.callFunction(), ("checkAddr", "2001:db8::1"),
+            "Default-deny policy blocks non-loopback numeric IPv6 address");
     }
 
     testMutexBlockedInterrupt() {
@@ -2565,7 +2584,7 @@ hash<auto> sub bind_inet(*string addr, softstring port, int family = AF_UNSPEC, 
     Socket s();
     on_exit s.close();
     s.bindINET(addr, port, True, family, type);
-    return s.getSocketInfo();
+    return s.getSocketInfo(False);
 }
 int sub bind_port(int port) {
     Socket s();
@@ -2883,8 +2902,8 @@ sub bind_unix(string path) {
         listener.bindINET(NOTHING, 0, True);  # all-interfaces: reached through each address form of the local host
         listener.listen();
         on_exit listener.close();
-        int port = listener.getSocketInfo().port;
-        bool ipv6 = listener.getSocketInfo().family == AF_INET6;
+        int port = listener.getSocketInfo(False).port;
+        bool ipv6 = listener.getSocketInfo(False).family == AF_INET6;
 
         # the system connects an unspecified destination to the local host, and an IPv4-mapped IPv6 address to the
         # IPv4 address it carries, so both are checked as those addresses

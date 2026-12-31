@@ -850,9 +850,9 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
 
     invalidConnectionTest() {
         checkModule();
-        # Test connection to invalid host
+        # Test connection to unreachable loopback endpoint (no DNS lookup)
         assertThrows("MONGODB-CLIENT-ERROR", sub() {
-            MongoClient badClient("mongodb://nonexistent.invalid.host:27017");
+            MongoClient badClient("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=500");
             badClient.ping();
         });
 
