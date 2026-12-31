@@ -219,7 +219,7 @@ public:
         }
         on = true;
         acct = true;
-        // the name of an object's class or of a closure-bound variable outlives the scan
+        // the name of an object's class outlives the scan; closure-bound variables have one fixed name
         name = obj.getName();
         start = scan_acct_now_ns();
     }
@@ -1955,7 +1955,7 @@ void RObject::derefDone(bool del, bool wait_only) {
 #ifdef DEBUG
         if (ref_inprogress > own) {
             if (qore_dbg_deref_wait_hook_t hook = qore_dbg_deref_wait_hook.load()) {
-                hook(getName());
+                hook(dbgHookName());
             }
         }
 #endif

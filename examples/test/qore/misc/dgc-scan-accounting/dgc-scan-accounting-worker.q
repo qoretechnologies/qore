@@ -89,6 +89,32 @@ sub region_writes() {
         s2.unsealed_nodes - s1.unsealed_nodes);
 }
 
+#! prints the accounting of the scans rooted at a variable that a closure captured
+sub captured_writes() {
+    auto acct_captured = {};
+    code c = sub () {
+        acct_captured.x = new AcctLeaf();
+    };
+    for (int i = 0; i < 10; ++i) {
+        c();
+    }
+    # the variable's value holds the closure that captured the variable
+    acct_captured.c = c;
+    c();
+    remove acct_captured.c;
+
+    hash<string, int> rows = {"fixed": 0, "own": 0, "started": 0};
+    foreach hash<ScanStatsInfo> i in (get_scan_stats()) {
+        if (i.root == "<closure-variable>") {
+            ++rows.fixed;
+            rows.started += i.scans + i.deferred + i.already_scanned;
+        } else if (i.root =~ /acct_captured/) {
+            ++rows.own;
+        }
+    }
+    printf("AcctCaptured fixed=%d own=%d started=%d\n", rows.fixed, rows.own, rows.started);
+}
+
 #! makes one scan rooted at each of \a n distinct classes, more than the accounting table has rows for
 sub many_roots(int n) {
     string src;
@@ -108,6 +134,9 @@ sub many_roots(int n) {
 
 if (ARGV[0] == "regions") {
     region_writes();
+    printf("pid %d\n", getpid());
+} else if (ARGV[0] == "captured") {
+    captured_writes();
     printf("pid %d\n", getpid());
 } else if (ARGV[0] == "many-roots") {
     many_roots(ARGV[1].toInt());

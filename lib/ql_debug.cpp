@@ -57543,7 +57543,7 @@ FastReleaseHold& fast_release_hold = fast_release_hold_storage.value;
 //! release of an object of the armed class, and disarms itself
 void dbg_hold_fast_release_hook(RObject* o) {
     FastReleaseHold& h = fast_release_hold;
-    const char* name = o->getName();
+    const char* name = o->dbgHookName();
     Counter* held_c;
     Counter* release_c;
     {
@@ -57584,7 +57584,7 @@ void dbg_hold_fast_release_hook(RObject* o) {
     where a scan that commits a set with the object waits for it (RSetHelper::waitHazards()).  The hold is taken once;
     the test must make it fire, as it keeps its Counters and stays armed until then.
 
-    @param cls the class name of the object
+    @param cls the class name of the object, or the name of a closure-bound variable
     @param held decremented once the release is held
     @param release the release goes on when this Counter reaches zero
 
@@ -57677,7 +57677,7 @@ std::vector<ScanRootHold>& scan_walked_holds = scan_walked_holds_storage.value;
 
 //! holds the pass if its root matches a hold armed in \a holds; the hold is used once
 void dbg_run_scan_hold(std::vector<ScanRootHold>& holds, RObject& root) {
-    const char* name = root.getName();
+    const char* name = root.dbgHookName();
     if (!name) {
         return;
     }
@@ -57898,7 +57898,7 @@ static QoreValue f_dbg_hold_program_take_over(const QoreListNode* params, Runtim
     collides with it; tests use this to make scans collide deterministically.  Each call arms one hold, which is used
     once.
 
-    @param cls the class name of the root
+    @param cls the class name of the root, or its name if it is a closure-bound variable
     @param held decremented once the pass holds its root
     @param release the pass goes on when this Counter reaches zero
 */
@@ -57917,7 +57917,7 @@ static QoreValue f_dbg_hold_scan(const QoreListNode* params, RuntimeConfig& rc, 
     container can give up a value meanwhile, and tests use this to make that deterministic.  Each call arms one hold,
     which is used once.
 
-    @param cls the class name of the root
+    @param cls the class name of the root, or its name if it is a closure-bound variable
     @param held decremented once the pass has walked the graph
     @param release the pass goes on when this Counter reaches zero
 */
@@ -58159,7 +58159,7 @@ static QoreValue f_dbg_closure_var_handle(const QoreListNode* params, RuntimeCon
     }
     const cvar_map_t& cmap = f.get<const QoreClosureBase>()->getMap();
     for (const auto& i : cmap) {
-        if (!strcmp(i.first->getName(), name->c_str())) {
+        if (i.second->dbg_name == name->c_str()) {
             ClosureVarValue* cvv = i.second;
             uintptr_t h = reinterpret_cast<uintptr_t>(cvv);
             assert(!(h & DBG_CLOSURE_VAR_HANDLE));
@@ -59515,12 +59515,12 @@ void dbg_deref_wait_notify_hook(const char* name) {
 }
 }
 
-//! decrements a Counter when a thread next waits for other threads' dereferences of an object of the given class
+//! decrements a Counter when a thread next waits for other threads' dereferences of an object or variable
 /** The notification is made once, in RObject::derefDone(), when a dereference that deletes the object, or that
     handed its deletion off, starts waiting for the dereferences of the object that other threads still have in
     progress; tests use it to know that a thread has reached that wait.
 
-    @param name the name of the object's class
+    @param name the name of the object's class, or of the closure-bound variable
     @param waiting decremented once a thread starts waiting
 
     @throw DBG-ARGUMENT-ERROR a notification is already armed

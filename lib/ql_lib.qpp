@@ -420,7 +420,10 @@ hashdecl NetIfInfo {
 /** @since %Qore 3.0
 */
 hashdecl ScanStatsInfo {
-    //! the scan root: the class name of an object, or the name of a closure-bound local variable
+    //! the scan root: the class name of an object, or <tt>&lt;closure-variable&gt;</tt>
+    /** All closure-bound variables are reported under the one name
+        <tt>&lt;closure-variable&gt;</tt>, as the collector does not keep the names of variables.
+    */
     string root;
 
     //! scans started at the root that ran
@@ -474,10 +477,13 @@ hashdecl ScanWaitInfo {
     //! the waiting thread
     int tid;
 
-    //! the scan root of the waiting scan: the class name of an object, or the name of a closure-bound local variable
+    //! the scan root of the waiting scan: the class name of an object, or <tt>&lt;closure-variable&gt;</tt>
+    /** All closure-bound variables are reported under the one name
+        <tt>&lt;closure-variable&gt;</tt>, as the collector does not keep the names of variables.
+    */
     string root;
 
-    //! the class name (or closure-bound variable name) of the object whose lock the scan waits for
+    //! the class name of the object whose lock the scan waits for, or <tt>&lt;closure-variable&gt;</tt>; see \c root
     string wait_on;
 
     //! the thread holding that lock, or -1 if it is held by other scans that only read the graph
