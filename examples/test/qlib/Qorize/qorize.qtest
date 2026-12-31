@@ -157,10 +157,12 @@ name."key2" = 123;
         testAssertion("newstyle hash", \qorize_named(), (h1, "name", NEWSTYLE), new TestResultValue(testResultString));
 
         testResultString = 'list name;
+name = ();
 ';
         testAssertion("empty list", \qorize_named(), ( (), "name", NEWSTYLE), new TestResultValue(testResultString));
 
         testResultString = 'hash name;
+name = {};
 ';
         testAssertion("empty hash", \qorize_named(), ( {}, "name", NEWSTYLE), new TestResultValue(testResultString));
 

@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the source code that Qorize gives for numbers, lists and empty hashes has the original value
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Qorize
+
+%exec-class QorizeValuesTest
+
+class QorizeValuesTest inherits QUnit::Test {
+    constructor() : Test("QorizeValuesTest", "1.0") {
+        addTestCase("floats", \floatTest());
+        addTestCase("integers", \intTest());
+        addTestCase("numbers", \numberTest());
+        addTestCase("values that are infinite or not a number", \specialTest());
+        addTestCase("lists with one element", \listTest());
+        addTestCase("empty hashes and lists with a name", \emptyTest());
+        addTestCase("elements without a value", \nothingTest());
+        set_return_value(main());
+    }
+
+    private floatTest() {
+        # the text is the shortest one that gives the value
+        checkValue(0.1, "0.1");
+        checkValue(10.0, "10.0");
+        checkValue(0.0, "0.0");
+        checkValue(-2.5, "-2.5");
+        checkValue(123456789.123, "123456789.123");
+        checkValue(M_PI, "3.141592653589793");
+        checkValue(0.1 + 0.2, "0.30000000000000004");
+        checkValue(1.0 / 3.0, "0.3333333333333333");
+        checkValue(1e15, "1000000000000000.0");
+        checkValue(1.5e300, "1.5e300");
+        checkValue(1e-300, "1e-300");
+        checkValue(1.7976931348623157e308, "1.7976931348623157e308");
+        checkValue({"list": (0.1, 123456789.123)});
+    }
+
+    private intTest() {
+        checkValue(MAXINT, "9223372036854775807");
+        checkValue(-MAXINT, "-9223372036854775807");
+        checkValue(MININT, "MININT");
+        checkValue((MININT, 0));
+    }
+
+    private numberTest() {
+        checkValue(0n, "0n");
+        checkValue(0.1n, "0.1n");
+        checkValue(-12.5n, "-12.5n");
+        checkValue(1.00000000000000000001n, "1.00000000000000000001n");
+        checkValue(5e200n, "5e200n");
+        # the result of a calculation can differ in its last digits
+        number n = 1n / 3n;
+        auto v = evaluate("return " + qorize_val(n) + ";");
+        assertEq(NT_NUMBER, v.typeCode());
+        assertTrue((v - n).abs() < 1e-30n);
+    }
+
+    private specialTest() {
+        checkValue(@inf@, "@inf@");
+        checkValue(-@inf@, "-@inf@");
+        checkValue(@inf@n, "@inf@n");
+        checkValue(-@inf@n, "-@inf@n");
+        assertEq("@nan@", qorize_val(@nan@));
+        assertEq("@nan@n", qorize_val(@nan@n));
+        # not a number is not equal to itself
+        foreach auto value in ((@nan@, @nan@n)) {
+            auto v = evaluate("return " + qorize_val(value) + ";");
+            assertEq(value.typeCode(), v.typeCode());
+            assertTrue(v.nanp());
+        }
+    }
+
+    private listTest() {
+        checkValue((1,), "(1,)");
+        checkValue(("x",), "(\"x\",)");
+        checkValue((1, 2), "(1, 2)");
+        checkValue(((1,),));
+        checkValue(({"a": ("x",)},));
+        checkValue({"a": ("x",), "b": ({"c": 1},)});
+    }
+
+    private emptyTest() {
+        foreach auto value in ((
+            {},
+            (),
+            {"e": {}},
+            {"e": {"f": {}}, "g": ()},
+            ({}, 1),
+            (1, {}, ({},)),
+        )) {
+            checkNamed(value);
+        }
+    }
+
+    private nothingTest() {
+        checkNamed((1, NOTHING, 2));
+        checkNamed((1, NOTHING));
+        checkNamed((NOTHING,));
+        checkNamed({"a": NOTHING, "b": (NOTHING, NOTHING)});
+        checkValue((NOTHING,));
+    }
+
+    # checks the value that the source code gives, in both forms, and the text if it is given
+    private checkValue(auto value, *string text) {
+        string code = qorize_val(value);
+        if (text) {
+            assertEq(text, code);
+        }
+        auto v = evaluate("return " + code + ";");
+        assertEq(value.typeCode(), v.typeCode(), code);
+        assertEq(value, v, code);
+        checkNamed(value);
+    }
+
+    private checkNamed(auto value) {
+        string code = qorize_named(value, "v");
+        auto v = evaluate(code + "return v;");
+        assertEq(value.typeCode(), v.typeCode(), code);
+        assertEq(value, v, code);
+    }
+
+    # returns the value that the generated source code gives
+    private static auto evaluate(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse("auto sub get() {\n" + code + "\n}", "generated");
+        return p.callFunction("get");
+    }
+}

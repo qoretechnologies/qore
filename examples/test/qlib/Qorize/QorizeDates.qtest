@@ -67,6 +67,8 @@ class QorizeDatesTest inherits QUnit::Test {
         # the point in time, and the text with the date, the time and the UTC offset
         assertEq(d, v, code);
         assertEq(getText(d), getText(v), code + " (text)");
+        # "zone" is an object of its own for each date
+        assertEq(d.info() - "zone", v.info() - "zone", code + " (info)");
     }
 
     private checkDuration(date d) {

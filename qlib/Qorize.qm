@@ -95,6 +95,10 @@ Currently it can handle only simple types:
   - hash of simple types (recursive parsing supported)
   - object
 
+The code gives the original value; a float has as many digits as it needs for this.  A number is written with the
+digits that give it at its own precision, but the precision of a literal follows from its digits, so the result of a
+calculation such as <tt>1n / 3n</tt> can differ from the original in its last digits.
+
 @note There is no support for private object members and overloaded constructors.  References are not considered
 
 */
@@ -178,9 +182,9 @@ public string sub qorize(int val, string name = "var", bool newstyle = True) {
 
 @code{.py}
     string s = qorize(1.2);
-    # "float var = 1;"
+    # "float var = 1.2;"
     string s = qorize(1.2, "foo", True);
-    # "float foo = 1;"
+    # "float foo = 1.2;"
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -472,12 +476,8 @@ public string sub qorize_named(object val, string name = "var", bool newstyle = 
     @throw QORIZE-ERROR in case of error in code generator
 */
 public string sub qorize_named(list val, string name = "var", bool newstyle = True) {
-    string rv = QorizeHelper::checkVariableName(name, val, newstyle) + ";\n";
-    if (val) {
-        QorizeHelper qh(val, newstyle);
-        rv += qh.named(name);
-    }
-    return rv;
+    QorizeHelper qh(val, newstyle);
+    return QorizeHelper::checkVariableName(name, val, newstyle) + ";\n" + qh.named(name);
 }
 
 #! Deprecated, use qorize_named() instead
@@ -610,15 +610,35 @@ class QorizeHelper {
     }
 
     static string escape(int val) {
-        return sprintf("%d", val);
+        # the digits of the smallest integer are out of range for a literal, as the sign is no part of it
+        return val == MININT ? "MININT" : sprintf("%d", val);
     }
 
     static string escape(float val) {
-        return sprintf("%s", string(val));
+        if (val.nanp() || val.infp()) {
+            return QorizeHelper::getSpecialValue(val);
+        }
+        string str = QorizeHelper::getDecimal(val, 16);
+        # a literal without a decimal point and an exponent is an integer
+        return str =~ /[.e]/ ? str : str + ".0";
     }
 
     static string escape(number val) {
-        return sprintf("%sn", string(val));
+        return (val.nanp() || val.infp() ? QorizeHelper::getSpecialValue(val) : QorizeHelper::getDecimal(val, 100))
+            + "n";
+    }
+
+    # returns the literal of a float or number that is infinite or not a number
+    private static string getSpecialValue(auto val) {
+        return val.nanp() ? "@nan@" : (val < 0 ? "-@inf@" : "@inf@");
+    }
+
+    # returns the shortest decimal text that gives the float or number; it has an exponent if the value is below
+    # 0.00001 or has more than the given number of digits before the decimal point
+    private static string getDecimal(auto val, int max_digits) {
+        string str = val.toStringRoundTrip(True);
+        int exponent = str.split("e")[1].toInt();
+        return exponent < -5 || exponent >= max_digits ? str : val.toStringRoundTrip();
     }
 
     static string escape(date val) {
@@ -700,6 +720,10 @@ class QorizeHelper {
     }
 
     private processNamed(hash val, string prefixName) {
+        if (!val) {
+            code += sprintf("%s = %s;\n", prefixName, newstyle ? "{}" : "hash()");
+            return;
+        }
         HashIterator it = val.iterator();
         while (it.next()) {
             processNamed(it.getValue(), prefixName + "." + QorizeHelper::quote(it.getKey()));
@@ -734,7 +758,8 @@ class QorizeHelper {
             ListIterator it = val.iterator();
             while (it.next()) {
                 auto value = it.getValue();
-                if (exists value) {
+                # an element without a value is there when a later one is set; the last one gives the list its size
+                if (exists value || it.last()) {
                     processNamed(value, prefixName + sprintf("[%d]", it.index()));
                 }
             }
@@ -777,6 +802,10 @@ class QorizeHelper {
                     }
                 }
                 process(v);
+            }
+            # without a comma, one element in parentheses is no list
+            if (val.size() == 1) {
+                code += ",";
             }
             level--;
             if (substruct) {
