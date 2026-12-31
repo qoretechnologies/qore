@@ -127,13 +127,15 @@ int sub start_reference() {
 }
 
 # the closure is the only owner of the object when the function returns
-auto sub start_async(int failure, Queue released, Counter ran) {
+auto sub start_async(int failure, Queue released, Counter ran, Counter returned) {
     AsyncArg a(released);
     code c = AsyncArg sub (int i) { ran.inc(); return a; };
     dbg_fail_allocation(failure, 1);
-    # with both arguments: the copy of the arguments for a default one is an allocation that would count
+    # the argument list of the call that ends the hook is an allocation too, which can be the one that fails
     on_exit dbg_fail_allocation(0, 1);
-    return call_async(c, 1);
+    auto rv = call_async(c, 1);
+    returned.inc();
+    return rv;
 }
 
 # step is a step of the creation of the object of the result, or 0
@@ -259,19 +261,30 @@ int sub start_holder() {
             for (int n = 1; n < 20 && !done; ++n) {
                 Queue released();
                 Counter ran();
+                Counter returned();
+                auto future;
                 try {
-                    auto future = pgm.callFunction("start_async", n, released, ran);
-                    # the result holds the object of the closure
-                    future.get(60s);
-                    done = True;
+                    future = pgm.callFunction("start_async", n, released, ran, returned);
                 } catch (hash<ExceptionInfo> ex) {
                     assertEq("MEMORY-ALLOCATION-ERROR", ex.err, i.key);
+                    if (returned.getCount()) {
+                        # an allocation after call_async() failed: the thread runs the code and releases the object
+                        assertTrue(released.get(60s), i.key + ": the thread releases the object");
+                        assertEq(1, ran.getCount(), i.key + ": the thread has run the code");
+                        done = True;
+                        break;
+                    }
                     ++failed;
                     # nothing runs: the starting code has released the object of the closure
                     string label = sprintf("%s: failure %d", i.key, n);
                     assertEq(1, released.size(), label);
                     assertEq(0, ran.getCount(), label + ": the code has not run");
+                    continue;
                 }
+                # the result holds the object of the closure
+                future.get(60s);
+                assertEq(1, ran.getCount(), i.key + ": the code has run once");
+                done = True;
             }
             assertTrue(done, i.key + ": the thread starts without a failure");
             assertGe(1, failed, i.key + ": the failures");

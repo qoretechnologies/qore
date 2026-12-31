@@ -33,6 +33,24 @@ class Plain {
     }
 }
 
+#! each thread of TwoThreads waits for its own queue
+our list<Queue> queues = (new Queue(), new Queue());
+
+sub start_waiting_thread(Queue queue) {
+    done.inc();
+    background sub () {
+        on_exit done.dec();
+        queue.get(Limit);
+        work();
+    }();
+}
+
+class TwoThreads {
+    destructor() {
+        map start_waiting_thread($1), queues;
+    }
+}
+
 # the background expression is a call of a method of the class
 class WithContext {
     private static nothing run() {
@@ -76,6 +94,13 @@ class RefBox<T> {
     static code getSimple() {
         return \run();
     }
+    static string runWithArg(T value) {
+        list<T> l();
+        return value.fullType() + " " + l.fullType();
+    }
+    code getWithArg() {
+        return \RefBox::runWithArg();
+    }
 }
 
 # not generic itself, but its receiver type binds the type parameter of its base class
@@ -106,8 +131,8 @@ nothing sub free_retired() {
     }
 }
 
-nothing sub wait_joined() {
-    if (!call_function("dbg_wait_thread_counter_at_most", 0, Limit)) {
+nothing sub wait_joined(int left = 0) {
+    if (!call_function("dbg_wait_thread_counter_at_most", left, Limit)) {
         throw "PROBE-ERROR", "the thread did not end";
     }
 }
@@ -152,6 +177,26 @@ foreach string cls in ("Plain", "WithContext", "IntBox") {
     printf("%s, failed start: %s ran=%d released=%y\n", cls, err, ran, declarations() == before);
 }
 
+# two threads of one class: each one keeps the class
+{
+    ran = 0;
+    free_retired();
+    int before = declarations();
+    delete_program("TwoThreads");
+    free_retired();
+    bool both = declarations() > before;
+    queues[0].push(True);
+    wait_joined(1);
+    free_retired();
+    bool second = declarations() > before;
+    int ran_first = ran;
+    queues[1].push(True);
+    wait_joined();
+    free_retired();
+    printf("TwoThreads: both=%y first joined: ran=%d kept=%y second joined: ran=%d released=%y\n", both, ran_first,
+        second, ran, declarations() == before);
+}
+
 # the reference is called after the deletion of the Program that has the class of the type argument
 foreach hash<auto> row in (
     {"method": "getQualified", "arg": "Foo"},
@@ -174,5 +219,42 @@ foreach hash<auto> row in (
     remove ref;
     free_retired();
     printf("%s %s: kept=%d type=%s released=%y\n", row.method, row.arg, kept, type, declarations() == before);
+}
+
+# two references to one method: each one keeps the class of the type argument
+{
+    free_retired();
+    int before = declarations();
+    Program p(PO_NEW_STYLE);
+    p.importClass("RefBox");
+    p.parse("%modern\nclass Foo { }\ncode sub get() { return RefBox<Foo>::getSimple(); }\n", "child");
+    *code ref1 = p.callFunction("get");
+    *code ref2 = p.callFunction("get");
+    delete p;
+    remove ref1;
+    free_retired();
+    int kept = declarations() - before;
+    string type = kept == 2 ? ref2() : "not called";
+    remove ref2;
+    free_retired();
+    printf("two references: kept=%d type=%s released=%y\n", kept, type, declarations() == before);
+}
+
+# a builtin type argument, a reference that an instance method makes, and a method with an argument of this type
+{
+    free_retired();
+    int before = declarations();
+    Program p(PO_NEW_STYLE);
+    p.importClass("RefBox");
+    p.parse("%modern\ncode sub get() { RefBox<int> box(); return box.getWithArg(); }\n", "child");
+    *code ref = p.callFunction("get");
+    delete p;
+    free_retired();
+    # only the Program's copy of the generic class
+    int kept = declarations() - before;
+    string type = kept == 1 ? ref(1) : "not called";
+    remove ref;
+    free_retired();
+    printf("instance method: kept=%d type=%s released=%y\n", kept, type, declarations() == before);
 }
 printf("DONE\n");

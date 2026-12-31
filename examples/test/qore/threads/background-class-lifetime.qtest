@@ -71,6 +71,12 @@ class BackgroundClassLifetimeTest inherits QUnit::Test {
             assertRegex(sprintf("%s: kept=2 type=%s released=True\n", i.key, i.value), out,
                 i.key + ": the class of the type argument is kept for the reference and released with it");
         }
+        assertRegex("two references: kept=2 type=list<object<Foo>> released=True\n", out,
+            "the second reference keeps the class when the first one is released");
+        assertRegex("instance method: kept=1 type=integer list<int> released=True\n", out,
+            "a reference that an instance method makes, with a builtin type argument");
+        assertRegex("TwoThreads: both=True first joined: ran=1 kept=True second joined: ran=2 released=True\n", out,
+            "each of two threads keeps the class");
         assertRegex("\nDONE\nEXIT=0\n", out, "the script ran to its end");
     }
 }
