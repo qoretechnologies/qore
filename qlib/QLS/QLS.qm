@@ -57,6 +57,10 @@ module QLS {
     the LSP standard. It uses the @c astparser binary module's tree-sitter CST for static
     analysis, delivering 25+ language features without requiring code execution.
 
+    The command @c qls, which is installed with %Qore, runs the language server on its standard input and output:
+    set it as the server command in the editor. The VS Code extension for %Qore starts the server by itself (see
+    @ref qlsusage).
+
     The module provides the following classes:
     - @ref QLS::QLSServer "QLSServer": main JSON-RPC server handling all LSP requests and
       notifications; call @ref QLS::QLSServer::main() "main()" to run the server loop
