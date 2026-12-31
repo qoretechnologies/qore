@@ -4619,11 +4619,15 @@ void ThreadEntry::cleanup() {
 
 #ifdef HAVE_POLL
 // the cancellation wakeup channel: an EVFILT_USER kqueue on macOS, an eventfd on Linux, and a pipe elsewhere; on
-// macOS and Linux one descriptor is both the end that is polled and the end that is signalled
+// macOS and Linux one descriptor is both the end that is polled and the end that is signalled.  A build for Linux with
+// QORE_CANCEL_WAKEUP_PIPE defined uses the pipe, so that this form can be tested there
+#if defined(__linux__) && !defined(QORE_CANCEL_WAKEUP_PIPE)
+#define QORE_CANCEL_WAKEUP_EVENTFD 1
+#endif
 #ifdef DARWIN
 //! the EVFILT_USER identifier used in each thread's own kqueue
 static constexpr uintptr_t QORE_CANCEL_WAKEUP_IDENT = 1;
-#elif !defined(__linux__)
+#elif !defined(QORE_CANCEL_WAKEUP_EVENTFD)
 //! the write end of each pipe in use as a wakeup channel, indexed by its read end; changed under thread_list.lck
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::map<int, int>> qore_cancel_wakeup_pipe_map_storage;
@@ -4664,7 +4668,7 @@ static int qore_cancel_wakeup_create() {
         return -1;
     }
     return kq;
-#elif defined(__linux__)
+#elif defined(QORE_CANCEL_WAKEUP_EVENTFD)
     // never on a standard descriptor number (qore#8540)
     return qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
 #else
@@ -4694,7 +4698,7 @@ static void qore_cancel_wakeup_signal(int fd) {
     while (kevent(fd, &ev, 1, nullptr, 0, nullptr) < 0 && errno == EINTR) {
     }
 #else
-#ifdef __linux__
+#ifdef QORE_CANCEL_WAKEUP_EVENTFD
     uint64_t one = 1;
     int wfd = fd;
 #else
@@ -4729,7 +4733,69 @@ static void qore_cancel_wakeup_drain(int fd) {
     }
 #endif
 }
+
+//! replaces the channel on \a target that was inherited over fork() by a new one on the same number
+/** thread_list.lck is held.  The write end of a pipe is replaced on its own number as well, so that the entry in the
+    map stays as it is and nothing is allocated.
+
+    @return 0, or -1 with errno set; both numbers stay open then (the write end of a pipe can already be a new one), and
+    another call replaces them
+*/
+static int qore_cancel_wakeup_replace(int target) {
+#ifdef DARWIN
+    // the kqueue was not inherited, so its number is free, unless something else in the child has taken it
+    if (fcntl(target, F_GETFD) >= 0) {
+        errno = EBUSY;
+        return -1;
+    }
 #endif
+#if defined(DARWIN) || defined(QORE_CANCEL_WAKEUP_EVENTFD)
+    int fd = qore_cancel_wakeup_create();
+    if (fd < 0 || fd == target) {
+        return fd < 0 ? -1 : 0;
+    }
+    int rc = qore_dup2_cloexec(fd, target);
+    int err = errno;
+    close(fd);
+#else
+    std::map<int, int>::const_iterator i = qore_cancel_wakeup_pipe_map.find(target);
+    assert(i != qore_cancel_wakeup_pipe_map.end());
+    int fds[2];
+    if (qore_pipe_cloexec(fds, true)) {
+        return -1;
+    }
+    int rc = qore_dup2_cloexec(fds[1], i->second);
+    if (rc >= 0) {
+        rc = qore_dup2_cloexec(fds[0], target);
+    }
+    int err = errno;
+    close(fds[0]);
+    close(fds[1]);
+#endif
+    errno = err;
+    return rc < 0 ? -1 : 0;
+}
+#endif
+
+int ThreadEntry::renewCancelWakeup() {
+#ifdef HAVE_POLL
+    assert(wake_reg_depth > 0 && wake_fd != -1);
+    if (wake_pid == getpid()) {
+        return 0;
+    }
+    // until the thread has a channel of its own, a request must not signal the one that it shares with the parent
+    waiting_fd.store(-1, std::memory_order_seq_cst);
+    if (qore_cancel_wakeup_replace(wake_fd)) {
+        return -1;
+    }
+    wake_pid = getpid();
+    waiting_fd.store(wake_fd, std::memory_order_seq_cst);
+    // a request can have been made before this registration, or have been signalled only in the parent: the thread
+    // checks once, and that check empties the channel
+    qore_cancel_wakeup_signal(wake_fd);
+#endif
+    return 0;
+}
 
 void ThreadEntry::closeCancelWakeup() {
 #ifdef HAVE_POLL
@@ -4746,7 +4812,7 @@ void ThreadEntry::closeCancelWakeup() {
 #else
     // an inherited eventfd or pipe is this process's own copy: closing it leaves the parent's channel intact
     close(wake_fd);
-#ifndef __linux__
+#ifndef QORE_CANCEL_WAKEUP_EVENTFD
     std::map<int, int>::iterator i = qore_cancel_wakeup_pipe_map.find(wake_fd);
     assert(i != qore_cancel_wakeup_pipe_map.end());
     close(i->second);
@@ -33201,6 +33267,12 @@ int QoreThreadList::getCancelWakeupFd(int tid) {
 #endif
 }
 
+int QoreThreadList::renewCancelWakeupFd(int tid) {
+    assert(tid >= 0 && tid < MAX_QORE_THREADS);
+    AutoLocker al(lck);
+    return entry[tid].renewCancelWakeup();
+}
+
 void QoreThreadList::clearCurrentWaitingFd(int tid) {
     assert(tid >= 0 && tid < MAX_QORE_THREADS);
 #ifdef DEBUG
@@ -33515,6 +33587,15 @@ void QoreThreadList::forkChild(int tid) {
     // the locks that the forking thread holds are held in the child as well
     if (ThreadData* td = thread_data.get()) {
         td->vlock.renewAfterFork();
+    }
+    // an open wakeup channel is the parent's, also if the child has the same process ID in a PID namespace of its own
+    if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available()) {
+        entry[tid].wake_pid = 0;
+    }
+    // a registration of the forking thread (qore_cancel_wakeup_register()) goes on in the child with a channel of the
+    // child's own on the same descriptor number; if it cannot be created, the next use of the registration tries again
+    if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available() && entry[tid].wake_reg_depth > 0) {
+        (void)entry[tid].renewCancelWakeup();
     }
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
     // when its last thread that runs Qore code ends (qore#7613)
@@ -36076,6 +36157,20 @@ static int qore_poll_remaining_ms(int timeout_ms, int64 deadline_us) {
     return remaining_ms > INT_MAX ? INT_MAX : static_cast<int>(remaining_ms);
 }
 
+//! gives the active registration of the current thread a channel of its own if it still has that of the parent process
+/** Normally done in the child fork handler (QoreThreadList::forkChild()); this tries again if that failed
+
+    @return 0, or -1 with \c THREAD-ERROR raised
+*/
+static int qore_cancel_wakeup_own(int tid, const ThreadEntry& te, ExceptionSink* xsink, const char* operation) {
+    if (te.wake_pid == getpid() || !thread_list.renewCancelWakeupFd(tid)) {
+        return 0;
+    }
+    xsink->raiseErrnoException("THREAD-ERROR", errno, "%s: cannot create the cancellation wakeup channel for "
+        "thread %d in the child process", operation, tid);
+    return -1;
+}
+
 int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeout_ms, ExceptionSink* xsink,
         const char* operation) {
     assert(xsink);
@@ -36117,6 +36212,9 @@ int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeout_ms, Exc
     // continue after a wakeup that delivers nothing (see qore_cancel_wakeup_check())
     ThreadEntry& te = thread_list.getEntry(tid);
     bool nested = te.wake_reg_depth > 0;
+    if (nested && qore_cancel_wakeup_own(tid, te, xsink, operation)) {
+        return QORE_POLL_CANCELLED;
+    }
     int wake_fd = nested ? te.wake_fd : thread_list.getCancelWakeupFd(tid);
     if (wake_fd < 0) {
         xsink->raiseErrnoException("THREAD-ERROR", errno, "%s: cannot create the cancellation wakeup channel for "
@@ -36222,6 +36320,9 @@ int qore_cancel_wakeup_register(ExceptionSink* xsink, const char* operation) {
     ThreadEntry& te = thread_list.getEntry(tid);
     if (te.wake_reg_depth) {
         // nested: the outer registration is in effect
+        if (qore_cancel_wakeup_own(tid, te, xsink, operation)) {
+            return -1;
+        }
         ++te.wake_reg_depth;
         return te.wake_fd;
     }
@@ -36250,6 +36351,10 @@ int qore_cancel_wakeup_check(ExceptionSink* xsink, const char* operation) {
         ThreadEntry& te = thread_list.getEntry(tid);
         assert(te.wake_reg_depth > 0);
         if (te.wake_reg_depth > 0) {
+            // a child process never empties the channel of its parent
+            if (qore_cancel_wakeup_own(tid, te, xsink, operation)) {
+                return -1;
+            }
             // the requester stores the request before it signals the channel: a signal drained here is followed by
             // the check below, and one made after the drain makes the descriptor readable again
             qore_cancel_wakeup_drain(te.wake_fd);
@@ -36271,7 +36376,10 @@ void qore_cancel_wakeup_unregister() {
     }
     // nothing can signal the channel after this, so draining it leaves it empty for the next wait
     thread_list.clearCurrentWaitingFd(tid);
-    qore_cancel_wakeup_drain(te.wake_fd);
+    // a child process that has no channel of its own never empties that of its parent; its next wait replaces it
+    if (te.wake_pid == getpid()) {
+        qore_cancel_wakeup_drain(te.wake_fd);
+    }
 }
 #else
 int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeout_ms, ExceptionSink* xsink,

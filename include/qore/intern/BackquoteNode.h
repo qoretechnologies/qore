@@ -82,7 +82,7 @@ struct DLLLOCAL QoreDbgBackquotePipe {
     int64 ino = 0;
 };
 
-//! makes the next backquoteEval() that starts a process with posix_spawn() or fork() wait after it created the pipe
+//! makes the next backquoteEval() that starts a process with posix_spawn() wait after it created the pipe
 //! of the output and before it starts the command, until qore_dbg_backquote_release() (for the tests; qore#8641)
 DLLLOCAL void qore_dbg_backquote_hold_arm();
 

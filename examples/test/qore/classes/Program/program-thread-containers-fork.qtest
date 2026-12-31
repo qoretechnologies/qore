@@ -21,6 +21,10 @@
     thread has finished the change, and the child must be able to enter the Program, start threads in it and delete it.
     A child that finds the records locked exits at once (98), and one that waits forever is ended, so the test cannot
     hang.
+
+    A library built with ThreadSanitizer does not acquire the locks of these records before fork() (QFLM_STRIPED in
+    QoreForkHandlers.h: its deadlock detector handles at most 128 locks held by one thread), so fork() does not wait for
+    the change there and the test is skipped.
 */
 class ProgramThreadContainersForkTest inherits QUnit::Test {
     public {
@@ -71,6 +75,10 @@ int sub run_threads(int n) {
         }
         if (!Option::HAVE_FORK) {
             testSkip("fork() is not available");
+        }
+        if (call_function("dbg_is_tsan")) {
+            testSkip("a library built with ThreadSanitizer does not acquire the locks of the thread records before "
+                "fork()");
         }
         Program p(PO_NEW_STYLE);
         p.parse(ProgramCode, "program-thread-containers");

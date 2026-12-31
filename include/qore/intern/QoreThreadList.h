@@ -571,6 +571,9 @@ public:
     */
     int wake_fd = -1;
     //! the process that created the wakeup channel; a forked child creates its own instead of sharing it
+    /** The child fork handler of the thread list sets it to 0, as a child in a PID namespace of its own can have the
+        process ID of its parent.
+    */
     pid_t wake_pid = 0;
     //! the nesting depth of qore_cancel_wakeup_register() registrations; only used by the thread itself
     int wake_reg_depth = 0;
@@ -614,6 +617,16 @@ public:
         holding the lock).
     */
     DLLLOCAL void closeCancelWakeup();
+
+    //! Gives the active registration of the thread a channel of its own in a child created with fork()
+    /** Must be called by the thread itself with thread_list.lck held.  An inherited eventfd or pipe is shared with the
+        parent, where a drain in one process loses the signal of the other, and a kqueue is not inherited.  The new
+        channel takes the same descriptor number, which the caller's own loop holds, and starts signalled, so that a
+        request made around the fork() is seen.  Does nothing if the channel is the process's own.
+
+        @return 0, or -1 with errno set if the channel cannot be created: the registration is then not signalled
+    */
+    DLLLOCAL int renewCancelWakeup();
 
     //! Clears the given request bits; must be called with thread_list.lck held
     /** With @ref QCR_THREAD_CANCEL, every pending request of every requester and its reason are discarded.  The lock
@@ -1221,6 +1234,9 @@ public:
         shares its wakeup channel with its parent.  The descriptor is close-on-exec.
     */
     DLLLOCAL int getCancelWakeupFd(int tid);
+
+    //! Calls ThreadEntry::renewCancelWakeup() for the current thread with lck held
+    DLLLOCAL int renewCancelWakeupFd(int tid);
 
     //! Signals the wakeup channel of a thread blocked in qore_cancellable_poll(), if any
     /** lck must be held for another thread; the current thread may signal its own channel without it

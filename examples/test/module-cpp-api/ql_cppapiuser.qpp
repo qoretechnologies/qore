@@ -50,8 +50,12 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <poll.h>
 #include <pthread.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -115,10 +119,45 @@ public:
     }
 
     ~TestPipe() {
+        closeRead();
+        closeWrite();
+    }
+
+    void closeRead() {
         if (fds[0] != -1) {
             close(fds[0]);
-            close(fds[1]);
+            fds[0] = -1;
         }
+    }
+
+    void closeWrite() {
+        if (fds[1] != -1) {
+            close(fds[1]);
+            fds[1] = -1;
+        }
+    }
+
+    // sends one byte to the other process
+    void sendByte() {
+        char c = 'x';
+        // a reader that has ended is found by its exit status (SIGPIPE is ignored by the library)
+        while (write(fds[1], &c, 1) < 0 && errno == EINTR) {
+        }
+    }
+
+    // waits for a byte of the other process; returns false if it ended without one or after a minute
+    bool waitByte() {
+        char c;
+        return readOne(c) == 1;
+    }
+
+    // waits for the end of the other process, which holds the only write end; returns false after a minute
+    bool waitEnd() {
+        char c;
+        ssize_t rc;
+        while ((rc = readOne(c)) == 1) {
+        }
+        return !rc;
     }
 
     // makes the read end readable; returns 0 for success
@@ -140,7 +179,449 @@ public:
 
 private:
     int fds[2];
+
+    // reads one byte; returns 0 at the end of the pipe, or -1 on an error or after a minute
+    ssize_t readOne(char& c) {
+        struct pollfd pfd = {fds[0], POLLIN, 0};
+        int prc;
+        while ((prc = poll(&pfd, 1, 60000)) < 0 && errno == EINTR) {
+        }
+        if (prc <= 0) {
+            return -1;
+        }
+        ssize_t rc;
+        while ((rc = read(fds[0], &c, 1)) < 0 && errno == EINTR) {
+        }
+        return rc;
+    }
 };
+
+// while it exists, the children of the calling thread are created in a new PID namespace, where the first one has the
+// process ID 1; the thread cannot start other threads meanwhile
+class ChildPidNamespace {
+public:
+    ChildPidNamespace(ExceptionSink* xsink) {
+#ifdef __linux__
+        // the first child can have the process ID of its parent only if that is 1
+        if (getpid() != 1) {
+            xsink->raiseException("PID-NAMESPACE-ERROR", "the process ID is %d, not 1", static_cast<int>(getpid()));
+            return;
+        }
+        own = open("/proc/self/ns/pid", O_RDONLY | O_CLOEXEC);
+        if (own < 0) {
+            xsink->raiseErrnoException("PID-NAMESPACE-ERROR", errno, "cannot open the PID namespace of the process");
+            return;
+        }
+        if (unshare(CLONE_NEWPID)) {
+            int err = errno;
+            close(own);
+            own = -1;
+            xsink->raiseErrnoException("PID-NAMESPACE-ERROR", err, "cannot create a PID namespace");
+        }
+#else
+        xsink->raiseException("PID-NAMESPACE-ERROR", "PID namespaces exist only on Linux");
+#endif
+    }
+
+    ~ChildPidNamespace() {
+#ifdef __linux__
+        if (own != -1) {
+            [[maybe_unused]] int rc = setns(own, CLONE_NEWPID);
+            assert(!rc);
+            close(own);
+        }
+#endif
+    }
+
+    ChildPidNamespace(const ChildPidNamespace&) = delete;
+    ChildPidNamespace& operator=(const ChildPidNamespace&) = delete;
+
+private:
+    // the PID namespace of the process
+    int own = -1;
+};
+
+// the steps of cpp_api_fork_in_registration()
+enum class ForkWakeupStep {
+    Unregister, Check, Poll, Rewait, FirstCheck, Cancel, Own, Wait, NoChannel, Nested, NestedNoChannel, Grandchild,
+    Lock, NewWait, NewCancel
+};
+
+std::optional<ForkWakeupStep> get_fork_wakeup_step(const char* name) {
+    static constexpr std::pair<const char*, ForkWakeupStep> steps[] = {
+        {"unregister", ForkWakeupStep::Unregister},
+        {"check", ForkWakeupStep::Check},
+        {"poll", ForkWakeupStep::Poll},
+        {"rewait", ForkWakeupStep::Rewait},
+        {"first-check", ForkWakeupStep::FirstCheck},
+        {"cancel", ForkWakeupStep::Cancel},
+        {"own", ForkWakeupStep::Own},
+        {"wait", ForkWakeupStep::Wait},
+        {"no-channel", ForkWakeupStep::NoChannel},
+        {"nested", ForkWakeupStep::Nested},
+        {"nested-no-channel", ForkWakeupStep::NestedNoChannel},
+        {"grandchild", ForkWakeupStep::Grandchild},
+        {"lock", ForkWakeupStep::Lock},
+        {"new-wait", ForkWakeupStep::NewWait},
+        {"new-cancel", ForkWakeupStep::NewCancel},
+    };
+    for (const auto& i : steps) {
+        if (!strcmp(i.first, name)) {
+            return i.second;
+        }
+    }
+    return std::nullopt;
+}
+
+// returns true if the sink has an exception with the given code
+bool is_exception(ExceptionSink& sink, const char* err) {
+    if (!sink) {
+        return false;
+    }
+    QoreValue v = sink.getExceptionErr();
+    return v.getType() == NT_STRING && !strcmp(v.get<const QoreStringNode>()->c_str(), err);
+}
+
+// returns 1 if the descriptor is readable now, 0 if not, and -1 if it cannot be polled, as when it is not open: poll()
+// returns 1 for such a descriptor too
+int get_read_state(int fd) {
+    struct pollfd pfd = {fd, POLLIN, 0};
+    int rc;
+    while ((rc = poll(&pfd, 1, 0)) < 0 && errno == EINTR) {
+    }
+    if (!rc) {
+        return 0;
+    }
+    return rc > 0 && (pfd.revents & POLLIN) && !(pfd.revents & (POLLNVAL | POLLERR)) ? 1 : -1;
+}
+
+// returns true if the descriptor is open and readable now
+bool is_readable(int fd) {
+    return get_read_state(fd) == 1;
+}
+
+// returns true if the descriptor is open and not readable now
+bool is_quiet(int fd) {
+    return !get_read_state(fd);
+}
+
+// a wait on no descriptor of the caller; returns true if it ends as expected (err: the exception, or nullptr if the
+// time limit must end it)
+bool wait_ends(int timeout_ms, const char* err) {
+    ExceptionSink sink;
+    int rc = qore_cancellable_poll(nullptr, 0, timeout_ms, &sink, "cpp api fork child");
+    bool ok = err ? rc == QORE_POLL_CANCELLED && is_exception(sink, err) : !rc && !sink;
+    sink.clear();
+    return ok;
+}
+
+// a check of the registration; returns true if it raises the given exception, or nothing with nullptr
+bool check_gives(const char* err) {
+    ExceptionSink sink;
+    int rc = qore_cancel_wakeup_check(&sink, "cpp api fork child");
+    bool ok = err ? rc < 0 && is_exception(sink, err) : !rc && !sink;
+    sink.clear();
+    return ok;
+}
+
+// waits for a child process; returns its exit status, -1 if it did not exit normally, or -2 if waitpid() failed
+// (errno is then set); sets the signal that ended the child, or 0
+int wait_child(pid_t pid, int* sig = nullptr) {
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return -2;
+        }
+    }
+    if (sig) {
+        *sig = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// the process cancels itself: its descriptor becomes readable, and its check raises the request; returns true if so
+bool cancels_itself(int fd) {
+    if (qore_cancel_thread(q_gettid(), "cpp api fork child") || !is_readable(fd)) {
+        return false;
+    }
+    bool ok = check_gives("THREAD-CANCELLED");
+    qore_clear_thread_cancel();
+    return ok;
+}
+
+// a child with an inherited registration creates a child of its own; returns 0, or the number of the check that failed
+int fork_wakeup_grandchild(int fd) {
+    if (!check_gives(nullptr) || !is_quiet(fd)) {
+        return 2;
+    }
+    ExceptionSink sink;
+    TestPipe go(&sink);
+    if (sink) {
+        sink.clear();
+        return 3;
+    }
+    pid_t pid = fork();
+    if (!pid) {
+        go.closeWrite();
+        // the request of the child, made before the byte is sent, is not that of the grandchild
+        if (!go.waitByte()) {
+            _exit(1);
+        }
+        if (!check_gives(nullptr) || !is_quiet(fd)) {
+            _exit(2);
+        }
+        if (!cancels_itself(fd)) {
+            _exit(3);
+        }
+        qore_cancel_wakeup_unregister();
+        _exit(0);
+    }
+    if (pid < 0) {
+        return 4;
+    }
+    go.closeRead();
+    if (qore_cancel_thread(q_gettid(), "cpp api fork child")) {
+        return 5;
+    }
+    go.sendByte();
+    int rc = wait_child(pid);
+    if (rc) {
+        return rc > 0 ? 10 + rc : 6;
+    }
+    // the grandchild has not taken the signal of the child
+    return is_readable(fd) && check_gives("THREAD-CANCELLED") ? 0 : 7;
+}
+
+// a child whose thread holds a lock and has a registration, both since before the fork(); returns 0, the number of the
+// check of the registration that failed (1 to 5), or 10 plus the number of the check of the lock that failed
+int fork_wakeup_lock(int fd, TestPipe& go, TestPipe& up, const ResolvedCallReferenceNode& locked) {
+    // the channel made at the fork() is readable once; that of the parent, which is not cancelled yet, is not
+    if (!is_readable(fd)) {
+        return 1;
+    }
+    up.sendByte();
+    if (!go.waitByte()) {
+        return 2;
+    }
+    // the parent's request is not the child's
+    if (!check_gives(nullptr) || !is_quiet(fd)) {
+        return 3;
+    }
+    {
+        ExceptionSink sink;
+        ValueHolder rv(locked.execValue(nullptr, &sink), &sink);
+        int rc = sink ? 9 : static_cast<int>(rv->getAsBigInt());
+        sink.clear();
+        if (rc) {
+            return 10 + rc;
+        }
+    }
+    // no time limit: only the request of the thread that has taken the released lock ends the wait
+    if (!wait_ends(-1, "THREAD-CANCELLED")) {
+        return 4;
+    }
+    qore_clear_thread_cancel();
+    // the request was delivered; the next wait ends by its time limit
+    return wait_ends(10, nullptr) ? 0 : 5;
+}
+
+// the child of cpp_api_fork_in_registration(); returns its exit status: 0, or the number of the check that failed
+int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, const struct rlimit& rl,
+        const ResolvedCallReferenceNode* locked) {
+    switch (step) {
+        case ForkWakeupStep::Unregister:
+            if (!go.waitByte()) {
+                return 1;
+            }
+            qore_cancel_wakeup_unregister();
+            return 0;
+
+        case ForkWakeupStep::Check:
+            if (!go.waitByte()) {
+                return 1;
+            }
+            // the parent's request is not the child's
+            if (!check_gives(nullptr)) {
+                return 2;
+            }
+            // a loop that goes on waiting must not spin
+            return is_quiet(fd) ? 0 : 3;
+
+        case ForkWakeupStep::Poll:
+            if (!go.waitByte()) {
+                return 1;
+            }
+            return wait_ends(10, nullptr) ? 0 : 2;
+
+        case ForkWakeupStep::Rewait:
+            if (!go.waitByte()) {
+                return 1;
+            }
+            qore_cancel_wakeup_unregister();
+            return wait_ends(10, nullptr) ? 0 : 2;
+
+        case ForkWakeupStep::FirstCheck:
+            // no request is made: the new channel is readable once, so that a waiting loop checks
+            if (!is_readable(fd)) {
+                return 1;
+            }
+            if (!check_gives(nullptr)) {
+                return 2;
+            }
+            return is_quiet(fd) ? 0 : 3;
+
+        case ForkWakeupStep::Cancel:
+            // the first check empties the channel, so that only the request can make it readable
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
+                return 3;
+            }
+            if (qore_cancel_thread(q_gettid(), "cpp api fork child")) {
+                return 1;
+            }
+            return is_readable(fd) ? 0 : 2;
+
+        case ForkWakeupStep::Own:
+            // the first check empties the channel, so that only the request can make it readable
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
+                return 1;
+            }
+            if (qore_cancel_thread(q_gettid(), "cpp api fork child")) {
+                return 2;
+            }
+            up.sendByte();
+            if (!go.waitByte()) {
+                return 3;
+            }
+            if (!is_readable(fd)) {
+                return 4;
+            }
+            return check_gives("THREAD-CANCELLED") ? 0 : 5;
+
+        case ForkWakeupStep::Wait: {
+            // the registration is never ended: each wait is nested in it
+            if (!wait_ends(10, nullptr)) {
+                return 1;
+            }
+            if (!is_quiet(fd)) {
+                return 2;
+            }
+            int tid = q_gettid();
+            int crc = -1;
+            std::thread canceller([tid, &crc]() {
+                crc = qore_cancel_thread(tid, "cpp api fork child");
+            });
+            // no time limit: only the request ends it
+            bool ok = wait_ends(-1, "THREAD-CANCELLED");
+            canceller.join();
+            if (crc || !ok) {
+                return 3;
+            }
+            qore_clear_thread_cancel();
+            // the request was delivered; the next wait ends by its time limit
+            return wait_ends(10, nullptr) ? 0 : 4;
+        }
+
+        case ForkWakeupStep::NoChannel:
+            if (!go.waitByte()) {
+                return 1;
+            }
+            // without a channel of its own the child neither waits unwoken nor uses the parent's channel
+            if (!check_gives("THREAD-ERROR")) {
+                return 2;
+            }
+            if (!wait_ends(-1, "THREAD-ERROR")) {
+                return 3;
+            }
+            if (setrlimit(RLIMIT_NOFILE, &rl)) {
+                return 4;
+            }
+            // the next use creates the channel
+            if (!check_gives(nullptr)) {
+                return 5;
+            }
+            if (!is_quiet(fd)) {
+                return 6;
+            }
+            return wait_ends(10, nullptr) ? 0 : 7;
+
+        case ForkWakeupStep::Nested:
+            if (!go.waitByte()) {
+                return 1;
+            }
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
+                return 2;
+            }
+            // the outer registration goes on after the end of the inner one
+            qore_cancel_wakeup_unregister();
+            if (!cancels_itself(fd)) {
+                return 3;
+            }
+            qore_cancel_wakeup_unregister();
+            return wait_ends(10, nullptr) ? 0 : 4;
+
+        case ForkWakeupStep::NestedNoChannel: {
+            if (!go.waitByte()) {
+                return 1;
+            }
+            {
+                ExceptionSink sink;
+                bool ok = qore_cancel_wakeup_register(&sink, "cpp api fork child") == -1
+                    && is_exception(sink, "THREAD-ERROR");
+                sink.clear();
+                if (!ok) {
+                    return 2;
+                }
+            }
+            qore_cancel_wakeup_unregister();
+            if (setrlimit(RLIMIT_NOFILE, &rl)) {
+                return 3;
+            }
+            // the next check of the outer registration creates the channel
+            if (!check_gives(nullptr) || !is_quiet(fd)) {
+                return 4;
+            }
+            if (!cancels_itself(fd)) {
+                return 5;
+            }
+            qore_cancel_wakeup_unregister();
+            return wait_ends(10, nullptr) ? 0 : 6;
+        }
+
+        case ForkWakeupStep::Grandchild:
+            return go.waitByte() ? fork_wakeup_grandchild(fd) : 1;
+
+        case ForkWakeupStep::Lock:
+            return fork_wakeup_lock(fd, go, up, *locked);
+
+        case ForkWakeupStep::NewWait:
+            if (!go.waitByte()) {
+                return 1;
+            }
+            // the parent's request is not the child's
+            return wait_ends(10, nullptr) ? 0 : 2;
+
+        case ForkWakeupStep::NewCancel: {
+            if (!go.waitByte()) {
+                return 1;
+            }
+            // never ended, as this would empty the channel that the request makes readable
+            ExceptionSink sink;
+            int own = qore_cancel_wakeup_register(&sink, "cpp api fork child");
+            if (sink || own < 0) {
+                sink.clear();
+                return 2;
+            }
+            if (!is_quiet(own)) {
+                return 3;
+            }
+            if (qore_cancel_thread(q_gettid(), "cpp api fork child")) {
+                return 4;
+            }
+            return is_readable(own) ? 0 : 5;
+        }
+    }
+    return 99;
+}
 
 // the buffers allocated with sb_mem_alloc(), by handle
 // the class created by cpp_api_class_key_value_release() while it is released
@@ -254,21 +735,6 @@ void record_fork_child() {
         ssize_t rc = write(fd, &c, 1);
         (void)rc;
     }
-}
-
-// waits for a child process; returns its exit status, -1 if it did not exit normally, or -2 if waitpid() failed
-// (errno is then set); sets the signal that ended the child, or 0
-int wait_child(pid_t pid, int* sig = nullptr) {
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
-            return -2;
-        }
-    }
-    if (sig) {
-        *sig = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
-    }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
 // the exit status of a child process that changed and read the environment as expected
@@ -1651,12 +2117,190 @@ bool cpp_api_wakeup_fd_readable() {
     if (*xsink || cwh.fd() < 0) {
         return false;
     }
-    struct pollfd pfd = {cwh.fd(), POLLIN, 0};
-    int rc = poll(&pfd, 1, 0);
-    if (rc < 0) {
-        return xsink->raiseErrnoException("POLL-ERROR", errno, "poll() failed");
+    int state = get_read_state(cwh.fd());
+    if (state < 0) {
+        return xsink->raiseException("POLL-ERROR", "the wakeup descriptor cannot be polled");
     }
-    return rc > 0;
+    return state > 0;
+}
+
+//! creates a child process with fork() while the calling thread has an active wakeup registration, or had one
+/** Lets tests check that parent and child each have a wakeup channel of their own.  The steps of the two processes are
+    ordered with pipes; nothing depends on time, except that a child that does not end is killed after a minute.
+
+    @param step what the child does with the registration that it inherited:
+    - \c "unregister": ends it after the parent has been cancelled
+    - \c "check": checks it after the parent has been cancelled
+    - \c "poll": makes a nested wait with a time limit after the parent has been cancelled
+    - \c "rewait": ends it after the parent has been cancelled, and makes a new wait with a time limit
+    - \c "first-check": finds its descriptor readable once, although nothing has been cancelled
+    - \c "cancel": is cancelled itself, while the parent is not, and leaves the request pending
+    - \c "own": is cancelled itself and must be woken after the parent has checked its own registration
+    - \c "wait": never ends it; its nested waits must end by their time limit and by a cancellation of the child
+    - \c "no-channel": as \c "check", but the child cannot create a channel until it raises its descriptor limit
+    - \c "nested": as \c "check" with two registrations at the fork(), which it ends one after the other
+    - \c "nested-no-channel": as \c "nested", but the child cannot create a channel at first
+    - \c "grandchild": creates a child of its own; each of the three processes is cancelled
+    - \c "lock": as \c "check", then runs \a locked, and must be woken from a wait without a time limit by a thread
+      that \a locked has started; the parent is cancelled once the child has found its descriptor readable
+    - \c "new-wait": the registration ends before the fork(), and the parent makes a new one after it; the child makes
+      a wait with a time limit after the parent has been cancelled
+    - \c "new-cancel": as \c "new-wait", but the child makes a registration and is cancelled, and the parent is not
+    @param locked only for \c "lock": the code that the child runs with the locks that the calling thread holds; it
+    returns 0, or the number of the check that failed (1 to 8)
+    @param same_pid if @ref True, the child is created in a new PID namespace, in which it has the process ID of the
+    parent; only on Linux, for a process with the process ID 1 that may create PID namespaces
+
+    @return a hash with:
+    - \c child: the exit status of the child: 0 if all of its checks passed, otherwise the number of the check that
+      failed; -1 if it did not exit normally; with \c "lock", 1 to 5 is a check of the registration, and 11 to 18 is
+      10 plus the return value of \a locked (19: it raised an exception); 98 if \a same_pid is @ref True and the
+      child has another process ID than the parent
+    - \c readable: @ref True if the parent's wakeup descriptor is readable after the child has ended
+    - \c delivered: @ref True if the parent's check then raises \c THREAD-CANCELLED
+
+    @throw FORK-WAKEUP-ERROR the step is unknown, \a locked is missing, the parent's new registration has another
+    descriptor than the first one, the wakeup descriptor is readable before the fork() with \c "lock", or a system
+    call failed
+    @throw PID-NAMESPACE-ERROR the child cannot be created in a PID namespace with the process ID of the parent
+*/
+hash<auto> cpp_api_fork_in_registration(string step, *code locked, bool same_pid = False) [dom=PROCESS] {
+    std::optional<ForkWakeupStep> s = get_fork_wakeup_step(step->c_str());
+    if (!s) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "unknown step \"%s\"", step->c_str());
+    }
+    if (*s == ForkWakeupStep::Lock && !locked) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "the step \"lock\" needs the code that the child runs");
+    }
+    std::optional<QoreCancelWakeupHelper> cwh;
+    cwh.emplace(xsink, "cpp api fork");
+    if (*xsink) {
+        return QoreValue();
+    }
+    const int fd = cwh->fd();
+    if (fd < 0) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "there is no wakeup descriptor");
+    }
+    // only a channel that the child makes can then be readable in it before the parent is cancelled
+    if (*s == ForkWakeupStep::Lock && !is_quiet(fd)) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "the wakeup descriptor is readable before the fork()");
+    }
+    const bool no_channel = *s == ForkWakeupStep::NoChannel || *s == ForkWakeupStep::NestedNoChannel;
+    std::optional<QoreCancelWakeupHelper> inner;
+    if (*s == ForkWakeupStep::Nested || *s == ForkWakeupStep::NestedNoChannel) {
+        inner.emplace(xsink, "cpp api fork nested");
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    // the parent writes to "go"; the child writes to "up", whose end tells the parent that the child has ended
+    TestPipe go(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    TestPipe up(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl)) {
+        return xsink->raiseErrnoException("FORK-WAKEUP-ERROR", errno, "getrlimit() failed");
+    }
+    const pid_t parent_pid = getpid();
+    std::optional<ChildPidNamespace> child_ns;
+    if (same_pid) {
+        child_ns.emplace(xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    if (no_channel) {
+        // the limit is inherited: no descriptor can be created in the child until it restores the limit
+        struct rlimit none = rl;
+        none.rlim_cur = 3;
+        if (setrlimit(RLIMIT_NOFILE, &none)) {
+            return xsink->raiseErrnoException("FORK-WAKEUP-ERROR", errno, "setrlimit() failed");
+        }
+    }
+    // the thread keeps the channel open for its next wait
+    const bool new_registration = *s == ForkWakeupStep::NewWait || *s == ForkWakeupStep::NewCancel;
+    if (new_registration) {
+        cwh.reset();
+    }
+    pid_t pid = fork();
+    if (!pid) {
+        go.closeWrite();
+        up.closeRead();
+        if (same_pid && getpid() != parent_pid) {
+            _exit(98);
+        }
+        _exit(fork_wakeup_child(*s, fd, go, up, rl, locked));
+    }
+    int fork_err = errno;
+    // the parent can start threads again
+    child_ns.reset();
+    if (no_channel) {
+        setrlimit(RLIMIT_NOFILE, &rl);
+    }
+    if (pid < 0) {
+        return xsink->raiseErrnoException("FORK-WAKEUP-ERROR", fork_err, "fork() failed");
+    }
+    go.closeRead();
+    up.closeWrite();
+    if (new_registration) {
+        cwh.emplace(xsink, "cpp api fork");
+        if (!*xsink && cwh->fd() != fd) {
+            xsink->raiseException("FORK-WAKEUP-ERROR", "the new registration has another descriptor");
+        }
+        if (*xsink) {
+            // the child ends without its byte
+            go.closeWrite();
+            wait_child(pid);
+            return QoreValue();
+        }
+    }
+    const bool cancel_parent = *s != ForkWakeupStep::FirstCheck && *s != ForkWakeupStep::Cancel
+        && *s != ForkWakeupStep::Own && *s != ForkWakeupStep::Wait && *s != ForkWakeupStep::Lock
+        && *s != ForkWakeupStep::NewCancel;
+    bool ok = true;
+    if (cancel_parent) {
+        ok = !qore_cancel_thread(q_gettid(), "cpp api fork test");
+    } else if (*s == ForkWakeupStep::Own) {
+        // the child has been cancelled when it reports; the check of the parent must not take the child's signal
+        ExceptionSink sink;
+        ok = up.waitByte() && !qore_cancel_wakeup_check(&sink, "cpp api fork");
+        sink.clear();
+    } else if (*s == ForkWakeupStep::Lock && up.waitByte()) {
+        // a child that has ended without a byte reports the check that failed with its exit status
+        ok = !qore_cancel_thread(q_gettid(), "cpp api fork test");
+    }
+    go.sendByte();
+    // the child holds the only write end, so the pipe ends with the child
+    if (!up.waitEnd()) {
+        kill(pid, SIGKILL);
+    }
+    int child = wait_child(pid);
+    const int state = get_read_state(fd);
+    bool delivered = false;
+    {
+        ExceptionSink sink;
+        if (qore_cancel_wakeup_check(&sink, "cpp api fork")) {
+            delivered = is_exception(sink, "THREAD-CANCELLED");
+        }
+        sink.clear();
+    }
+    qore_clear_thread_cancel();
+    if (!ok || child == -2) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", ok ? "waitpid() failed" : "the parent's step failed");
+    }
+    if (state < 0) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "the parent's wakeup descriptor cannot be polled");
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("child", child, xsink);
+    rv->setKeyValue("readable", state > 0, xsink);
+    rv->setKeyValue("delivered", delivered, xsink);
+    return rv.release();
 }
 
 //! returns the signals raised by a fault in the executing thread that are blocked in the calling thread
