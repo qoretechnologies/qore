@@ -1006,6 +1006,9 @@ constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //!        hashdecl with type arguments in an expression has the full paths of its arguments instead of their names, so
 //!        that own and builtin declarations with one name stay apart; a function outside of a namespace that is called
 //!        with a leading "::" is recorded with it (qore#10145)
+//!      - native code makes a weak reference with qore_rt_make_designated_weak_value(), which also gives back the
+//!        container that the reference designates; the helpers qore_rt_make_weak_value_from() and
+//!        qore_rt_weak_source_container() of earlier images are gone (qore#9670)
 //!        (a v66 reader refuses a v67 image by its version first)
 constexpr uint16_t QORE_AOT_REFERENCE_COMPARISONS_VERSION = 67;
 //! First format version whose images name the modules that were compiled into an executable (see v67 above, qore#10145)
@@ -1153,7 +1156,7 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! marked when these options change inside them
 //! Old compiled artifacts must be rebuilt (see v67 above): the reader refuses v66 and older images the same way; the
 //! native code of a v67 image checks for a failed allocation after the calls of helpers that report it as an exception,
-//! and every v67 image has the CONTAINED_MODULES section
+//! and makes weak references with another helper, and every v67 image has the CONTAINED_MODULES section
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see

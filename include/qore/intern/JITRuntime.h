@@ -716,7 +716,7 @@ void qore_rt_sync_local(LocalVar* var, uint64_t value);
 //! holds: if it is a weak reference that code that a sandbox governs made, the new one is recorded as such (qore#9599).
 //! \a container gets the value that the weak reference designates, owned by the caller: for a list or a hash, the
 //! container that qore_weak_source_container() gives (qore#7318); decided on and designated in one call (qore#9670).
-uint64_t qore_rt_make_weak_value(uint64_t value, uint64_t source, uint64_t* container, ExceptionSink* xsink);
+uint64_t qore_rt_make_designated_weak_value(uint64_t value, uint64_t source, uint64_t* container, ExceptionSink* xsink);
 
 //! Convert an object/hash/list value to the opaque representation for opaque assignment.
 //! Returns an owned value: an opaque reference (which owns its target) for supported types,

@@ -4316,7 +4316,8 @@ private:
 
     //! emits the call that makes the weak or opaque form of \a value for a store in the given mode; \a operand is the
     //! operand of the assignment, from which a weak form takes over the record of its maker (qore#9599); for a weak
-    //! form, \a container is set to the value that it designates, which the caller releases (qore_rt_make_weak_value())
+    //! form, \a container is set to the value that it designates, which the caller releases
+    //! (qore_rt_make_designated_weak_value())
     llvm::Value* emitAssignmentModeValue(AssignmentMode mode, llvm::Value* value, llvm::Value* operand,
         llvm::Value*& container, llvm::Module& module);
 

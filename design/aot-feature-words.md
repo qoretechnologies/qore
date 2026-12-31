@@ -23,8 +23,9 @@ format changes (the closure flag of #8613): `QORE_AOT_FEATURE_WORD2_VERSION = QO
 `QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format is v67 (adds the opcodes of the comparisons in
 the form of a reference's target type, and native code reads the size and the elements of a list at the offsets that
 `qore_rt_value_layout` gives; v66 added opcode `ReleaseIndexReceiver`, qore#9234), with minimum v67 (native code checks
-for a failed allocation after the calls of runtime helpers that report it as an exception, qore#8958, and every image
-names the contained modules, qore#10145); its header, as those of v59 to v66, is that of v58.
+for a failed allocation after the calls of runtime helpers that report it as an exception, qore#8958, every image
+names the contained modules, qore#10145, and native code makes weak references with
+`qore_rt_make_designated_weak_value()`, qore#9670); its header, as those of v59 to v66, is that of v58.
 
 ## Reader compatibility
 

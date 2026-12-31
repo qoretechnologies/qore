@@ -68,7 +68,7 @@ static const char* qore_assignment_mode_value_helper(AssignmentMode mode) {
     assert(mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque);
     return mode == AssignmentMode::Opaque
         ? "qore_rt_make_opaque_value"
-        : "qore_rt_make_weak_value";
+        : "qore_rt_make_designated_weak_value";
 }
 
 //! Returns true if a store in the given mode builds its representation with qore_assignment_mode_value_helper()
@@ -2724,7 +2724,7 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
     // Boxing helpers
     module.getOrInsertFunction("qore_rt_box_big_int",
             llvm::FunctionType::get(i64_type, {i64_type}, false));
-    module.getOrInsertFunction("qore_rt_make_weak_value",
+    module.getOrInsertFunction("qore_rt_make_designated_weak_value",
             llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_make_opaque_value",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));

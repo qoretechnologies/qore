@@ -8147,30 +8147,17 @@ void LValueHelper::rollbackVivificationTo(size_t mark) {
 #endif
 }
 
-bool qore_apply_assignment_mode(QoreValue& val, AssignmentMode mode) {
-    assert(mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque);
+bool qore_make_opaque_value(QoreValue& val) {
     switch (val.getType()) {
-        case NT_OBJECT: {
-            QoreObject* o = val.get<QoreObject>();
-            val = mode == AssignmentMode::Weak
-                ? QoreValue(new WeakReferenceNode(o))
-                : QoreValue::makeOpaqueObject(o);
+        case NT_OBJECT:
+            val = QoreValue::makeOpaqueObject(val.get<QoreObject>());
             return true;
-        }
-        case NT_HASH: {
-            QoreHashNode* h = val.get<QoreHashNode>();
-            val = mode == AssignmentMode::Weak
-                ? QoreValue(new WeakHashReferenceNode(h))
-                : QoreValue::makeOpaqueHash(h);
+        case NT_HASH:
+            val = QoreValue::makeOpaqueHash(val.get<QoreHashNode>());
             return true;
-        }
-        case NT_LIST: {
-            QoreListNode* l = val.get<QoreListNode>();
-            val = mode == AssignmentMode::Weak
-                ? QoreValue(new WeakListReferenceNode(l))
-                : QoreValue::makeOpaqueList(l);
+        case NT_LIST:
+            val = QoreValue::makeOpaqueList(val.get<QoreListNode>());
             return true;
-        }
         default:
             return false;
     }

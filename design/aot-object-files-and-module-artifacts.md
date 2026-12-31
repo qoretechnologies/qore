@@ -1342,8 +1342,9 @@ format bump sets the minimum to the version that it writes: v67
 (runtime helpers that keep their name, such as `qore_rt_make_list()`, report a failed
 allocation as an exception and return no value, for which the native code of an earlier
 image was not made, qore#8958, the `CONTAINED_MODULES` section in every image, and full
-paths in the references to global variables and to hashdecls with type arguments, qore#10145;
-v65 had the parse options of a closure's own code in its
+paths in the references to global variables and to hashdecls with type arguments, qore#10145,
+and weak references made by `qore_rt_make_designated_weak_value()` in place of two helpers
+that are gone, qore#9670; v65 had the parse options of a closure's own code in its
 record, and the marks of closures and variants whose parse options change inside the body; v64 had native code that gives the
 loops that read a list through the address of its values their
 source with `qore_rt_list_loop_source()`, and the `WeakTargets` flag of `IteratorCreateSource`;

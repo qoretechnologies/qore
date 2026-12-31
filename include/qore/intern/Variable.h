@@ -4296,20 +4296,22 @@ struct lvinfo {
 };
 
 
-//! replaces a value with the weak or opaque representation the given assignment mode calls for
+//! replaces a value with its opaque representation, for an opaque assignment (@=)
 /** Applied by the execution tiers that build the stored representation themselves instead of
     delegating to LValueHelper::assign().  Objects, hashes and lists are converted; every other
     value, including a value that is already a weak reference, is left unchanged.  A converted
     value holds its own reference, so the caller must release the reference it held before the
     call once the store has taken its own.
 
+    A weak representation is made with qore_rt_make_designated_weak_value() or LValueHelper::assign(), which decide
+    first whether the container itself or a copy is designated (qore#9670).
+
     @param val the value to convert in place
-    @param mode the assignment mode; must be AssignmentMode::Weak or AssignmentMode::Opaque
 
     @return true if the value was converted, so that the caller must release the converted value once the store has
     taken its own reference
 */
-DLLLOCAL bool qore_apply_assignment_mode(QoreValue& val, AssignmentMode mode);
+DLLLOCAL bool qore_make_opaque_value(QoreValue& val);
 
 //! Checks that the lvalue's type kept the list or hash \a source of a weak or opaque assignment as it is
 /** Every conversion to a copy, also one that only strips the container's type, is an error, as the weak or opaque
