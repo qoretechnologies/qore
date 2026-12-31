@@ -206,7 +206,10 @@ public:
         delete typeInfo;
         delete orNothingTypeInfo;
         delete parse_parent;
-        delete code_init_members.load(std::memory_order_relaxed);
+        while (code_init_lists) {
+            std::unique_ptr<const CodeInitMembers> p(code_init_lists);
+            code_init_lists = p->next;
+        }
         if (!dynamic_paths) {
             delete location_path.load(std::memory_order_relaxed);
         }
@@ -906,8 +909,9 @@ public:
             return;
         }
         mi->setDeferredDefault(holder.release());
-        // the initializers have changed
-        code_init.store(-1, std::memory_order_relaxed);
+        // the initializers have changed; the list of those that are code can have been made already, if a value was
+        // converted to the hashdecl while its module was being loaded
+        invalidateCodeInitCache();
         hier_code_init.store(-1, std::memory_order_relaxed);
         if (parameterized_base) {
             // a concrete declaration holds no cache, and its lock is a stripe that its generic's loop below holds
@@ -920,7 +924,7 @@ public:
             HashDeclMemberInfo* imi = p->members.find(name);
             if (imi && !imi->exp) {
                 imi->setDeferredDefault(mi->exp.refSelf(), p->thd->getTypeInfo());
-                p->code_init.store(-1, std::memory_order_relaxed);
+                p->invalidateCodeInitCache();
                 p->hier_code_init.store(-1, std::memory_order_relaxed);
             }
         }
@@ -1619,25 +1623,38 @@ protected:
     }
 
     //! Compact list of local member names whose initializer is code (qore#9404)
-    /** Made on first runtime use, when the members are final, and not changed afterwards.  It is made apart and
-        published with one store: a child process of fork() gets it complete or not at all, whatever another thread of
-        the parent was doing (qore#9941); nullptr if it has not been made
+    struct CodeInitMembers {
+        std::vector<const char*> names;
+        //! the list made before this one
+        const CodeInitMembers* next;
+    };
+    //! The current list, or nullptr if it must be made
+    /** Made when a hash is created and the list is needed, which can be before the last member of a module's hashdecl
+        has got its default value (see setAOTMemberDefault()); it is then made again.  A list is made apart, is
+        published with one store and does not change: a child process of fork() gets it complete or not at all,
+        whatever another thread of the parent was doing (qore#9941)
     */
-    mutable std::atomic<const std::vector<const char*>*> code_init_members{nullptr};
-    //! Serializes the making of code_init_members; not needed to read it
+    mutable std::atomic<const CodeInitMembers*> code_init_members{nullptr};
+    //! Owns every list made, so that one that is read stays valid; changed with code_init_members_lock held
+    mutable const CodeInitMembers* code_init_lists = nullptr;
+    //! Serializes the making of a list; not needed to read or to invalidate it
     mutable QoreForkSafeMutex code_init_members_lock;
 
-    //! called when a member is added, before the hashdecl is in use
+    //! called when a member is added or gets its default value; takes no lock and frees nothing
     DLLLOCAL void invalidateCodeInitCache() {
         code_init.store(-1, std::memory_order_relaxed);
-        std::lock_guard<QoreForkSafeMutex> lg(code_init_members_lock);
-        delete code_init_members.exchange(nullptr, std::memory_order_acq_rel);
+#ifdef DEBUG
+        if (code_init_members.load(std::memory_order_relaxed)) {
+            ++qore_dbg_code_init_lists_invalidated;
+        }
+#endif
+        code_init_members.store(nullptr, std::memory_order_release);
     }
 
     //! returns the names of the local members whose initializer is code
     DLLLOCAL const std::vector<const char*>& getCodeInitMembers() const {
-        const std::vector<const char*>* rv = code_init_members.load(std::memory_order_acquire);
-        return rv ? *rv : makeCodeInitMembers();
+        const CodeInitMembers* rv = code_init_members.load(std::memory_order_acquire);
+        return rv ? rv->names : makeCodeInitMembers();
     }
 
     //! makes the list that getCodeInitMembers() returns, if no other thread has made it

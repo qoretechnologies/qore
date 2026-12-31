@@ -1870,23 +1870,27 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHa
     return initMembersImpl<Lexical>(h, init, overrides, xsink, policy);
 }
 
+#ifdef DEBUG
+std::atomic<int> qore_dbg_code_init_lists_invalidated{0};
+#endif
+
 QORE_INTERN_NOINLINE const std::vector<const char*>& typed_hash_decl_private::makeCodeInitMembers() const {
     std::lock_guard<QoreForkSafeMutex> lg(code_init_members_lock);
-    if (const std::vector<const char*>* made = code_init_members.load(std::memory_order_relaxed)) {
-        return *made;
+    if (const CodeInitMembers* made = code_init_members.load(std::memory_order_relaxed)) {
+        return made->names;
     }
-    std::unique_ptr<std::vector<const char*>> l(new std::vector<const char*>);
+    std::unique_ptr<CodeInitMembers> l(new CodeInitMembers{{}, code_init_lists});
     for (const auto& i : members.member_list) {
         if (i.second && i.second->initIsCode()) {
-            l->push_back(i.first);
+            l->names.push_back(i.first);
         }
     }
 #ifdef DEBUG
     qore_dbg_prepare_point("hashdecl_code_init");
 #endif
-    const std::vector<const char*>* rv = l.release();
-    code_init_members.store(rv, std::memory_order_release);
-    return *rv;
+    code_init_lists = l.release();
+    code_init_members.store(code_init_lists, std::memory_order_release);
+    return code_init_lists->names;
 }
 
 bool typed_hash_decl_private::inSourceProgram() const {

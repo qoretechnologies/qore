@@ -42668,6 +42668,13 @@ static QoreValue f_dbg_aot_resolutions_renewed(const QoreListNode* params, Runti
     return static_cast<int64>(qore_dbg_resolutions_renewed.load());
 }
 
+//! Debug-only: returns the number of lists of members with code initializers that were made before all members of the
+//! hashdecl had their default values, and are made again (qore#9404)
+static QoreValue f_dbg_hashdecl_code_init_lists_invalidated(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_code_init_lists_invalidated.load());
+}
+
 //! Debug-only: the next thread that reaches the point given is held there until dbg_fork_while_prepare_held() forks
 /** The points are places where a thread is making a result that is made once: \c "ir_analysis": the analysis of an IR
     function for the interpreter, \c "ir_published": the IR of a function is stored, its flags and its tier are not,
@@ -71392,6 +71399,8 @@ void init_debug_functions(QoreNamespace& qns) {
         "release");
     qns.addBuiltinVariant("dbg_aot_resolutions_renewed", f_dbg_aot_resolutions_renewed, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_hashdecl_code_init_lists_invalidated", f_dbg_hashdecl_code_init_lists_invalidated,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_prepare_hold", f_dbg_prepare_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         stringTypeInfo, QORE_PARAM_NO_ARG, "point");
     qns.addBuiltinVariant("dbg_fork_while_prepare_held", f_dbg_fork_while_prepare_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
