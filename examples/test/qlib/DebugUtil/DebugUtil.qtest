@@ -9,6 +9,7 @@
 %requires DebugUtil
 %requires Util
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class DebugUtilTest
 
@@ -846,7 +847,8 @@ printf('CASE2_OK\\n');
 ", qlib_dir + "/DebugUtil.qm"));
         f.close();
         on_exit unlink(tmp_script);
-        string res = backquote(sprintf("qore --enable-debug '%s' 2>&1", tmp_script));
+        string qore = TestInterpreter::qore_interpreter();
+        string res = backquote(sprintf("'%s' --enable-debug '%s' 2>&1", qore, tmp_script));
         assertRegex("CASE2_OK", res, "second forwarder failure rollback failed: " + res);
     }
 

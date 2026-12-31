@@ -1167,28 +1167,46 @@ on_exit capture.stop();
             m_savedStdout = saved_out;
             m_savedStderr = saved_err;
             m_mark = binary(MarkPrefix) + binary(get_random_bytes(16).toHex());
-            stdout.redirect(out_pipe.write);
-            stderr.redirect(err_pipe.write);
-            # stdout and stderr are now the only writers of the pipes
-            out_pipe.write.close();
-            err_pipe.write.close();
             Counter forwarders(0);
             m_forwarders = forwarders;
+            bool out_redirected = False;
+            bool err_redirected = False;
             bool out_started = False;
             on_error {
-                # restore stdout and stderr first so any started forwarder sees EOF on its pipe and exits
-                stdout.redirect(saved_out);
-                stderr.redirect(saved_err);
-                if (!out_started) {
+                if (out_started) {
+                    try {
+                        stdout.write(m_mark + binary(MarkStop));
+                    } catch () {
+                    }
+                } else {
                     out_pipe.read.close();
                 }
+                if (out_redirected) {
+                    stdout.redirect(saved_out);
+                } else {
+                    out_pipe.write.close();
+                }
+                if (err_redirected) {
+                    stderr.redirect(saved_err);
+                } else {
+                    err_pipe.write.close();
+                }
                 err_pipe.read.close();
-                forwarders.waitForZero();
+                if (out_started) {
+                    forwarders.waitForZero();
+                }
                 remove m_forwarders;
                 remove m_savedStdout;
                 remove m_savedStderr;
                 remove m_mark;
             }
+            stdout.redirect(out_pipe.write);
+            out_redirected = True;
+            # stdout and stderr are now the only writers of the pipes
+            out_pipe.write.close();
+            stderr.redirect(err_pipe.write);
+            err_redirected = True;
+            err_pipe.write.close();
             forwarders.inc();
             {
                 on_error forwarders.dec();
