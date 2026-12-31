@@ -139,6 +139,8 @@ builds.
   and an object that exists holds a reference to its queue.
 - A handler is registered when its object is constructed (static initialization, or the first use of a
   function-local static) and must not be registered while another registered lock is held.
+- A mutex has one handler: a second one, under any name, would make each `fork()` wait for itself
+  (`test_one_handler` in `examples/test/runner/test_fork_object_mutexes.py`).
 - A thread must not call `fork()` while it holds a registered lock that is acquired before `fork()`: it would wait
   for itself. Holding the environment lock across `fork()` (inside an `AtomicEnvironmentSetter`) does not make the
   forking thread wait for itself, but the handlers would then acquire every other lock while it is held, and a

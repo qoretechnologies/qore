@@ -57,23 +57,24 @@ class ForkLeafLocksTest inherits QUnit::Test {
 
         #! the other process-wide leaf locks of design/fork-handlers.md (rank 1000, namespace_locations and
         #! program_cache_create before them, and the locks after them that take no other lock) that have a fork handler
-        #! of their own, by its name; the locks of
-        #! objects that are created on demand (aot_fast_entry_registry, module_cleanup_work, module_program_pins,
-        #! module_uncounted_entries) and the macOS-only fifo_end_read have no handler until they exist
+        #! of their own, by its name; the locks of objects that are created on demand (aot_fast_entry_registry,
+        #! module_cleanup_work, module_program_pins, module_uncounted_entries) and the macOS-only fifo_end_read
+        #! have no handler until they exist
         const OtherLeafLocks = (
             "aot_deferred_types", "aot_keys", "aot_method_dispatch_reclaim", "aot_pending_constants",
             "aot_regex_cache", "app_registry", "async_io_logger", "async_io_worker_start", "breakpoints",
-            "buffer_tracks", "builtin_locations", "call_arg_names", "call_reference_provenance", "cipher_cache", "class_ids",
-            "complex_types", "constant_value_locks", "dbg_async_io_completion_timings",
+            "buffer_tracks", "builtin_locations", "call_arg_names", "call_reference_provenance", "cipher_cache",
+            "class_ids", "complex_types", "constant_value_locks", "dbg_async_io_completion_timings",
             "dbg_async_io_pending_releases", "dbg_async_io_sync_releases", "dbg_async_io_wait_registration_pause",
             "dbg_detached_async_io_sockets", "dbg_fast_release_hold", "dbi_objects", "debug_attach_frames",
             "encodings", "external_thread_reaper", "external_types", "governed_attach_records", "hazard_wait",
             "ir_analysis", "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_enforcement",
-            "module_options", "named_namespaces", "namespace_locations", "node_watches", "opaque_target_shards", "owned_descriptors",
-            "parse_options_values", "private_data_rules", "process_end_callbacks", "program_cache_create", "program_caches", "program_cleanup",
-            "program_registry", "program_thread_containers", "quic_test_settings", "quic_ticket_cache",
-            "registered_store_pins", "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks",
-            "sandbox_enforcement_level", "sandbox_serials", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
+            "module_options", "named_namespaces", "namespace_locations", "node_watches", "opaque_target_shards",
+            "owned_descriptors", "parse_options_values", "private_data_rules", "process_end_callbacks",
+            "program_cache_create", "program_caches", "program_cleanup", "program_registry",
+            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "registered_store_pins",
+            "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks", "sandbox_enforcement_level",
+            "sandbox_serials", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
             "scan_wait_notify", "scan_waits", "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars",
             "thread_pool_wait_graph", "tpd_live_count", "u_tld_seq", "url_parse_warnings", "utc_offset_zones",
             "vouched_objects", "watchdog"

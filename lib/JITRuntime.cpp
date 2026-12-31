@@ -20253,9 +20253,6 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_closure_program_has_module_lifetim
     return true;
 }
 
-//! the name of the frame of a closure call, as an AST call of a closure names it (see
-//! qore_rt_push_native_closure_call_frame())
-
 //! returns true if a closure of the given class has a call path that the call-reference entries can take
 /** Only a closure created outside a method (QoreClosureNode, exactly: an object closure, QoreObjectClosureNode,
     runs with its object and class, which keep their generic call path)

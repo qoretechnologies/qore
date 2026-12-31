@@ -130,10 +130,47 @@ def process_mutexes_without_handler(text):
             names.append(name)
     for m in MUTEX_STRUCT.finditer(code):
         name, body = m.groups()
-        if MUTEX_MEMBER.search(body) and "QoreFork" not in body and re.search(rf"static {name}\s*\*\s*\w+ = new {name}\b"
-                rf"|QoreNeverDestroyed<{name}>|^(?:static )?{name} \w+;|^\s+static {name} \w+;", code, re.M):
+        if MUTEX_MEMBER.search(body) and "QoreFork" not in body and re.search(
+                rf"static {name}\s*\*\s*\w+ = new {name}\b|QoreNeverDestroyed<{name}>"
+                rf"|^(?:static )?{name} \w+;|^\s+static {name} \w+;", code, re.M):
             names.append(name)
     return names
+
+
+FORK_HANDLER = re.compile(r"\b(?:QoreFork|CollectorFork)(?:StdMutex|SharedMutex|ThreadLock)\b>?(?: \w+)?[({]"
+    r"(\*?[\w.>()-]+?), [^;\"]*?\"(\w+)\"")
+ENCLOSING_TYPE = re.compile(r"^(?:struct|class) (?:alignas\(\d+\) )?(\w+)[^;{]*\{(?:(?!^\}).*\n)*?(?=^\};)", re.M)
+
+
+def fork_handlers(text):
+    """the fork handlers of the process-wide mutexes: a list of (mutex, name of the handler)
+
+    A mutex is named by its type and member, also if the handler reaches it through a function or a parameter, or else
+    by the name of the object."""
+    code = ordinary_code(text)
+    types = [(m.start(), m.end(), m.group(1)) for m in ENCLOSING_TYPE.finditer(code)]
+    handlers = []
+    for m in FORK_HANDLER.finditer(code):
+        mutex, name = m.groups()
+        mutex = mutex.lstrip("*").replace("_storage.value", "").replace("_storage", "")
+        scope = next((t for start, end, t in types if start <= m.start() < end), None)
+        if access := re.fullmatch(r"(\w+)(\(\))?(?:\.|->)(\w+)", mutex):
+            obj, call, member = access.groups()
+            decl = (rf"\b(\w+)\s*[&*]\s*{obj}\(\)" if call
+                else rf"\b(\w+)>?\s*[&*]?\s*{obj}\b(?=[;,)({{])")
+            before = [d for d in re.finditer(decl, code) if call or d.start() < m.start()]
+            before = [d for d in before if d.group(1) not in ("return", "new")]
+            mutex = f"{before[-1].group(1) if before else obj}.{member}"
+        elif scope:
+            mutex = f"{scope}.{mutex}"
+        handlers.append((mutex, name))
+    return handlers
+
+
+def repeated_handlers(handlers):
+    """the mutexes and the names that more than one handler has: fork() would lock such a mutex twice"""
+    return sorted({key for index in (0, 1) for key in (h[index] for h in handlers)
+        if sum(h[index] == key for h in handlers) > 1})
 
 
 def sources():
@@ -182,6 +219,41 @@ class ForkObjectMutexes(unittest.TestCase):
             if handler := OTHER_PROCESS_MUTEXES[name]:
                 self.assertIn(f'"{handler}"', text, name)
         self.assertEqual([], sorted(set(OTHER_PROCESS_MUTEXES) - set(found)), "entries that are no longer needed")
+
+    def test_one_handler(self):
+        handlers = []
+        errors = []
+        for path in sorted([*(ROOT / "lib").glob("*.cpp"), *(ROOT / "lib").glob("*.qpp"),
+                *(ROOT / "include").rglob("*.h")]):
+            found = fork_handlers(path.read_text(encoding="utf-8", errors="replace"))
+            errors += [f"{path.relative_to(ROOT).as_posix()}: {key}" for key in repeated_handlers(found)]
+            handlers += [name for _, name in found]
+        # guards the search itself
+        self.assertGreater(len(handlers), 50)
+        for name in ("url_parse_warnings", "process_end_callbacks", "scan_waits"):
+            self.assertIn(name, handlers)
+        errors += sorted({name for name in handlers if handlers.count(name) > 1})
+        self.assertEqual([], errors, "a mutex has one fork handler, and each handler has a name of its own")
+
+    def test_one_handler_detection(self):
+        member = 'struct T {\n    std::mutex m;\n    QoreForkStdMutex h{m, QFLR_LEAF, "t"};\n};\n'
+        access = "T& get_t() {\n    static T* t = new T;\n    return *t;\n}\n"
+        derived = ("class T {\npublic:\n    std::mutex m;\n    class H : public QoreForkStdMutex {\n    public:\n"
+            '        explicit H(T& t) : QoreForkStdMutex(t.m, QFLR_LEAF, "t") {\n        }\n    };\n};\n')
+        for text, repeated in (
+            (member + access, []),
+            (derived + access, []),
+            # the same mutex, under a name of its own
+            (member + access + 'QoreNeverDestroyed<QoreForkStdMutex> h2(get_t().m, QFLR_LEAF,\n    "t2");\n', ["T.m"]),
+            (derived + access + 'QoreForkStdMutex h2(get_t().m, QFLR_LEAF, "t2");\n', ["T.m"]),
+            ("T* get_t() {\n}\n" + member + 'QoreForkStdMutex h2(get_t()->m, QFLR_LEAF, "t2");\n', ["T.m"]),
+            ('std::mutex a;\nQoreForkStdMutex h(a, QFLR_LEAF, "a");\nQoreForkStdMutex i(a, QFLR_LEAF, "b");\n', ["a"]),
+            # two mutexes under one name
+            ('std::mutex a;\nstd::mutex b;\nQoreForkStdMutex h(a, QFLR_LEAF, "a");\n'
+                'QoreForkStdMutex i(b, QFLR_LEAF, "a");\n', ["a"]),
+            (member + member.replace("struct T", "struct U").replace('"t"', '"u"'), []),
+        ):
+            self.assertEqual(repeated, repeated_handlers(fork_handlers(text)), text)
 
     def test_process_wide_detection(self):
         for text, names in (
