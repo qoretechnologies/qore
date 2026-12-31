@@ -2420,6 +2420,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the test hook that stopNoWait() and stopListenerIDNoWait() call when the stop is claimed, before its thread
         #! is started (see dbgSetStopClaimedHook())
         static *code<nothing(HttpServer)> dbg_stop_claimed_hook;
+        #! the test hook that a thread that was started to run a stop calls first (see dbgSetStopThreadHook())
+        static *code<nothing()> dbg_stop_thread_hook;
         #! the test hook that a thread of startControllerStop() calls before it stops the listener (see
         #! dbgSetControllerStopHook())
         static *code<nothing(HttpServer, int)> dbg_controller_stop_hook;
@@ -4027,16 +4029,25 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
     }
 
-    #! Runs a server stop from a one-element Queue so the background call frame holds no HttpServer reference (qore#10345)
-    private:internal static runStopThreadFromQueue(Queue q) {
-        # Defer cancellation across q.get() so an interruption arriving before the thread reads its payload cannot
-        # abort the thread before runStopIntern() runs and clears stopping (qore#10345)
-        hash<auto> box = defer_thread_cancel(\q.get());
-        remove q;
-        HttpServer::runStopThreadStatic(remove box);
+    #! Runs a server stop in a thread that is started for it (see Priv::StopTicket)
+    private:internal static runStopThread(Priv::StopTicket ticket) {
+        HttpServer::callStopThreadHook();
+        ticket.run();
+    }
+
+    #! Calls the test hook of a thread that is to run a stop (see dbgSetStopThreadHook()); an exception ends the thread
+    private:internal static callStopThreadHook() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            *code<nothing()> hook = dbg_stop_thread_hook;
+            if (hook) {
+                hook();
+            }
+        }
     }
 
     #! Runs a server stop in a background thread, dropping the server reference before waking waiters (qore#10345)
+    /** Called by Priv::StopTicket through the call that it is given
+    */
     private:internal static runStopThreadStatic(hash<auto> box) {
         *HttpServer server = remove box.server;
         bool drain = box.drain;
@@ -4088,9 +4099,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
     }
 
-    #! Runs a listener stop from a one-element Queue so the background call frame holds no HttpListener reference (qore#10345)
-    private:internal static runListenerStopThreadFromQueue(Queue q) {
-        Priv::run_listener_stop_from_queue(q);
+    #! Runs a listener stop in a thread that is started for it (see Priv::StopTicket)
+    private:internal static runListenerStopThread(Priv::StopTicket ticket) {
+        HttpServer::callStopThreadHook();
+        ticket.run();
     }
 
     #! waits for all listeners to be stopped; call after calling HttpServer::stopNoWait()
@@ -4760,6 +4772,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         string action = "none";
         bool started_stop = False;
         *Priv::StopWaiter waiter;
+        # released without a lock: a ticket whose thread did not run the stop runs it then
+        *Priv::StopTicket ticket;
         defer_thread_cancel(sub () {
             Mutex stop_m_pin = stop_m;
             AutoLock al(stop_m_pin);
@@ -4815,9 +4829,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 *Priv::StopThreads threads = server_stops;
                 hash<auto> box = {"server": self, "drain": drain, "waiter": w};
                 if (!threads || !threads.start(self, False, box)) {
-                    Queue q();
-                    q.push(remove box);
-                    background HttpServer::runStopThreadFromQueue(q);
+                    ticket = new Priv::StopTicket(\HttpServer::runStopThreadStatic(), remove box);
+                    background HttpServer::runStopThread(ticket);
                 }
                 waiter = w;
                 started_stop = True;
@@ -4825,6 +4838,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             } catch (hash<ExceptionInfo> ex) {
                 # no thread could be started (end of program, thread limit, or no thread control): keep the claim
                 # and run the stop in the caller's thread as before (qore#10345)
+                if (ticket) {
+                    ticket.cancel();
+                }
                 stop_tid = gettid();
                 remove stop_waiter;
                 w.removeWaiter();
@@ -4839,6 +4855,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # release this thread's controller submissions while waiting for the stop thread so a stop called inside a
             # submission does not deadlock with a callback or controller stop waiting for it (qore#8097, #10345)
             HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+                remove ticket;
                 waitForStopInProgress(False, waiter, started_stop);
             });
         } else if (action == "inline") {
@@ -5282,6 +5299,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         *HttpListener l;
         *Counter in_progress;
         *Priv::StopWaiter waiter;
+        # released without a lock: a ticket whose thread did not run the stop runs it then
+        *Priv::StopTicket ticket;
         bool run_inline = False;
         {
             # pinned for the scope: see @ref httpserver_lock_pin; entered BEFORE defer_thread_cancel() so waiting
@@ -5327,13 +5346,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         try {
                             hash<auto> box = {"listener": l, "waiter": w, "logger": logger};
                             if (!Priv::ListenerStop::start(l, False, box)) {
-                                Queue q();
-                                q.push(remove box);
-                                background HttpServer::runListenerStopThreadFromQueue(q);
+                                ticket = new Priv::StopTicket(\Priv::run_listener_stop_thread(), remove box);
+                                background HttpServer::runListenerStopThread(ticket);
                             }
                             waiter = w;
                         } catch (hash<ExceptionInfo> ex) {
                             # no thread could be started: run in the caller's thread as before (qore#10345)
+                            if (ticket) {
+                                ticket.cancel();
+                            }
                             remove listener_stop_waiters{string(id)};
                             w.removeWaiter();
                             run_inline = True;
@@ -5352,7 +5373,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 }
             }
             if (!hooked) {
-                waitForListenerStopWaiter(waiter);
+                waitForListenerStopWaiter(waiter, \ticket);
             }
         } else if (in_progress) {
             waitListenerStop(id, in_progress);
@@ -5429,6 +5450,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         *HttpListener l;
         *Counter in_progress;
         *Priv::StopWaiter waiter;
+        # released without a lock: a ticket whose thread did not run the stop runs it then
+        *Priv::StopTicket ticket;
         bool run_inline = False;
         {
             # pinned for the scope: see @ref httpserver_lock_pin; entered BEFORE defer_thread_cancel() so waiting
@@ -5463,13 +5486,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         try {
                             hash<auto> box = {"listener": l, "waiter": w, "logger": logger};
                             if (!Priv::ListenerStop::start(l, False, box)) {
-                                Queue q();
-                                q.push(remove box);
-                                background HttpServer::runListenerStopThreadFromQueue(q);
+                                ticket = new Priv::StopTicket(\Priv::run_listener_stop_thread(), remove box);
+                                background HttpServer::runListenerStopThread(ticket);
                             }
                             waiter = w;
                         } catch (hash<ExceptionInfo> ex) {
                             # no thread could be started: run in the caller's thread as before (qore#10345)
+                            if (ticket) {
+                                ticket.cancel();
+                            }
                             remove listener_stop_waiters{string(id)};
                             w.removeWaiter();
                             run_inline = True;
@@ -5488,7 +5513,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 }
             }
             if (!hooked) {
-                waitForListenerStopWaiter(waiter);
+                waitForListenerStopWaiter(waiter, \ticket);
             }
         } else if (in_progress) {
             waitListenerStop(id, in_progress);
@@ -5506,8 +5531,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     /** Ensures a request on listener A calling stopListenerID(B) with max_handler_threads=1 does not starve B's
         queued requests (#7188), releases thread submissions (#8097), and waits outside controller callbacks (#8182).
     */
-    private:internal waitForListenerStopWaiter(Priv::StopWaiter waiter) {
+    private:internal waitForListenerStopWaiter(Priv::StopWaiter waiter, reference<*Priv::StopTicket> ticket) {
         HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+            # the thread that was started has it as well, or has ended
+            remove ticket;
             if (asyncIo) {
                 asyncIo.detachHandlerThread();
                 *int flusher_tid = waiter.waitFlusherTid();
@@ -5724,6 +5751,30 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "restricted process control";
         }
         dbg_stop_claimed_hook = hook;
+    }
+
+    #! Sets the test hook that a thread that stop(), stopImmediate(), stopListener() or stopListenerID() started calls
+    #! before it runs the stop; a debug build of the library only
+    /** For tests: an exception that the hook raises ends the thread before the stop has run.  The hook is not called in
+        the threads of the module that stop a server of the host for sandboxed code.  It is process-wide (it is called
+        for every server in the process), so only trusted code with process control can set it, and the method exists
+        only in a debug build of the library
+
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopThreadHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the stop thread hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop thread hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_stop_thread_hook = hook;
     }
 
     #! Sets the test hook that a thread that stops a listener whose accepts the async I/O controller stopped calls
@@ -21910,6 +21961,45 @@ class StopWaiter {
     }
 }
 
+#! A stop that is claimed for a thread that is started to run it, which is run once, whatever happens to the thread
+/** The thread gets the ticket and not the server or the listener, so that its call frame holds no reference to them when
+    it wakes the callers that wait for the stop (qore#10345).  A thread that ends before it has run the stop (it is
+    refused a call, or its Program is interrupted when it starts) releases the ticket, which then runs the stop: the
+    claim would remain otherwise, and every caller would wait for a stop that nobody runs
+*/
+class StopTicket {
+    private:internal {
+        #! runs the stop with \c box; it wakes the callers that wait for the stop and raises no exception
+        code<nothing(hash<auto>)> stop;
+        #! the stop to run; nothing when it was taken
+        *hash<auto> box;
+    }
+
+    constructor(code<nothing(hash<auto>)> stop, hash<auto> box) {
+        self.stop = stop;
+        self.box = box;
+    }
+
+    destructor() {
+        run();
+    }
+
+    #! Runs the stop unless it was run or cancelled
+    /** No lock is needed: only the thread that has the ticket calls it, or the destructor
+    */
+    run() {
+        *hash<auto> info = remove box;
+        if (info) {
+            stop(remove info);
+        }
+    }
+
+    #! Leaves the stop to the caller; to be called when no thread was started
+    cancel() {
+        remove box;
+    }
+}
+
 #! Stops a listener in a thread of its own
 class ListenerStop {
     private:internal {
@@ -22917,13 +23007,6 @@ namespace Priv {
 bool sub is_interrupt_exception(hash<ExceptionInfo> ex) {
     return ex.err == "PROGRAM-INTERRUPTED" || ex.err == "THREAD-CANCELLED"
         || ex.err == "SANDBOX-TIMEOUT" || ex.err == "SANDBOX-MEMORY-LIMIT";
-}
-
-#! Runs a listener stop from a one-element Queue so the background call frame holds no HttpListener reference (qore#10345)
-nothing sub run_listener_stop_from_queue(Queue q) {
-    hash<auto> box = defer_thread_cancel(\q.get());
-    remove q;
-    Priv::run_listener_stop_thread(remove box);
 }
 
 #! Runs a listener stop in a background thread, dropping the listener reference before waking waiters (qore#10345)
