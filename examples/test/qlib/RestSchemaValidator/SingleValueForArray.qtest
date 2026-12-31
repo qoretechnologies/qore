@@ -29,6 +29,7 @@ public class SingleValueForArrayTest inherits QUnit::Test {
         addTestCase("an array that leads back through a composition", \compositionTest());
         addTestCase("the elements have a \"not\"", \notTest());
         addTestCase("a value that no alternative accepts", \forbiddenTest());
+        addTestCase("a \"not\" in an alternative of a value that is refused", \refusedWholeTest());
         addTestCase("the elements lead back and have a \"not\"", \notBackTest());
         addTestCase("a \"not\" in each object of a chain", \chainTest());
         addTestCase("after an error", \errorTest());
@@ -115,6 +116,55 @@ public class SingleValueForArrayTest inherits QUnit::Test {
             assertEq(({"next": ({"ints": ((1,),)}, {"ints": ((2,),)})},),
                 check(schema, True, {"next": ({"ints": 1}, {"ints": 2})}), api);
             assertEq(Refused, check(schema, True, {"next": {"next": 5}}), api);
+        }
+    }
+
+    #! No alternative accepts the whole value; the alternative whose "not" asks for it has not refused anything
+    /** "both" accepts a value that exactly one of its two objects accepts.  The two objects send a date in different
+        forms, so that the whole value has to be made for the "not" in the second one
+    */
+    private refusedWholeTest() {
+        code object = hash<auto> sub (string format, *hash<auto> forbidden) {
+            hash<auto> rv = {"type": "object", "properties": {"d": {"type": "string", "format": format}}};
+            return forbidden ? rv + {"not": forbidden} : rv;
+        };
+        hash<auto> plain = {"d": 2026-12-30};
+        hash<auto> marked = plain + {"y": 1};
+        # what is forbidden in the second object, and which of the two values it refuses then
+        foreach hash<auto> row in (({"plain": False, "marked": False},
+            {"not": {"required": ("y",)}, "plain": False, "marked": True},
+            {"not": {"required": ("d",)}, "plain": True, "marked": True},
+            {"not": {"type": "object"}, "plain": True, "marked": True},
+            {"not": {"type": "array"}, "plain": False, "marked": False},
+            {"not": {"type": "string"}, "plain": False, "marked": False})) {
+            foreach string api in ("OpenApi3", "AsyncApi") {
+                hash<auto> open = {"additionalProperties": True};
+                object doc = load(api, {"first": object("date") + open, "second": object("date-time", row."not") + open,
+                    "both": {"oneOf": (ref("first"), ref("second"))},
+                    "turned": {"oneOf": (ref("second"), ref("first"))},
+                    "beside": {"oneOf": (ref("both"), {"type": "boolean"})},
+                    "after": {"oneOf": ({"type": "boolean"}, ref("turned"))},
+                    "any": {"anyOf": (ref("both"), {"type": "boolean"})},
+                    "deep": {"anyOf": ({"oneOf": (ref("both"), {"type": "boolean"})}, {"type": "integer"})},
+                    "property": {"type": "object", "properties": {"p": ref("beside")}}});
+                foreach string name in ("both", "turned", "beside", "after", "any", "deep", "property") {
+                    foreach bool send in (True, False) {
+                        foreach string kind in ("plain", "marked") {
+                            hash<auto!> value = kind == "plain" ? plain : marked;
+                            if (!send) {
+                                value.d = "2026-12-30T00:00:00Z";
+                            }
+                            auto given = name == "property" ? {"p": value} : value;
+                            auto result = check(getSchema(doc, name), send, given);
+                            string label = sprintf("%s, not %y, %s, %s, %y: %y", api, row."not", name, kind, send, result);
+                            assertEq(row{kind}, result !== Refused, label);
+                            if (send && row{kind}) {
+                                assertEq("2026-12-30", name == "property" ? result.p.d : result.d, label);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

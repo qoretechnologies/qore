@@ -3727,6 +3727,9 @@ public namespace RestSchemaValidator {
 
             # why a "not" could not be decided; only the object of the outermost schema has it
             *string undecided;
+
+            # the error if no alternative accepts the whole value; only the object of the outermost schema has it
+            *hash<ExceptionInfo> refused;
         }
 
         #! Creates the object for a value
@@ -3832,6 +3835,23 @@ public namespace RestSchemaValidator {
             }
         }
 
+        #! Raises the error again if a \c "not" asked for the whole value and no alternative of a composition accepts it
+        /** The outermost schema refuses the value then.  An alternative whose \c "not" asked has decided nothing: if
+            its error counted as a refusal of the alternative, another one could be the only one that is left in a
+            \c oneOf.
+
+            @throw SCHEMA-VALIDATION-ERROR see NotSchemaCheck::refuseNoAlternative()
+
+            @since RestSchemaValidator 2.27
+        */
+        checkRefused() {
+            if (parent) {
+                parent.checkRefused();
+            } else if (refused) {
+                throw refused.err, refused.desc, refused.arg;
+            }
+        }
+
         #! Returns if the value is sent
         bool isSent() {
             return parent ? parent.isSent() : serialize;
@@ -3864,8 +3884,16 @@ public namespace RestSchemaValidator {
                         return self;
                     }
                 } else {
+                    checkRefused();
                     *SchemaVisit visit = SchemaVisit::enterWholeValue(arrays);
-                    value = schema.getNotValue(serialize, value, {"value": value, "request": request});
+                    try {
+                        value = schema.getNotValue(serialize, value, {"value": value, "request": request});
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (NotSchemaCheck::isNoAlternative(ex)) {
+                            refused = ex;
+                        }
+                        rethrow;
+                    }
                 }
                 done = True;
             }
@@ -3901,12 +3929,14 @@ public namespace RestSchemaValidator {
 
         #! Called for the error of an alternative
         /** @throw INVALID-REFERENCE the error is one of @ref SchemaCircle::refuse(), which decides nothing
+            @throw SCHEMA-VALIDATION-ERROR the whole value is refused, see NotSchemaValue::checkRefused()
         */
         addError(hash<ExceptionInfo> ex) {
             if (SchemaCircle::isRefusal(ex)) {
                 throw ex.err, ex.desc, ex.arg;
             }
             if (not_value) {
+                not_value.checkRefused();
                 not_value.setUndecided();
             }
             undecided = undecided ?? NotSchemaCheck::getUndecided(ex);
