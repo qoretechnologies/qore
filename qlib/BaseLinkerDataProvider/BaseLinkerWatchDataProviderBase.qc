@@ -162,6 +162,8 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     private resetWatchPositionImpl() {
         last_log_id = 0;
         remove start_secs;
+        remove local_start;
+        start_reached = False;
         start_passed = False;
         restored = False;
     }

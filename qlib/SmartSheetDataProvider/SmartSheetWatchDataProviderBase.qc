@@ -177,45 +177,12 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
     */
     private pollOnce() {
         try {
-            hash<auto> params;
-            date look = now_us();
-            date offset = getServiceClockOffset();
             # since and streamPosition are mutually exclusive per Smartsheet API docs
-            if (stream_position) {
-                params.streamPosition = stream_position;
-            } else {
-                params.since = format_date("YYYY-MM-DDTHH:mm:SS.000Z", look + offset - StartOverlap);
+            if (deliverPage(stream_position
+                    ? doGet("events", {"streamPosition": stream_position})
+                    : readFirstPage())) {
+                noteWatchPositionSucceeded();
             }
-
-            hash<auto> response = doGet("events", params);
-            date known = getServiceClockOffset();
-            if (!stream_position && (known < offset - StartTolerance || known > offset + StartTolerance)) {
-                # the answer lacks events since the start, or it has events from long before it, also on its next pages
-                params.since = format_date("YYYY-MM-DDTHH:mm:SS.000Z", look + known - StartOverlap);
-                response = doGet("events", params);
-            }
-
-            if (response.data) {
-                foreach hash<auto> event in (response.data) {
-                    if (isStopping()) {
-                        # the stream position stays where it is, so this page is read again
-                        return;
-                    }
-                    # Filter by event type and object type
-                    if (!matchesEvent(event)) {
-                        continue;
-                    }
-                    # Enrich the event with full object data if possible
-                    hash<auto> enriched = enrichEvent(event);
-                    notifyObservers(event_type, enriched);
-                }
-            }
-
-            # Update stream position for next poll now that the page has been delivered
-            if (response.nextStreamPosition) {
-                commitCheckpoint(response.nextStreamPosition);
-            }
-            noteWatchPositionSucceeded();
         } catch (hash<ExceptionInfo> ex) {
             if (isStopping()) {
                 return;
@@ -223,25 +190,21 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
             if (stream_position.val() && !isRefusedWatchResetPending()
                     && SmartSheetWatchDataProviderBase::isCandidatePositionRefusal(ex)) {
                 # Probe a fresh stream position first: only reset if the login itself works
-                *string fresh_pos;
+                *hash<auto> fresh_page;
                 try {
-                    hash<auto> fresh_resp = doGet("events", {
-                        "since": format_date("YYYY-MM-DDTHH:mm:SS.000Z", now_us() - 5m),
-                    });
-                    if (fresh_resp.nextStreamPosition.typeCode() == NT_STRING
-                            && fresh_resp.nextStreamPosition.val()) {
-                        fresh_pos = fresh_resp.nextStreamPosition;
-                    }
+                    fresh_page = readFirstPage();
                 } catch (hash<ExceptionInfo> probe_ex) {
                     # Login/service is not healthy; keep the stored position and report the error below
                 }
-                if (fresh_pos.val()
+                if (fresh_page.nextStreamPosition.typeCode() == NT_STRING
+                        && fresh_page.nextStreamPosition.val()
                         && handleRefusedWatchPosition("Smartsheet stream position expired or invalid")) {
                     try {
-                        commitCheckpoint(fresh_pos);
+                        # the page goes back as far as the one of the first look, and its events are reported, too
+                        deliverPage(fresh_page);
                         return;
                     } catch (hash<ExceptionInfo> seed_ex) {
-                        log(LoggerLevel::ERROR, "Error persisting Smartsheet checkpoint after position reset: %s",
+                        log(LoggerLevel::ERROR, "Error reporting Smartsheet events after position reset: %s",
                             log_get_masked_exception_summary(seed_ex));
                         return;
                     }
@@ -250,6 +213,45 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
             log(LoggerLevel::ERROR, "Error polling Smartsheet events: %s",
                 log_get_masked_exception_summary(ex));
         }
+    }
+
+    #! Returns the first page of events of a trigger that has no stream position, by the time of the service
+    private:internal hash<auto> readFirstPage() {
+        date look = now_us();
+        date offset = getServiceClockOffset();
+        code get_page = hash<auto> sub (date differs) {
+            return doGet("events", {
+                "since": format_date("YYYY-MM-DDTHH:mm:SS.000Z", look + differs - StartOverlap),
+            });
+        };
+        hash<auto> page = get_page(offset);
+        date known = getServiceClockOffset();
+        # otherwise the answer lacks events since the start, or it has events from long before it, also on later pages
+        return known < offset - StartTolerance || known > offset + StartTolerance ? get_page(known) : page;
+    }
+
+    #! Reports the events of a page and then stores the position after it
+    /** @return @ref False if polling is being stopped: the stream position stays where it is, so the page is read again
+    */
+    private:internal bool deliverPage(hash<auto> page) {
+        foreach hash<auto> event in (page.data) {
+            if (isStopping()) {
+                return False;
+            }
+            # Filter by event type and object type
+            if (!matchesEvent(event)) {
+                continue;
+            }
+            # Enrich the event with full object data if possible
+            hash<auto> enriched = enrichEvent(event);
+            notifyObservers(event_type, enriched);
+        }
+
+        # Update stream position for next poll now that the page has been delivered
+        if (page.nextStreamPosition) {
+            commitCheckpoint(page.nextStreamPosition);
+        }
+        return True;
     }
 
     #! Returns whether an event matches this provider's filter

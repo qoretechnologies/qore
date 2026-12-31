@@ -397,7 +397,10 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
         A look uses the client that the provider has when this method is first called in it: a client that replaces it
         while the look runs has no answer yet.  A provider whose look asks for the time only after its request calls
-        this method before the request, too.
+        this method before the request, too.  A provider that keeps the client of the look itself has it in a member
+        named \c active_poll_rest while the look runs (see
+        @ref DataProvider::AbstractDataProvider::ActivePollRestMemberName "ActivePollRestMemberName"): this client is
+        always asked first.
 
         @return a relative date/time value to add to a local time, negative if the local clock is ahead; 0 if the
         provider has no REST client, or if no answer has given the time of the service yet
@@ -407,13 +410,33 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         @since DataProvider 3.77
     */
     private date getServiceClockOffset() {
-        if (!service_client && self instanceof AbstractDataProvider) {
-            service_client = cast<AbstractDataProvider>(self).getRestClientForGenericCall();
+        if (self instanceof AbstractDataProvider) {
+            # the client that the requests of the look use, also if the time was asked for before the look took it
+            service_client = getActivePollClient()
+                ?? service_client
+                ?? cast<AbstractDataProvider>(self).getRestClientForGenericCall();
         }
         *object client = service_client;
         return client && client.hasCallableMethod("getServiceClockOffset")
             ? client.getServiceClockOffset()
             : 0s;
+    }
+
+    #! Returns the client that the provider keeps for the current look, if any
+    private:internal *object getActivePollClient() {
+        if (!SandboxManager::isObjectOwnedByCaller(self)) {
+            return;
+        }
+        try {
+            *AbstractClassMember m = Class::getClass(self).getMember(AbstractDataProvider::ActivePollRestMemberName);
+            if (m) {
+                auto val = m.getValue(self);
+                return val.typeCode() == NT_OBJECT ? val : NOTHING;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # as for the member "rest": without reflection there is no such client
+        }
+        return NOTHING;
     }
 
     #! Returns the current time of the service, as far as it is known, otherwise the local time

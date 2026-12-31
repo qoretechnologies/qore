@@ -272,6 +272,8 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
                     && GoogleDriveWatchDataProviderBase::isCandidatePositionRefusal(ex)) {
                 # Probe a fresh start page token first: only reset if the login/drive itself works
                 *string fresh_token;
+                # from before the request, as in the first look
+                date look = now_us();
                 try {
                     fresh_token = getStartPageToken();
                 } catch (hash<ExceptionInfo> probe_ex) {
@@ -280,7 +282,7 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
                 if (fresh_token.val()
                         && handleRefusedWatchPosition("Google Drive page token expired or invalid")) {
                     try {
-                        commitCheckpoint(fresh_token);
+                        commitCheckpoint(fresh_token, look + getServiceClockOffset());
                         return;
                     } catch (hash<ExceptionInfo> seed_ex) {
                         LoggerWrapper::error("Error persisting %s watch checkpoint after page token reset: %s",

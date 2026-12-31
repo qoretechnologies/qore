@@ -2599,6 +2599,18 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         */
         const string GenericApiCallRestMemberName = "rest";
 
+        #! Convention-based member name of the REST client that a watch data provider uses for its current look
+        /** A provider whose client can be replaced while it polls takes the client in
+            @ref GenericApiCallRestMemberName "rest" when a look starts, and makes all requests of the look with it.  It
+            has it in a member with this name while the look runs, and only then: the member is empty again when the
+            look has ended, also after an error.
+            @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
+            "AbstractWatchDataProviderBase::getServiceClockOffset()" takes the time of the service from this client.
+
+            @since DataProvider 3.77
+        */
+        const string ActivePollRestMemberName = "active_poll_rest";
+
         #! Convention-based connection member name used by reflective REST-client discovery
         /** Some frameworks (notably the @c TypeScriptActionInterface module in module-v8) hold an
             @c AbstractConnection in a member named @c "conn" rather than storing the REST client
