@@ -591,6 +591,9 @@ log("started listener on %s", lh.desc);
       (<a href="https://github.com/qoretechnologies/qore/issues/10345">issue 10345</a>)
     - while a handler sets up an event stream over HTTP/2 or HTTP/3, code of a restricted %Program starts no response
       through the socket of the request if the server has a response filter
+    - the removal of a handler with a literal path leaves other handlers with the same path in place: requests for the
+      path go to the remaining one that was set last; before, the removal of any of them could leave the path without a
+      handler
 
     @section http1_42 HttpServer 1.42
     - added @ref HttpServer::HttpServer::replaceDynamicHandler() "replaceDynamicHandler()", which replaces the handler
