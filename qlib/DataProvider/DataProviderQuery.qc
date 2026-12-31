@@ -70,13 +70,41 @@ public hashdecl DataProviderQueryOrder {
 
 #! Typed query specification for @ref AbstractDataProvider::planQuery() and @ref AbstractDataProvider::searchQuery()
 /** Clauses are evaluated in this order wherever they execute:
-    1. \c where_cond
-    2. \c group_by and aggregates with their output names
-    3. \c having
-    4. remaining \c output expressions
-    5. \c order_by (nulls last, ascending and descending)
-    6. \c offset
-    7. \c limit
+    1. \c where_cond (SQL three-valued logic)
+    2. \c group_by and aggregates with their output names (if grouped), or \c output expressions (if ungrouped)
+    3. \c having (only for grouped/aggregate queries; references only group keys and aggregate output names)
+    4. \c order_by (nulls last, ascending and descending)
+    5. \c offset
+    6. \c limit
+
+    @par Supported Local Operators
+    Local query evaluation supports: logical \c &&, \c ||, \c ! (SQL 3VL); \c exists; comparisons \c ==, \c !=,
+    \c <, \c <=, \c >, \c >=, \c in, \c between; regex \c regex-match, \c regex-nmatch; and scalar arithmetic
+    \c +, \c -, \c *, \c / with SQL NULL propagation. All other operators and invalid argument counts are refused
+    by @ref AbstractDataProvider::planQuery() before any records are read.
+
+    @par NaN and Mixed Numeric Semantics
+    - **NaN:** In a condition (\c where_cond or \c having), any comparison (\c ==, \c !=, \c <, \c <=, \c >, \c >=,
+      \c in, \c between) with \c NaN (either @c float or @c number) evaluates to @ref False. For @c order_by, @c Min,
+      and @c Max, all @c NaN values are treated as a single value that sorts after all numbers (including \c +Inf) and
+      before \c NULL. For @c group_by and @c CountDistinct, all @c NaN values form one group / distinct value.
+    - **Float vs. int/number:** In a condition (\c where_cond or \c having), comparing a @c float with an @c int or
+      @c number compares as @c float (matching Qore, legacy local search, and SQL databases). For @c order_by, @c Min,
+      @c Max, @c group_by, and @c CountDistinct, exact numeric values (@c number) are used consistently so that all
+      five operations agree and ordering is strictly transitive (for example, \c 9007199254740993 and
+      \c 9007199254740992.0 are distinct, and \c 0.1 and \c 0.1n are distinct).
+    - **Average rounding:** Exact @c Avg computes the quotient \c Sum / \c CountValues on the exact @c number sum and
+      count, rounded to 20 significant digits half-away-from-zero without intermediate fixed-precision text formatting.
+
+    @par Unsupported Features
+    - Joins (single-source or cross-provider)
+    - Subqueries, set operators, and window functions
+    - \c DISTINCT outside @ref DataProviderAggregate::CountDistinct
+    - Expression \c group_by (only @ref DataProviderFieldReference is supported)
+    - Post-aggregation computed expressions in \c output (grouped \c output may contain only \c group_by fields and
+      aggregates)
+    - \c first and \c last aggregates (not part of @ref DataProviderAggregate)
+    - Streaming \c group_by or \c order_by (local grouping and ordering materialize within \c max_groups / \c max_bytes)
 
     @since %DataProvider 3.77
 */
@@ -224,8 +252,30 @@ public const DataProviderQueryConflictingSearchOptions = {
 */
 public class DataProviderQueryEvaluator {
     public {
-        #! Number of significant digits used when computing exact decimal @c Avg
+        #! Number of significant digits used when computing exact decimal @c Avg (half away from zero)
         const AvgSignificantDigits = 20;
+
+        #! Operators supported by the local 3VL query evaluator with their allowed (min_args, max_args; -1 = variadic)
+        const SupportedLocalOperators = {
+            DP_OP_AND: {"min": 1, "max": -1},
+            DP_OP_OR: {"min": 1, "max": -1},
+            DP_SEARCH_OP_NOT: {"min": 1, "max": 1},
+            DP_OP_EXISTS: {"min": 1, "max": 1},
+            DP_SEARCH_OP_EQ: {"min": 2, "max": 2},
+            DP_SEARCH_OP_NE: {"min": 2, "max": 2},
+            DP_SEARCH_OP_LT: {"min": 2, "max": 2},
+            DP_SEARCH_OP_LE: {"min": 2, "max": 2},
+            DP_SEARCH_OP_GT: {"min": 2, "max": 2},
+            DP_SEARCH_OP_GE: {"min": 2, "max": 2},
+            DP_SEARCH_OP_IN: {"min": 2, "max": -1},
+            DP_SEARCH_OP_BETWEEN: {"min": 3, "max": 3},
+            DP_OP_REGEX_MATCH: {"min": 2, "max": 3},
+            DP_OP_REGEX_NMATCH: {"min": 2, "max": 3},
+            DP_OP_PLUS: {"min": 2, "max": 2},
+            DP_OP_MINUS: {"min": 2, "max": 2},
+            DP_OP_MULT: {"min": 2, "max": 2},
+            DP_OP_DIV: {"min": 2, "max": 2},
+        };
     }
 
     #! Evaluates a boolean condition under SQL three-valued logic
@@ -289,24 +339,30 @@ public class DataProviderQueryEvaluator {
         return arg.typeCode() == NT_NULL;
     }
 
-    #! Compares two non-null values under query type rules
-    /** @return -1, 0, or 1 if comparable; @ref nothing if the types are incompatible or a float is NaN
+    #! Returns @ref True if a numeric value is NaN (float or number)
+    static bool isNanValue(auto v) {
+        int t = v.typeCode();
+        return (t == NT_FLOAT && v.nanp()) || (t == NT_NUMBER && v.nanp());
+    }
+
+    #! Compares two non-null values in a condition (where_cond / having)
+    /** If either numeric operand is @c float, compares as @c float (matching Qore and SQL).
+        Returns @ref nothing if types are incompatible; NaN is handled separately by callers (evaluates to @ref False).
     */
-    static *int compareValues(auto a, auto b) {
+    static *int compareValuesCondition(auto a, auto b) {
         if (isNullOrMissing(a) || isNullOrMissing(b)) {
             return NOTHING;
         }
         int ta = a.typeCode();
         int tb = b.typeCode();
-        # Numeric family: int, float, number
         if ((ta == NT_INT || ta == NT_FLOAT || ta == NT_NUMBER)
                 && (tb == NT_INT || tb == NT_FLOAT || tb == NT_NUMBER)) {
+            if (isNanValue(a) || isNanValue(b)) {
+                return NOTHING;
+            }
             if (ta == NT_FLOAT || tb == NT_FLOAT) {
                 float fa = float(a);
                 float fb = float(b);
-                if (fa.nanp() || fb.nanp()) {
-                    return NOTHING;
-                }
                 if (fa < fb) {
                     return -1;
                 }
@@ -325,6 +381,49 @@ public class DataProviderQueryEvaluator {
             }
             return 0;
         }
+        return compareNonNumeric(a, b, ta, tb);
+    }
+
+    #! Compares two non-null values by exact value for ORDER BY, MIN, MAX, GROUP BY, and COUNT(DISTINCT)
+    /** Numeric values (@c int, @c float, @c number) are compared by exact mathematical value (@c number) without
+        narrowing @c int or @c number to @c float, matching @ref canonicalValueKey(). All @c NaN values are treated
+        as one value that sorts after all numbers (including +Inf) and before NULL.
+
+        @return -1, 0, or 1 if comparable; @ref nothing if the types are incompatible
+    */
+    static *int compareValues(auto a, auto b) {
+        if (isNullOrMissing(a) || isNullOrMissing(b)) {
+            return NOTHING;
+        }
+        int ta = a.typeCode();
+        int tb = b.typeCode();
+        if ((ta == NT_INT || ta == NT_FLOAT || ta == NT_NUMBER)
+                && (tb == NT_INT || tb == NT_FLOAT || tb == NT_NUMBER)) {
+            bool nana = isNanValue(a);
+            bool nanb = isNanValue(b);
+            if (nana && nanb) {
+                return 0;
+            }
+            if (nana) {
+                return 1;
+            }
+            if (nanb) {
+                return -1;
+            }
+            number na = ta == NT_NUMBER ? a : number(a);
+            number nb = tb == NT_NUMBER ? b : number(b);
+            if (na < nb) {
+                return -1;
+            }
+            if (na > nb) {
+                return 1;
+            }
+            return 0;
+        }
+        return compareNonNumeric(a, b, ta, tb);
+    }
+
+    private static *int compareNonNumeric(auto a, auto b, int ta, int tb) {
         if (ta != tb) {
             return NOTHING;
         }
@@ -375,19 +474,25 @@ public class DataProviderQueryEvaluator {
         }
         int t = v.typeCode();
         if (t == NT_INT) {
-            return "n:" + number(v).toStringRoundTrip(True);
+            return v == 0 ? "n:0" : ("n:" + number(v).toStringRoundTrip(True));
         }
         if (t == NT_NUMBER) {
-            return "n:" + (v == 0 ? "0" : v.toStringRoundTrip(True));
+            if (v.nanp()) {
+                return "f:NaN";
+            }
+            if (v.infp()) {
+                return v < 0n ? "f:-Inf" : "f:+Inf";
+            }
+            return v == 0n ? "n:0" : ("n:" + v.toStringRoundTrip(True));
         }
         if (t == NT_FLOAT) {
             if (v.nanp()) {
                 return "f:NaN";
             }
-            if (v == 0.0) {
-                return "n:0";
+            if (v.infp()) {
+                return v < 0.0 ? "f:-Inf" : "f:+Inf";
             }
-            return "n:" + number(v).toStringRoundTrip(True);
+            return v == 0.0 ? "n:0" : ("n:" + number(v).toStringRoundTrip(True));
         }
         if (t == NT_STRING) {
             return "s:" + string(v.size()) + ":" + v;
@@ -404,53 +509,75 @@ public class DataProviderQueryEvaluator {
         return "o:" + v.type() + ":" + sprintf("%y", v);
     }
 
-    #! Rounds a @c number value to \a sig_digits significant digits using half-up rounding
-    static number roundSignificantHalfUp(number val, int sig_digits = AvgSignificantDigits) {
-        if (val == 0n) {
+    #! Computes exact power of 10 as a @c number via repeated squaring (no text formatting)
+    private static number pow10n(int exp) {
+        if (exp == 0) {
+            return 1n;
+        }
+        bool neg = exp < 0;
+        int e = neg ? -exp : exp;
+        number res = 1n;
+        number base = 10n;
+        while (e > 0) {
+            if (e & 1) {
+                res *= base;
+            }
+            e >>= 1;
+            if (e > 0) {
+                base *= base;
+            }
+        }
+        return neg ? (1n / res) : res;
+    }
+
+    #! Computes exact quotient \a num / \a denom rounded to \a sig_digits significant digits half-away-from-zero
+    /** Uses exact scaled integer/number remainder comparison with no intermediate fixed-digit text formatting,
+        so no double-rounding can occur. Non-finite inputs propagate as-is.
+    */
+    static number exactAvgHalfUp(number num, int denom, int sig_digits = AvgSignificantDigits) {
+        if (num.nanp() || num.infp()) {
+            return num;
+        }
+        if (num == 0n) {
             return 0n;
         }
-        bool neg = val < 0n;
-        number aval = neg ? -val : val;
-        # Convert to scientific string with extra precision to perform exact half-up rounding
-        string s = sprintf("%.40e", aval);
-        *list<*string> m = (s =~ x/^([0-9])\.([0-9]+)e([+-]?[0-9]+)$/);
-        if (!m) {
-            return val;
+        bool neg = num < 0n;
+        number anum = neg ? -num : num;
+        number d = number(denom);
+        # Determine exact base-10 exponent floor(log10(anum / d)) without text formatting
+        int exp = int(floor(log10(float(anum / d))));
+        number ten_sig = pow10n(sig_digits);
+        number ten_sig_m1 = pow10n(sig_digits - 1);
+        int scale_exp = sig_digits - 1 - exp;
+        number scaled = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : (anum / pow10n(-scale_exp));
+        number q_int = floor(scaled / d);
+        # Exact boundary adjustment so ten_sig_m1 <= q_int < ten_sig
+        while (q_int >= ten_sig) {
+            --scale_exp;
+            scaled = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : (anum / pow10n(-scale_exp));
+            q_int = floor(scaled / d);
         }
-        string digits = m[0] + m[1];
-        int exp = m[2].toInt();
-        if (digits.size() <= sig_digits) {
-            return val;
+        while (q_int < ten_sig_m1) {
+            ++scale_exp;
+            scaled = scale_exp >= 0 ? (anum * pow10n(scale_exp)) : (anum / pow10n(-scale_exp));
+            q_int = floor(scaled / d);
         }
-        string kept = digits.substr(0, sig_digits);
-        int next_digit = digits.substr(sig_digits, 1).toInt();
-        if (next_digit >= 5) {
-            # Add 1 to kept digits
-            int carry = 1;
-            string out = "";
-            for (int i = sig_digits - 1; i >= 0; --i) {
-                int d = kept.substr(i, 1).toInt() + carry;
-                if (d == 10) {
-                    out = "0" + out;
-                    carry = 1;
-                } else {
-                    out = string(d) + out;
-                    carry = 0;
-                }
-            }
-            if (carry) {
-                kept = "1" + out.substr(0, sig_digits - 1);
-                ++exp;
-            } else {
-                kept = out;
+        number rem = scaled - q_int * d;
+        if (rem * 2n >= d) {
+            q_int += 1n;
+            if (q_int >= ten_sig) {
+                q_int = ten_sig_m1;
+                --scale_exp;
             }
         }
-        # Trim trailing zeros after decimal point for clean representation
-        string mantissa = kept.substr(0, 1) + "." + kept.substr(1);
-        mantissa =~ s/0+$//;
-        mantissa =~ s/\.$//;
-        string rounded_str = (neg ? "-" : "") + mantissa + "e" + string(exp);
-        return number(rounded_str);
+        # q_int is an exact sig_digits-digit integer already rounded half-away-from-zero; construct standard-precision number
+        string digits = sprintf("%.0f", q_int);
+        return number((neg ? "-" : "") + digits + (scale_exp != 0 ? ("e" + string(-scale_exp)) : ""));
+    }
+
+    #! Rounds a @c number value to \a sig_digits significant digits using half-away-from-zero rounding
+    static number roundSignificantHalfUp(number val, int sig_digits = AvgSignificantDigits) {
+        return exactAvgHalfUp(val, 1, sig_digits);
     }
 
     #! Estimates memory footprint in bytes of a Qore value for @c max_bytes enforcement
@@ -538,7 +665,7 @@ public class DataProviderQueryEvaluator {
             return exists evalValue(rec, args[0]);
         }
 
-        # Equality: only literal NULL tests for null or missing
+        # Equality: only literal NULL tests for null or missing; comparison with NaN is False
         if (op == DP_SEARCH_OP_EQ) {
             if (isNullLiteral(args[1])) {
                 return isNullOrMissing(evalValue(rec, args[0]));
@@ -546,11 +673,16 @@ public class DataProviderQueryEvaluator {
             if (isNullLiteral(args[0])) {
                 return isNullOrMissing(evalValue(rec, args[1]));
             }
-            *int c = compareValues(evalValue(rec, args[0]), evalValue(rec, args[1]));
+            auto va = evalValue(rec, args[0]);
+            auto vb = evalValue(rec, args[1]);
+            if (isNanValue(va) || isNanValue(vb)) {
+                return False;
+            }
+            *int c = compareValuesCondition(va, vb);
             return exists c ? (c == 0) : NOTHING;
         }
 
-        # Inequality: only literal NULL tests for non-null
+        # Inequality: only literal NULL tests for non-null; comparison with NaN is False
         if (op == DP_SEARCH_OP_NE) {
             if (isNullLiteral(args[1])) {
                 return !isNullOrMissing(evalValue(rec, args[0]));
@@ -558,13 +690,23 @@ public class DataProviderQueryEvaluator {
             if (isNullLiteral(args[0])) {
                 return !isNullOrMissing(evalValue(rec, args[1]));
             }
-            *int c = compareValues(evalValue(rec, args[0]), evalValue(rec, args[1]));
+            auto va = evalValue(rec, args[0]);
+            auto vb = evalValue(rec, args[1]);
+            if (isNanValue(va) || isNanValue(vb)) {
+                return False;
+            }
+            *int c = compareValuesCondition(va, vb);
             return exists c ? (c != 0) : NOTHING;
         }
 
-        # Ordering comparisons
+        # Ordering comparisons: comparison with NaN is False
         if (op == DP_SEARCH_OP_LT || op == DP_SEARCH_OP_LE || op == DP_SEARCH_OP_GT || op == DP_SEARCH_OP_GE) {
-            *int c = compareValues(evalValue(rec, args[0]), evalValue(rec, args[1]));
+            auto va = evalValue(rec, args[0]);
+            auto vb = evalValue(rec, args[1]);
+            if (isNanValue(va) || isNanValue(vb)) {
+                return False;
+            }
+            *int c = compareValuesCondition(va, vb);
             if (!exists c) {
                 return NOTHING;
             }
@@ -580,21 +722,31 @@ public class DataProviderQueryEvaluator {
             return c >= 0;
         }
 
-        # IN (3VL): True if equal to any non-null element; else unknown if lhs or any element is null; else False
+        # IN (3VL): empty list is always False (even for NULL LHS); NaN never matches (False);
+        # else True if equal to any non-null element; else unknown if lhs or any element is null; else False
         if (op == DP_SEARCH_OP_IN) {
+            auto rhs_raw = args.size() == 2 ? evalValue(rec, args[1]) : (map evalValue(rec, $1), args[1..]);
+            list<auto> items = rhs_raw.typeCode() == NT_LIST ? rhs_raw : (rhs_raw,);
+            if (!items) {
+                return False;
+            }
             auto lhs = evalValue(rec, args[0]);
             if (isNullOrMissing(lhs)) {
                 return NOTHING;
             }
-            auto rhs_raw = args.size() == 2 ? evalValue(rec, args[1]) : (map evalValue(rec, $1), args[1..]);
-            list<auto> items = rhs_raw.typeCode() == NT_LIST ? rhs_raw : (rhs_raw,);
+            if (isNanValue(lhs)) {
+                return False;
+            }
             bool has_unknown = False;
             foreach auto item in (items) {
                 if (isNullOrMissing(item)) {
                     has_unknown = True;
                     continue;
                 }
-                *int c = compareValues(lhs, item);
+                if (isNanValue(item)) {
+                    continue;
+                }
+                *int c = compareValuesCondition(lhs, item);
                 if (!exists c) {
                     has_unknown = True;
                 } else if (c == 0) {
@@ -604,13 +756,16 @@ public class DataProviderQueryEvaluator {
             return has_unknown ? NOTHING : False;
         }
 
-        # BETWEEN (3VL): x >= lo && x <= hi
+        # BETWEEN (3VL): x >= lo && x <= hi; comparison with NaN is False
         if (op == DP_SEARCH_OP_BETWEEN) {
             auto x = evalValue(rec, args[0]);
             auto lo = evalValue(rec, args[1]);
             auto hi = evalValue(rec, args[2]);
-            *int clo = compareValues(x, lo);
-            *int chi = compareValues(x, hi);
+            if (isNanValue(x) || isNanValue(lo) || isNanValue(hi)) {
+                return False;
+            }
+            *int clo = compareValuesCondition(x, lo);
+            *int chi = compareValuesCondition(x, hi);
             *bool ge_lo = exists clo ? (clo >= 0) : NOTHING;
             *bool le_hi = exists chi ? (chi <= 0) : NOTHING;
             if (ge_lo === False || le_hi === False) {
@@ -655,8 +810,27 @@ public class DataProviderQueryEvaluator {
             return op == DP_OP_REGEX_NMATCH ? !matched : matched;
         }
 
-        # Fall back to generic expression evaluation for non-3VL scalar expressions (arithmetic, string funcs, etc.)
-        return AbstractDataProvider::evalGenericExpressionValue(rec, exp);
+        # Arithmetic operators with SQL NULL propagation
+        if (op == DP_OP_PLUS || op == DP_OP_MINUS || op == DP_OP_MULT || op == DP_OP_DIV) {
+            auto lhs = evalValue(rec, args[0]);
+            auto rhs = evalValue(rec, args[1]);
+            if (isNullOrMissing(lhs) || isNullOrMissing(rhs)) {
+                return NOTHING;
+            }
+            if (op == DP_OP_PLUS) {
+                return lhs + rhs;
+            }
+            if (op == DP_OP_MINUS) {
+                return lhs - rhs;
+            }
+            if (op == DP_OP_MULT) {
+                return lhs * rhs;
+            }
+            return lhs / rhs;
+        }
+
+        throw "UNSUPPORTED-OPERATOR",
+            sprintf("operator %y is not supported by the local query evaluator", op);
     }
 }
 
@@ -688,16 +862,19 @@ public class DataProviderQueryAccumulator {
         list<string> group_order = ();
         #! Number of input records accumulated
         int input_count = 0;
+        #! If True, records with a missing group_by field are skipped (for QoreGroupByProcessor exact=True, null_groups=False)
+        bool skip_missing_groups = False;
     }
 
     #! Creates an accumulator for a query's grouping and output specifications
     constructor(list<hash<DataProviderQueryOutput>> output_specs,
             *list<hash<DataProviderFieldReference>> group_by,
-            *int max_groups, *int max_bytes) {
+            *int max_groups, *int max_bytes, bool skip_missing_groups = False) {
         self.output_specs = output_specs;
         self.group_by = group_by ?? ();
         self.max_groups = max_groups;
         self.max_bytes = max_bytes;
+        self.skip_missing_groups = skip_missing_groups;
         foreach hash<DataProviderQueryOutput> spec in (output_specs) {
             if (exists spec.aggregate) {
                 has_aggregates = True;
@@ -718,6 +895,9 @@ public class DataProviderQueryAccumulator {
             list<string> key_parts = ();
             foreach hash<DataProviderFieldReference> gf in (group_by) {
                 auto val = DataProviderQueryEvaluator::readFieldValue(rec, gf);
+                if (skip_missing_groups && !exists val) {
+                    return;
+                }
                 if (DataProviderQueryEvaluator::isNullOrMissing(val)) {
                     val = NULL;
                 }
@@ -808,7 +988,7 @@ public class DataProviderQueryAccumulator {
                     break;
                 case DataProviderAggregate::Min:
                 case DataProviderAggregate::Max:
-                    agg{spec.name} = {"initialized": False, "val": NULL};
+                    agg{spec.name} = {"initialized": False, "val": NULL, "val_bytes": 0};
                     break;
             }
         }
@@ -843,6 +1023,33 @@ public class DataProviderQueryAccumulator {
                     added_bytes += inc;
                 }
                 push pending, {"spec": spec, "val": val, "vkey": vkey};
+            } else if (spec.aggregate == DataProviderAggregate::Min || spec.aggregate == DataProviderAggregate::Max) {
+                hash<auto> st = agg{spec.name};
+                bool will_store = False;
+                if (!st.initialized) {
+                    will_store = True;
+                } else {
+                    *int c = DataProviderQueryEvaluator::compareValues(val, st.val);
+                    if (!exists c) {
+                        throw "QUERY-TYPE-ERROR",
+                            sprintf("aggregate %y cannot compare values of type %y and %y",
+                                spec.aggregate, val.type(), st.val.type());
+                    }
+                    will_store = (spec.aggregate == DataProviderAggregate::Min && c < 0)
+                        || (spec.aggregate == DataProviderAggregate::Max && c > 0);
+                }
+                if (will_store) {
+                    int new_b = DataProviderQueryEvaluator::estimateBytes(val);
+                    int delta = new_b - st.val_bytes;
+                    if (delta > 0 && exists max_bytes && current_bytes + added_bytes + delta > max_bytes) {
+                        throw "QUERY-LIMIT-EXCEEDED",
+                            sprintf("query exceeded max_bytes limit of %d", max_bytes),
+                            {"limit": "max_bytes", "max": max_bytes, "side": "local",
+                             "count": current_bytes + added_bytes + delta};
+                    }
+                    added_bytes += delta;
+                    push pending, {"spec": spec, "val": val, "val_bytes": new_b};
+                }
             } else {
                 push pending, {"spec": spec, "val": val};
             }
@@ -885,21 +1092,9 @@ public class DataProviderQueryAccumulator {
                 }
                 case DataProviderAggregate::Min:
                 case DataProviderAggregate::Max: {
-                    if (!st.initialized) {
-                        st.val = val;
-                        st.initialized = True;
-                    } else {
-                        *int c = DataProviderQueryEvaluator::compareValues(val, st.val);
-                        if (!exists c) {
-                            throw "QUERY-TYPE-ERROR",
-                                sprintf("aggregate %y cannot compare values of type %y and %y",
-                                    spec.aggregate, val.type(), st.val.type());
-                        }
-                        if ((spec.aggregate == DataProviderAggregate::Min && c < 0)
-                                || (spec.aggregate == DataProviderAggregate::Max && c > 0)) {
-                            st.val = val;
-                        }
-                    }
+                    st.val = val;
+                    st.val_bytes = item.val_bytes;
+                    st.initialized = True;
                     break;
                 }
             }
@@ -948,8 +1143,7 @@ public class DataProviderQueryAccumulator {
                     } else if (st.has_float) {
                         out{spec.name} = st.float_sum / float(st.count);
                     } else {
-                        out{spec.name} = DataProviderQueryEvaluator::roundSignificantHalfUp(
-                            st.exact_sum / number(st.count));
+                        out{spec.name} = DataProviderQueryEvaluator::exactAvgHalfUp(st.exact_sum, st.count);
                     }
                     break;
                 }
@@ -991,7 +1185,13 @@ public class DataProviderQueryPlanner {
         # 2. Obtain provider capabilities (what is not declared is not trusted)
         hash<DataProviderQueryCapabilities> caps = provider.getQueryCapabilities(query, opts);
 
-        # 3. Check request-count option against provider capability
+        # 3. Check completeness and request-count option BEFORE limit == 0 shortcut
+        if (!caps.complete_results) {
+            push problems, <DataProviderQueryProblem>{
+                "code": "SOURCE-INCOMPLETE",
+                "desc": "the provider does not declare complete results and cannot be trusted for query execution",
+            };
+        }
         if (exists opts.max_requests && !caps.supports_count_requests) {
             push problems, <DataProviderQueryProblem>{
                 "code": "MAX-REQUESTS-UNSUPPORTED",
@@ -999,7 +1199,7 @@ public class DataProviderQueryPlanner {
             };
         }
 
-        # 4. Special case: limit == 0 produces no records without reading the source
+        # 4. Special case: limit == 0 produces no records without reading the source (only if executable so far)
         if (exists query.limit && query.limit == 0) {
             push steps, <DataProviderQueryStep>{
                 "location": "local",
@@ -1011,9 +1211,9 @@ public class DataProviderQueryPlanner {
                 "steps": steps,
                 "problems": problems ? problems : NOTHING,
                 "warnings": warnings ? warnings : NOTHING,
-                "execution_spec": {
+                "execution_spec": !problems ? {
                     "limit_zero": True,
-                },
+                } : NOTHING,
             };
         }
 
@@ -1077,7 +1277,7 @@ public class DataProviderQueryPlanner {
                 };
             } else {
                 needs_local_work = True;
-                if (query.group_by) {
+                if (query.group_by || queryHasTextSensitiveAggregate(query)) {
                     has_local_text = True;
                 }
                 push steps, <DataProviderQueryStep>{
@@ -1113,10 +1313,11 @@ public class DataProviderQueryPlanner {
             }
         }
 
-        # 9. Non-grouped output projection (naming and leaving out fields is always allowed locally)
+        # 9. Non-grouped output projection (naming and leaving out fields is always allowed locally;
+        # when local_where exists, source must return all fields needed by local_where, so project locally)
         bool push_output = False;
         if (!is_grouped && query.output) {
-            if (caps.supports_output && allSimpleFieldOutputs(query.output)) {
+            if (!local_where && caps.supports_output && allSimpleFieldOutputs(query.output)) {
                 push_output = True;
                 push steps, <DataProviderQueryStep>{
                     "location": "source",
@@ -1210,13 +1411,7 @@ public class DataProviderQueryPlanner {
             push warnings, "query specifies limit or offset without order_by; result order may not be deterministic";
         }
 
-        # 13. Completeness & local-work gating
-        if (!caps.complete_results) {
-            push problems, <DataProviderQueryProblem>{
-                "code": "SOURCE-INCOMPLETE",
-                "desc": "the provider does not declare complete results and cannot be trusted for query execution",
-            };
-        }
+        # 13. Local-work and text-rule gating (complete_results already checked in step 3)
         if (needs_local_work) {
             if (!opts.allow_local) {
                 push problems, <DataProviderQueryProblem>{
@@ -1365,6 +1560,12 @@ public class DataProviderQueryPlanner {
                     "code": "QUERY-LIMIT-ERROR",
                     "desc": level_err,
                 };
+            }
+            # Validate all operators and argument counts before any planning or execution
+            foreach auto expr in (all_exprs) {
+                if (expr instanceof hash<DataProviderExpression>) {
+                    validateExpressionOperators(cast<hash<DataProviderExpression>>(expr), \problems);
+                }
             }
         }
 
@@ -1563,7 +1764,8 @@ public class DataProviderQueryPlanner {
         if (!caps.supports_group_by || !caps.supported_aggregates) {
             return False;
         }
-        if (query.group_by && !caps.supports_exact_text && !opts.source_text) {
+        if ((query.group_by || queryHasTextSensitiveAggregate(query))
+                && !caps.supports_exact_text && !opts.source_text) {
             return False;
         }
         foreach hash<DataProviderQueryOutput> o in (query.output) {
@@ -1582,6 +1784,48 @@ public class DataProviderQueryPlanner {
             }
         }
         return True;
+    }
+
+    private static bool queryHasTextSensitiveAggregate(hash<DataProviderQuery> query) {
+        if (!query.output) {
+            return False;
+        }
+        foreach hash<DataProviderQueryOutput> o in (query.output) {
+            if (o.aggregate == DataProviderAggregate::Min
+                    || o.aggregate == DataProviderAggregate::Max
+                    || o.aggregate == DataProviderAggregate::CountDistinct) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    private static validateExpressionOperators(hash<DataProviderExpression> exp,
+            reference<list<hash<DataProviderQueryProblem>>> problems) {
+        *hash<auto> spec = DataProviderQueryEvaluator::SupportedLocalOperators{exp.exp};
+        if (!spec) {
+            push problems, <DataProviderQueryProblem>{
+                "code": "UNSUPPORTED-OPERATOR",
+                "desc": sprintf("operator %y is not supported in DataProviderQuery", exp.exp),
+            };
+            return;
+        }
+        int nargs = exp.args.size();
+        if (nargs < spec.min || (spec.max >= 0 && nargs > spec.max)) {
+            push problems, <DataProviderQueryProblem>{
+                "code": "INVALID-ARITY",
+                "desc": sprintf("operator %y expects %s argument(s), got %d", exp.exp,
+                    spec.max < 0 ? sprintf("at least %d", spec.min)
+                        : (spec.min == spec.max ? string(spec.min) : sprintf("%d..%d", spec.min, spec.max)),
+                    nargs),
+            };
+            return;
+        }
+        foreach auto arg in (exp.args) {
+            if (arg instanceof hash<DataProviderExpression>) {
+                validateExpressionOperators(cast<hash<DataProviderExpression>>(arg), \problems);
+            }
+        }
     }
 
     private static bool canPushOrder(list<hash<DataProviderQueryOrder>> order_by,
@@ -1613,8 +1857,39 @@ public class DataProviderQueryPlanner {
     }
 
     private static bool expressionUsesText(hash<DataProviderExpression> exp) {
-        if (exp.exp == DP_OP_REGEX_MATCH || exp.exp == DP_OP_REGEX_NMATCH || exp.exp == "like") {
+        string op = exp.exp;
+        if (op == DP_OP_REGEX_MATCH || op == DP_OP_REGEX_NMATCH || op == "like" || op == "ilike"
+                || op == DP_OP_STARTS_WITH || op == "ends-with" || op == "contains") {
             return True;
+        }
+        # For comparisons (==, !=, <, <=, >, >=, in, between): if no non-string literal constrains the type
+        # (e.g. field-to-field @a == @b), treat conservatively as potentially comparing text
+        if (op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE || op == DP_SEARCH_OP_LT || op == DP_SEARCH_OP_LE
+                || op == DP_SEARCH_OP_GT || op == DP_SEARCH_OP_GE || op == DP_SEARCH_OP_BETWEEN
+                || op == DP_SEARCH_OP_IN) {
+            bool has_non_string_literal = False;
+            foreach auto arg in (exp.args) {
+                if (arg.typeCode() == NT_STRING) {
+                    return True;
+                }
+                if (arg.typeCode() == NT_LIST) {
+                    foreach auto elem in (arg) {
+                        if (elem.typeCode() == NT_STRING) {
+                            return True;
+                        }
+                        if (elem.typeCode() == NT_INT || elem.typeCode() == NT_FLOAT || elem.typeCode() == NT_NUMBER
+                                || elem.typeCode() == NT_BOOLEAN || elem.typeCode() == NT_DATE) {
+                            has_non_string_literal = True;
+                        }
+                    }
+                } else if (arg.typeCode() == NT_INT || arg.typeCode() == NT_FLOAT || arg.typeCode() == NT_NUMBER
+                        || arg.typeCode() == NT_BOOLEAN || arg.typeCode() == NT_DATE || arg.typeCode() == NT_NULL) {
+                    has_non_string_literal = True;
+                }
+            }
+            if (!has_non_string_literal) {
+                return True;
+            }
         }
         foreach auto arg in (exp.args) {
             if (arg.typeCode() == NT_STRING) {
@@ -1764,9 +2039,24 @@ public class DataProviderQueryRecordIterator inherits AbstractDataProviderRecord
             remove source;
             return False;
         }
+        bool needs_scan_limit = spec.local_where || local_limit || local_offset || (query.output && !spec.push_output);
+        if (needs_scan_limit && exists opts.max_scan_records && opts.max_scan_records == 0) {
+            if (source && source.next()) {
+                finished = True;
+                remove current_row;
+                remove source;
+                throw "QUERY-LIMIT-EXCEEDED",
+                    "query exceeded max_scan_records limit of 0",
+                    {"limit": "max_scan_records", "max": 0, "side": "local", "count": 1};
+            }
+            finished = True;
+            remove current_row;
+            remove source;
+            return False;
+        }
         while (source && source.next()) {
             checkTimeLimit();
-            if (spec.local_where || local_limit || local_offset || (query.output && !spec.push_output)) {
+            if (needs_scan_limit) {
                 checkScanLimit();
             }
             hash<auto> rec = source.getValue();
@@ -1851,6 +2141,7 @@ public class DataProviderQueryRecordIterator inherits AbstractDataProviderRecord
         if (query.order_by && !spec.push_order && buf.size() > 1) {
             list<hash<DataProviderQueryOrder>> ob = query.order_by;
             buf = sort(buf, int sub (hash<auto> a, hash<auto> b) {
+                checkTimeLimit();
                 foreach hash<DataProviderQueryOrder> o in (ob) {
                     int c = DataProviderQueryEvaluator::compareForSort(a{o.name}, b{o.name}, o.desc);
                     if (c != 0) {
@@ -1878,7 +2169,7 @@ public class DataProviderQueryRecordIterator inherits AbstractDataProviderRecord
     }
 
     private hash<auto> projectRecord(hash<auto> rec) {
-        if (!query.output || spec.push_output) {
+        if (!query.output || spec.push_output || spec.push_group) {
             return rec;
         }
         hash<auto> out = {};

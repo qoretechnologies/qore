@@ -3613,7 +3613,12 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Override in subclasses to declare exact native query capabilities
-    /** @since DataProvider 3.77
+    /** @note Subclasses that declare native capabilities beyond \c supports_where (such as \c supports_output,
+        \c supports_group_by, \c supports_having, \c supports_order_by, \c supports_limit, or \c supports_offset)
+        MUST also override @ref searchQueryImpl() to execute those pushed clauses natively; the base
+        @ref searchQueryImpl() forwards only \c source_where and \c search_options to @ref searchRecords().
+
+        @since DataProvider 3.77
     */
     private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
             *hash<DataProviderQueryOptions> query_opts) {

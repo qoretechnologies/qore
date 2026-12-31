@@ -172,6 +172,7 @@ public class DataProviderQueryTest inherits QUnit::Test {
         addTestCase("negative validation and refusal cases (never reads source)", \testNegativeValidationAndRefusals());
         addTestCase("QoreGroupByProcessor legacy unchanged vs exact/null_groups mode", \testGroupByProcessorCompatibility());
         addTestCase("differential reference test (pushed vs forced-local vs independent reference)", \testDifferentialReference());
+        addTestCase("review R2: NaN, NULL IN (), float vs exact, Min/Max max_bytes, operator/arity & text refusals", \testReviewR2Cases());
         set_return_value(main());
     }
 
@@ -815,5 +816,205 @@ public class DataProviderQueryTest inherits QUnit::Test {
         list<hash<auto>> expected3 = ({"id": 7}, {"id": 5});
         assertEq(expected3, collect(local_prov.searchQuery(q3, opts)));
         assertEq(expected3, collect(push_prov.searchQuery(q3, opts)));
+    }
+
+    testReviewR2Cases() {
+        # MUST-1: default provider refuses limit == 0 with SOURCE-INCOMPLETE
+        DefaultCapabilitiesProvider def_prov(({"id": 1},));
+        hash<DataProviderQueryPlan> p_def0 = def_prov.planQuery(<DataProviderQuery>{"limit": 0});
+        assertFalse(p_def0.executable);
+        assertTrue((select p_def0.problems, $1.code == "SOURCE-INCOMPLETE").size() > 0);
+        assertThrows("QUERY-NOT-EXECUTABLE", sub () {
+            def_prov.searchQuery(<DataProviderQuery>{"limit": 0});
+        });
+        assertEq(0, def_prov.read_calls);
+
+        # MUST-2: null_groups and exact are independent (4 combinations: neither, null_groups only, exact only, both)
+        list<hash<auto>> gb_rows = (
+            {"g": "a", "v": 10},
+            {"g": "a", "v": 20},
+            {"g": NULL, "v": 5},
+            {"v": 7},
+        );
+        # (a) null_groups=True, exact=False: legacy float sum + first() allowed, missing & NULL merged into 1 group
+        QoreGroupByProcessor ng_only({
+            "group_by": "g",
+            "aggregates": "cnt=count(),tot=sum(v),fst=first(v)",
+            "null_groups": True,
+            "exact": False,
+        });
+        map ng_only.processRecord($1), gb_rows;
+        *list<auto> ng_out = ng_only.flushRecords();
+        assertEq(2, ng_out.size());
+        assertEq(NULL, ng_out[1].g);
+        assertEq(2, ng_out[1].cnt);
+        assertEq(12.0, ng_out[1].tot);
+        assertEq(5, ng_out[1].fst);
+
+        # (b) null_groups=False, exact=True: exact decimal sum + count_values, missing key row skipped!
+        QoreGroupByProcessor ex_only({
+            "group_by": "g",
+            "aggregates": "cnt=count(),cv=count_values(v),tot=sum(v)",
+            "null_groups": False,
+            "exact": True,
+        });
+        map ex_only.processRecord($1), gb_rows;
+        *list<auto> ex_out = ex_only.flushRecords();
+        assertEq(2, ex_out.size());
+        assertEq(NULL, ex_out[1].g);
+        assertEq(1, ex_out[1].cnt);
+        assertEq(NT_NUMBER, ex_out[1].tot.typeCode());
+        assertEq(5n, ex_out[1].tot);
+
+        # MUST-3: unknown operator & invalid arity refused BEFORE reading any records
+        InMemoryQueryProvider op_prov(({"a": 1},));
+        hash<DataProviderQueryPlan> p_unk = op_prov.planQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": "bogus_op", "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
+        }, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10});
+        assertFalse(p_unk.executable);
+        assertTrue((select p_unk.problems, $1.code == "UNSUPPORTED-OPERATOR").size() > 0);
+
+        hash<DataProviderQueryPlan> p_arity = op_prov.planQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"},)},
+        }, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10});
+        assertFalse(p_arity.executable);
+        assertTrue((select p_arity.problems, $1.code == "INVALID-ARITY").size() > 0);
+        assertEq(0, op_prov.read_calls);
+
+        # MUST-4: field-to-field comparison (@a == @b) not pushed when supports_exact_text=False, and conflicts with source_text=True locally
+        InMemoryQueryProvider txt_prov(({"a": "A", "b": "a"},), <DataProviderQueryCapabilities>{
+            "complete_results": True,
+            "supports_where": True,
+            "supports_exact_text": False,
+            "supported_operators": {DP_SEARCH_OP_EQ: True},
+        });
+        hash<DataProviderQuery> q_f2f = <DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (
+                <DataProviderFieldReference>{"field": "a"},
+                <DataProviderFieldReference>{"field": "b"},
+            )},
+        };
+        hash<DataProviderQueryPlan> p_f2f = txt_prov.planQuery(q_f2f,
+            <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10});
+        assertTrue(p_f2f.executable);
+        assertEq(0, (select p_f2f.steps, $1.location == "source" && $1.kind == "condition").size());
+        assertEq(1, (select p_f2f.steps, $1.location == "local" && $1.kind == "condition").size());
+
+        # Ungrouped Min/Max/CountDistinct respects source_text=True conflict when running locally
+        InMemoryQueryProvider agg_prov(({"s": "a"},));
+        hash<DataProviderQueryPlan> p_st_agg = agg_prov.planQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "m", "expression": <DataProviderFieldReference>{"field": "s"}, "aggregate": DataProviderAggregate::Min},),
+        }, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 10, "source_text": True});
+        assertFalse(p_st_agg.executable);
+        assertTrue((select p_st_agg.problems, $1.code == "SOURCE-TEXT-LOCAL-CONFLICT").size() > 0);
+
+        # MUST-5: NaN in conditions is False; NaN in ORDER BY/MIN/MAX sorts after numbers (+Inf) and before NULL;
+        # all NaNs form 1 group / 1 CountDistinct; NULL IN () is False -> !(NULL IN ()) is True
+        list<hash<auto>> nan_rows = (
+            {"id": 1, "v": 5n},
+            {"id": 2, "v": @nan@n},
+            {"id": 3, "v": @nan@},
+            {"id": 4, "v": @inf@n},
+            {"id": 5, "v": NULL},
+        );
+        InMemoryQueryProvider nan_prov(nan_rows);
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 50};
+
+        # NaN == 5n is False (and NaN != 5n is False)
+        list<hash<auto>> r_nan_eq = collect(nan_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "v"}, 5n)},
+        }, opts));
+        assertEq((1,), (map $1.id, r_nan_eq));
+
+        list<hash<auto>> r_nan_ne = collect(nan_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NE, "args": (<DataProviderFieldReference>{"field": "v"}, 5n)},
+        }, opts));
+        assertEq((4,), (map $1.id, r_nan_ne));
+
+        # ORDER BY asc: 5n (1), +Inf (4), NaN (2, 3), NULL (5)
+        list<hash<auto>> r_nan_ord = collect(nan_prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "v", "expression": <DataProviderFieldReference>{"field": "v"}},
+            ),
+            "order_by": (
+                <DataProviderQueryOrder>{"name": "v", "desc": False},
+                <DataProviderQueryOrder>{"name": "id", "desc": False},
+            ),
+        }, opts));
+        assertEq((1, 4, 2, 3, 5), (map $1.id, r_nan_ord));
+
+        # GROUP BY + CountDistinct merges @nan@ and @nan@n into 1 group / 1 distinct value
+        list<hash<auto>> r_nan_cd = collect(nan_prov.searchQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "cd", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::CountDistinct},),
+        }, opts));
+        # 5n, +Inf, NaN -> 3 distinct non-null values
+        assertEq(3, r_nan_cd[0].cd);
+
+        # NULL IN () is False, so !(NULL IN ()) is True (returns all 5 rows including id=5 with v=NULL!)
+        list<hash<auto>> r_empty_in = collect(nan_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (<DataProviderFieldReference>{"field": "v"}, ())},
+            )},
+        }, opts));
+        assertEq(5, r_empty_in.size());
+
+        # MUST-6: float vs int/number: condition uses float; ORDER BY/GROUP BY/COUNT(DISTINCT) use exact values
+        list<hash<auto>> num_rows = (
+            {"id": 1, "v": 9007199254740993},
+            {"id": 2, "v": 9007199254740992.0},
+            {"id": 3, "v": 0.1},
+            {"id": 4, "v": 0.1n},
+        );
+        InMemoryQueryProvider num_prov(num_rows);
+        # Condition: 9007199254740993 == 9007199254740992.0 is True as float
+        list<hash<auto>> r_cond_flt = collect(num_prov.searchQuery(<DataProviderQuery>{
+            "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "v"}, 9007199254740992.0)},
+        }, opts));
+        assertEq((1, 2), (map $1.id, r_cond_flt));
+        # Exact CountDistinct: all 4 values are distinct!
+        list<hash<auto>> r_num_cd = collect(num_prov.searchQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "cd", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::CountDistinct},),
+        }, opts));
+        assertEq(4, r_num_cd[0].cd);
+        # Exact ORDER BY: 0.1n (4) < 0.1 (3) < 9007199254740992.0 (2) < 9007199254740993 (1)
+        list<hash<auto>> r_num_ord = collect(num_prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "v", "expression": <DataProviderFieldReference>{"field": "v"}},
+            ),
+            "order_by": (<DataProviderQueryOrder>{"name": "v", "desc": False},),
+        }, opts));
+        assertEq((4, 3, 2, 1), (map $1.id, r_num_ord));
+
+        # Exact half-away-from-zero negative average (-1/3 -> -0.33333333333333333333n) and exact tie (half-up at digit 21)
+        InMemoryQueryProvider avg_neg_prov(({"v": -1n}, {"v": 0n}, {"v": 0n}));
+        assertEq(-0.33333333333333333333n, collect(avg_neg_prov.searchQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "a", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Avg},),
+        }, opts))[0].a);
+        InMemoryQueryProvider avg_tie_prov(({"v": 20000000000000000001n}, {"v": 0n}));
+        assertEq(10000000000000000001n, collect(avg_tie_prov.searchQuery(<DataProviderQuery>{
+            "output": (<DataProviderQueryOutput>{"name": "a", "expression": <DataProviderFieldReference>{"field": "v"}, "aggregate": DataProviderAggregate::Avg},),
+        }, opts))[0].a);
+
+        # MUST-7: max_bytes enforced on Min/Max large strings BEFORE storing
+        list<hash<DataProviderQueryOutput>> max_spec = (
+            <DataProviderQueryOutput>{"name": "mx", "expression": <DataProviderFieldReference>{"field": "s"}, "aggregate": DataProviderAggregate::Max},
+        );
+        DataProviderQueryAccumulator acc_mm(max_spec, NOTHING, NOTHING, 500);
+        acc_mm.addRecord({"s": "small"});
+        int bytes_before = acc_mm.getUsedBytes();
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            acc_mm.addRecord({"s": strmul("z", 1000)});
+        });
+        assertEq(bytes_before, acc_mm.getUsedBytes());
+        assertEq("small", acc_mm.finish()[0].mx);
+
+        # SHOULD: max_scan_records == 0 on non-empty source throws QUERY-LIMIT-EXCEEDED
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            collect(op_prov.searchQuery(<DataProviderQuery>{
+                "where_cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
+            }, <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 0}));
+        });
     }
 }
