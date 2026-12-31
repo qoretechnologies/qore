@@ -8,6 +8,7 @@
 - `docs/` and `doxygen/` hold documentation assets.
 
 ## Architecture Overview
+- Before you say what Qore can or cannot do, or use an API that you have not checked, search the documentation: the MCP server `qore-docs` (`https://mcp.qore.org/mcp`, `search_docs`), or its sources in `doxygen/lang/`, `lib/*.qpp` and `qlib/`. Do not answer from memory. The server is public: send only general questions, never private code or details; check code with the local `qore`.
 - The runtime, compiler, and core tooling are implemented in C++ with headers in `include/` and sources in `lib/`.
 - Standard library modules are Qore sources in `qlib/`, loaded by the core at runtime.
 - Optional integrations live in `modules/` (versioned separately).
