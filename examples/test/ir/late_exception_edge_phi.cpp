@@ -125,11 +125,85 @@ static bool check(bool plain_edge) {
     return true;
 }
 
+enum class LiteralPass { Fixed, Query, Load };
+
+// The handler is also reached directly from entry, so it remains reachable when the literal goes away.
+static bool checkLiteral(LiteralPass pass, const char* label) {
+    ++count;
+    const QoreTypeInfo* ti = qore_get_complex_list_type(bigIntTypeInfo);
+    // This target links against libqore, so the internal factory and its deleter need default visibility.
+    auto local = qore_ir_make_local("items", ti);
+    QoreIRFunction fn("literal_edge", "literal_edge");
+    QoreIRBuilder b(&fn);
+    auto* entry = fn.createBlock("entry");
+    auto* body = fn.createBlock("body");
+    auto* handler = fn.createBlock("handler");
+    b.setBlock(entry);
+    auto zero = b.createConstInt(0)->result;
+    auto one = b.createConstInt(1)->result;
+    QoreIRValueFacts facts;
+    facts.type_info = bigIntTypeInfo;
+    facts.assigned_state = QoreIRAssignedState::Assigned;
+    facts.representation = QoreIRValueRepresentation::NativeInt;
+    facts.never_nothing = true;
+    fn.setValueFacts(zero, facts);
+    fn.setValueFacts(one, facts);
+    b.createBranchIf(b.createBinaryOp(QoreIROpcode::NeAny, zero, one)->result, body, handler);
+    b.setBlock(body);
+    auto* list = b.createMakeList({one}, nullptr, ti);
+    list->exception_target = handler;
+    list->literal_allocation_only = true;
+    if (pass == LiteralPass::Query) {
+        b.createReturn(b.createListSize(list->result)->result);
+    } else {
+        QoreIRValue value = list->result;
+        if (pass == LiteralPass::Fixed) {
+            fn.ir_only_locals.insert(local.get());
+            b.createStoreLocal(local.get(), value);
+            value = b.createLoadLocal(local.get())->result;
+        } else {
+            auto* items = new QoreListNode(bigIntTypeInfo);
+            items->push(QoreValue(int64_t(1)), nullptr);
+            static_cast<QoreIRMakeListInstruction*>(list)->rebuilt_constant.set(QoreValue(items));
+            items->deref(nullptr);
+        }
+        QoreValue expr(new QoreStringNode("items[0]"));
+        b.createReturn(b.createExprOp(QoreIROpcode::ListIndexDynamic, expr, {value, zero})->result);
+        expr.discard(nullptr);
+    }
+    b.setBlock(handler);
+    auto* phi = b.createPhi({{zero, entry}, {one, body}});
+    b.createReturn(phi->result);
+    std::string error;
+    if (!QoreIRVerifier::verify(fn, error) || !QoreIRVerifier::verifyModuleIR(fn, error)) {
+        return fail(label, "the fixture is refused before optimization: " + error);
+    }
+    QoreIROptimizationStats stats;
+    qore_ir_optimize(fn, &stats);
+    if ((pass == LiteralPass::Query && stats.scalar_list_queries_folded != 1)
+            || (pass == LiteralPass::Fixed && stats.fixed_lists_scalarized != 1)
+            || (pass == LiteralPass::Load && stats.constant_containers_loaded != 1)) {
+        return fail(label, "the expected rewrite did not run");
+    }
+    if (!QoreIRVerifier::verify(fn, error) || !QoreIRVerifier::verifyModuleIR(fn, error)) {
+        return fail(label, "the function is refused after optimization: " + error);
+    }
+    // The remaining input from entry makes the phi redundant. The optimizer erases it and rewrites the return.
+    auto* ret = qore_ir_inst_cast<const QoreIRReturnInstruction*>(handler->instructions.back().get());
+    if (!ret || !ret->has_value || ret->value.id != zero.id) {
+        return fail(label, "the handler should return the incoming value from entry");
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     // the signal thread must stay disabled for valgrind, just as for qore -b
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
     bool ok = check(true);
     ok = check(false) && ok;
+    ok = checkLiteral(LiteralPass::Fixed, "fixed aggregate") && ok;
+    ok = checkLiteral(LiteralPass::Query, "list query") && ok;
+    ok = checkLiteral(LiteralPass::Load, "constant load") && ok;
     qore_cleanup();
     if (!ok) {
         fprintf(stderr, "FAIL\n");

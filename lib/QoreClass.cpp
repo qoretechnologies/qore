@@ -20280,8 +20280,18 @@ bool UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self,
     // there can only be max 1 param
     assert(signature.numParams() <= 1);
 
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-    args->push(old->refSelf(), nullptr);
+    // A previous base copy can leave the next allocation to fail. Do not let a bad_alloc escape into
+    // native code or install a partial argument list. The raising push releases its reference on failure.
+    ReferenceHolder<QoreListNode> args(xsink);
+    try {
+        args = new QoreListNode(autoTypeInfo);
+        if (qore_list_private::pushCanonicalRaising(**args, old->refSelf(), xsink)) {
+            return;
+        }
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the argument of a copy method");
+        return;
+    }
     ceh.setArgs(args.release());
 
     UserVariantExecHelper uveh(this, &ceh, xsink);

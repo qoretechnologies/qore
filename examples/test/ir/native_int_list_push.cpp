@@ -27,8 +27,8 @@ static void check() {
             QoreListNode* ptr = new QoreListNode(bigIntTypeInfo);
             ReferenceHolder<QoreListNode> list(ptr, &xsink);
             uint64_t list_bits = QoreValue(ptr).rawBits();
-            assert(qore_rt_list_push_int_in_place_unchecked_v1(list_bits, value) == list_bits);
-            assert(qore_rt_list_push_int_in_place_unchecked_v1(list_bits, value) == list_bits);
+            assert(qore_rt_list_push_int_in_place_unchecked_v2(list_bits, value, &xsink) == list_bits);
+            assert(qore_rt_list_push_int_in_place_unchecked_v2(list_bits, value, &xsink) == list_bits);
             assert(!xsink && ptr->reference_count() == 1 && ptr->size() == 2);
             assert(ptr->retrieveEntry(0).getAsBigInt() == value);
             assert(ptr->retrieveEntry(1).getAsBigInt() == value);

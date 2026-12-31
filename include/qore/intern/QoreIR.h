@@ -1987,6 +1987,12 @@ public:
     QoreIRBasicBlock* exception_target = nullptr;
     // For list/hash creation instructions; for CheckReturnValue, the declared return type
     const QoreTypeInfo* element_type = nullptr;
+    // Transient proof for literal elimination only. A surviving instruction still needs its handler.
+    bool literal_allocation_only = false;
+    bool hasNonAllocationHandler() const {
+        return exception_target && !literal_allocation_only
+            && opcode != QoreIROpcode::ConstString && opcode != QoreIROpcode::ConstDate;
+    }
     bool list_push_in_place = false;  // Transient: assigned local list can be mutated without a store-back
     bool list_push_local_cow = false;  // Transient: paired local push can run CoW after compiler refs are cleared
     bool string_append_in_place = false;  // Transient: uniquely owned local string can be mutated without store-back
@@ -3876,8 +3882,11 @@ enum class QoreIRBackgroundKind : uint8_t {
 /** Defined where LocalVar is complete, so that QoreIR.h does not need its definition.
 */
 struct QoreIROwnedLocalVarDeleter {
-    DLLLOCAL void operator()(LocalVar* lv) const;
+    void operator()(LocalVar* lv) const;
 };
+
+//! Creates a compiler-owned local without requiring the definition of LocalVar at the call site
+std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> qore_ir_make_local(const char* name, const QoreTypeInfo* ti);
 
 //! Native background-call instruction metadata.
 /** With QoreIRBackgroundKind::Helper, the expression given to \c background is evaluated in the new thread by

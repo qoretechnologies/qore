@@ -5140,9 +5140,9 @@ bool QoreIRLowering::lowerAssertStatement(const AssertStatement* assert_stmt, st
     QoreValue cond = assert_stmt->getCondition();
     if (!cond) {
         // No condition — unconditional assert failure (rare, but handle it)
-        QoreIRValue err = builder.createConstString("ASSERTION-ERROR", stmt->loc)->result;
-        QoreIRValue msg = builder.createConstString("assertion failed", stmt->loc)->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
+        QoreIRValue err = withExceptionTarget(builder.createConstString("ASSERTION-ERROR", stmt->loc))->result;
+        QoreIRValue msg = withExceptionTarget(builder.createConstString("assertion failed", stmt->loc))->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stmt->loc))->result;
         QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
         builder.createThrow(throw_list, handler, stmt->loc);
         return true;
@@ -5161,7 +5161,7 @@ bool QoreIRLowering::lowerAssertStatement(const AssertStatement* assert_stmt, st
 
     // Failure path: construct and throw ASSERTION-ERROR
     builder.setBlock(fail_block);
-    QoreIRValue err = builder.createConstString("ASSERTION-ERROR", stmt->loc)->result;
+    QoreIRValue err = withExceptionTarget(builder.createConstString("ASSERTION-ERROR", stmt->loc))->result;
     QoreValue message = assert_stmt->getMessage();
     QoreIRValue msg;
     if (message && !message.isNothing()) {
@@ -5196,9 +5196,9 @@ bool QoreIRLowering::lowerAssertStatement(const AssertStatement* assert_stmt, st
             msg = sprintf_inst->result;
         }
     } else {
-        msg = builder.createConstString("assertion failed", stmt->loc)->result;
+        msg = withExceptionTarget(builder.createConstString("assertion failed", stmt->loc))->result;
     }
-    QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
+    QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stmt->loc))->result;
     // the catch blocks that the exception leaves are closed on their exception paths (see the catch exit block
     // of the try statement, #5968), except an innermost one without an exit block, which is closed here
     emitCatchCloseForThrow(stmt->loc);
@@ -11680,11 +11680,9 @@ bool QoreIRLowering::constantContainerLoadsByReference(const QoreValue& expr) co
     return i != constant_reverse_map->end() && !i->second.deferred_init;
 }
 
-//! Returns true if building a list or hash literal can raise an exception
-/** The construction (MakeList, MakeHash, MakeHashConstKeys) checks each value against the declared element type of
-    a typed literal, and checks for cancellation every 100 entries.  An instruction that can raise needs the active
-    exception handler, or the exception escapes an enclosing try block in the same function; one that cannot raise is
-    given none, which keeps the literal available to the optimizations of fixed aggregates.
+//! Returns true when the literal can raise for a reason other than allocation
+/** An optimizer can eliminate the allocation but must preserve element checks and cancellation points.
+    A literal that remains in the code always takes the active handler on failure.
 
     @param ti the literal's type, nullptr if it has none
     @param hash true for a hash literal, false for a list
@@ -11699,7 +11697,9 @@ static bool qoreIrContainerLiteralMayRaise(const QoreTypeInfo* ti, bool hash, si
     if (!ti) {
         return false;
     }
-    if (qore_type_contains_type_parameter(ti)) {
+    // A class or hashdecl has its own checks even when it has no unique container element type.
+    if (qore_type_contains_type_parameter(ti) || QoreTypeInfo::getUniqueReturnClass(ti)
+            || QoreTypeInfo::getUniqueReturnHashDecl(ti)) {
         return true;
     }
     const QoreTypeInfo* vt = hash ? QoreTypeInfo::getUniqueReturnComplexHash(ti)
@@ -11790,11 +11790,9 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             }
             // Extract complexTypeInfo from constant list
             const QoreTypeInfo* cti = qore_list_private::get(*list)->complexTypeInfo;
-            auto* inst = builder.createMakeList(values, nullptr, cti);
-            if (qoreIrContainerLiteralMayRaise(cti, false, list->size(),
-                    [list](size_t i) { return list->retrieveEntry(i); })) {
-                inst->exception_target = getCurrentExceptionTarget();
-            }
+            auto* inst = withExceptionTarget(builder.createMakeList(values, nullptr, cti));
+            inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, false, list->size(),
+                    [list](size_t i) { return list->retrieveEntry(i); });
             if (loadable_container) {
                 static_cast<QoreIRMakeListInstruction*>(inst)->rebuilt_constant.set(expr);
             }
@@ -11812,7 +11810,7 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             while (it.next()) {
                 const char* key = it.getKey();
                 if (QCS_DEFAULT == QCS_UTF8) {
-                    values.push_back(builder.createConstString(key ? key : "")->result);
+                    values.push_back(withExceptionTarget(builder.createConstString(key ? key : ""))->result);
                 } else {
                     // Hash keys are stored in the process encoding.
                     ValueHolder key_value(QoreValue::makeStringValue(key), nullptr);
@@ -11839,10 +11837,9 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             while (entry_it.next()) {
                 entries.push_back(entry_it.get());
             }
-            if (qoreIrContainerLiteralMayRaise(cti, true, entries.size(),
-                    [&entries](size_t i) { return entries[i]; })) {
-                inst->exception_target = getCurrentExceptionTarget();
-            }
+            withExceptionTarget(inst);
+            inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, true, entries.size(),
+                    [&entries](size_t i) { return entries[i]; });
             if (loadable_container) {
                 static_cast<QoreIRMakeHashInstruction*>(inst)->rebuilt_constant.set(expr);
             }
@@ -11856,7 +11853,7 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             return builder.createLoadConstant(nullptr, expr, nullptr)->result;
         }
         const char* buf = str->getBuffer();
-        return builder.createConstString(std::string(buf ? buf : "", str->size()))->result;
+        return withExceptionTarget(builder.createConstString(std::string(buf ? buf : "", str->size())))->result;
     }
     if (expr.getType() == NT_DATE && !expr.needsEval()) {
         const DateTimeNode* dt = expr.get<const DateTimeNode>();
@@ -11873,7 +11870,7 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             }
         }
         int64_t micros = is_relative ? dt->getRelativeMicroseconds() : dt->getEpochMicrosecondsUTC();
-        auto* inst = builder.createConstDate(micros, is_relative);
+        auto* inst = withExceptionTarget(builder.createConstDate(micros, is_relative));
         if (!is_relative) {
             // Preserve the original timezone for absolute dates so UTC "Z"
             // dates are reconstructed with UTC zone, not the current local zone
@@ -18184,9 +18181,7 @@ LocalVar* QoreIRLowering::backgroundLeafParam(const QoreValue& expr, const QoreT
     // shadows or is shadowed by a variable of the code
     std::string name = "%background_" + std::to_string(bg_helper_index) + "_"
         + std::to_string(bg_helper->leaves.size());
-    std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> param(new LocalVar(name.c_str(),
-        type_info ? type_info : autoTypeInfo));
-    bg_helper->params.push_back(std::move(param));
+    bg_helper->params.push_back(qore_ir_make_local(name.c_str(), type_info ? type_info : autoTypeInfo));
     bg_helper->leaves.push_back(expr);
     return bg_helper->params.back().get();
 }
@@ -18556,9 +18551,9 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
             entries.push_back(entry_it.get());
         }
         auto* inst = builder.createMakeHashConstKeys(std::move(keys), values, nullptr, cti);
-        if (qoreIrContainerLiteralMayRaise(cti, true, entries.size(), [&entries](size_t i) { return entries[i]; })) {
-            inst->exception_target = getCurrentExceptionTarget();
-        }
+        withExceptionTarget(inst);
+        inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, true, entries.size(),
+                [&entries](size_t i) { return entries[i]; });
         return inst->result;
     }
 
@@ -18577,11 +18572,9 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
         if (cti == autoListTypeInfo) {
             cti = nullptr;
         }
-        auto* inst = builder.createMakeList(values, nullptr, cti);
-        if (qoreIrContainerLiteralMayRaise(cti, false, list->size(),
-                [list](size_t i) { return list->retrieveEntry(i); })) {
-            inst->exception_target = getCurrentExceptionTarget();
-        }
+        auto* inst = withExceptionTarget(builder.createMakeList(values, nullptr, cti));
+        inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, false, list->size(),
+                [list](size_t i) { return list->retrieveEntry(i); });
         return inst->result;
     }
 
@@ -18681,10 +18674,9 @@ QoreIRValue QoreIRLowering::lowerParseHash(const QoreValue& expr, std::string& e
             value_operands.push_back(value);
         }
         auto* inst = builder.createMakeHashConstKeys(std::move(const_keys), value_operands, hash->loc, parse_ti);
-        if (qoreIrContainerLiteralMayRaise(parse_ti, true, values_vec.size(),
-                [&values_vec](size_t i) { return values_vec[i]; })) {
-            inst->exception_target = getCurrentExceptionTarget();
-        }
+        withExceptionTarget(inst);
+        inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(parse_ti, true, values_vec.size(),
+                [&values_vec](size_t i) { return values_vec[i]; });
         QoreIRValue result = inst->result;
         releaseContainerElementTemps(value_operands, [&values_vec](size_t i) { return values_vec[i]; }, hash->loc);
         return result;
@@ -18941,10 +18933,9 @@ QoreIRValue QoreIRLowering::lowerParseList(const QoreValue& expr, std::string& e
             }
         }
     }
-    auto* inst = builder.createMakeList(values, list->loc, parse_ti);
-    if (qoreIrContainerLiteralMayRaise(parse_ti, false, list->size(), [list](size_t i) { return list->get(i); })) {
-        inst->exception_target = getCurrentExceptionTarget();
-    }
+    auto* inst = withExceptionTarget(builder.createMakeList(values, list->loc, parse_ti));
+    inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(parse_ti, false, list->size(),
+            [list](size_t i) { return list->get(i); });
     QoreIRValue result = inst->result;
     releaseContainerElementTemps(values, [list](size_t i) { return list->get(i); }, list->loc);
     return result;
@@ -19225,7 +19216,8 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                     if (!separator.isValid()) {
                         return QoreIRValue();
                     }
-                    QoreIRValue literal = builder.createConstString(format.literal, op->loc)->result;
+                    QoreIRValue literal = withExceptionTarget(
+                        builder.createConstString(format.literal, op->loc))->result;
                     QoreIRValue metadata = builder.createConstInt(format.metadata, op->loc)->result;
                     QoreIRValue result = lowerExprOpOrInvoke(QoreIROpcode::ListIntSprintfJoin,
                         expr, {separator, source, literal, metadata}, op->loc, error);
@@ -19394,7 +19386,7 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
         // (qore#8419): the code is read before the arguments, and the call is made with it if there is one
         QoreIRValue pinned;
         if (!m->isPseudo() && !m->getMethod() && callArgsMayHaveSideEffects(m->getParseArgs(), m->getArgs())) {
-            QoreIRValue name_val = builder.createConstString(m->getName(), op->loc)->result;
+            QoreIRValue name_val = withExceptionTarget(builder.createConstString(m->getName(), op->loc))->result;
             pinned = lowerExprOpOrInvokeNoGuard(QoreIROpcode::PinMemberCallTarget, expr, {base_val, name_val},
                 op->loc, error);
             if (!pinned.isValid()) {
@@ -19445,7 +19437,11 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                         recognized_conversion = false;
                     }
                     if (recognized_conversion) {
-                        QoreIRValue result = builder.createUnaryOp(conversion_op, base_val, op->loc)->result;
+                        auto* conversion = builder.createUnaryOp(conversion_op, base_val, op->loc);
+                        if (conversion_op == QoreIROpcode::ToString) {
+                            withExceptionTarget(conversion);
+                        }
+                        QoreIRValue result = conversion->result;
                         never_nothing_values.insert(result.id);
                         return result;
                     }
@@ -20704,9 +20700,12 @@ QoreIRValue QoreIRLowering::lowerBuiltinTypeConversion(const QoreValue& expr, st
         never_nothing_values.insert(inst->result.id);
         return inst->result;
     }
-    // These conversions never throw; always emit as plain ExprOps, not Invoke.
-    // The argument's call (if any) is already lowered as Invoke by lowerCallArgs.
-    QoreIRValue result = builder.createExprOp(opcode, expr, operands, call->loc)->result;
+    // A conversion to a string can fail to allocate its result even for a known argument type.
+    auto* conversion = builder.createExprOp(opcode, expr, operands, call->loc);
+    if (opcode == QoreIROpcode::ToString) {
+        withExceptionTarget(conversion);
+    }
+    QoreIRValue result = conversion->result;
     never_nothing_values.insert(result.id);
     // the argument is released when the conversion returns, as the argument of a call is (a temporary, or a value
     // that a read of a variable gave a reference of its own to; a value borrowed from a variable has no cleanup), see
@@ -21509,10 +21508,11 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
                 if (!value.isValid()) {
                     return QoreIRValue();
                 }
-                QoreIRValue literal = builder.createConstString(format.literal, call->loc)->result;
+                QoreIRValue literal = withExceptionTarget(builder.createConstString(format.literal, call->loc))->result;
                 QoreIRValue metadata = builder.createConstInt(format.metadata, call->loc)->result;
                 auto* inst = builder.createTernaryOp(QoreIROpcode::SprintfIntFixed,
                     literal, value, metadata, call->loc);
+                withExceptionTarget(inst);
                 never_nothing_values.insert(inst->result.id);
                 return inst->result;
             }
@@ -27241,8 +27241,8 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             selected_output_index = builder.createBinaryOp(QoreIROpcode::AddInt,
                 output_index, one, select->loc)->result;
         } else {
-            auto* append_inst = builder.createListAppend(result_list, element_val,
-                select->loc);
+            auto* append_inst = withExceptionTarget(builder.createListAppend(result_list, element_val,
+                select->loc));
             if (elem_is_string) {
                 append_inst->element_type = elem_type;
             }
@@ -27468,7 +27468,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
     // Append block: add element to result list
     builder.setBlock(append_block);
-    builder.createListAppend(result_list, element_val, select->loc);
+    withExceptionTarget(builder.createListAppend(result_list, element_val, select->loc));
     builder.createBranch(cont_block, select->loc);
 
     // Continue block: increment index and loop back
@@ -30516,14 +30516,15 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
 
     // the message is the AST interpreter's (QoreStreamingOperatorNode::getFunctionalIteratorImpl())
     auto emit_negative_limit_throw = [&](const char* name, QoreIRValue limit, const QoreProgramLocation* stage_loc) {
-        QoreIRValue err = builder.createConstString("STREAMING-OPERATOR-ERROR", stage_loc)->result;
-        QoreIRValue msg_prefix = builder.createConstString(
-            std::string(name) + " operator expression requires a non-negative count, got ", stage_loc)->result;
+        QoreIRValue err = withExceptionTarget(builder.createConstString("STREAMING-OPERATOR-ERROR", stage_loc))->result;
+        QoreIRValue msg_prefix = withExceptionTarget(builder.createConstString(
+            std::string(name) + " operator expression requires a non-negative count, got ", stage_loc))->result;
         // the count as an integer, as the AST interpreter formats it (getAsBigInt())
         QoreIRValue limit_int = builder.createUnaryOp(QoreIROpcode::ToInt, limit, stage_loc)->result;
-        QoreIRValue limit_str = builder.createUnaryOp(QoreIROpcode::ToString, limit_int, stage_loc)->result;
+        QoreIRValue limit_str = withExceptionTarget(
+            builder.createUnaryOp(QoreIROpcode::ToString, limit_int, stage_loc))->result;
         QoreIRValue msg = builder.createBinaryOp(QoreIROpcode::AddString, msg_prefix, limit_str, stage_loc)->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, stage_loc)->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stage_loc))->result;
         // the iterator and the base source are released before the exception leaves the pipeline, as in
         // lowerStreamingNative()
         builder.createIteratorRelease(iter_val, stage_loc);
@@ -31262,7 +31263,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                 // No common type is needed, so do not carry the fold state across iterations (qore#10175).
                 withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
             } else {
-                builder.createListAppend(result_list, element_val, loc);
+                withExceptionTarget(builder.createListAppend(result_list, element_val, loc));
             }
             add_continue(state, loc);
         }
@@ -32264,14 +32265,15 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
 
     // the message is the AST interpreter's (QoreStreamingOperatorNode::getFunctionalIteratorImpl())
     auto emit_negative_limit_throw = [&](const char* name, QoreIRValue limit, const QoreProgramLocation* stage_loc) {
-        QoreIRValue err = builder.createConstString("STREAMING-OPERATOR-ERROR", stage_loc)->result;
-        QoreIRValue msg_prefix = builder.createConstString(
-            std::string(name) + " operator expression requires a non-negative count, got ", stage_loc)->result;
+        QoreIRValue err = withExceptionTarget(builder.createConstString("STREAMING-OPERATOR-ERROR", stage_loc))->result;
+        QoreIRValue msg_prefix = withExceptionTarget(builder.createConstString(
+            std::string(name) + " operator expression requires a non-negative count, got ", stage_loc))->result;
         // the count as an integer, as the AST interpreter formats it (getAsBigInt())
         QoreIRValue limit_int = builder.createUnaryOp(QoreIROpcode::ToInt, limit, stage_loc)->result;
-        QoreIRValue limit_str = builder.createUnaryOp(QoreIROpcode::ToString, limit_int, stage_loc)->result;
+        QoreIRValue limit_str = withExceptionTarget(
+            builder.createUnaryOp(QoreIROpcode::ToString, limit_int, stage_loc))->result;
         QoreIRValue msg = builder.createBinaryOp(QoreIROpcode::AddString, msg_prefix, limit_str, stage_loc)->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, stage_loc)->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stage_loc))->result;
         QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
         builder.createThrow(throw_list, handler, stage_loc);
     };
@@ -33185,14 +33187,15 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
 
     // the message is the AST interpreter's (QoreStreamingOperatorNode::getFunctionalIteratorImpl())
     auto emit_negative_limit_throw = [&](const char* name, QoreIRValue limit) {
-        QoreIRValue err = builder.createConstString("STREAMING-OPERATOR-ERROR", loc)->result;
-        QoreIRValue msg_prefix = builder.createConstString(
-            std::string(name) + " operator expression requires a non-negative count, got ", loc)->result;
+        QoreIRValue err = withExceptionTarget(builder.createConstString("STREAMING-OPERATOR-ERROR", loc))->result;
+        QoreIRValue msg_prefix = withExceptionTarget(builder.createConstString(
+            std::string(name) + " operator expression requires a non-negative count, got ", loc))->result;
         // the count as an integer, as the AST interpreter formats it (getAsBigInt())
         QoreIRValue limit_int = builder.createUnaryOp(QoreIROpcode::ToInt, limit, loc)->result;
-        QoreIRValue limit_str = builder.createUnaryOp(QoreIROpcode::ToString, limit_int, loc)->result;
+        QoreIRValue limit_str = withExceptionTarget(
+            builder.createUnaryOp(QoreIROpcode::ToString, limit_int, loc))->result;
         QoreIRValue msg = builder.createBinaryOp(QoreIROpcode::AddString, msg_prefix, limit_str, loc)->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, loc)->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, loc))->result;
         // the AST interpreter raises the error when it creates the operator's functional iterator, which releases the
         // source first: the iterator and the source are released before the exception leaves the operator, also when
         // it leaves the function, whose exit releases the values of the enclosing code in its own order
@@ -33517,7 +33520,7 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
         // (qore#10175)
         withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
     } else {
-        builder.createListAppend(result_list, element_val, loc);
+        withExceptionTarget(builder.createListAppend(result_list, element_val, loc));
     }
     if (is_drop) {
         builder.createBranch(cont_block, loc);
