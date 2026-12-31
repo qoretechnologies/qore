@@ -530,6 +530,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/HttpServer/HttpServerRestrictedListenerAddress.qtest",
                                  "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest",
                                  "examples/test/qlib/ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest",
+                                 "examples/test/qore/debug/QdbgClientOptions.qtest",
                                  "examples/test/qore/misc/dgc-deleted-member-orphans.qtest"]),
                          sorted(non_harness_children))
 
