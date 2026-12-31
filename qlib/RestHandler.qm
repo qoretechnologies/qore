@@ -585,6 +585,9 @@ Content-Length: 16
     @section rh_1_31 RestHandler v1.31
     - a REST class gets the same socket whether it is registered at the handler or chosen during the request (see
       @ref rest_context_argument)
+    - the \c DISPATCH-ERROR message for a method that is not implemented logs only bounded, individually masked
+      top-level argument names (masking parameters without a name under \c mask-all), never their values, and does not
+      use @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()"
 
     @section rh_1_30 RestHandler v1.30
     - the handling of a request is split into several methods; its behaviour is the same
@@ -669,10 +672,11 @@ Content-Length: 16
       logger and asks this method for messages of its own must reimplement it, \c logDebug() or \c logArgs()
 
     @section rh_1_12_1 RestHandler v1.12.1
-    - the text of request arguments in log messages has a bounded size (see
+    - the text of request arguments in debug log messages has a bounded size (see
       @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()"); the message for
       a method that is not implemented is made only if errors are logged
-      (@ref RestHandler::RestHandler::isLogErrorEnabled() "RestHandler::isLogErrorEnabled()")
+      (@ref RestHandler::RestHandler::isLogErrorEnabled() "RestHandler::isLogErrorEnabled()") (since v1.31 it logs
+      only bounded argument names, never values)
 
     @section rh_1_12 RestHandler v1.12
     - HTTP/2 and HTTP/3 requests carrying \c DataStream-Content-Type that target a REST method without a stream
@@ -2705,7 +2709,7 @@ public namespace RestHandler {
                     # log only argument names, never their values
                     bool log = rh.isLogErrorEnabled();
                     rh.logError("DISPATCH-ERROR: cannot dispatch to unimplemented method %y: class %y, args: %s: %s",
-                        mn, name(), log ? AbstractRestClass::getMaskedArgNamesLogString(rh, ah) : "<omitted>",
+                        mn, name(), log ? AbstractRestClass::getMaskedArgNamesLogString(rh, cx, ah) : "<omitted>",
                         log ? rh.maskData(get_exception_string(ex)) : log_get_masked_exception_code(ex));
                     # see if alternate methods would work
                     list<string> hl = ();
@@ -2749,24 +2753,43 @@ public namespace RestHandler {
             }
         }
 
+        #! returns True if the request context selects HttpQueryLogMasking::MaskAll (failing closed on invalid config)
+        private:internal static bool isMaskAllQueryMode(*hash<auto> cx) {
+            if (!exists cx.query_log_mask) {
+                return False;
+            }
+            try {
+                hash<auto> mask = cx.query_log_mask;
+                if (!exists mask.mode) {
+                    return False;
+                }
+                return cast<enum<HttpServer::HttpQueryLogMasking>>(string(mask.mode))
+                    == HttpServer::HttpQueryLogMasking::MaskAll;
+            } catch () {
+                return True;
+            }
+        }
+
         #! returns a bounded, masked log string listing only top-level argument names, never their values
-        private:internal static string getMaskedArgNamesLogString(RestHandler rh, *hash<auto> ah) {
+        private:internal static string getMaskedArgNamesLogString(RestHandler rh, *hash<auto> cx, *hash<auto> ah) {
             try {
                 if (!ah) {
                     return "[]";
                 }
+                bool mask_all = AbstractRestClass::isMaskAllQueryMode(cx);
                 int max_parts = 256;
                 int remaining_size = 16384;
                 list<string> out = ();
                 bool cut = False;
                 int total = ah.size();
                 int count = 0;
-                foreach string k in (ah.keyIterator()) {
+                foreach hash<auto> i in (ah.pairIterator()) {
                     if (count >= max_parts) {
                         cut = True;
                         push out, sprintf("<omitted: %d arg names>", total - count);
                         break;
                     }
+                    string k = i.key;
                     int len = k.size();
                     if (len > remaining_size) {
                         cut = True;
@@ -2778,6 +2801,10 @@ public namespace RestHandler {
                     }
                     ++count;
                     remaining_size -= len;
+                    if (mask_all && i.value === True) {
+                        push out, "<masked>";
+                        continue;
+                    }
                     if (!k.isEncodingValid()) {
                         push out, sprintf("<masked: invalid key %d>", count - 1);
                         continue;
