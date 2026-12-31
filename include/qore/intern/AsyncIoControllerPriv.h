@@ -2626,6 +2626,8 @@ private:
         uint64_t continue_poll_op_id = 0;
         std::string sock_hash;          //!< For WakeSocket/CancelSocket/CloseSocket: socket hash
         AbstractPollableIoObjectBase* close_sock = nullptr; //!< For CloseSocket: referenced I/O object
+        //! For CloseSocket without a completion: the context that the reference to close_sock is released with
+        AsyncIoSandboxContext close_ctx;
         bool submit_replace = false;    //!< For SubmitOp: replace existing operation with same key
 
         //! Per-thread submit_seq snapshot at push time (post-bump under m).
@@ -4194,8 +4196,11 @@ public:
     /** The last reference to a socket releases its event queue, which can hold objects with destructors.
 
         @param sock the pollable I/O object, whose reference is released
+        @param ctx the context that the release runs with on another thread; nullptr for that of the submitter of the
+        operation that the I/O thread works for
     */
-    DLLLOCAL static void releasePollable(AbstractPollableIoObjectBase* sock, ExceptionSink* xsink);
+    DLLLOCAL static void releasePollable(AbstractPollableIoObjectBase* sock, ExceptionSink* xsink,
+        const AsyncIoSandboxContext* ctx = nullptr);
 
 private:
     //! Releases a reference to a C++ poll operation as releasePollable() releases one to a pollable I/O object
@@ -4206,7 +4211,10 @@ private:
     DLLLOCAL static void releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink);
 
     //! Hands the last reference to private data to a worker of the calling I/O thread's controller
-    DLLLOCAL static void releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink);
+    /** @param ctx as with releasePollable()
+    */
+    DLLLOCAL static void releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink,
+        const AsyncIoSandboxContext* ctx = nullptr);
 
     //! Releases the values of a step that no operation uses, off the I/O thread
     /** @param poll_info the poll info of the step (referenced) or nullptr; set to nullptr
@@ -4491,6 +4499,15 @@ public:
 
     //! Debug-only: returns how many times stop() took the dispatcher while another thread's cancelByProgram() ran
     DLLLOCAL static int64 dbgStopDetachedDuringCancel();
+
+    //! Debug-only: the next step of \a op on the I/O thread drops the last reference to \a sock before it starts
+    /** @param op the operation, compared by address only
+        @param sock a socket that nothing else uses, whose reference is taken over if the call returns true
+        @param close true: the step closes the socket first, so that the queued close has the last reference
+
+        @return false if another drop is waiting for its step
+    */
+    DLLLOCAL static bool dbgDropSocketInStep(const SocketPollOperationBase* op, QoreSocketObject* sock, bool close);
 
     //! Debug-only: returns the number of calls of callAbort() in this process
     DLLLOCAL static int64 dbgAbortCalls();
@@ -4907,6 +4924,10 @@ private:
 
     DLLLOCAL int closeSocketOnController(AbstractPollableIoObjectBase* sock,
         const std::string& sock_hash, ExceptionSink* xsink);
+#ifdef DEBUG
+    //! does what dbgDropSocketInStep() asked for if \a op is its operation
+    DLLLOCAL void dbgRunStepSocketDrop(const SocketPollOperationBase* op);
+#endif
 
     //! Wake late submissions after descriptor close removes kernel readiness registration
     /** Called without m held, after closeIo(). The current I/O context is updated

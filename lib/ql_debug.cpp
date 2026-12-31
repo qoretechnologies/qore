@@ -38662,6 +38662,40 @@ static QoreValue f_dbg_async_io_hold_io_commands(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! Debug-only: the next step of an operation on the async I/O thread drops the last reference to a new socket
+/** The socket has the event queue @a queue with @a arg as its argument, which are released with the socket.
+
+    @param op a C++ poll operation (@c SocketPollOperationBase) that has not been submitted yet
+    @param queue the event queue
+    @param arg the argument of the event queue
+    @param close True: the step closes the socket first, so that the queued close has the last reference
+*/
+static QoreValue f_dbg_async_io_drop_socket_in_step(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<SocketPollOperationBase> op(static_cast<SocketPollOperationBase*>(
+        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATIONBASE, xsink)), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Queue> queue(static_cast<Queue*>(
+        get_param_value(params, 1).get<QoreObject>()->getReferencedPrivateData(CID_QUEUE, xsink)), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSocketObject> sock(new QoreSocketObject, xsink);
+    sock->setEventQueue(xsink, queue.release(), get_param_value(params, 2).refSelf(), false);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (!AsyncIoControllerPriv::dbgDropSocketInStep(*op, *sock, get_param_value(params, 3).getAsBool())) {
+        xsink->raiseException("DEBUG-ERROR", "another socket is waiting for its step");
+        return QoreValue();
+    }
+    sock.release();
+    return QoreValue();
+}
+
 //! Debug-only: waits until the first I/O thread is held before its command queue; False if the wait timed out
 static QoreValue f_dbg_async_io_wait_io_commands_held(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -70444,6 +70478,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_hold_io_commands", f_dbg_async_io_hold_io_commands,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_async_io_drop_socket_in_step", f_dbg_async_io_drop_socket_in_step,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "op",
+        QC_QUEUE->getTypeInfo(), QORE_PARAM_NO_ARG, "queue", autoTypeInfo, QORE_PARAM_NO_ARG, "arg", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "close");
     qns.addBuiltinVariant("dbg_async_io_wait_io_commands_held", f_dbg_async_io_wait_io_commands_held,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_cancel_owner_on_io_thread", f_dbg_async_io_cancel_owner_on_io_thread,

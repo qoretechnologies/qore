@@ -63,7 +63,10 @@ an object that was deleted meanwhile (`releaseObject()`, `releaseStepResult()`, 
 `releasePollOperation()`).  To save the worker, `releaseObject()` and the last two release a reference at once if it
 is not the last one; for an object only `RObject::tryDerefNotLast()` can tell, as an object in a cycle can be
 destroyed by the release of any reference.  Without memory for the hand-over a reference is left unreleased on
-purpose: released on the I/O thread, it could run a destructor there, which can block every operation of the thread.  A
+purpose: released on the I/O thread, it could run a destructor there, which can block every operation of the thread.
+The release runs with the context of the submitter of the operation: its C++ code has no sandbox context on the I/O
+thread, so `AsyncIoWorkScope` names the operation while its code runs, and a `CloseSocket` command that nobody waits for
+carries the context of the operation that queued it.  A
 release item is not owner-tracked, so no owner
 barrier waits for or discards it; it is released on the calling thread only when the dispatcher is stopping (after
 the I/O threads have exited) or the objects' program is shutting down.  Builtin objects whose destruction is pure

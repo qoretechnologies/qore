@@ -388,6 +388,46 @@ static thread_local const AsyncIoControllerPriv* current_io_controller = nullptr
 //! caller.
 static thread_local bool inside_continue_poll_batch = false;
 
+namespace {
+//! Sets the operation that the async I/O thread works for while it runs C++ code of the operation
+/** No sandbox context is applied there, as no Qore code runs.  The exceptions are raised for the submitter of the
+    operation (qore#7232), and what the code gives up is released for the submitter: see getContext().
+*/
+class AsyncIoWorkScope {
+public:
+    //! \a ctx is the context of the operation's submitter; it is kept, as the code can end its own operation
+    explicit AsyncIoWorkScope(const AsyncIoSandboxContext& ctx) : ctx(ctx),
+            origin(ctx && ctx->origin_sandboxed, ctx ? ctx->origin_pgm_id : 0), previous(current) {
+        current = this;
+    }
+
+    ~AsyncIoWorkScope() {
+        current = previous;
+    }
+
+    AsyncIoWorkScope(const AsyncIoWorkScope&) = delete;
+    AsyncIoWorkScope& operator=(const AsyncIoWorkScope&) = delete;
+
+    //! Returns the context that a reference is released with that the running code gives up
+    /** On an async I/O thread that of the submitter of the operation that it works for, else that of the code that runs
+
+        @throw std::bad_alloc no memory for the context of the running code
+    */
+    static AsyncIoSandboxContext getContext() {
+        return on_async_io_thread && current ? current->ctx : capture_async_io_sandbox_context();
+    }
+
+private:
+    const AsyncIoSandboxContext ctx;
+    QoreExceptionOriginScope origin;
+    const AsyncIoWorkScope* previous;
+
+    static thread_local constinit const AsyncIoWorkScope* current;
+};
+
+thread_local constinit const AsyncIoWorkScope* AsyncIoWorkScope::current = nullptr;
+}
+
 //! Owner of the poll op whose continuePoll() is currently executing on this
 //! (worker) thread, or empty when not inside a dispatched continuePoll().
 //! submit() captures this into the new op's inherited_owner so that
@@ -1001,7 +1041,7 @@ static void async_io_release_on_worker(T* op, T* AsyncIoDeferredRelease::* membe
             std::unique_ptr<AsyncIoDeferredRelease> refs(new AsyncIoDeferredRelease);
             refs.get()->*member = op;
             // no context of the operation is at hand here: that of the code that drops the last reference
-            refs->setSubmitter(capture_async_io_sandbox_context());
+            refs->setSubmitter(AsyncIoWorkScope::getContext());
             ctrl->dispatchDeferredRelease(refs.release());
             op = nullptr;
         }
@@ -2584,6 +2624,34 @@ static std::atomic<int64> dbg_quit_batch_attaches{0};
 //! see dbgStopDetachedDuringCancel()
 static std::atomic<int64> dbg_stop_detached_during_cancel{0};
 
+//! see dbgDropSocketInStep(): the operation, which gives the values below to its step, the socket, and if it is closed
+static std::atomic<const SocketPollOperationBase*> dbg_step_drop_op{nullptr};
+static QoreSocketObject* dbg_step_drop_sock = nullptr;
+static bool dbg_step_drop_close = false;
+
+bool AsyncIoControllerPriv::dbgDropSocketInStep(const SocketPollOperationBase* op, QoreSocketObject* sock, bool close) {
+    if (dbg_step_drop_op.load(std::memory_order_acquire)) {
+        return false;
+    }
+    dbg_step_drop_sock = sock;
+    dbg_step_drop_close = close;
+    dbg_step_drop_op.store(op, std::memory_order_release);
+    return true;
+}
+
+void AsyncIoControllerPriv::dbgRunStepSocketDrop(const SocketPollOperationBase* op) {
+    if (dbg_step_drop_op.load(std::memory_order_acquire) != op) {
+        return;
+    }
+    QoreSocketObject* sock = dbg_step_drop_sock;
+    ExceptionSink xsink;
+    if (dbg_step_drop_close) {
+        closeSocketOnController(sock, sock->getIoIdentityHash(), &xsink);
+    }
+    releasePollable(sock, &xsink);
+    dbg_step_drop_op.store(nullptr, std::memory_order_release);
+}
+
 int64 AsyncIoControllerPriv::dbgStopDetachedDuringCancel() {
     return dbg_stop_detached_during_cancel.load(std::memory_order_acquire);
 }
@@ -2711,7 +2779,8 @@ struct AsyncIoRefCount : public QoreReferenceCounter {
 };
 }
 
-void AsyncIoControllerPriv::releasePollable(AbstractPollableIoObjectBase* sock, ExceptionSink* xsink) {
+void AsyncIoControllerPriv::releasePollable(AbstractPollableIoObjectBase* sock, ExceptionSink* xsink,
+        const AsyncIoSandboxContext* ctx) {
     if (!on_async_io_thread) {
         sock->deref(xsink);
         return;
@@ -2721,7 +2790,7 @@ void AsyncIoControllerPriv::releasePollable(AbstractPollableIoObjectBase* sock, 
     }
     AsyncIoDeferredRelease refs;
     refs.sock = sock;
-    releasePrivateData(refs, xsink);
+    releasePrivateData(refs, xsink, ctx);
 }
 
 void AsyncIoControllerPriv::releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink) {
@@ -2737,13 +2806,15 @@ void AsyncIoControllerPriv::releasePollOperation(SocketPollOperationBase* spop, 
     releasePrivateData(refs, xsink);
 }
 
-void AsyncIoControllerPriv::releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink) {
+void AsyncIoControllerPriv::releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink,
+        const AsyncIoSandboxContext* ctx) {
     // the controller lives as long as its thread runs
     AsyncIoControllerPriv* ctrl = const_cast<AsyncIoControllerPriv*>(current_io_controller);
     assert(ctrl);
     try {
-        // the code whose step drops the last reference governs the release
-        refs.setSubmitter(capture_async_io_sandbox_context());
+        // the submitter of the operation whose step drops the last reference, or whose step queued the command that
+        // does, governs the release
+        refs.setSubmitter(ctx ? *ctx : AsyncIoWorkScope::getContext());
         ctrl->releaseOffIoThread(refs, xsink);
     } catch (const std::bad_alloc&) {
         // as in releaseObject()
@@ -3258,7 +3329,7 @@ void AsyncIoControllerPriv::cleanupAbandonedCommand(Command& cmd, ExceptionSink*
             // the socket is closed before its waiter is signaled, as when the command is processed
             if (cmd.close_sock) {
                 cmd.close_sock->closeIo(xsink);
-                releasePollable(cmd.close_sock, xsink);
+                releasePollable(cmd.close_sock, xsink, &cmd.close_ctx);
                 cmd.close_sock = nullptr;
             }
             AutoLocker al(m);
@@ -8377,6 +8448,9 @@ int AsyncIoControllerPriv::closeSocketOnController(AbstractPollableIoObjectBase*
         // queue same-thread closes behind the deferred cancel command, so the
         // current batch does not close fds while it still owns cached raw
         // operation pointers.
+        // Nobody waits for the close, so the command can hold the last reference to the socket: it is released for the
+        // submitter of the operation that closes the socket (with a completion, the waiting caller has a reference)
+        AsyncIoSandboxContext close_ctx = AsyncIoWorkScope::getContext();
         IoThreadContext* target = nullptr;
         bool do_direct_close = false;
         {
@@ -8413,6 +8487,7 @@ int AsyncIoControllerPriv::closeSocketOnController(AbstractPollableIoObjectBase*
                     cmd.sock_hash = sock_hash;
                     sock->ref();
                     cmd.close_sock = sock;
+                    cmd.close_ctx = std::move(close_ctx);
                     target->cmdq.push(std::move(cmd));
                     ++submit_seq;
                     ++target->submit_seq;
@@ -12188,10 +12263,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     SocketPollInfoLender lender(node->second.poll_info, xsink);
                     // the exceptions and errors of the step are raised for the operation's submitter, which no sandbox
                     // context on this thread records (qore#7232)
-                    const QoreSandboxContext* ctx = node->second.sandbox_ctx.get();
-                    QoreExceptionOriginScope origin(ctx && ctx->origin_sandboxed, ctx ? ctx->origin_pgm_id : 0);
+                    AsyncIoWorkScope origin(node->second.sandbox_ctx);
                     // the step boundary of every caller (qore#8298); a refused step is an outcome of this submission,
                     // not a step of the operation, which another caller can be driving
+#ifdef DEBUG
+                    dbgRunStepSocketDrop(op.spop_base);
+#endif
                     new_info = qore_socket_poll_op_continue(op.spop_base, &poll_xsink, &result.step_rejected);
                 }
 #ifdef DEBUG
@@ -12390,9 +12467,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
                     // the abort(), the completion and the result of the operation are raised for its submitter, as its
                     // steps are (qore#7286)
-                    const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
-                    QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
-                        origin_ctx ? origin_ctx->origin_pgm_id : 0);
+                    AsyncIoWorkScope origin(pinfo.sandbox_ctx);
                     if (result.timed_out) {
                         bool worker_abort = pinfo.has_qore_abort
                             || (pinfo.spop_base && pinfo.spop_base->needsWorkerDispatch());
@@ -14182,7 +14257,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     if (cmd.close_sock) {
                         cmd.close_sock->closeIo(xsink);
                         wakeSocketAfterClose(cmd.sock_hash, cmd.close_sock);
-                        releasePollable(cmd.close_sock, xsink);
+                        releasePollable(cmd.close_sock, xsink, &cmd.close_ctx);
                         cmd.close_sock = nullptr;
                     }
                     if (cmd.completion) {
@@ -14873,9 +14948,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             applyModuleCleanupWokenCompletion(pinfo);
 
                             // the completion and the result of the operation are raised for its submitter (qore#7286)
-                            const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
-                            QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
-                                origin_ctx ? origin_ctx->origin_pgm_id : 0);
+                            AsyncIoWorkScope origin(pinfo.sandbox_ctx);
                             bool handled = pinfo.spop_base
                                 ? pinfo.spop_base->handleCompletion(canceled, cmd.continue_poll_ex, xsink)
                                 : false;
@@ -15481,9 +15554,7 @@ bool AsyncIoControllerPriv::handBackDeferredCancel(PollInfo& pinfo, bool socket_
             // asynchronous work (qore#7027)
             ModuleCleanupAsyncCallbackHelper canceled_work(async_io_module_cleanup_canceled(pinfo.sandbox_ctx));
             // raised for the operation's submitter (qore#7286)
-            const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
-            QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
-                origin_ctx ? origin_ctx->origin_pgm_id : 0);
+            AsyncIoWorkScope origin(pinfo.sandbox_ctx);
             callAbort(pinfo.spop_obj, xsink);
             pinfo.abort_called = true;
             // the streams that the abort ended are told here, as doCancelIntern() does not call this abort (qore#7241)
@@ -15604,9 +15675,7 @@ void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink
         releaseHeldException(op_ex, pinfo.sandbox_ctx, xsink);
     }
     // the abort(), the completion and the result of the canceled operation are raised for its submitter (qore#7286)
-    const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
-    QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
-        origin_ctx ? origin_ctx->origin_pgm_id : 0);
+    AsyncIoWorkScope origin(pinfo.sandbox_ctx);
     // an operation that the module cleanup cancels (directly, or with a command that it created: see
     // Command::module_cleanup_delegate) is canceled for the cleanup: its abort(), its onComplete() and the release of
     // its references are work that the cleanup hands over, which can enter the Programs of the modules after the
