@@ -2967,10 +2967,7 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
     // the declarations that the derived types removed from the caches name are not freed while this thread reads
     // them (see qore_type_retire_epoch): the epoch is published before the purge and kept until they are orphaned
     // (issue #8442)
-    std::optional<QoreTypeEpochEntryHelper> epoch_entry;
-    if (orphan) {
-        epoch_entry.emplace();
-    }
+    QoreTypeEpochEntryHelper epoch_entry(orphan);
     std::vector<QoreTypeInfo*> retired;
     qore_purge_derived_types_intern(key, dead, orphan ? &retired : nullptr);
     // the retired derived types are not bound with the pending classes whose specs they copied (qore#7703)
@@ -3062,7 +3059,7 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
         qore_orphan_late_derived_types(late);
     }
     // the types are orphaned
-    epoch_entry.reset();
+    epoch_entry.leave();
     // issue #5765: the generic caches drop the entries made for the destroyed types; what they removed is released
     // after the registry's lock is released, as releasing it can purge types in turn
     if (!dead.empty()) {
