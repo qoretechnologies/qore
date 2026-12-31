@@ -491,6 +491,13 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     @section googlecloudstoragedataproviderrelnotes Release Notes
 
     @subsection googlecloudstoragedataproviderv1_7 GoogleCloudStorageDataProvider v1.7
+    - added @ref GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler
+      "GoogleCloudStorageFileLocationHandler" for streaming \c conn:// downloads (via
+      @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()") and 256 KiB-aligned
+      resumable uploads (refusing cross-origin session redirects); a transfer cut after the response headers are
+      received is raised to the reader rather than retried, \c max_response_body_size does not apply to streamed
+      downloads, and an open stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when
+      exhausted)
     - Requests to sign a URL stop at the first redirect.
     - Resumable uploads stop on a 308 with a Location header even when the response also acknowledges bytes.
 

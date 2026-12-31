@@ -128,6 +128,9 @@ printf("%d object(s)\n", resp.body.items.size());
     @section GoogleCloudStorageRestClientRelnotes Release Notes
 
     @subsection GoogleCloudStorageRestClientv1_4 GoogleCloudStorageRestClient v1.4
+    - @ref GoogleCloudStorageRestConnection now implements @ref ConnectionProvider::AbstractConnection::supportsFileLocations()
+      and @ref ConnectionProvider::AbstractConnection::getFileLocationHandler(), returning
+      \c GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler for streaming \c conn:// transfers
     - a connection's data provider uses the connection's CA certificates
 
     @subsection GoogleCloudStorageRestClientv1_3 GoogleCloudStorageRestClient v1.3
@@ -567,6 +570,21 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
 
     private setChildCapabilities() {
         children_can_support_apis = True;
+    }
+
+    #! Returns @ref True as Google Cloud Storage connections provide a native streaming file location handler
+    private bool supportsFileLocationsImpl() {
+        return True;
+    }
+
+    #! Returns a native file location handler supporting streaming reads and resumable uploads
+    private object getFileLocationHandlerImpl() {
+        AbstractConnection src = getLentTargetSource();
+        load_module("GoogleCloudStorageDataProvider");
+        hash<auto> supported = Class::forName("GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase")
+            .getConstant("ConstructorOptions").getValue();
+        return create_object("GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler",
+            src.getConnectionOptions(){keys supported} + {"restclient": getAsync(False)});
     }
 
     private GoogleCloudStorageRestClient getImpl(bool connect = True, *hash<auto> rtopts) {

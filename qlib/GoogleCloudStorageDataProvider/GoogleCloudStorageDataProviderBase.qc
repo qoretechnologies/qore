@@ -467,6 +467,37 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         }
     }
 
+    #! Makes a Google Cloud Storage request and returns the response body as an input stream
+    /** The response headers and status are checked before returning (so error responses still raise with the
+        enriched Google API error message and reason); the body is read incrementally as the stream is read.
+
+        @param method the HTTP method
+        @param path the URI path, with any object name already encoded
+        @param query optional query parameters, added to \a path url-encoded
+        @param body the pre-serialized request body, if any
+        @param hdr any additional headers
+
+        @return the response stream info
+    */
+    private hash<RestClientIo::RestInputStreamInfo> doGcsRequestStream(string method, string path,
+            *hash<auto> query, *data body, *hash<auto> hdr) {
+        string full_path = GoogleCloudStorageDataProviderBase::addQuery(path, query);
+        int retries = 0;
+        while (True) {
+            try {
+                if (isDebugEnabled()) {
+                    debug("GCS (stream) %s %y", method, http_mask_url(full_path));
+                }
+                return rest.restDoRawRequestInputStream(method, full_path, body, getGcsHeaders(hdr));
+            } catch (hash<ExceptionInfo> ex) {
+                if (retry(ex, \retries, method)) {
+                    continue;
+                }
+                rethrow ex.err, getApiErrorDesc(ex, full_path), ex.arg;
+            }
+        }
+    }
+
     #! Appends url-encoded query parameters to a path
     /** Values are encoded strictly, so an object name passed as the \c name parameter of an upload
         survives verbatim even when it contains \c "/", \c "+", \c "&" or a space.
