@@ -19,23 +19,18 @@
 /** The parser gives a local variable declared \c list<auto> or \c hash<auto> the type of the last value that it saw
     assigned, unless a closure captures it or a reference names it, and a typed code reference its declared return
     type; a loop can give the variable a value of another type, and so can other code the lvalue that a reference
-    names.  Compiled code takes the values as they are, except that a division is the int or float division in every
-    mode if the parser chose it.  The AST interpreter also compares values with the comparison that the parser chose,
-    so \c rows.q and \c references.q have an output of their own for each of the
-    two, ex: \c rows.ast.expected and \c rows.compiled.expected.  Beside each row that depends on such a type is its
-    twin, the same code with a type that the parser does not narrow, which gives the same output in every mode.
+    names.  Every mode takes the values as they are.  Beside each row that depends on such a type is its twin, the same
+    code with a type that the parser does not narrow, and each program has the same output in every mode.
 
     - \c rows.q: operators, the map operators and the statements that run code in another order than the parser
       reads it
-    - \c overload.q: calls of a function with several variants, the same output in every mode
-    - \c literal.q: hash literals, which have the type that the parser found, the same output in every mode
+    - \c overload.q: calls of a function with several variants
+    - \c literal.q: hash literals, which have the type that the parser found
     - \c references.q: values read through a variable of a reference type
-    - \c operators.q and \c operators-hash.q: + with lists and hashes, slices and the iterate operator, the same
-      output in every mode
+    - \c operators.q and \c operators-hash.q: + with lists and hashes, slices and the iterate operator
     - \c containers.q: arguments that are variables of the declared type of the parameter, a list or a hash with an
-      element type, with and without a value, the same output in every mode
-    - \c arguments.q: arguments whose element type a loop changes, which a parameter with an element type refuses, the
-      same output in every mode
+      element type, with and without a value
+    - \c arguments.q: arguments whose element type a loop changes, which a parameter with an element type refuses
 
     The programs are in \c declared-auto-types/.
 */
@@ -44,17 +39,9 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
         string qore_bin = TestInterpreter::qore_interpreter();
         string dir = get_script_dir() + "/declared-auto-types";
 
-        #! the output expected from the AST interpreter and from compiled code
-        const Programs = {
-            "rows": ("rows.ast.expected", "rows.compiled.expected"),
-            "overload": ("overload.expected", "overload.expected"),
-            "literal": ("literal.expected", "literal.expected"),
-            "references": ("references.ast.expected", "references.compiled.expected"),
-            "operators": ("operators.expected", "operators.expected"),
-            "operators-hash": ("operators-hash.expected", "operators-hash.expected"),
-            "containers": ("containers.expected", "containers.expected"),
-            "arguments": ("arguments.expected", "arguments.expected"),
-        };
+        #! the programs; the output of each is in its .expected file
+        const Programs = ("rows", "overload", "literal", "references", "operators", "operators-hash", "containers",
+            "arguments");
 
         #! the programs that are also compiled with qcc
         const CompiledPrograms = ("rows", "literal", "references", "operators", "operators-hash", "containers",
@@ -62,7 +49,7 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("DeclaredAutoTypesTest", "1.0", \ARGV) {
-        foreach string name in (keys Programs) {
+        foreach string name in (Programs) {
             addTestCase(name + " in the AST interpreter", \testAst(), (name,));
             addTestCase(name + " in the ir, jit and tiered modes", \testModes(), (name,));
         }
@@ -70,8 +57,8 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private string expected(string name, bool compiled) {
-        return ReadOnlyFile::readTextFile(dir + "/" + Programs{name}[compiled ? 1 : 0]);
+    private string expected(string name) {
+        return ReadOnlyFile::readTextFile(sprintf("%s/%s.expected", dir, name));
     }
 
     private string getCommand(string name, string mode) {
@@ -79,14 +66,14 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
     }
 
     testAst(string name) {
-        assertEq(expected(name, False), ExecModeHarness::run_stdout(getCommand(name, "ast")), name + " ast");
+        assertEq(expected(name), ExecModeHarness::run_stdout(getCommand(name, "ast")), name + " ast");
     }
 
     testModes(string name) {
         foreach string mode in (("ir", "jit", "tiered")) {
-            assertEq(expected(name, True), ExecModeHarness::run_stdout(getCommand(name, mode)), name + " " + mode);
+            assertEq(expected(name), ExecModeHarness::run_stdout(getCommand(name, mode)), name + " " + mode);
         }
-        assertEq(expected(name, True), ExecModeHarness::run_ir_tier_stdout(getCommand(name, "tiered")),
+        assertEq(expected(name), ExecModeHarness::run_ir_tier_stdout(getCommand(name, "tiered")),
             name + " IR tier");
     }
 
@@ -105,7 +92,7 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
                 # -b must be the first argument of a compiled program
                 res = ExecModeHarness::run_command(exe + " -b --enable-debug");
                 assertEq(0, res.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, res.out));
-                assertEq(expected(name, True), res.stdout, sprintf("%s -O%s", name, opt));
+                assertEq(expected(name), res.stdout, sprintf("%s -O%s", name, opt));
                 # the native compilation trace and the module loader's warnings are not output of the program
                 assertEq("", res.stderr, sprintf("%s -O%s: stderr", name, opt));
             }

@@ -1,0 +1,12 @@
+int: variable: buffer<bool>:FTF buffer<bool>:FTF buffer<bool>:TFT buffer<bool>:TFT
+int: class member: buffer<bool>:FTF buffer<bool>:TFT buffer<bool>:FTF buffer<bool>:TFT
+int: variable, twin: buffer<bool>:FTF buffer<bool>:FTF buffer<bool>:TFT buffer<bool>:TFT
+int: class member, twin: buffer<bool>:FTF buffer<bool>:TFT buffer<bool>:FTF buffer<bool>:TFT
+float: variable: buffer<bool>:FT buffer<bool>:FT buffer<bool>:TF buffer<bool>:TF
+float: class member: buffer<bool>:FT buffer<bool>:TF buffer<bool>:FT buffer<bool>:TF
+float: variable, twin: buffer<bool>:FT buffer<bool>:FT buffer<bool>:TF buffer<bool>:TF
+float: class member, twin: buffer<bool>:FT buffer<bool>:TF buffer<bool>:FT buffer<bool>:TF
+bool: variable: buffer<bool>:TF buffer<bool>:TF buffer<bool>:FT buffer<bool>:FT
+bool: class member: buffer<bool>:TF buffer<bool>:FT buffer<bool>:TF buffer<bool>:FT
+bool: variable, twin: buffer<bool>:TF buffer<bool>:TF buffer<bool>:FT buffer<bool>:FT
+bool: class member, twin: buffer<bool>:TF buffer<bool>:FT buffer<bool>:TF buffer<bool>:FT

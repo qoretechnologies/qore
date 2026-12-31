@@ -1,0 +1,66 @@
+loop, list: 1/True/4 1.75/False/4.5
+loop, list, twin: 1/True/4 1.75/False/4.5
+loop, hash: 1/True/4 1.75/False/4.5
+loop, hash, twin: 1/True/4 1.75/False/4.5
+closure, list: 1/True/4 1.75/False/4.5
+closure, list, twin: 1/True/4 1.75/False/4.5
+closure, hash: 1/True/4 1.75/False/4.5
+closure, hash, twin: 1/True/4 1.75/False/4.5
+called function, list: 1/True/4 1.75/False/4.5
+called function, list, twin: 1/True/4 1.75/False/4.5
+called function, value: 1/True/4 1.75/False/4.5
+called function, value, twin: 1/True/4 1.75/False/4.5
+map, converted: list<float>:float list<float>:float hash<string, float>:float hash<string, float>:float list<int>:integer list<int>:integer hash<string, int>:integer hash<string, int>:integer
+map, converted, twin: list<float>:float list<float>:float hash<string, float>:float hash<string, float>:float list<int>:integer list<int>:integer hash<string, int>:integer hash<string, int>:integer
+map, refused: list<int>:integer list<string>:string list<int>:integer list<string>:string hash<string, int>:integer hash<string, string>:string hash<string, int>:integer hash<string, string>:string
+map, refused, twin: list<int>:integer list<string>:string list<int>:integer list<string>:string hash<string, int>:integer hash<string, string>:string hash<string, int>:integer hash<string, string>:string
+map, halved: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, twin: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, with select: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, with select, twin: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, then map: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, then map, twin: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, then select: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, then select, twin: list<int>:integer integer:1 list<float>:float float:1.75
+map, halved, stored in a list<int>: list<int>:integer integer:1 RUNTIME-TYPE-ERROR
+map, halved, stored in a list<int>, twin: list<int>:integer integer:1 RUNTIME-TYPE-ERROR
+fold, halved: integer:3 integer:3 float:4.125 float:4.125
+fold, halved, twin: integer:3 integer:3 float:4.125 float:4.125
+map, no element: list<int>:2 list<auto>:0
+map, no element, twin: list<int>:2 list<auto>:0
+map, no element, stored in a list<int>: list<int>:2 list<int>:0
+map, no element, stored in a list<int>, twin: list<int>:2 list<int>:0
+map, no element, returned as a list<int>: list<int>:2 list<int>:0
+map, no element, returned as a list<int>, twin: list<int>:2 list<int>:0
+map, halved, then take: list<int>:integer integer:2 list<float>:float float:2.375 list<auto>:integer float:2.375
+map, halved, then take, twin: list<int>:integer integer:2 list<float>:float float:2.375 list<auto>:integer float:2.375
+map, halved, then takewhile: list<int>:integer integer:2 list<float>:float float:2.375 list<auto>:integer float:2.375
+map, halved, then takewhile, twin: list<int>:integer integer:2 list<float>:float float:2.375 list<auto>:integer float:2.375
+typed code: 1/True/4 1.75/False/4.5
+typed code, twin: 1/True/4 1.75/False/4.5
+typed code, order: False/False/False/True/True True/True/False/False/True
+typed code, order, twin: False/False/False/True/True True/True/False/False/True
+typed code, right operand: integer/True/False/False/True/True float/False/True/True/False/True
+typed code, right operand, twin: integer/True/False/False/True/True float/False/True/True/False/True
+typed code, float and bool: 1/False 1.75/True
+typed code, float and bool, twin: 1/False 1.75/True
+typed code, no value and a string: False/True False/True
+typed code, no value and a string, twin: False/True False/True
+typed code, switch: three above above above
+typed code, switch, twin: three above above above
+typed code, iterated: float:3.5 bool:True
+typed code, iterated, twin: float:3.5 bool:True
++= to --, member of a hashdecl: integer:4 integer:3 integer:4 integer:3 integer:3 integer:4 float:4.5 float:3.5 float:4.5 float:3.5 float:3.5 float:4.5
++= to --, member of a hashdecl, twin: integer:4 integer:3 integer:4 integer:3 integer:3 integer:4 float:4.5 float:3.5 float:4.5 float:3.5 float:3.5 float:4.5
++= to --, list element: integer:4 integer:3 integer:4 integer:3 integer:3 integer:4 float:4.5 float:3.5 float:4.5 float:3.5 float:3.5 float:4.5
++= to --, list element, twin: integer:4 integer:3 integer:4 integer:3 integer:3 integer:4 float:4.5 float:3.5 float:4.5 float:3.5 float:3.5 float:4.5
++= to --, hash key: integer:4 integer:3 integer:4 integer:3 integer:3 integer:4 float:4.5 float:3.5 float:4.5 float:3.5 float:3.5 float:4.5
++= to --, hash key, twin: integer:4 integer:3 integer:4 integer:3 integer:3 integer:4 float:4.5 float:3.5 float:4.5 float:3.5 float:3.5 float:4.5
+declared int: 1/True/False/False/False/True/True
+for body: 1/True/4 1.75/False/4.5
+for body, twin: 1/True/4 1.75/False/4.5
+do condition: 1.75/False/4.5 1/True/4
+do condition, twin: 1.75/False/4.5 1/True/4
+condition's temporary: ~0 b0 ~1 b1 ~2 end
+condition's temporary, twin: ~0 b0 ~1 b1 ~2 end
+called function, list, parsed at its call: 1/True/4 1.75/False/4.5
