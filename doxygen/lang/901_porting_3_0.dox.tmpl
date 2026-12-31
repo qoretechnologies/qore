@@ -2323,6 +2323,12 @@
     stood for all errors in %Qore 2.2.1, and an integer with a bit that is no flag is refused; @ref True "True" and
     \c -1 stand for all errors (issue #10153).
 
+    @par FsUtil Copies Symbolic Links to Directories as Links
+    Without \c follow_symlinks, \c copy_path(), \c merge_path(), \c copy_tree() and \c merge_tree() copy a link to a
+    directory as a link, as does the \c copy action of the @ref filedataproviderintro "FileDataProvider"; they copied or
+    merged the directory, which \c follow_symlinks still does. \c copy_tree() and \c merge_tree() refuse such a link as
+    the source. See the @ref fsutil_v1_6 "release notes of FsUtil" for this and other changed errors.
+
     @par FixedLengthUtil Validates Numeric Field Values
     A @ref fixedlengthutilintro "FixedLengthUtil" \c "int", \c "float" or \c "number" field value that is not a number
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see

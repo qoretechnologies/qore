@@ -356,6 +356,10 @@ module FileDataProvider {
     @section filedataprovider_relnotes Release Notes
 
     @subsection filedataprovider_v2_6 FileDataProvider v2.6
+    - a \c copy without \c follow_symlinks copies a symbolic link to a directory as a link, as one to a file; it copied
+      the directory before.  With a locked root directory, a link with a relative target that would lead out of the root
+      directory from the place of the copy is refused, and what was copied before it stays; \c follow_symlinks copies
+      the directory
     - a \c root option with a reference to an environment variable is kept as given; its value is not shown to code that
       gets no environment variables, also not if it is only restricted from external information, for which it was
       replaced with an empty string before: \c ENV-SUBSTITUTION-ERROR is raised (see

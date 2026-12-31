@@ -80,7 +80,7 @@ class CopyIntoItselfTest inherits QUnit::Test {
         return rv;
     }
 
-    private refused(string err, code<auto()> op, string dir, string label) {
+    private refused(string err, code<auto()> op, string dir, string label, int errnum = Err::EINVAL) {
         list<string> before = CopyIntoItselfTest::tree(dir);
         *hash<ExceptionInfo> e;
         try {
@@ -89,7 +89,7 @@ class CopyIntoItselfTest inherits QUnit::Test {
             e = ex;
         }
         assertEq(err, e.err, label);
-        assertEq(Err::EINVAL, e.arg, label);
+        assertEq(errnum, e.arg, label);
         assertEq(before, CopyIntoItselfTest::tree(dir), label);
     }
 
@@ -143,9 +143,14 @@ class CopyIntoItselfTest inherits QUnit::Test {
         foreach bool follow in (False, True) {
             refused("SAME-DIR-ERROR", copyCall(dir + "/d", dir + "/link/new", follow), dir,
                 "target " + follow.toInt());
-            refused("SAME-DIR-ERROR", copyCall(dir + "/src", dir + "/d/new", follow), dir,
-                "source " + follow.toInt());
+            # the path with a separator at the end is that of the directory
+            refused("SAME-DIR-ERROR", copyCall(dir + "/src/", dir + "/d/new", follow), dir,
+                "directory " + follow.toInt());
         }
+        refused("SAME-DIR-ERROR", copyCall(dir + "/src", dir + "/d/new", True), dir, "source");
+        # the link itself is no directory
+        refused("NOT-DIRECTORY-ERROR", copyCall(dir + "/src", dir + "/d/new", False), dir, "link",
+            Err::ENOTDIR);
         refused("SAME-DIR-ERROR", auto sub () { return merge_tree(dir + "/d", dir + "/link"); }, dir, "merge");
         # with "overwrite", the symbolic link at the target is replaced and not the directory that it leads to
         assertEq(dir + "/link", copy_tree(dir + "/d", dir + "/link", False, True));
@@ -157,20 +162,19 @@ class CopyIntoItselfTest inherits QUnit::Test {
     linkBackTest() {
         string dir = setup("link-back");
         symlink(dir + "/d", dir + "/d/sub/back");
-        int n = 0;
-        foreach bool follow in (False, True) {
-            *hash<ExceptionInfo> e;
-            string target = sprintf("%s/out%d", dir, ++n);
-            try {
-                copy_tree(dir + "/d", target, follow);
-            } catch (hash<ExceptionInfo> ex) {
-                e = ex;
-            }
-            assertEq("SAME-DIR-ERROR", e.err);
-            assertFalse(path_exists(target + "/sub/back/sub"));
-        }
-        # the rest of the tree is copied if the errors are collected
+        # a link is copied as a link if it is not followed
+        copy_tree(dir + "/d", dir + "/out1");
+        assertEq(dir + "/d", readlink(dir + "/out1/sub/back"));
         *hash<ExceptionInfo> e;
+        try {
+            copy_tree(dir + "/d", dir + "/out2", True);
+        } catch (hash<ExceptionInfo> ex) {
+            e = ex;
+        }
+        assertEq("SAME-DIR-ERROR", e.err);
+        assertFalse(path_exists(dir + "/out2/sub/back/sub"));
+        # the rest of the tree is copied if the errors are collected
+        remove e;
         try {
             copy_tree(dir + "/d", dir + "/out", True, False, False);
         } catch (hash<ExceptionInfo> ex) {
@@ -374,7 +378,7 @@ class CopyIntoItselfTest inherits QUnit::Test {
         symlink(dir + "/e", dir + "/d/l");
         symlink("d", dir + "/lk");
         foreach bool follow in (False, True) {
-            refused("SAME-DIR-ERROR", replaceCall(dir + "/d/l", dir + "/d", follow), dir, "a link in the target");
+            refused("SAME-DIR-ERROR", replaceCall(dir + "/d/l/", dir + "/d", follow), dir, "a link in the target");
             refused("SAME-DIR-ERROR", replaceCall(dir + "/d/l/x", dir + "/d", follow), dir, "through a link");
             refused("SAME-DIR-ERROR", replaceCall(dir + "/lk/sub", dir + "/lk", follow), dir, "the link");
             refused("SAME-DIR-ERROR", replaceCall(dir + "/lk/l/x", dir + "/lk/", follow), dir, "two links");
