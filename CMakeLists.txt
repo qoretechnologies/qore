@@ -4805,6 +4805,8 @@ qore_user_module("qlib/WebUtil.qm")
 # base 5 modules
 qore_user_module("qlib/ProviderIndex")
 qore_user_module("qlib/ServerSentEventClient")
+set(QORE_DOC_EXTRA_MODULES_ServiceLifecycle HttpServer)
+qore_user_module("qlib/ServiceLifecycle.qm")
 qore_user_module("qlib/MssqlSqlUtilBase.qm")
 qore_user_module("qlib/MysqlSqlUtil.qm")
 set(QORE_DOC_EXTRA_MODULES_OracleSqlUtilBase OracleSqlUtil)
