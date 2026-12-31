@@ -28,9 +28,9 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.77
 %requires(reexport) RestSchemaDataProvider >= 2.15
-%requires(reexport) OpenApi3 >= 1.12
+%requires(reexport) OpenApi3 >= 1.22
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
 %requires FileLocationHandler
@@ -512,6 +512,8 @@ module RestSchemaActions {
       sending a request otherwise (including for properties declared without a type)
 
     @section restschemaactionsv1_17 RestSchemaActions v1.17
+    - schema drift comparison preserves full numeric precision when deduplicating enumerated values
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - if a record cannot be created in a table, the description of the error says in more cases that it is not known if
       the request had an effect, for example if the answer of the service is too large or cannot be read, and with the
       status codes 408 and 499.  It no longer says so if the request was not sent, for example because no connection was

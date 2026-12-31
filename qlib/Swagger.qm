@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.24
+%requires(reexport) RestSchemaValidator >= 2.25
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.33
+%requires(reexport) DataProvider >= 3.77
 
 %allow-weak-references
 
@@ -161,6 +161,9 @@ RestHandler handler(NOTHING, swagger);
     - deserialized schemas: a transient member keeps its default when the serialized data have a value for it
 
     @section swagger_2_31 Swagger v2.31
+    - numeric \c enum values preserve full precision beyond 9 digits and integers outside 64-bit signed range in schema
+      validation, schema object caching, and generated data provider types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - operation headers override inherited headers regardless of case and boolean query and header values are sent as
       \c true or \c false. Array defaults without an item schema no longer raise a runtime error (issue #10355).
 
@@ -1601,7 +1604,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     }
 
     *SchemaObject tryGetSchemaObject(string name, hash<auto> oh, reference<string> hash_str) {
-        hash_str = sprintf("%y", oh).toSHA256();
+        hash_str = RestSchemaValidator::schema_value_sha256(oh);
         return so_map{name}{hash_str};
     }
 
@@ -5955,7 +5958,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         schema_identity = location;
         # add static map reference
         if (!hash_str.val()) {
-            hash_str = sprintf("%y", oh).toSHA256();
+            hash_str = RestSchemaValidator::schema_value_sha256(oh);
         }
         swagger.cacheSchemaObject(name, hash_str, self);
         string objType = "Schema";
@@ -7043,7 +7046,9 @@ namespace Priv {
                     throw "INVALID-FIELD-TYPE", sprintf("%s Object: %y element %d/%d in list value has type %y which "
                         "cannot be converted to a string; the Swagger module only supports types that can be "
                         "converted to a string for this field", objType, name, $# + 1, val.size(), v.type());
-                target{v} = True;
+                if (exists (*string key = DataProvider::AbstractDataProviderType::getEnumValueKey(v))) {
+                    target{key} = True;
+                }
             }
         } else if (typeCode == SwaggerListToHashOfStrings) {
             foreach auto v in (val) {

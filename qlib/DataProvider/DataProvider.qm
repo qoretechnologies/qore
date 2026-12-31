@@ -2621,6 +2621,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_77 DataProvider v3.77
+    - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare
+      and format values by exact decimal representation instead of truncated string formatting, preserving full
+      precision for numbers with more than 9 digits and rejecting integers outside 64-bit signed range and non-finite
+      values across all constraints; added
+      @ref DataProvider::AbstractDataProviderType::getNumericEnumKey() "AbstractDataProviderType::getNumericEnumKey()",
+      @ref DataProvider::AbstractDataProviderType::getEnumValueKey() "AbstractDataProviderType::getEnumValueKey()", and
+      @ref DataProvider::AbstractDataProviderType::formatConstraintValue() "AbstractDataProviderType::formatConstraintValue()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - added typed query objects (@ref DataProvider::DataProviderQuery "DataProviderQuery",
       @ref DataProvider::DataProviderAggregate "DataProviderAggregate",
       @ref DataProvider::DataProviderQueryOutput "DataProviderQueryOutput",
