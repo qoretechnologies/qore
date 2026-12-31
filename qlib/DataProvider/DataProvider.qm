@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.78";
+    version = "3.79";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2619,6 +2619,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_79 DataProvider v3.79
+    - a reader of one action waits for a thread that registers all pending actions of the application, and a reader of
+      all actions for a thread that registers one; before, the action that was being registered could be missing; a
+      reader that must not wait, as sandboxed code that is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR or
+      \c SHARED-INIT-CYCLE then, as while other registrations of the application run
+      (<a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
 
     @section dataprovider_v3_78 DataProvider v3.78
     - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare

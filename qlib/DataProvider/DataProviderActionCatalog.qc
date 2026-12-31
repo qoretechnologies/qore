@@ -6441,6 +6441,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::storeDuplicateAction(entry, owner);
             return;
         }
+        # before the action: a reader that finds the action without lck also finds that its output type is to be built.
+        # The code that builds it takes lck, so it sees both
+        if (entry.has_get_output_type) {
+            resolve_output_types{action.app}{action.action} = True;
+        }
         top_actionmap{entry.key} = action;
         app_actionmap{action.app}{action.action} = action;
         DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
@@ -6459,9 +6464,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 smap{app.scheme} = ();
             }
             smap{app.scheme} += action;
-        }
-        if (entry.has_get_output_type) {
-            resolve_output_types{action.app}{action.action} = True;
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
         DataProviderActionCatalog::retainRegistrationFailures(action, entry.output_type_failure,
@@ -10882,7 +10884,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return True;
         }
         # another thread initializes the app: the worker waits for it
-        return exists init_owners{app} && (init_owners{app}.what & what);
+        return DataProviderActionCatalog::isInitRunning(app, what, action);
     }
 
     #! Returns @ref True if a filter of runGated() selects a registration
@@ -12817,7 +12819,43 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             || ((what & InitLazyActions) && exists lazyactionmap{app})
             # another thread runs what the caller needs; a caller that needs nothing it runs does not wait for it, as
             # registerAction() for an app whose lazy actions another thread registers
-            || (init_owners{app}.what & what);
+            || DataProviderActionCatalog::isInitRunning(app, what, action);
+    }
+
+    #! Returns @ref True if a running initialization of the app runs what the caller needs
+    /** An action is taken out of @ref initactionmap before its registration runs, so it is neither pending nor
+        registered then.  @ref InitPendingAction and @ref InitPendingActions therefore count as one here: a caller that
+        needs one action waits for a thread that runs all of them, and a caller that needs all of them for a thread
+        that runs one (qore#10132).
+
+        A caller that needs one action that is registered already has it, and does not wait for a thread that runs all
+        of them: the registrations of the others can wait for the caller, which no cycle check sees, and a caller that
+        must not wait (see initPending() and enterInit()) would be refused without a need.  Nothing more is needed
+        either by the registration that the current thread runs itself.
+
+        What a thread in @ref init_guests runs is not seen here: no thread waits for it.
+
+        @param app the app
+        @param what what the caller needs; see initPending()
+        @param action the action for @ref InitPendingAction
+    */
+    private:internal static bool isInitRunning(string app, int what, *string action) {
+        # read once: the thread that initializes the app removes it without a lock
+        *hash<auto> owner = init_owners{app};
+        if (!owner) {
+            return False;
+        }
+        if (owner.what & what) {
+            return True;
+        }
+        if (owner.tid == gettid()) {
+            return False;
+        }
+        if ((what & InitPendingActions) && (owner.what & InitPendingAction)) {
+            return True;
+        }
+        return (what & InitPendingAction) && (owner.what & InitPendingActions) && exists action
+            && !app_actionmap{app}{action};
     }
 
     #! Makes this thread the one initializing an app, waiting while another thread initializes it
