@@ -933,6 +933,15 @@ private:
     */
     QoreIRValue lowerMutationOperand(const QoreValue& lvalue, const QoreValue& expr,
         const QoreProgramLocation* loc, std::string& error, bool assignment = false);
+    //! Releases the operand's own temporary value when a compound assignment to an own-scope lvalue finishes
+    /** When \a lvalue has its own operand scope (a container member/element or a reference-capable variable),
+        lowerMutationOperand() closes the operand's inner temp scope with DiscardTempsKeep so the operand's own value
+        survives into the compound assignment.  Once the compound assignment has run, emit ReleaseOwnedTemp so the
+        operand's own temporary value is released at operator end (matching QoreMutationOperandHolder in the AST
+        interpreter, qore#10035); a value already consumed by += is a no-op.
+    */
+    void releaseOwnScopeCompoundOperand(const QoreValue& lvalue, const QoreValue& right_expr,
+        QoreIRValue right, const QoreProgramLocation* loc);
     //! Lowers an expression whose value is used after other code has run, releasing its other temps
     /** When the expression's evaluation creates temps besides its value, it is lowered in a temp scope of its own
         that is closed with DiscardTempsKeep, so that only the value is kept.  Used for the operands of a mutation

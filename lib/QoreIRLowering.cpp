@@ -12017,6 +12017,19 @@ QoreIRValue QoreIRLowering::lowerMutationOperand(const QoreValue& lvalue, const 
 }
 
 // documented in QoreIRLowering.h
+void QoreIRLowering::releaseOwnScopeCompoundOperand(const QoreValue& lvalue, const QoreValue& right_expr,
+        QoreIRValue right, const QoreProgramLocation* loc) {
+    if (!right.isValid() || !qore_mutation_operand_has_own_scope(lvalue, false)) {
+        return;
+    }
+    if ((right_expr.getType() == NT_VARREF || right_expr.getType() == NT_SELF_VARREF
+                || right_expr.getType() == NT_CLASS_VARREF || qore_ir_expr_gives_owned_value(right_expr))
+            && !isImmediateCleanupFreeType(getExprTypeInfo(right_expr))) {
+        withExceptionTarget(builder.createReleaseOwnedTemp(right, loc));
+    }
+}
+
+// documented in QoreIRLowering.h
 QoreIRValue QoreIRLowering::lowerIntMutationOperand(const QoreValue& lvalue, const QoreValue& expr,
         const QoreProgramLocation* loc, std::string& error, bool force_int) {
     // a constant-key read of a hash whose values are of an enum type with int values is read as an int when the
@@ -12596,6 +12609,7 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal,
                 op->hasTimeoutOperand() ? LVCompoundOp::AddAssignTimeout : LVCompoundOp::AddAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -12606,21 +12620,33 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         QoreValue key_expr;
         if (isConstKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_name, key_expr)) {
             QoreIROpcode arith_op = force_int ? QoreIROpcode::AddAssignInt : QoreIROpcode::AddAssignAny;
-            return emitHashKeyCompoundOp(container_var, key_name, key_expr,
+            QoreIRValue rv = emitHashKeyCompoundOp(container_var, key_name, key_expr,
                 arith_op, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
         if (isDynamicKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_expr)) {
             QoreIROpcode arith_op = force_int ? QoreIROpcode::AddAssignInt : QoreIROpcode::AddAssignAny;
-            return emitHashKeyDynamicCompoundOp(container_var, key_expr,
+            QoreIRValue rv = emitHashKeyDynamicCompoundOp(container_var, key_expr,
                 arith_op, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
 
         // Fast path: list index subscript compound assignment
         QoreValue index_expr;
         if (isConstIndexListSubscript(foreach_element_locals, op->getLeft(), container_var, index_expr)) {
             QoreIROpcode arith_op = force_int ? QoreIROpcode::AddAssignInt : QoreIROpcode::AddAssignAny;
-            return emitListKeyCompoundOp(container_var, index_expr,
+            QoreIRValue rv = emitListKeyCompoundOp(container_var, index_expr,
                 arith_op, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
 
         if (!op->getLeft().hasNode()) {
@@ -12666,13 +12692,16 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         QoreIRValue nothing_val = builder.createConstNothing(op->loc)->result;
         QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard,
             left_value, nothing_val, op->loc)->result;
-        // the variable is read again at the merge for the operation: the reference of this read is released, so
-        // that the value is unique there and a string can be appended in place, as the AST interpreter does (the
-        // growth of a sandbox's string by the host is charged to the sandbox: qore#5665, qore#5710)
-        builder.createReleaseOwnedTemp(left_value, op->loc);
+        // string locals reload after default-init so AppendStringCow can append in place (qore#5665, qore#5710);
+        // other typed locals merge the default via a Phi so a failing operation leaves an unassigned local at
+        // NOTHING (qore#10035)
+        bool reload_default_store = (lvar_ti == stringTypeInfo);
+        if (reload_default_store) {
+            builder.createReleaseOwnedTemp(left_value, op->loc);
+        }
         builder.createBranchIf(is_nothing, nothing_bb, has_value_bb);
 
-        // Nothing path: store the type's default value and branch to merge
+        // Nothing path: supply the type's default value and branch to merge
         builder.setBlock(nothing_bb);
         QoreValue default_val = QoreTypeInfo::getDefaultQoreValue(lvar_ti);
         QoreIRValue default_ir = lowerConstant(default_val, error);
@@ -12680,20 +12709,31 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             default_val.discard(nullptr);
             return QoreIRValue();
         }
-        if (!storeVarRef(left_var, default_ir, error, "pe.default-init", nullptr)) {
-            return QoreIRValue();
+        if (reload_default_store) {
+            if (!storeVarRef(left_var, default_ir, error, "pe.default-init", nullptr)) {
+                return QoreIRValue();
+            }
         }
+        QoreIRBasicBlock* nothing_end = builder.getBlock();
         builder.createBranch(merge_bb);
 
         // Has-value path: just branch to merge
         builder.setBlock(has_value_bb);
         builder.createBranch(merge_bb);
 
-        // Merge: reload the variable (now has either original or default value)
+        // Merge
         builder.setBlock(merge_bb);
-        left_value = loadVarRef(left_var, error, "pe.reload", op->getLeft());
-        if (!left_value.isValid()) {
-            return QoreIRValue();
+        if (reload_default_store) {
+            left_value = loadVarRef(left_var, error, "pe.reload", op->getLeft());
+            if (!left_value.isValid()) {
+                return QoreIRValue();
+            }
+        } else {
+            std::vector<QoreIRPhiIncoming> incoming = {
+                {left_value, has_value_bb},
+                {default_ir, nothing_end},
+            };
+            left_value = builder.createPhi(incoming)->result;
         }
     }
     QoreIROpcode opcode = QoreIROpcode::AddAssignAny;
@@ -12764,12 +12804,17 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             add->add_assign_value = add_assign_value;
             store->add_assign_value = add_assign_value;
             if (op->needsReturnValue()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return result;
             }
         }
     }
-    return compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
+    QoreIRValue rv = compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
         "plus-equals result");
+    if (rv.isValid()) {
+        releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+    }
+    return rv;
 }
 
 QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string& error) {
@@ -12843,6 +12888,7 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
     if (!right.isValid()) {
         return QoreIRValue();
     }
+    QoreIRValue orig_right = right;
     if (left_var && left_var->getType() == VT_IMMEDIATE) {
         left_var = nullptr;
     }
@@ -12889,6 +12935,7 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal,
                 op->hasTimeoutOperand() ? LVCompoundOp::SubAssignTimeout : LVCompoundOp::SubAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, orig_right, op->loc);
                 return path_result;
             }
         }
@@ -12899,21 +12946,33 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
         QoreValue key_expr;
         if (isConstKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_name, key_expr)) {
             QoreIROpcode arith_op = force_int ? QoreIROpcode::SubAssignInt : QoreIROpcode::SubAssignAny;
-            return emitHashKeyCompoundOp(container_var, key_name, key_expr,
+            QoreIRValue rv = emitHashKeyCompoundOp(container_var, key_name, key_expr,
                 arith_op, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, orig_right, op->loc);
+            }
+            return rv;
         }
         if (isDynamicKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_expr)) {
             QoreIROpcode arith_op = force_int ? QoreIROpcode::SubAssignInt : QoreIROpcode::SubAssignAny;
-            return emitHashKeyDynamicCompoundOp(container_var, key_expr,
+            QoreIRValue rv = emitHashKeyDynamicCompoundOp(container_var, key_expr,
                 arith_op, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, orig_right, op->loc);
+            }
+            return rv;
         }
 
         // Fast path: list index subscript compound assignment
         QoreValue index_expr;
         if (isConstIndexListSubscript(foreach_element_locals, op->getLeft(), container_var, index_expr)) {
             QoreIROpcode arith_op = force_int ? QoreIROpcode::SubAssignInt : QoreIROpcode::SubAssignAny;
-            return emitListKeyCompoundOp(container_var, index_expr,
+            QoreIRValue rv = emitListKeyCompoundOp(container_var, index_expr,
                 arith_op, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, orig_right, op->loc);
+            }
+            return rv;
         }
 
         if (!op->getLeft().hasNode()) {
@@ -12953,10 +13012,6 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
         QoreIRValue nothing_val = builder.createConstNothing(op->loc)->result;
         QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard,
             left_value, nothing_val, op->loc)->result;
-        // the variable is read again at the merge for the operation: the reference of this read is released, so
-        // that the value is unique there and the operation can change it in place, as the AST interpreter does
-        // (see lowerPlusEquals())
-        builder.createReleaseOwnedTemp(left_value, op->loc);
         builder.createBranchIf(is_nothing, nothing_bb, has_value_bb);
 
         builder.setBlock(nothing_bb);
@@ -12966,19 +13021,18 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
             default_val.discard(nullptr);
             return QoreIRValue();
         }
-        if (!storeVarRef(left_var, default_ir, error, "me.default-init", nullptr)) {
-            return QoreIRValue();
-        }
+        QoreIRBasicBlock* nothing_end = builder.getBlock();
         builder.createBranch(merge_bb);
 
         builder.setBlock(has_value_bb);
         builder.createBranch(merge_bb);
 
         builder.setBlock(merge_bb);
-        left_value = loadVarRef(left_var, error, "me.reload", op->getLeft());
-        if (!left_value.isValid()) {
-            return QoreIRValue();
-        }
+        std::vector<QoreIRPhiIncoming> incoming = {
+            {left_value, has_value_bb},
+            {default_ir, nothing_end},
+        };
+        left_value = builder.createPhi(incoming)->result;
     }
 
     QoreIROpcode opcode = QoreIROpcode::SubAssignAny;
@@ -13005,8 +13059,12 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
     if (!storeVarRef(left_var, result, error, "minus-equals", &right_expr)) {
         return QoreIRValue();
     }
-    return compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
+    QoreIRValue rv = compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
         "minus-equals result");
+    if (rv.isValid()) {
+        releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, orig_right, op->loc);
+    }
+    return rv;
 }
 
 //! Returns true if *= or /= on a variable of the given type must change it through its lvalue path
@@ -13075,6 +13133,7 @@ QoreIRValue QoreIRLowering::lowerMultiplyEquals(const QoreValue& expr, std::stri
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::MulAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -13084,19 +13143,31 @@ QoreIRValue QoreIRLowering::lowerMultiplyEquals(const QoreValue& expr, std::stri
         std::string key_name;
         QoreValue key_expr;
         if (isConstKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_name, key_expr)) {
-            return emitHashKeyCompoundOp(container_var, key_name, key_expr,
+            QoreIRValue rv = emitHashKeyCompoundOp(container_var, key_name, key_expr,
                 QoreIROpcode::MulAssignAny, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
         if (isDynamicKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_expr)) {
-            return emitHashKeyDynamicCompoundOp(container_var, key_expr,
+            QoreIRValue rv = emitHashKeyDynamicCompoundOp(container_var, key_expr,
                 QoreIROpcode::MulAssignAny, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
 
         // Fast path: list index subscript compound assignment
         QoreValue index_expr;
         if (isConstIndexListSubscript(foreach_element_locals, op->getLeft(), container_var, index_expr)) {
-            return emitListKeyCompoundOp(container_var, index_expr,
+            QoreIRValue rv = emitListKeyCompoundOp(container_var, index_expr,
                 QoreIROpcode::MulAssignAny, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
 
         if (!op->getLeft().hasNode()) {
@@ -13146,8 +13217,12 @@ QoreIRValue QoreIRLowering::lowerMultiplyEquals(const QoreValue& expr, std::stri
     if (!storeVarRef(left_var, result, error, "multiply-equals", &right_expr)) {
         return QoreIRValue();
     }
-    return compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
+    QoreIRValue rv = compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
         "multiply-equals result");
+    if (rv.isValid()) {
+        releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+    }
+    return rv;
 }
 
 QoreIRValue QoreIRLowering::lowerDivideEquals(const QoreValue& expr, std::string& error) {
@@ -13195,6 +13270,7 @@ QoreIRValue QoreIRLowering::lowerDivideEquals(const QoreValue& expr, std::string
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::DivAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -13204,19 +13280,31 @@ QoreIRValue QoreIRLowering::lowerDivideEquals(const QoreValue& expr, std::string
         std::string key_name;
         QoreValue key_expr;
         if (isConstKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_name, key_expr)) {
-            return emitHashKeyCompoundOp(container_var, key_name, key_expr,
+            QoreIRValue rv = emitHashKeyCompoundOp(container_var, key_name, key_expr,
                 QoreIROpcode::DivAssignAny, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
         if (isDynamicKeyHashSubscript(foreach_element_locals, op->getLeft(), container_var, key_expr)) {
-            return emitHashKeyDynamicCompoundOp(container_var, key_expr,
+            QoreIRValue rv = emitHashKeyDynamicCompoundOp(container_var, key_expr,
                 QoreIROpcode::DivAssignAny, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
 
         // Fast path: list index subscript compound assignment
         QoreValue index_expr;
         if (isConstIndexListSubscript(foreach_element_locals, op->getLeft(), container_var, index_expr)) {
-            return emitListKeyCompoundOp(container_var, index_expr,
+            QoreIRValue rv = emitListKeyCompoundOp(container_var, index_expr,
                 QoreIROpcode::DivAssignAny, right, expr, op->loc, error);
+            if (rv.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+            }
+            return rv;
         }
 
         if (!op->getLeft().hasNode()) {
@@ -13257,8 +13345,12 @@ QoreIRValue QoreIRLowering::lowerDivideEquals(const QoreValue& expr, std::string
     if (!storeVarRef(left_var, result, error, "divide-equals", &right_expr)) {
         return QoreIRValue();
     }
-    return compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
+    QoreIRValue rv = compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
         "divide-equals result");
+    if (rv.isValid()) {
+        releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
+    }
+    return rv;
 }
 
 QoreIRValue QoreIRLowering::lowerModuloEquals(const QoreValue& expr, std::string& error) {
@@ -13301,6 +13393,7 @@ QoreIRValue QoreIRLowering::lowerModuloEquals(const QoreValue& expr, std::string
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::ModAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -13338,6 +13431,7 @@ QoreIRValue QoreIRLowering::lowerModuloEquals(const QoreValue& expr, std::string
     if (!storeVarRef(left_var, result, error, "modulo-equals", &right_expr)) {
         return QoreIRValue();
     }
+    releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
     return result;
 }
 
@@ -13381,6 +13475,7 @@ QoreIRValue QoreIRLowering::lowerAndEquals(const QoreValue& expr, std::string& e
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::AndAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -13418,6 +13513,7 @@ QoreIRValue QoreIRLowering::lowerAndEquals(const QoreValue& expr, std::string& e
     if (!storeVarRef(left_var, result, error, "and-equals", &right_expr)) {
         return QoreIRValue();
     }
+    releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
     return result;
 }
 
@@ -13461,6 +13557,7 @@ QoreIRValue QoreIRLowering::lowerOrEquals(const QoreValue& expr, std::string& er
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::OrAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -13498,6 +13595,7 @@ QoreIRValue QoreIRLowering::lowerOrEquals(const QoreValue& expr, std::string& er
     if (!storeVarRef(left_var, result, error, "or-equals", &right_expr)) {
         return QoreIRValue();
     }
+    releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
     return result;
 }
 
@@ -13541,6 +13639,7 @@ QoreIRValue QoreIRLowering::lowerXorEquals(const QoreValue& expr, std::string& e
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::XorAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -13578,6 +13677,7 @@ QoreIRValue QoreIRLowering::lowerXorEquals(const QoreValue& expr, std::string& e
     if (!storeVarRef(left_var, result, error, "xor-equals", &right_expr)) {
         return QoreIRValue();
     }
+    releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
     return result;
 }
 
@@ -14604,6 +14704,7 @@ QoreIRValue QoreIRLowering::lowerShiftLeftEquals(const QoreValue& expr, std::str
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::ShlAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -14633,6 +14734,7 @@ QoreIRValue QoreIRLowering::lowerShiftLeftEquals(const QoreValue& expr, std::str
     if (!storeVarRef(left_var, result, error, "shift-left-assign", &right_expr)) {
         return QoreIRValue();
     }
+    releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
     return result;
 }
 
@@ -14676,6 +14778,7 @@ QoreIRValue QoreIRLowering::lowerShiftRightEquals(const QoreValue& expr, std::st
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
                 op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::ShrAssign);
             if (path_result.isValid()) {
+                releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
                 return path_result;
             }
         }
@@ -14705,6 +14808,7 @@ QoreIRValue QoreIRLowering::lowerShiftRightEquals(const QoreValue& expr, std::st
     if (!storeVarRef(left_var, result, error, "shift-right-assign", &right_expr)) {
         return QoreIRValue();
     }
+    releaseOwnScopeCompoundOperand(op->getLeft(), right_expr, right, op->loc);
     return result;
 }
 
