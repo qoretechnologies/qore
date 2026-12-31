@@ -2297,15 +2297,16 @@ namespace DataStreamUtilPrivate {
     };
 
     # private function
-    # returns True if HTTPClient decodes a body with the given Content-Encoding header: it takes the first encoding of a
-    # single field; "identity", an unknown encoding, a character encoding and repeated fields leave the body as it is
+    # returns True if HTTPClient decodes a body with the given Content-Encoding header completely: a single field with
+    # one encoding; "identity", an unknown encoding, a character encoding and repeated fields leave the body as it is,
+    # and of several encodings HTTPClient decodes only one, so the caller has to refuse them
     bool sub ds_is_decoded_by_client(auto content_encoding) {
-        if (content_encoding.typeCode() != NT_STRING) {
+        if (content_encoding.typeCode() != NT_STRING || content_encoding =~ /,/) {
             return False;
         }
         string token = content_encoding;
         token =~ s/^[ \t]+//;
-        token =~ s/[,; ].*$//;
+        token =~ s/[; ].*$//;
         return ClientDecodedEncodings{token.lwr()} ?? False;
     }
 

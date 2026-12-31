@@ -62,6 +62,7 @@ class DataStreamClientCompressedResponseTest inherits QUnit::Test {
                 (way, DataStreamContentEncoding, "gzip", {"encoding_passthru": True}));
             addTestCase(way + ": identity", \wholeTest(), (way, "identity", Value));
             addTestCase(way + ": an unknown encoding", \unknownTest(), way);
+            addTestCase(way + ": two encodings", \twoTest(), way);
         }
         set_return_value(main());
     }
@@ -119,6 +120,16 @@ class DataStreamClientCompressedResponseTest inherits QUnit::Test {
             make_json(Value)));
         assertEq("DESERIALIZATION-ERROR", rv.error.err, rv.error.desc);
         assertRegex("x-unknown", rv.error.desc);
+        assertEq(("POST /orders",), rv.requests);
+        assertEq(((), 0), (rv.items, rv.ends), "the callbacks");
+    }
+
+    #! Nothing of a body that was compressed twice is given to the callback
+    twoTest(string way) {
+        hash<auto> rv = request(way, RawAnswerServer::Server::chunkedAnswer(200,
+            Json + {"Content-Encoding": "gzip, gzip"}, (gzip(gzip(make_json(Value))),)));
+        assertEq("DESERIALIZATION-ERROR", rv.error.err, rv.error.desc);
+        assertRegex("gzip, gzip", rv.error.desc);
         assertEq(("POST /orders",), rv.requests);
         assertEq(((), 0), (rv.items, rv.ends), "the callbacks");
     }

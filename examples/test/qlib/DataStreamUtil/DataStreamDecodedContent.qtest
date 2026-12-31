@@ -30,11 +30,12 @@ class DataStreamDecodedContentTest inherits QUnit::Test {
     encodingsTest() {
         string text = make_json(Value);
         foreach string encoding in (("gzip", "X-GZIP", "deflate", "x-deflate", "bzip2", "x-bzip2", "br", "zstd",
-                " gzip", "gzip;q=1", "gzip, identity")) {
+                " gzip", "gzip;q=1")) {
             assertEq((Value,), receive({"content-encoding": encoding}, binary(text), True), encoding);
         }
-        # not decoded by HTTPClient, and unknown to the receiver
-        foreach auto encoding in (("x-unknown", "identity, gzip", ("gzip", "gzip"))) {
+        # not decoded by HTTPClient, or only in part, and unknown to the receiver
+        foreach auto encoding in (("x-unknown", "identity, gzip", "gzip, identity", "gzip, gzip", "gzip, br",
+                ("gzip", "gzip"))) {
             assertThrows("DESERIALIZATION-ERROR", "unknown content-encoding", \receive(),
                 ({"content-encoding": encoding}, binary(text), True));
         }
