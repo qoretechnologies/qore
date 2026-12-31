@@ -8730,7 +8730,11 @@ DLLLOCAL bool qore_dbg_work_lacks_debugger();
 DLLLOCAL bool thread_entry_pending(const QoreProgram* pgm);
 
 //! returns true if \a pgm is the current Program of the thread with the data \a td, which has entered it (qore#9709)
-/** For code outside thread.cpp, where ThreadData is not a complete type if each source file is compiled separately
+/** Both are compared: code of another Program can run without an entry of that Program, as the current Program can be
+    set alone (see thread_entry_pending()).  A comparison of the entered Program only would leave out an entry of \a pgm
+    there; the called code sets its Program itself, so nothing but the number of entries would show it.
+
+    For code outside thread.cpp, where ThreadData is not a complete type if each source file is compiled separately
 */
 DLLLOCAL bool qore_thread_entered_program(const ThreadData* td, const QoreProgram* pgm);
 

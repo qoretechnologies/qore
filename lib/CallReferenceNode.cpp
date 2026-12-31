@@ -2464,7 +2464,10 @@ QoreValue RunTimeObjectMethodReferenceNode::callAsPinned(const QoreListNode* arg
         return QoreValue();
     }
     QoreSandboxProvenanceHelper provenance(this);
-    // the object is checked again after the arguments, which can delete it
+    // arguments that the calling code evaluated can have deleted the object since the member was pinned.  It is not
+    // checked again after qore_call_for_creator(), which evaluates arguments and runs a thread entry handler only if
+    // the thread has not entered the creating Program: a member is pinned only for a call made in that Program
+    // (pinMember()), and the target, which the pinned reference holds, can be called in any case
     if (checkObject(xsink)) {
         return QoreValue();
     }
