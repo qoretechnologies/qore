@@ -1,0 +1,1044 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  LlmTransportAttemptReporting.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires QoreLlmUtils
+%requires json
+%requires Logger
+
+%exec-class LlmTransportAttemptReportingTest
+
+class MockLlmHttpHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lock();
+        Condition slow_cond();
+        bool slow_released = False;
+        int retry_503_count = 0;
+        int auth_401_count = 0;
+        int oauth_401_count = 0;
+        int oauth_token_calls = 0;
+    }
+
+    reset() {
+        AutoLock al(lock);
+        retry_503_count = 0;
+        auth_401_count = 0;
+        oauth_401_count = 0;
+        oauth_token_calls = 0;
+        slow_released = False;
+    }
+
+    releaseSlow() {
+        AutoLock al(lock);
+        slow_released = True;
+        slow_cond.broadcast();
+    }
+
+    int getOauthTokenCalls() {
+        AutoLock al(lock);
+        return oauth_token_calls;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "/";
+        if (!path.startsWith("/")) {
+            path = "/" + path;
+        }
+        if (path == "/slow") {
+            {
+                AutoLock al(lock);
+                int deadline = clock_get_monotonic_us() + 5000000;
+                while (!slow_released) {
+                    int rem_ms = (deadline - clock_get_monotonic_us()) / 1000;
+                    if (rem_ms <= 0) {
+                        break;
+                    }
+                    slow_cond.wait(lock, rem_ms);
+                }
+            }
+            return makeResponse(200, make_json({"slow": True}), {
+                "Content-Type": "application/json",
+            });
+        }
+        if (path =~ /^\/redirect\/model\/.*\/converse$/) {
+            string target_path = path.substr(9);
+            return makeResponse(307, "", {
+                "Location": target_path,
+                "Content-Type": "text/plain",
+            });
+        }
+        if (path =~ /^\/model\/.*\/converse$/) {
+            return makeResponse(200, make_json({
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": ({"text": "hello from bedrock mock"},),
+                    },
+                },
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 9,
+                    "outputTokens": 4,
+                    "totalTokens": 13,
+                },
+            }), {
+                "Content-Type": "application/json",
+            });
+        }
+        if (path == "/redirect/v1/chat/completions") {
+            return makeResponse(307, "", {
+                "Location": "/v1/chat/completions",
+                "Content-Type": "text/plain",
+            });
+        }
+        if (path == "/redirect-get") {
+            return makeResponse(307, "", {
+                "Location": "/ok-get",
+                "Content-Type": "text/plain",
+            });
+        }
+        if (path == "/ok-get") {
+            return makeResponse(200, make_json({"ok": True}), {
+                "Content-Type": "application/json",
+            });
+        }
+        if (path == "/basic-auth") {
+            int n;
+            {
+                AutoLock al(lock);
+                n = ++auth_401_count;
+            }
+            if (n == 1 || !hdr.authorization.val() || hdr.authorization !~ /^Digest /i) {
+                return makeResponse(401, make_json({"error": "unauthorized"}), {
+                    "WWW-Authenticate": "Digest realm=\"test\", nonce=\"1234567890\", qop=\"auth\"",
+                    "Content-Type": "application/json",
+                });
+            }
+            return makeResponse(200, make_json({"authed": True}), {
+                "Content-Type": "application/json",
+            });
+        }
+        if (path == "/oauth/token") {
+            {
+                AutoLock al(lock);
+                ++oauth_token_calls;
+            }
+            return makeResponse(200, make_json({
+                "access_token": "fresh-tok-2",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            }), {
+                "Content-Type": "application/json",
+            });
+        }
+        if (path == "/oauth-protected") {
+            int n;
+            {
+                AutoLock al(lock);
+                n = ++oauth_401_count;
+            }
+            if (n == 1 || hdr.authorization != "Bearer fresh-tok-2") {
+                return makeResponse(401, make_json({"error": "token_expired"}), {
+                    "Content-Type": "application/json",
+                });
+            }
+            return makeResponse(200, make_json({"oauth_ok": True}), {
+                "Content-Type": "application/json",
+            });
+        }
+        if (path == "/retry503/v1/chat/completions") {
+            int n;
+            {
+                AutoLock al(lock);
+                n = ++retry_503_count;
+            }
+            if (n == 1) {
+                return makeResponse(503, make_json({
+                    "error": {"message": "overloaded", "type": "server_error"},
+                }), {
+                    "Content-Type": "application/json",
+                    "Retry-After": "0",
+                });
+            }
+            return makeChatOkResponse();
+        }
+        if (path == "/v1/chat/completions") {
+            *hash<auto> parsed;
+            if (body.val()) {
+                try {
+                    parsed = parse_json(body.typeCode() == NT_BINARY ? body.toString("utf-8") : string(body));
+                } catch () {
+                }
+            }
+            if (parsed && parsed.stream) {
+                string sse = "data: " + make_json({
+                    "id": "chatcmpl-sse-1",
+                    "object": "chat.completion.chunk",
+                    "model": "gpt-test",
+                    "choices": ({
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": "hello "},
+                        "finish_reason": NOTHING,
+                    },),
+                }) + "\n\n"
+                    + "data: " + make_json({
+                        "id": "chatcmpl-sse-1",
+                        "object": "chat.completion.chunk",
+                        "model": "gpt-test",
+                        "choices": ({
+                            "index": 0,
+                            "delta": {"content": "world"},
+                            "finish_reason": "stop",
+                        },),
+                        "usage": {
+                            "prompt_tokens": 10,
+                            "completion_tokens": 5,
+                            "total_tokens": 15,
+                        },
+                    }) + "\n\n"
+                    + "data: [DONE]\n\n";
+                return makeResponse(200, sse, {
+                    "Content-Type": "text/event-stream",
+                    "Cache-Control": "no-cache",
+                });
+            }
+            return makeChatOkResponse();
+        }
+        return makeResponse(404, make_json({"error": "not_found"}), {
+            "Content-Type": "application/json",
+        });
+    }
+
+    private hash<HttpResponseInfo> makeChatOkResponse() {
+        return makeResponse(200, make_json({
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "model": "gpt-test",
+            "choices": ({
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "hello from mock",
+                },
+                "finish_reason": "stop",
+            },),
+            "usage": {
+                "prompt_tokens": 12,
+                "completion_tokens": 7,
+                "total_tokens": 19,
+            },
+        }), {
+            "Content-Type": "application/json",
+        });
+    }
+}
+
+class OldSigOverrideRestClientIo inherits RestClientIo {
+    public {
+        int override_calls = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPostWithTimeout(string path, auto body, *hash<auto> hdr, int timeout_ms) {
+        ++override_calls;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"mocked_by_override": True, "path": path},
+        };
+    }
+}
+
+public class LlmTransportAttemptReportingTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MockLlmHttpHandler handler();
+        int port;
+        string base_url;
+    }
+
+    constructor() : Test("LlmTransportAttemptReportingTest", "1.0") {
+        addTestCase("HttpClientIo request() and requestAsync(): 200, 307, cancel, timeout, body limit, refused",
+            \testHttpClientIoDirect());
+        addTestCase("RestClientIo sync + async: 307 redirect, 401 Digest & OAuth2 replay (token call suppressed)",
+            \testRestClientIoTransport());
+        addTestCase("LlmAttemptTracker recordTransportAttempt: PartlySent and single-writer merge",
+            \testRecordTransportAttemptUnit());
+        addTestCase("LlmBackend HTTP chat(): single 200 with exact status/port and listener making own HTTP call",
+            \testLlmHttpSingle200());
+        addTestCase("LlmBackend HTTP chat(): 307 redirect emits 2 records under one correlation_id",
+            \testLlmHttpRedirect());
+        addTestCase("LlmBackend HTTP chat(): 503 retry -> 200 emits 2 records without double emission",
+            \testLlmHttpRetry503());
+        addTestCase("LlmBackend HTTP chat(): connect refused emits NothingSent with allow-listed error_code",
+            \testLlmHttpConnectRefused());
+        addTestCase("LlmBackend HTTP chatStream(): healthy SSE, caller HTTP call isolated, caller error",
+            \testLlmHttpStreaming());
+        addTestCase("LlmBackend HTTP chatCompletionsAsync(): 307 redirect -> 200 emits 2 records",
+            \testLlmHttpAsyncRedirect());
+        addTestCase("RestClientIo subclass with old-signature override still runs with attempt_callback",
+            \testOldSignatureOverrideWithListener());
+        addTestCase("LlmBackend Bedrock chat(): host, port, and 307 redirect -> 200 emits 2 records",
+            \testLlmBedrockRedirect());
+        addTestCase("LlmBackend HTTP zero-listener fast path allocates no tracker",
+            \testLlmHttpZeroListener());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        server.setDefaultHandler("mock", handler);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        port = linfo.port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        handler.releaseSlow();
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private int getClosedLoopbackPort() {
+        Socket s();
+        s.bind("127.0.0.1:0");
+        int closed_port = s.getSocketInfo().port;
+        s.close();
+        return closed_port;
+    }
+
+    testHttpClientIoDirect() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+
+        # 1. Single 200 via explicit option + listener making its own HTTP call (no recursion!)
+        list<hash<HttpClientAttemptInfo>> attempts = ();
+        hash<auto> resp = mgr.request(base_url, "GET", "/ok-get", NOTHING, NOTHING, 10s, True,
+            <HttpClientRequestOptions>{
+                "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                    push attempts, info;
+                    # Making an unrelated HTTP request inside the listener must NOT recurse
+                    hash<auto> side = mgr.request(base_url, "GET", "/ok-get", NOTHING, NOTHING, 5s);
+                    assertEq(200, side.status_code);
+                },
+            });
+        assertEq(200, resp.status_code);
+        assertEq(1, attempts.size());
+        assertEq("127.0.0.1", attempts[0].host);
+        assertEq(port, attempts[0].port);
+        assertEq(200, attempts[0].http_status);
+        assertEq("completely_sent", attempts[0].send_state);
+        assertEq("first", attempts[0].cause);
+        assertEq(Type::Int, attempts[0].duration_ms.type());
+
+        # 2. 307 redirect -> 200 via HttpClientRequestOptions
+        attempts = ();
+        resp = mgr.request(base_url, "GET", "/redirect-get", NOTHING, NOTHING, 10s, True,
+            <HttpClientRequestOptions>{
+                "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                    push attempts, info;
+                },
+            });
+        assertEq(200, resp.status_code);
+        assertEq(2, attempts.size());
+        assertEq(307, attempts[0].http_status);
+        assertEq("first", attempts[0].cause);
+        assertEq("completely_sent", attempts[0].send_state);
+        assertEq(200, attempts[1].http_status);
+        assertEq("redirect", attempts[1].cause);
+        assertEq("http_307", attempts[1].cause_reason);
+        assertEq("completely_sent", attempts[1].send_state);
+
+        # 3. requestAsync() with 307 redirect -> 200 (point 6a)
+        attempts = ();
+        HttpCancellableFuture af = mgr.requestAsync(base_url, "GET", "/redirect-get", NOTHING, NOTHING, True,
+            <HttpClientRequestOptions>{
+                "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                    push attempts, info;
+                },
+            });
+        resp = af.get(10s);
+        assertEq(200, resp.status_code);
+        assertEq(2, attempts.size());
+        assertEq(307, attempts[0].http_status);
+        assertEq("first", attempts[0].cause);
+        assertEq(200, attempts[1].http_status);
+        assertEq("redirect", attempts[1].cause);
+        assertEq("http_307", attempts[1].cause_reason);
+
+        # 4. Cancelled HttpClientRequestPollOperation via requestAsync() emits exactly 1 record (point 6b)
+        handler.reset();
+        attempts = ();
+        HttpCancellableFuture cf = mgr.requestAsync(base_url, "GET", "/slow", NOTHING, NOTHING, True,
+            <HttpClientRequestOptions>{
+                "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                    push attempts, info;
+                },
+            });
+        cf.cancel();
+        bool cancelled = False;
+        try {
+            cf.get(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            cancelled = ex.err == "HTTPCLIENT-CANCELLED";
+        }
+        handler.releaseSlow();
+        assertTrue(cancelled);
+        assertEq(1, attempts.size());
+        assertEq("HTTPCLIENT-CANCELLED", attempts[0].error_code);
+        assertEq("127.0.0.1", attempts[0].host);
+        assertEq(port, attempts[0].port);
+
+        # 5. Controller timeout on HttpClientRequestPollOperation emits exactly 1 record (point 6b)
+        handler.reset();
+        attempts = ();
+        HttpClientRequestPollOperation top(mgr, base_url, "GET", NOTHING, NOTHING, <HttpClientRequestPollOptions>{
+            "path": "/slow",
+            "timeout": 50ms,
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        });
+        HttpCancellableFuture tf = top.startAsync();
+        bool timed_out = False;
+        try {
+            tf.get(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            timed_out = ex.err == "HTTPCLIENT-TIMEOUT";
+        }
+        handler.releaseSlow();
+        assertTrue(timed_out);
+        assertEq(1, attempts.size());
+        assertEq("HTTPCLIENT-TIMEOUT", attempts[0].error_code);
+
+        # 6. Body too large preserves http_status = 200 and send_state = "completely_sent" (point 6c)
+        attempts = ();
+        bool too_large = False;
+        try {
+            mgr.request(base_url, "GET", "/ok-get", NOTHING, NOTHING, 10s, True,
+                <HttpClientRequestOptions>{
+                    "max_response_body_size": 4,
+                    "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                        push attempts, info;
+                    },
+                });
+        } catch (hash<ExceptionInfo> ex) {
+            too_large = ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+        }
+        assertTrue(too_large);
+        assertEq(1, attempts.size());
+        assertEq(200, attempts[0].http_status);
+        assertEq("completely_sent", attempts[0].send_state);
+
+        # 7. Connect refused -> exact 1 attempt (max_request_retries = 0), nothing_sent
+        int closed_port = getClosedLoopbackPort();
+        attempts = ();
+        bool threw = False;
+        try {
+            mgr.request(sprintf("http://127.0.0.1:%d", closed_port), "GET", "/ok-get", NOTHING, NOTHING, 5s, True,
+                <HttpClientRequestOptions>{
+                    "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                        push attempts, info;
+                    },
+                });
+        } catch () {
+            threw = True;
+        }
+        assertTrue(threw);
+        assertEq(1, attempts.size());
+        assertEq("127.0.0.1", attempts[0].host);
+        assertEq(closed_port, attempts[0].port);
+        assertEq("nothing_sent", attempts[0].send_state);
+        assertNothing(attempts[0].http_status);
+        assertTrue(attempts[0].error_code.val());
+
+        # 8. Observer exception never disrupts HTTP response
+        resp = mgr.request(base_url, "GET", "/ok-get", NOTHING, NOTHING, 10s, True,
+            <HttpClientRequestOptions>{
+                "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                    throw "OBSERVER-BOOM", "must be ignored";
+                },
+            });
+        assertEq(200, resp.status_code);
+    }
+
+    testRestClientIoTransport() {
+        # 1. Sync RestClientIo Digest 401 auth replay -> 200
+        handler.reset();
+        RestClientIo rc_auth({
+            "url": sprintf("http://user:pass@127.0.0.1:%d", port),
+            "data": "json",
+        });
+        on_exit rc_auth.close();
+        list<hash<HttpClientAttemptInfo>> attempts = ();
+        hash<RestResponseInfo> r = rc_auth.restDoRequestWithOptions("GET", "/basic-auth", NOTHING, NOTHING, {
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        });
+        assertEq(200, r.status_code);
+        assertEq(2, attempts.size());
+        assertEq(401, attempts[0].http_status);
+        assertEq("first", attempts[0].cause);
+        assertEq("127.0.0.1", attempts[0].host);
+        assertEq(port, attempts[0].port);
+        assertEq(200, attempts[1].http_status);
+        assertEq("auth_replay", attempts[1].cause);
+        assertEq("http_401", attempts[1].cause_reason);
+
+        # 2. Sync RestClientIo OAuth2 401 refresh -> 200 (token endpoint call NOT reported!)
+        handler.reset();
+        RestClientIo rc_oauth({
+            "url": base_url,
+            "data": "json",
+            "token": "expired-tok-1",
+            "token_type": "Bearer",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "cid",
+            "oauth2_client_secret": "csec",
+            "oauth2_token_url": base_url + "/oauth/token",
+            "skip_login": True,
+        });
+        on_exit rc_oauth.close();
+        attempts = ();
+        r = rc_oauth.restDoRequestWithOptions("GET", "/oauth-protected", NOTHING, NOTHING, {
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        });
+        assertEq(200, r.status_code);
+        assertEq(1, handler.getOauthTokenCalls());
+        # Only the 401 and the 200 replay — NOT the /oauth/token call!
+        assertEq(2, attempts.size());
+        assertEq(401, attempts[0].http_status);
+        assertEq("first", attempts[0].cause);
+        assertEq(200, attempts[1].http_status);
+        assertEq("auth_replay", attempts[1].cause);
+        assertEq("oauth2_refresh", attempts[1].cause_reason);
+
+        # 3. Async RestClientIo OAuth2 initial login via ensureRequestToken() (point 3: token call NOT reported!)
+        handler.reset();
+        RestClientIo rc_oauth_async({
+            "url": base_url,
+            "data": "json",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "cid",
+            "oauth2_client_secret": "csec",
+            "oauth2_token_url": base_url + "/oauth/token",
+            "skip_login": True,
+        });
+        on_exit rc_oauth_async.close();
+        attempts = ();
+        RestFuture af = rc_oauth_async.withCallOptions({
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        }, RestFuture sub () {
+            return rc_oauth_async.restDoRequestAsyncTarget("GET", <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": "/ok-get",
+            }, NOTHING, NOTHING, False, 10000);
+        });
+        r = af.get(10s);
+        assertEq(200, r.status_code);
+        assertEq(1, handler.getOauthTokenCalls());
+        # Only the 1 API request — NOT the /oauth/token login!
+        assertEq(1, attempts.size());
+        assertEq(200, attempts[0].http_status);
+        assertEq("first", attempts[0].cause);
+
+        # 4. RestClientIoAsyncRequestOperation (restDoRequestTargetWithTimeout) with 307 redirect -> 200
+        RestClientIo rc({
+            "url": base_url,
+            "data": "json",
+        });
+        on_exit rc.close();
+        attempts = ();
+        r = rc.withCallOptions({
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        }, hash<RestResponseInfo> sub () {
+            return rc.restDoRequestTargetWithTimeout("GET", <RestClient::RestRequestTarget>{
+                "mode": RestClient::RestPathMode::OriginAbsolute,
+                "path": "/redirect-get",
+            }, NOTHING, NOTHING, 10000);
+        });
+        assertEq(200, r.status_code);
+        assertEq(2, attempts.size());
+        assertEq(307, attempts[0].http_status);
+        assertEq("first", attempts[0].cause);
+        assertEq(200, attempts[1].http_status);
+        assertEq("redirect", attempts[1].cause);
+        assertEq("http_307", attempts[1].cause_reason);
+    }
+
+    testRecordTransportAttemptUnit() {
+        # 1. PartlySent via recordTransportAttempt() + finishError() emits exactly 1 record
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<LlmTelemetryObserver> obs = <LlmTelemetryObserver>{
+            "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                push recs, r;
+            },
+        };
+        LlmAttemptTracker tr(obs, "chat", "http", "gpt-test", NOTHING, "https://api.example.com/v1/chat");
+        tr.recordTransportAttempt({
+            "host": "127.0.0.1",
+            "port": 8443,
+            "send_state": "partly_sent",
+            "error_code": "SOCKET-SEND-ERROR",
+            "duration_ms": 4,
+            "cause": "first",
+        });
+        tr.finishError(<ExceptionInfo>{"err": "LLM-ERROR", "desc": "wrapped send failure"});
+        assertEq(1, recs.size());
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptSendState::PartlySent, recs[0].send_state);
+        assertEq(LlmAttemptOutcome::TransportError, recs[0].outcome);
+        assertEq("SOCKET-SEND-ERROR", recs[0].error_code);
+        assertFalse(recs[0].error_code_unlisted);
+        assertEq("127.0.0.1", recs[0].host);
+        assertEq(8443, recs[0].port);
+        assertEq(4, recs[0].duration_ms);
+
+        # 2. Multi-hop sequence (307 redirect -> 401 auth replay -> 200 ok) emits exactly 3 records
+        recs = ();
+        LlmAttemptTracker tr2(obs, "chat", "http", "gpt-test", NOTHING, "https://api.example.com/v1/chat");
+        tr2.recordTransportAttempt({
+            "host": "127.0.0.1",
+            "port": 8080,
+            "http_status": 307,
+            "send_state": "completely_sent",
+            "duration_ms": 2,
+            "cause": "first",
+        });
+        tr2.recordTransportAttempt({
+            "host": "127.0.0.1",
+            "port": 8081,
+            "http_status": 401,
+            "send_state": "completely_sent",
+            "duration_ms": 3,
+            "cause": "redirect",
+            "cause_reason": "http_307",
+        });
+        tr2.recordTransportAttempt({
+            "host": "127.0.0.1",
+            "port": 8081,
+            "http_status": 200,
+            "send_state": "completely_sent",
+            "duration_ms": 9,
+            "cause": "auth_replay",
+            "cause_reason": "http_401",
+        });
+        tr2.finishSuccess({"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}, "gpt-test");
+        assertEq(3, recs.size());
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertEq(recs[1].correlation_id, recs[2].correlation_id);
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(307, recs[0].http_status);
+        assertEq(8080, recs[0].port);
+        assertEq(2, recs[1].ordinal);
+        assertEq(LlmAttemptCause::Redirect, recs[1].cause);
+        assertEq("http_307", recs[1].cause_reason);
+        assertEq(401, recs[1].http_status);
+        assertEq(LlmAttemptOutcome::HttpError, recs[1].outcome);
+        assertEq(8081, recs[1].port);
+        assertEq(3, recs[2].ordinal);
+        assertEq(LlmAttemptCause::AuthReplay, recs[2].cause);
+        assertEq("http_401", recs[2].cause_reason);
+        assertEq(200, recs[2].http_status);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[2].outcome);
+        assertEq(5, recs[2].usage.input_tokens);
+        assertEq(3, recs[2].usage.output_tokens);
+        assertEq(9, recs[2].duration_ms);
+    }
+
+    testLlmHttpSingle200() {
+        RestClientIo side_client({"url": base_url, "data": "json"});
+        on_exit side_client.close();
+
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "http",
+            "url": base_url,
+            "model": "gpt-test",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        hash<ChatResponse> res = backend.chat((<ChatMessage>{"role": "user", "content": "hi"},), NOTHING,
+            <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                        push recs, r;
+                        # Point 5: listener making its own HTTP call must NOT recurse or add attempts
+                        hash<RestResponseInfo> side = side_client.restGet("/ok-get");
+                        assertEq(200, side.status_code);
+                    },
+                },
+            });
+        assertEq("hello from mock", res.content);
+        # Exactly 1 record (no double emission, no recursion!) with authoritative transport fields + usage
+        assertEq(1, recs.size());
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[0].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, recs[0].send_state);
+        assertEq("127.0.0.1", recs[0].host);
+        assertEq(port, recs[0].port);
+        assertEq(200, recs[0].http_status);
+        assertEq(12, recs[0].usage.input_tokens);
+        assertEq(7, recs[0].usage.output_tokens);
+        assertEq(Type::Int, recs[0].duration_ms.type());
+    }
+
+    testLlmHttpRedirect() {
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "http",
+            "url": base_url + "/redirect",
+            "model": "gpt-test",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        hash<ChatResponse> res = backend.chat((<ChatMessage>{"role": "user", "content": "hi"},), NOTHING,
+            <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                        push recs, r;
+                    },
+                },
+            });
+        assertEq("hello from mock", res.content);
+        assertEq(2, recs.size());
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(307, recs[0].http_status);
+        assertEq(LlmAttemptSendState::CompletelySent, recs[0].send_state);
+        assertEq(2, recs[1].ordinal);
+        assertEq(LlmAttemptCause::Redirect, recs[1].cause);
+        assertEq("http_307", recs[1].cause_reason);
+        assertEq(200, recs[1].http_status);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+        assertEq(12, recs[1].usage.input_tokens);
+        assertEq(7, recs[1].usage.output_tokens);
+    }
+
+    testLlmHttpRetry503() {
+        handler.reset();
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "http",
+            "url": base_url + "/retry503",
+            "model": "gpt-test",
+            "api_key": "test-key",
+            "max_retries": 2,
+            "retry_delay_ms": 1,
+        });
+        hash<ChatResponse> res = backend.chat((<ChatMessage>{"role": "user", "content": "hi"},), NOTHING,
+            <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                        push recs, r;
+                    },
+                },
+            });
+        assertEq("hello from mock", res.content);
+        # Exactly 2 records: ordinal 1 (503 HttpError), ordinal 2 (Retry 200 Succeeded) — no double emission!
+        assertEq(2, recs.size());
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(LlmAttemptOutcome::HttpError, recs[0].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, recs[0].send_state);
+        assertEq(503, recs[0].http_status);
+        assertEq(2, recs[1].ordinal);
+        assertEq(LlmAttemptCause::Retry, recs[1].cause);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, recs[1].send_state);
+        assertEq(200, recs[1].http_status);
+        assertEq(12, recs[1].usage.input_tokens);
+        assertEq(7, recs[1].usage.output_tokens);
+    }
+
+    testLlmHttpConnectRefused() {
+        int closed_port = getClosedLoopbackPort();
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "http",
+            "url": sprintf("http://127.0.0.1:%d", closed_port),
+            "model": "gpt-test",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        bool threw = False;
+        try {
+            backend.chat((<ChatMessage>{"role": "user", "content": "hi"},), NOTHING,
+                <LlmRequestOptions>{
+                    "telemetry_observer": <LlmTelemetryObserver>{
+                        "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                            push recs, r;
+                        },
+                    },
+                });
+        } catch () {
+            threw = True;
+        }
+        assertTrue(threw);
+        assertEq(1, recs.size());
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(LlmAttemptOutcome::TransportError, recs[0].outcome);
+        assertEq(LlmAttemptSendState::NothingSent, recs[0].send_state);
+        assertEq("127.0.0.1", recs[0].host);
+        assertEq(closed_port, recs[0].port);
+        assertNothing(recs[0].http_status);
+        assertTrue(recs[0].error_code.val());
+        assertFalse(recs[0].error_code_unlisted);
+    }
+
+    testLlmHttpStreaming() {
+        RestClientIo side_client({"url": base_url, "data": "json"});
+        on_exit side_client.close();
+
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "http",
+            "url": base_url,
+            "model": "gpt-test",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+
+        # 1. Healthy SSE stream whose caller callback makes its own HTTP GET (point 4: NOT counted as model attempt!)
+        list<hash<LlmAttemptRecord>> recs = ();
+        string collected = "";
+        bool made_side_call = False;
+        backend.chatStream((<ChatMessage>{"role": "user", "content": "hi"},),
+            sub (hash<ChatStreamEvent> ev) {
+                if (ev.delta.val()) {
+                    collected += ev.delta;
+                    if (!made_side_call) {
+                        made_side_call = True;
+                        hash<RestResponseInfo> side = side_client.restGet("/ok-get");
+                        assertEq(200, side.status_code);
+                    }
+                }
+            }, NOTHING, <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                        push recs, r;
+                    },
+                },
+            });
+        assertTrue(made_side_call);
+        assertEq("hello world", collected);
+        assertEq(1, recs.size());
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[0].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, recs[0].send_state);
+        assertEq(200, recs[0].http_status);
+        assertEq("127.0.0.1", recs[0].host);
+        assertEq(port, recs[0].port);
+        assertEq(10, recs[0].usage.input_tokens);
+        assertEq(5, recs[0].usage.output_tokens);
+
+        # 2. Caller callback throws after first delta -> 1 record with CallerError & http_status = 200
+        recs = ();
+        bool threw = False;
+        try {
+            backend.chatStream((<ChatMessage>{"role": "user", "content": "hi"},),
+                sub (hash<ChatStreamEvent> ev) {
+                    if (ev.delta.val()) {
+                        throw "MY-CALLER-STOP", "stop now";
+                    }
+                }, NOTHING, <LlmRequestOptions>{
+                    "telemetry_observer": <LlmTelemetryObserver>{
+                        "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                            push recs, r;
+                        },
+                    },
+                });
+        } catch (hash<ExceptionInfo> ex) {
+            threw = ex.err == "MY-CALLER-STOP";
+        }
+        assertTrue(threw);
+        assertEq(1, recs.size());
+        assertEq(LlmAttemptOutcome::CallerError, recs[0].outcome);
+        assertEq(LlmAttemptSendState::CompletelySent, recs[0].send_state);
+        assertEq(200, recs[0].http_status);
+        assertNothing(recs[0].error_code);
+        assertTrue(recs[0].error_code_unlisted);
+    }
+
+    testLlmHttpAsyncRedirect() {
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "http",
+            "url": base_url + "/redirect",
+            "model": "gpt-test",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        LlmThreadPoolExecutor exec(1);
+        on_exit exec.shutdown();
+        LlmAsyncOperation op = backend.chatCompletionsAsync({
+            "model": "gpt-test",
+            "messages": ({"role": "user", "content": "hi"},),
+        }, <LlmAsyncCallOptions>{
+            "executor": exec,
+        }, <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                    push recs, r;
+                },
+            },
+        });
+        assertTrue(op.wait(10s));
+        hash<auto> res = op.getResult();
+        assertEq("hello from mock", res.choices[0].message.content);
+        assertEq(2, recs.size());
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(307, recs[0].http_status);
+        assertEq(2, recs[1].ordinal);
+        assertEq(LlmAttemptCause::Redirect, recs[1].cause);
+        assertEq("http_307", recs[1].cause_reason);
+        assertEq(200, recs[1].http_status);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+    }
+
+    testOldSignatureOverrideWithListener() {
+        # Point 1: a subclass with the old 4-arg restPostWithTimeout() signature pointing at a closed port;
+        # with attempt_callback set via withCallOptions(), the subclass override MUST run and NO connection is made.
+        int closed_port = getClosedLoopbackPort();
+        OldSigOverrideRestClientIo rc({
+            "url": sprintf("http://127.0.0.1:%d", closed_port),
+            "data": "json",
+        });
+        on_exit rc.close();
+        list<hash<HttpClientAttemptInfo>> attempts = ();
+        hash<RestResponseInfo> resp = rc.withCallOptions({
+            "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                push attempts, info;
+            },
+        }, hash<RestResponseInfo> sub () {
+            return rc.restPostWithTimeout("/mock-endpoint", {"hello": "world"}, NOTHING, 5000);
+        });
+        assertEq(1, rc.override_calls);
+        assertEq(200, resp.status_code);
+        assertTrue(resp.body.mocked_by_override);
+        assertEq("/mock-endpoint", resp.body.path);
+        assertEq(0, attempts.size());
+
+        # Nested withCallOptions() merges pending outer options (inner wins; outer error_passthru preserved)
+        RestClientIo rc2({"url": base_url, "data": "json"});
+        on_exit rc2.close();
+        list<hash<HttpClientAttemptInfo>> nested_attempts = ();
+        hash<RestResponseInfo> r404 = rc2.withCallOptions({"error_passthru": True}, hash<RestResponseInfo> sub () {
+            return rc2.withCallOptions({
+                "attempt_callback": sub (hash<HttpClientAttemptInfo> info) {
+                    push nested_attempts, info;
+                },
+            }, hash<RestResponseInfo> sub () {
+                return rc2.restDoRequest("GET", "/does-not-exist", NOTHING, NOTHING);
+            });
+        });
+        assertEq(404, r404.status_code);
+        assertEq(1, nested_attempts.size());
+        assertEq(404, nested_attempts[0].http_status);
+    }
+
+    testLlmBedrockRedirect() {
+        # Point 2: BedrockLlmProvider reports host, port, and 307 redirect -> 200
+        list<hash<LlmAttemptRecord>> recs = ();
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "bedrock",
+            "url": base_url + "/redirect",
+            "model": "anthropic.claude-test",
+            "provider_options": {
+                "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+                "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                "aws_region": "us-east-1",
+            },
+            "max_retries": 0,
+        });
+        hash<ChatResponse> res = backend.chat((<ChatMessage>{"role": "user", "content": "hi bedrock"},), NOTHING,
+            <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "attempt_callback": sub (hash<LlmAttemptRecord> r) {
+                        push recs, r;
+                    },
+                },
+            });
+        assertEq("hello from bedrock mock", res.content);
+        assertEq(2, recs.size());
+        assertEq(recs[0].correlation_id, recs[1].correlation_id);
+        assertEq(1, recs[0].ordinal);
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(307, recs[0].http_status);
+        assertEq("127.0.0.1", recs[0].host);
+        assertEq(port, recs[0].port);
+        assertEq(2, recs[1].ordinal);
+        assertEq(LlmAttemptCause::Redirect, recs[1].cause);
+        assertEq("http_307", recs[1].cause_reason);
+        assertEq(200, recs[1].http_status);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[1].outcome);
+        assertEq("127.0.0.1", recs[1].host);
+        assertEq(port, recs[1].port);
+        assertEq(9, recs[1].usage.input_tokens);
+        assertEq(4, recs[1].usage.output_tokens);
+    }
+
+    testLlmHttpZeroListener() {
+        LlmBackend backend(<LlmBackendConfig>{
+            "mode": "http",
+            "url": base_url,
+            "model": "gpt-test",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        int before = LlmAttemptTracker::getAllocationCount();
+        hash<ChatResponse> res = backend.chat((<ChatMessage>{"role": "user", "content": "hi"},));
+        assertEq("hello from mock", res.content);
+        assertEq(before, LlmAttemptTracker::getAllocationCount());
+    }
+}

@@ -2514,6 +2514,9 @@ hash<RestClient::RestResponseInfo> response = future.get();
         if (exists call_opts.redirect_passthru) {
             req_opts.redirect_passthru = call_opts.redirect_passthru.toBool();
         }
+        if (exists call_opts.attempt_callback) {
+            req_opts.attempt_callback = call_opts.attempt_callback;
+        }
         hash<auto> raw;
         if (exists timeout_ms) {
             HttpClientIo::HttpCancellableFuture future = getConnectionManager().requestAsync(
