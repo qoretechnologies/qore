@@ -2135,7 +2135,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     }
                     const QoreTypeInfo* object_type = qore_get_type_from_string_intern(type_str->c_str());
                     const QoreParameterizedClassTypeInfo* pcti = QoreTypeInfo::getParameterizedClassType(object_type);
-                    if (!pcti || pcti->isOrNothing() || pcti->getBaseClass() != cls) {
+                    if (!pcti || QoreTypeInfo::parseAcceptsReturns(object_type, NT_NOTHING)
+                            || pcti->getBaseClass() != cls) {
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key has value '%s', which "
                             "is not a concrete parameterized object type for serialized class '%s'%s",
                             qore_get_type_text_shown(type_str->c_str()).c_str(), cname,
