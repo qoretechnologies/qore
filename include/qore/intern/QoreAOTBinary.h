@@ -979,6 +979,11 @@ constexpr uint16_t QORE_AOT_LOOP_LIST_SOURCE_VERSION = 64;
 //!        missing mark says nothing
 //!        (a v64 reader refuses a v65 image by its version first)
 constexpr uint16_t QORE_AOT_BODY_PARSE_OPTIONS_VERSION = 65;
+//! v66 (release of unobservable index receivers, qore#9234):
+//!      - adds opcode ReleaseIndexReceiver (455) at the end of QoreIROpcode / aot_opcode_layouts
+//!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454 and read cleanly,
+//!        so QORE_AOT_BINARY_MIN_VERSION stays at v65)
+constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1352,7 +1357,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BODY_PARSE_OPTIONS_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1383,8 +1388,9 @@ static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE
     && QORE_AOT_DECLARED_TYPE_CHECKS_VERSION < QORE_AOT_WEAK_CONTAINER_READ_VERSION
     && QORE_AOT_WEAK_CONTAINER_READ_VERSION < QORE_AOT_LOOP_LIST_SOURCE_VERSION
     && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BODY_PARSE_OPTIONS_VERSION < QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION,
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION,
     "rebuild images whose closures have no parse options of their own (v65), those whose loops read a list through "
     "the address of its values without their source (v64), those "
     "whose native code calls the helpers of member reads with their earlier arguments (v63), whose code takes the "
