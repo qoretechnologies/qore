@@ -5616,7 +5616,7 @@ void qore_program_private::importFunction(ExceptionSink* xsink, QoreFunction* u,
     if (new_name && strstr(new_name, "::")) {
         NamedScope nscope(new_name);
         QoreNamespace* tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, nscope, u->hasPublic(), u->hasUser());
-        qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, nscope.getIdentifier());
+        qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, nscope.getIdentifier(), inject);
         return;
     }
 
