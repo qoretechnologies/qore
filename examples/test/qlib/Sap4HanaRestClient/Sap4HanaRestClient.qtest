@@ -128,6 +128,11 @@ public class Main inherits QUnit::Test {
             "client_secret": "secret",
             "headers": {"X-Count": 1},
         }).headers);
+        # no header is made without an API key
+        assertNothing(Sap4HanaRestClientBase::getOptions({
+            "client_id": "id",
+            "client_secret": "secret",
+        }).headers);
     }
 
     connectionTest() {
