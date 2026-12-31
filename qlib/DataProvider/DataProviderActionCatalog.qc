@@ -7655,11 +7655,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             actions
         @param resolve_output_type pass @ref False to finish registering actions without calling their
             \c get_output_type callbacks. Already resolved actions keep their output types. See getAppAction().
+            (since %DataProvider 3.77)
 
         @return a list of actions for the given application
 
         @see getActionsEx()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
         (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
@@ -7713,13 +7714,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** @param app the data provider application
         @param resolve_output_type pass @ref False to finish registering actions without calling their
             \c get_output_type callbacks. Already resolved actions keep their output types. See getAppAction().
+            (since %DataProvider 3.77)
 
         @return a list of actions for the given application
 
         @throw APP-ERROR the given application is not registered
 
         @see getActions()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
         (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
