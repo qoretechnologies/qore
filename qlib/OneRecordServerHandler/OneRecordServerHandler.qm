@@ -39,7 +39,7 @@
 %modern
 
 module OneRecordServerHandler {
-    version = "1.5";
+    version = "1.6";
     desc = "OneRecordServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -208,6 +208,10 @@ module OneRecordServerHandler {
     well, and no code can opt in to the \c Authorization field for it, so its authorizer does not get the field.
 
     @section onerecordserverhandlerrelnotes OneRecordServerHandler Release Notes
+
+    @subsection onerecordserverhandlerv1_6 OneRecordServerHandler v1.6
+    - a notification that is not delivered because the sandbox of the code that caused it was interrupted or had reached
+      a limit no longer counts as waiting for the maximum size of the notification queue
 
     @subsection onerecordserverhandlerv1_5 OneRecordServerHandler v1.5
     - a response with status 405 lists the supported methods of the resource in its \c Allow header
