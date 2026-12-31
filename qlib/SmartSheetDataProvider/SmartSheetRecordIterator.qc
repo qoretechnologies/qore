@@ -56,7 +56,7 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
         #! Search options
         *hash<auto> search_options;
 
-        #! The prepared condition of an update or a delete
+        #! The prepared condition of an update or a delete, or of a search with a template reference
         *DataProviderCondition condition;
     }
 
@@ -66,8 +66,8 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
         @param record_info the record info with column mappings
         @param where_cond optional client-side filter conditions
         @param search_options optional search options (rowId, columns, limit)
-        @param condition the prepared condition of an update or a delete, which is then used in place of
-        \a where_cond
+        @param condition the prepared condition of an update or a delete, or of a search with a template reference,
+        which is then used in place of \a where_cond
     */
     constructor(RestClientIo::RestClientIo rest, string sheet_id,
             hash<SmartSheetRecordInfo> record_info, *hash<auto> where_cond,
@@ -195,8 +195,8 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
     }
 
     #! Checks if a record matches the where conditions using strict comparison for unset/NULL values
-    /** The prepared condition of an update or a delete compares values with their types; a value of the record that
-        cannot be compared raises an error, so that no row is changed
+    /** A prepared condition compares values with their types; a value of the record that cannot be compared raises an
+        error, so that an update or a delete changes no row
     */
     private bool matchesWhereCond(hash<auto> record, hash<auto> cond) {
         if (condition) {

@@ -148,11 +148,32 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
     /** @param where_cond search criteria (column name -> value pairs)
         @param search_options search options (rowId, columns, limit)
         @return an iterator for matching rows
+
+        @note a condition with a template reference as a value, or in a list, is compared as in an update or a delete;
+        a reference without a value finds the rows without a value
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (hasTemplateReference(where_cond)) {
+            # resolved once, before any HTTP request
+            *DataProviderCondition cond = DataProviderCondition::prepare(where_cond, record_info.record_type,
+                search_options.template_context, True);
+            return new SmartSheetRecordIterator(rest, sheet_id, record_info, cond.getCondition(), search_options, cond);
+        }
         return new SmartSheetRecordIterator(rest, sheet_id, record_info, where_cond,
             search_options);
+    }
+
+    #! Returns @ref True if a value of the condition, or an element of a list in it, is a template reference
+    private:internal static bool hasTemplateReference(*hash<auto> where_cond) {
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            foreach auto val in (i.value.typeCode() == NT_LIST ? i.value : (i.value,)) {
+                if (AbstractDataProviderRecordIterator::isTemplateReferenceValue(val)) {
+                    return True;
+                }
+            }
+        }
+        return False;
     }
 
     #! Returns True if the value is a generic search operator hash

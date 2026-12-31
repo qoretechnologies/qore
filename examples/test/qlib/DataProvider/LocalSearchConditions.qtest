@@ -113,7 +113,7 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
         addTestCase("SharePoint: a text column that accepts numbers", \sharePointTextTest());
         addTestCase("Smartsheet: number and date fields", \smartSheetTest());
         addTestCase("Smartsheet: a text column that accepts numbers", \smartSheetTextTest());
-        addTestCase("Smartsheet: a template reference to a number", \smartSheetReferenceTest());
+        addTestCase("Smartsheet: template references", \smartSheetReferenceTest());
         addTestCase("Jotform: text fields and answers", \jotformTest());
         addTestCase("Jotform: a number in an answer", \jotformNumberTest());
         set_return_value(main());
@@ -140,9 +140,24 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
     }
 
     #! Returns the number of records that a search finds, an update changes and a delete removes, as "1/1/1"
+    /** The code of an error takes the place of a number
+    */
     private string getCounts(AbstractDataProvider p, hash<auto> set, hash<auto> cond) {
-        int found = (map $1, p.searchRecords(cond)).size();
-        return sprintf("%d/%d/%d", found, p.updateRecords(set, cond), p.deleteRecords(cond));
+        list<code> calls = (
+            int sub () { return (map $1, p.searchRecords(cond)).size(); },
+            int sub () { return p.updateRecords(set, cond); },
+            int sub () { return p.deleteRecords(cond); },
+        );
+        return (map LocalSearchConditionsTest::getResult($1), calls).join("/");
+    }
+
+    private static string getResult(code call) {
+        try {
+            return string(call());
+        } catch (hash<ExceptionInfo> ex) {
+            # an update and a delete give the code of the error in the description
+            return ex.err =~ /^(UPDATE|DELETE)-RECORDS-ERROR$/ ? ex.desc.split(":")[0] : ex.err;
+        }
     }
 
     #! Compares all results at once, so that an error shows each of them
@@ -239,30 +254,62 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
         });
     }
 
-    #! Shows a difference that is known and not wanted: a search does not resolve a template reference
-    /** An update and a delete resolve it, and a number that it gives is compared with text as a number.  The number
-        written in the condition is converted to the text "5" for this column, and finds nothing in the text "5.0".
-    */
+    #! A search resolves a template reference once and compares its value as an update and a delete do
     smartSheetReferenceTest() {
 %ifdef NoJson
         testSkip("no json module");
 %endif
         SmartSheetSheetDataProvider p = getSmartSheet();
         handler.row = {};
+        hash<string, auto> values = {
+            "number": 5, "text": "Alpha", "date": 2026-01-15, "none": NOTHING, "list": ("a", "b"), "element": "b",
+        };
         AbstractDataProvider::clearTemplateCallbacks();
         AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
-            return 5;
+            if (val == "error") {
+                throw "TEST-ERROR", "the reference cannot be resolved";
+            }
+            return values{val};
         });
         on_exit AbstractDataProvider::clearTemplateCallbacks();
-        hash<DataProviderTemplateReference> ref = <DataProviderTemplateReference>{
-            "tmpl_context": "static", "tmpl_value": "v", "raw": "$static:v",
+        code ref = hash<DataProviderTemplateReference> sub (string name) {
+            return <DataProviderTemplateReference>{
+                "tmpl_context": "static", "tmpl_value": name, "raw": "$static:" + name,
+            };
         };
+        const string NoValue = "WHERE-ERROR";
+        const string Failed = "TEMPLATE-RESOLUTION-ERROR";
         checkRows((
-            {"label": "text 5, reference to 5", "v": "5", "counts": "0/1/1"},
-            {"label": "text 5.0, reference to 5", "v": "5.0", "counts": "0/1/1"},
+            {"label": "text 5, reference to 5", "v": {"1001": "5"}, "c": {"Title": ref("number")}, "counts": "1/1/1"},
+            {"label": "text 5.0, reference to 5", "v": {"1001": "5.0"}, "c": {"Title": ref("number")},
+                "counts": "1/1/1"},
+            {"label": "text 6, reference to 5", "v": {"1001": "6"}, "c": {"Title": ref("number")}, "counts": "0/0/0"},
+            {"label": "reference to text", "v": {"1001": "Alpha"}, "c": {"Title": ref("text")}, "counts": "1/1/1"},
+            {"label": "reference to other text", "v": {"1001": "Beta"}, "c": {"Title": ref("text")},
+                "counts": "0/0/0"},
+            {"label": "reference to a date", "v": {"1003": "2026-01-15"}, "c": {"Due": ref("date")},
+                "counts": "1/1/1"},
+            {"label": "a cell that is no date", "v": {"1003": "abc"}, "c": {"Due": ref("date")},
+                "counts": NoValue + "/" + NoValue + "/" + NoValue},
+            # a search takes it as "has no value"; an update or a delete is refused
+            {"label": "reference without a value, empty cell", "v": {}, "c": {"Title": ref("none")},
+                "counts": "1/" + NoValue + "/" + NoValue},
+            {"label": "reference without a value", "v": {"1001": "Alpha"}, "c": {"Title": ref("none")},
+                "counts": "0/" + NoValue + "/" + NoValue},
+            {"label": "reference to a list", "v": {"1004": ("a", "b")}, "c": {"Tags": ref("list")},
+                "counts": "1/1/1"},
+            {"label": "reference in a list", "v": {"1004": ("a", "b")}, "c": {"Tags": ("a", ref("element"))},
+                "counts": "1/1/1"},
+            {"label": "reference in another list", "v": {"1004": ("a", "c")}, "c": {"Tags": ("a", ref("element"))},
+                "counts": "0/0/0"},
+            # Smartsheet has no operators: a search finds nothing with one, and an update or a delete is refused
+            {"label": "reference in the operator in", "v": {"1001": "Alpha"},
+                "c": {"Title": dp_op_in("x", ref("text"))}, "counts": "0/" + NoValue + "/" + NoValue},
+            {"label": "a reference that raises an error", "v": {"1001": "Alpha"}, "c": {"Title": ref("error")},
+                "counts": Failed + "/" + Failed + "/" + Failed},
         ), string sub (hash<auto> i) {
-            handler.cells = {"1001": i.v};
-            return getCounts(p, {"Title": "x"}, {"Title": ref});
+            handler.cells = i.v;
+            return getCounts(p, {"Title": "x"}, i.c);
         });
     }
 
@@ -313,6 +360,7 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
             "columns": (
                 {"id": 1001, "title": "Title", "type": "TEXT_NUMBER", "primary": True},
                 {"id": 1003, "title": "Due", "type": "DATE"},
+                {"id": 1004, "title": "Tags", "type": "MULTI_PICKLIST"},
             ),
         });
     }
