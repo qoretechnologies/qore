@@ -126,6 +126,14 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             addPartCase(3, "jit: " + label, \pairTest(), ("jit", stop));
             addPartCase(4, "tiered: " + label, \pairTest(), ("tiered", stop));
         }
+        # the waits of a request that has the only handler thread
+        foreach string stop in (("server",)) {
+            string label = "another request gets a handler thread while a request waits: " + stop;
+            addPartCase(1, "ast: " + label, \workerTest(), ("ast", stop));
+            addPartCase(2, "ir: " + label, \workerTest(), ("ir", stop));
+            addPartCase(3, "jit: " + label, \workerTest(), ("jit", stop));
+            addPartCase(4, "tiered: " + label, \workerTest(), ("tiered", stop));
+        }
         foreach string how in (("listener", "partner")) {
             string label = how + ": stopListenerID() returns when the listener has been removed";
             addPartCase(1, "ast: " + label, \removedTest(), ("ast", how));
@@ -174,6 +182,15 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
         }
         check(runWorker(mode, "deleted"), "getListeners(): returned: 1,2\nlast listener: stopped\nserver: returned\n"
             "listeners: 0\n");
+    }
+
+    private workerTest(string mode, string stop) {
+        if (stop == "server" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see the first wait of the stop");
+        }
+        check(runWorker(mode, "worker", stop), "other request: waits\n"
+            + (stop == "server" ? "in the stop: runs\n" : "")
+            + "request 0: returned\nrequest 1: returned\nlistener: stopped\n");
     }
 
     private unbegunTest(string mode) {

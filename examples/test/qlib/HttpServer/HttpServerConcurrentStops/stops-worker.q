@@ -17,6 +17,9 @@
 #   stops-worker.q cancelled
 #       the thread that stops a listener for stopListenerID() is cancelled before it begins: it stops the
 #       listener all the same
+#   stops-worker.q worker <listener|server>
+#       a request that has the only handler thread waits for the stop of another listener that stopListenerIDNoWait()
+#       began, or stops the server, while another request waits for a handler thread: that one gets a thread
 #   stops-worker.q unbegun <stopListenerID|stopListener|stopListenerIDNoWait>
 #       HttpListener::stop() is overridden and does not call the base method: the call, and another one that waits for
 #       it, tell so, and the listener can be stopped again
@@ -199,6 +202,8 @@ class CallHandler inherits AbstractHttpRequestHandler {
         #! the request makes its call when this reaches zero
         Counter go(1);
         *code call;
+        #! called for each request before it gets a handler thread
+        *code counted;
         Queue results();
         #! the protocol of the request
         *string http_version;
@@ -207,6 +212,9 @@ class CallHandler inherits AbstractHttpRequestHandler {
     }
 
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        if (counted) {
+            counted();
+        }
         return inline_requests;
     }
 
@@ -248,6 +256,9 @@ class StopsWorker {
                 break;
             case "cancelled":
                 cancelledTest();
+                break;
+            case "worker":
+                workerTest(ARGV[1]);
                 break;
             case "unbegun":
                 switch (ARGV[1]) {
@@ -318,6 +329,15 @@ class StopsWorker {
 
     #! starts a request in a thread of its own; returns when the handler runs it, with the count of the thread
     private static Counter startRequest(CallHandler h, string proto, int port, *bool tls) {
+        Counter client = sendRequest(proto, port, tls);
+        if (h.running.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the request does not run";
+        }
+        return client;
+    }
+
+    #! sends a request in a thread of its own; returns the count of the thread
+    private static Counter sendRequest(string proto, int port, *bool tls) {
         Counter client(1);
         background sub () {
             on_exit client.dec();
@@ -336,9 +356,6 @@ class StopsWorker {
                 mgr.request(sprintf("http%s://127.0.0.1:%d", (tls || proto != "h1") ? "s" : "", port), "GET", "/");
             });
         }();
-        if (h.running.waitForZero(HangGuard)) {
-            throw "TEST-ERROR", "the request does not run";
-        }
         return client;
     }
 
@@ -517,6 +534,54 @@ class StopsWorker {
         go.dec();
         report("server", stops);
         printf("listeners: %d\n", server.getListeners().size());
+    }
+
+    private workerTest(string stop) {
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms, "max_handler_threads": 1});
+        list<CallHandler> h = map new CallHandler(), xrange(2);
+        list<hash<auto>> l = map server.listen(False, False, <HttpListenerOptionInfo>{
+            "own_handlers_only": True,
+        }), xrange(2);
+        map server.addHandlerToListenerID(l[$1].id, "call", <HttpHandlerConfigInfo>{"path": "", "handler": h[$1]}),
+            xrange(2);
+        HeldListener stopped = server.held{l[1].id};
+        server.clearHeld();
+        list<Counter> clients = (startRequest(h[0], "h1", l[0].port),);
+        # the other request is known to the server, and has no handler thread
+        Counter counted(1);
+        h[1].counted = sub () { counted.dec(); };
+        h[1].call = sub () {};
+        h[1].go.dec();
+        push clients, sendRequest("h1", l[1].port);
+        if (counted.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the other request does not arrive";
+        }
+        # the request is given to the handler pool after the call above
+        usleep(200ms);
+        printf("other request: %s\n", h[1].running.getCount() ? "waits" : "runs");
+        if (stop == "server") {
+            # in the place of the wait for a listener's stop, which can wait for the other request
+            call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook", sub (HttpServer s, int n) {
+                printf("in the stop: %s\n", h[1].running.waitForZero(HangGuard) ? "waits" : "runs");
+            });
+            h[0].call = sub () { server.stop(); };
+        } else {
+            server.stopListenerIDNoWait(l[1].id);
+            if (stopped.begun.waitForZero(HangGuard)) {
+                throw "TEST-ERROR", "the stop of the listener does not begin";
+            }
+            int id = l[1].id;
+            h[0].call = sub () { server.stopListenerID(id); };
+        }
+        on_exit if (stop == "server") {
+            call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook");
+        }
+        h[0].go.dec();
+        report("request 0", h[0].results);
+        report("request 1", h[1].results);
+        printf("listener: %s\n", stopped.isStopped() ? "stopped" : "not stopped");
+        map $1.waitForZero(HangGuard), clients;
+        server.stop();
     }
 
     private cancelledTest() {

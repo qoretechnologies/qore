@@ -592,6 +592,7 @@ log("started listener on %s", lh.desc);
     - an exception raised in the stop of a listener no longer keeps @ref HttpServer::HttpServer::stop() "stop()" from
       stopping the rest of the server; it is logged, and raised when the stop of the server has ended, unless the
       stop was interrupted
+    - a request that stops the server no longer keeps its handler thread from other requests while it waits
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -5240,6 +5241,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # Phase 1: wait for controller stop threads + optional drain (interruptible; on interruption, skip what is
         # left of the drain and proceed straight to teardown under defer_thread_cancel(), qore#10345)
         try {
+            # A stop that runs on a thread of the handler pool (a request or the end of a connection that stops the
+            # server or releases the last reference to it) waits for the server's connections, whose ends run on the
+            # handler pool: the thread no longer counts against the pool's maximum, so that the pool can start another
+            # thread for them (with max_handler_threads=1 they would otherwise wait for this thread, whose stop waits
+            # for them; issue #7188); before the first wait, as a stop of a listener that is waited for can wait
+            # for a request that has no thread yet
+            if (asyncIo) {
+                asyncIo.detachHandlerThread();
+            }
+
             {
                 # pinned for the wait: see @ref httpserver_lock_pin
                 Counter threads_pin = controller_stop_threads;
@@ -5278,15 +5289,6 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             int drain_start_us = clock_get_monotonic_us();
             if (do_drain) {
                 asyncIo.startDrain();
-            }
-
-            # A stop that runs on a thread of the handler pool (a request or the end of a connection that stops the
-            # server or releases the last reference to it) waits for the server's connections, whose ends run on the
-            # handler pool: the thread no longer counts against the pool's maximum, so that the pool can start another
-            # thread for them (with max_handler_threads=1 they would otherwise wait for this thread, whose stop waits
-            # for them; issue #7188)
-            if (asyncIo) {
-                asyncIo.detachHandlerThread();
             }
 
             # Close the dedicated connections (for example WebSocket connections) with their protocol's closing
