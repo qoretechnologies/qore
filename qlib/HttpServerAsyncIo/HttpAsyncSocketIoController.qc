@@ -2012,6 +2012,16 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! @cond nodoc
+    #! Ends the count of the HTTP/1.1 dispatch that the current thread runs if the given Counter counts it
+    /** For a request that waits for a stop that waits for this request (see
+        HttpListener::releaseCurrentRequestForStop())
+    */
+    static endCallerDispatch(Counter dispatches) {
+        HttpAsyncSocketIoController::endOwnDispatch((dispatches,));
+    }
+    #! @endcond
+
     #! Waits for each of the given Counters to reach zero, in order, until the deadline
     /** @param cs the Counters
         @param deadline_us the monotonic deadline in microseconds; 0 waits indefinitely

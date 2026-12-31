@@ -56,6 +56,12 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             addPartCase(2, "ir: " + label, \requestTest(), ("ir", proto, "listener", "server"));
             addPartCase(3, "jit: " + label, \requestTest(), ("jit", proto, "listener", "server"));
             addPartCase(4, "tiered: " + label, \requestTest(), ("tiered", proto, "listener", "server"));
+            # without a drain, whose wait takes the request out of the counts that the stop of the listener waits for
+            label = proto + ": the server stops without a drain in a request during stopListenerID()";
+            addPartCase(1, "ast: " + label, \requestTest(), ("ast", proto, "listener", "server-now"));
+            addPartCase(2, "ir: " + label, \requestTest(), ("ir", proto, "listener", "server-now"));
+            addPartCase(3, "jit: " + label, \requestTest(), ("jit", proto, "listener", "server-now"));
+            addPartCase(4, "tiered: " + label, \requestTest(), ("tiered", proto, "listener", "server-now"));
         }
         addPartCase(1, "ast: stop notifications that stop the other listeners", \notificationTest(), "ast");
         addPartCase(2, "ir: stop notifications that stop the other listeners", \notificationTest(), "ir");
