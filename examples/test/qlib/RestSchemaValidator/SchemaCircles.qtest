@@ -57,6 +57,7 @@ public class SchemaCirclesTest inherits QUnit::Test {
         addTestCase("alternatives", \alternativeTest());
         addTestCase("data types", \typeTest());
         addTestCase("the values of data types", \typeValueTest());
+        addTestCase("a data type with an anyOf in a property", \typeAnyOfTest());
         addTestCase("examples", \exampleTest());
         addTestCase("requests and responses", \messageTest());
         addTestCase("parameters", \parameterTest());
@@ -476,6 +477,38 @@ public class SchemaCirclesTest inherits QUnit::Test {
         assertEq("any", schemas.self.getDataType().getName());
         assertEq(("n",), keys schemas."constraints".getDataType().getFields());
         assertEq(("n",), keys schemas.excluded.getDataType().getFields());
+    }
+
+    #! The type of an object refuses what the check of the schema refuses: it looks at an anyOf in a property, too
+    private typeAnyOfTest() {
+        hash<auto> property = {"anyOf": (Text, {"type": "integer"})};
+        hash<auto> schemas = document("OpenApi3", {
+            "excluded": {"type": "object", "properties": {"k": {}},
+                "not": {"type": "object", "required": ("k",), "properties": {"k": property}}},
+            "one": {"type": "object", "properties": {"k": {}, "z": {}}, "oneOf": (
+                {"required": ("k",), "properties": {"k": property}},
+                {"required": ("z",)})},
+        }).components.schemas;
+        # each row: the schema, the value, if it is accepted
+        foreach list<auto> row in ((
+            ("excluded", {"k": "abc"}, False),
+            ("excluded", {"k": 1}, False),
+            ("excluded", {"k": True}, True),
+            ("one", {"k": "abc", "z": 1}, False),
+            ("one", {"k": "abc"}, True),
+            ("one", {"k": True, "z": 1}, True),
+            ("one", {"k": True}, False),
+        )) {
+            string label = sprintf("%s: %y", row[0], row[1]);
+            AbstractDataProviderType type = schemas{row[0]}.getDataType();
+            if (row[2]) {
+                assertEq(row[1], type.acceptsValue(row[1]), label);
+                assertEq({"value": row[1]}, check(schemas{row[0]}, True, row[1]), label);
+            } else {
+                assertThrows("TYPE-VALUE-ERROR", \type.acceptsValue(), row[1], label);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schemas{row[0]}, True, row[1]).err, label);
+            }
+        }
     }
 
     #! The type of an object looks for the alternative that has the value, also in a property that leads back to itself

@@ -2490,6 +2490,16 @@ public namespace RestSchemaValidator {
             return visited_schemas.size() > now.size() ? new SchemaVisit(now) : NOTHING;
         }
 
+        #! Begins with the whole value that a \c "not" is about, while a part of it is checked
+        /** The array schemas that have taken the value as a list with one element take it again: they are met from the
+            beginning.  The schemas that make the value of a \c "not" are still known.
+
+            @return an object to hold until the value is made, or @ref nothing if no array schema has been met
+        */
+        static *SchemaVisit enterWholeValue() {
+            return visited_schemas{Arrays} ? new SchemaVisit(visited_schemas - Arrays) : NOTHING;
+        }
+
         #! Returns @ref True if the array schema has taken the value that this thread checks as a list with one element
         static bool isWrapping(AbstractSchemaBaseValidator schema) {
             return visited_schemas{Arrays} ? (visited_schemas{Arrays}{get_object_unique_hash(schema)} ?? False) : False;
@@ -3806,6 +3816,7 @@ public namespace RestSchemaValidator {
                         return self;
                     }
                 } else {
+                    *SchemaVisit visit = SchemaVisit::enterWholeValue();
                     value = schema.getNotValue(serialize, value, {"value": value, "request": request});
                 }
                 done = True;

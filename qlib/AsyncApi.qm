@@ -97,6 +97,8 @@ module AsyncApi {
     @section asyncapi_1_13 AsyncApi v1.13
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
       shows the way (see @ref asyncapi_circles)
+    - a single value that is sent for an array whose elements have a \c not is a list with one element where the
+      alternative with the array accepts it, as for a received value
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document

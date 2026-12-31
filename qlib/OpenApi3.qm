@@ -590,6 +590,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       shows the way (see @ref openapi3_circles)
     - an array whose elements lead back to the array has the type of a list of any values; building its type ended with
       \c STACK-LIMIT-EXCEEDED (<a href="https://github.com/qoretechnologies/qore/issues/10270">issue 10270</a>)
+    - the data type of an object looks at an \c anyOf in a property when it compares a value with a \c not or with the
+      alternatives of the object, as the check of the schema does: a value that matches the \c not, or two alternatives
+      of a \c oneOf, is refused
 
     @section openapi3_1_24 OpenApi3 v1.24
     - checking a value takes less work if its schema has no \c not

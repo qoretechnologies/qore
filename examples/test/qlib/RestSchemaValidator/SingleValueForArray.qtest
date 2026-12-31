@@ -27,6 +27,7 @@ public class SingleValueForArrayTest inherits QUnit::Test {
         addTestCase("arrays that do not lead back", \plainTest());
         addTestCase("an array that leads back through an object", \objectTest());
         addTestCase("an array that leads back through a composition", \compositionTest());
+        addTestCase("the elements have a \"not\"", \notTest());
         addTestCase("after an error", \errorTest());
         set_return_value(main());
     }
@@ -130,6 +131,34 @@ public class SingleValueForArrayTest inherits QUnit::Test {
                 assertEq(("abc",), check(schema, True, "abc"), label);
                 assertEq(("abc", ("d", ())), check(schema, True, ("abc", ("d", ()))), label);
                 assertEq(Refused, check(schema, True, {"n": 1}), label);
+            }
+        }
+    }
+
+    #! The "not" of an element asks for the whole value, for which the array counts again
+    private notTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> text = {"type": "string"};
+            foreach string keyword in ("anyOf", "oneOf") {
+                object doc = load(api, {"list": array(text + {"not": {"enum": ("abc",)}}),
+                    "both": {keyword: ({"allOf": (text, ref("list"))}, {"type": "string", "enum": ("abc",)})}});
+                object schema = getSchema(doc, "both");
+                foreach bool send in (True, False) {
+                    string label = sprintf("%s, %s, %y", api, keyword, send);
+                    assertEq(("x",), check(schema, send, "x"), label);
+                    # AsyncAPI decides no "oneOf" where the "not" of an alternative is not decided for a sent value
+                    assertEq(api == "AsyncApi" && keyword == "oneOf" && send ? Refused : "abc",
+                        check(schema, send, "abc"), label);
+                }
+            }
+            # both alternatives accept the value: the first one decides an "anyOf", and a "oneOf" refuses it
+            object doc = load(api, {"list": array(text + {"not": {"enum": ("abc",)}}),
+                "both": {"anyOf": ({"allOf": (text, ref("list"))}, text)},
+                "one": {"oneOf": ({"allOf": (text, ref("list"))}, text)}});
+            foreach bool send in (True, False) {
+                assertEq(("x",), check(getSchema(doc, "both"), send, "x"), sprintf("%s, %y", api, send));
+                assertEq("abc", check(getSchema(doc, "both"), send, "abc"), sprintf("%s, %y", api, send));
+                assertEq(Refused, check(getSchema(doc, "one"), send, "x"), sprintf("%s, %y", api, send));
             }
         }
     }
