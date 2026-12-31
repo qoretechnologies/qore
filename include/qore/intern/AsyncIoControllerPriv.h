@@ -978,6 +978,17 @@ private:
 #endif
     }
 
+#ifdef DEBUG
+    //! Debug-only: number of non-continuePoll items queued on this lane so far
+    DLLLOCAL int64_t dbgCallbackCount() const {
+        return dbg_callbacks_enqueued.load(std::memory_order_acquire);
+    }
+
+    //! Debug-only: timed, cancellable wait on idle_cond with m held; returns false with an exception on xsink if
+    //! cancelled or timed out
+    DLLLOCAL bool dbgIdleWaitTimed(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink);
+#endif
+
     //! The dispatcher that the lane is a part of
     QoreCallDispatcher& front;
     //! Protects the lane's state; see QoreCallDispatcher for the order where both lanes are locked
@@ -1056,6 +1067,9 @@ private:
 #ifdef DEBUG
     //! Debug-only: counts a thread that waits in idleWait() for QoreCallDispatcher::dbgWaitIdleWaiter()
     DLLLOCAL void dbgCountIdleWaiter(int n);
+
+    //! Debug-only: monotonically incremented whenever a non-continuePoll item is queued on this lane
+    std::atomic<int64_t> dbg_callbacks_enqueued{0};
 
     //! Debug-only: counts a thread that waits for an owner for QoreCallDispatcher::dbgWaitOwnerIdleWaiter()
     DLLLOCAL void dbgCountOwnerIdleWaiter(int n);
@@ -1463,6 +1477,19 @@ public:
         @param app_id the application (see AsyncIoControllerPriv::callerAppId())
     */
     DLLLOCAL void waitForOwnerAppIdle(const std::string& owner, qore_program_id_t app_id);
+
+#ifdef DEBUG
+    //! Debug-only: total non-continuePoll items queued across both lanes
+    DLLLOCAL int64_t dbgCallbackCount() const {
+        return host.dbgCallbackCount() + governed.dbgCallbackCount();
+    }
+
+    //! Debug-only: timed, cancellable waitForIdle() for AsyncIoControllerPriv::dbgWaitReleases()
+    /** Does not wait for the calling callback worker's own callback (or other callbacks waiting in the same lane),
+        respects \a deadline_us and thread cancellation, and holds no lock while waiting.
+    */
+    DLLLOCAL bool dbgWaitForIdleTimed(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink);
+#endif
 
 private:
     //! Returns the lane that the item belongs to: the governed one if a sandbox governed its submitter, else the host's
@@ -4252,6 +4279,23 @@ public:
     //! Debug-only: waits until a thread waits in dbgWaitReleases() for references that are not released yet
     /** @return true if a thread waits, false if the time ended first */
     DLLLOCAL static bool dbgWaitReleaseWaiter(int64 timeout_ms);
+
+    //! Debug-only: holds a callback worker right before clear_all_program_thread_local_data() (for non-continuePoll
+    //! items) until released with false
+    DLLLOCAL static void dbgHoldBeforeClearTld(bool hold);
+
+    //! Debug-only: waits until a callback worker is held before clear_all_program_thread_local_data()
+    /** @return true if a worker is held, false if the time ended first */
+    DLLLOCAL static bool dbgWaitBeforeClearTldHeld(int64 timeout_ms);
+
+    //! Debug-only: called by QoreCallDispatchLane::workerLoop() right before clear_all_program_thread_local_data()
+    DLLLOCAL static void dbgMaybeHoldBeforeClearTld();
+
+    //! Debug-only: total non-continuePoll items queued on this controller's dispatcher
+    DLLLOCAL int64_t dbgCallbackCount();
+
+    //! Debug-only: timed, cancellable callback flush on this controller's dispatcher
+    DLLLOCAL bool dbgWaitForCallbacksIdle(int64 deadline_us, int64 timeout_ms, ExceptionSink* xsink);
 
     //! Debug-only: dispatches the release of a reference to the given object while its Program is marked as being
     //! destroyed, on the global controller's dispatcher, as an I/O thread can in that window (issue #6464)

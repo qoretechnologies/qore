@@ -38393,6 +38393,19 @@ static QoreValue f_dbg_async_io_wait_release_waiter(const QoreListNode* params, 
     return AsyncIoControllerPriv::dbgWaitReleaseWaiter(get_param_value(params, 0).getAsBigInt());
 }
 
+//! Debug-only: holds callback workers right before clear_all_program_thread_local_data() until released with false
+static QoreValue f_dbg_async_io_hold_before_clear_tld(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    AsyncIoControllerPriv::dbgHoldBeforeClearTld(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Debug-only: waits until a callback worker is held before clear_all_program_thread_local_data()
+static QoreValue f_dbg_async_io_wait_before_clear_tld_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return AsyncIoControllerPriv::dbgWaitBeforeClearTldHeld(get_param_value(params, 0).getAsBigInt());
+}
+
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
 //! getAndClearDataReadyStreams() after a step of a poll operation (qore#8132)
 static QoreValue f_dbg_async_io_data_ready_streams_dropped(const QoreListNode* params, RuntimeConfig& rc,
@@ -69979,6 +69992,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_wait_release_waiter", f_dbg_async_io_wait_release_waiter, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_hold_before_clear_tld", f_dbg_async_io_hold_before_clear_tld, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_async_io_wait_before_clear_tld_held", f_dbg_async_io_wait_before_clear_tld_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,
