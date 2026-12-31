@@ -158,8 +158,9 @@ public class DataProviderGraphQLSchema {
         provider's own names.  As for an object with a generated type, a name that no field has is an error, and so are
         two names for one field; an object whose type accepts other fields keeps them as they are given.
 
-        @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type, or \c max_type_depth or
-        \c max_generated_types is not an integer greater than 0
+        @throw GRAPHQL-SCHEMA-ERROR the provider does not expose a record type, two fields of the record or of an
+        object with a generated type have the same GraphQL name, or \c max_type_depth or \c max_generated_types is not
+        an integer greater than 0
     */
     constructor(DataProvider::AbstractDataProvider n_provider, *hash<auto> opts) {
         provider = n_provider;
@@ -1462,13 +1463,24 @@ public class DataProviderGraphQLSchema {
     }
 
     #! generates (once) a nested GraphQL object type for a hash of fields and returns its name
+    /** @throw GRAPHQL-SCHEMA-ERROR two fields have the same GraphQL name; the input type of the same fields is
+        generated after this one
+    */
     private string buildObjectType(string type_name, hash<string, AbstractDataField> fields, int depth) {
         if (!exists extra_type_defs{type_name}) {
             # register a placeholder first so a recursive type does not loop indefinitely
             extra_type_defs{type_name} = "";
             list<string> lines();
+            # the fields by their GraphQL names
+            hash<string, string> names = {};
             foreach string fn in (keys fields) {
                 string gqlfn = sanitizeName(fn);
+                if (names.hasKey(gqlfn)) {
+                    throw GRAPHQL_SCHEMA_ERROR, sprintf("the type %y of data provider %y has fields %y and %y that "
+                        "both map to the GraphQL field name %y; rename one to expose this provider over GraphQL",
+                        type_name, provider.getName(), names{gqlfn}, fn, gqlfn);
+                }
+                names{gqlfn} = fn;
                 lines += sprintf("  %s: %s", gqlfn,
                     mapFieldTypeAtDepth(fields{fn}, type_name + capitalize(gqlfn), depth + 1, False));
                 # if the GraphQL field name was sanitized, the default resolver would read the wrong
