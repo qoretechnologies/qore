@@ -290,7 +290,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
 
         Square API responses are flat JSON objects with the result data directly in the body.
         Error responses contain an "errors" array at the top level:
-        @code
+        @code{.json}
         {"errors": [{"category": "...", "code": "...", "detail": "..."}]}
         @endcode
 
@@ -372,7 +372,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
     /** @param response the API response hash
 
         Square returns errors as:
-        @code
+        @code{.json}
         {"errors": [{"category": "INVALID_REQUEST_ERROR", "code": "NOT_FOUND", "detail": "..."}]}
         @endcode
 

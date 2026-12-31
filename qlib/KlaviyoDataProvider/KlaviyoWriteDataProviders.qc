@@ -51,7 +51,7 @@ public const KlaviyoSmsBoth = "both";
 #! Records that something happened, against a metric and a profile
 /** This action is <b>hand-written rather than generated</b>.  Klaviyo declares an event body as
 
-    @code{.py}
+    @code{.unparsed}
 {"data": {"type": "event", "attributes": {
     "metric":  {"data": {"type": "metric",  "attributes": {"name": …}}},
     "profile": {"data": {"type": "profile", "id": …, "attributes": {"email": …}}},
