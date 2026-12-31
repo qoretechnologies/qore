@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.44";
+    version = "1.45";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -345,9 +345,20 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
       the methods that connect, bind, accept or upgrade a socket or change the connection's settings, and for every
       other method of the connection's other uses (TLS settings, HTTP/2 and HTTP/3 streams, poll operations, the
       server's own settings and queues);
+    - is the socket that a callback of a read of the chunked body gets (the \c obj key);
     - ends before the server answers the request (when the handler's code returns, or when the request is answered
       before its handler gets it) or reads the next request: its sends and reads then raise
       \c HTTP-HANDLER-SOCKET-ERROR.
+
+    Restricted code and the code of a tenant cannot start a poll operation on the socket of an HTTP/2 or HTTP/3
+    request (@ref Qore::Socket::startPollSendHttp2Response() "startPollSendHttp2Response()",
+    @ref Qore::Socket::startPollSendHttp2StreamingResponse() "startPollSendHttp2StreamingResponse()",
+    @ref Qore::Socket::startPollSendHttp2ConnectResponse() "startPollSendHttp2ConnectResponse()",
+    @ref Qore::Socket::startPollQuicSendResponse() "startPollQuicSendResponse()" and
+    @ref Qore::Socket::startPollQuicSendStreamingResponse() "startPollQuicSendStreamingResponse()"): they raise
+    \c HTTP2-HANDLER-SOCKET-ERROR or \c HTTP3-HANDLER-SOCKET-ERROR.  Such code sends the same responses with
+    @ref Qore::Socket::submitHttp2Response() "submitHttp2Response()",
+    @ref Qore::Socket::submitQuicResponse() "submitQuicResponse()" and the other submit methods.
 
     A WebSocket handler takes over the connection of its HTTP/1.1 request, which must ask for the protocol upgrade (an
     \c Upgrade field and the \c upgrade token in its \c Connection field; a \c 101 response to another request is
@@ -580,6 +591,10 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_45 HttpServer 1.45
+    - @ref httpserver_handler_socket describes the socket that a callback of a read of the chunked body gets, and how
+      restricted code sends the response of an HTTP/2 or HTTP/3 request
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -18871,6 +18886,7 @@ class Http3HandlerSocket inherits Qore::Socket {
             *hash<auto> headers, *data body) {
         checkStream(session_id, stream_id);
         checkSend("startPollQuicSendResponse");
+        checkPollOperation("startPollQuicSendResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollQuicSendResponse(session_id, stream_id, status_code, headers, body);
@@ -18943,6 +18959,7 @@ class Http3HandlerSocket inherits Qore::Socket {
             *hash<auto> headers, InputStream body, *int chunk_size) {
         checkStream(session_id, stream_id);
         checkSend("startPollQuicSendStreamingResponse");
+        checkPollOperation("startPollQuicSendStreamingResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollQuicSendStreamingResponse(session_id, stream_id, status_code, headers, body, chunk_size);
@@ -19238,6 +19255,20 @@ class Http3HandlerSocket inherits Qore::Socket {
         }
         ended = False;
         return False;
+    }
+
+    #! Raises an exception if the calling code is restricted or the code of a tenant
+    /** A poll operation gives the I/O controller that runs it the listener's socket, which carries the requests of
+        other handlers too; such code sends the same responses with the submit methods
+
+        @param method the method that returns the operation
+    */
+    private:internal static checkPollOperation(string method) {
+        if (http_owner_rules_apply()) {
+            throw "HTTP3-HANDLER-SOCKET-ERROR", sprintf("Socket::%s() cannot be called by restricted code or the "
+                "code of a tenant on the socket of an HTTP/3 request; send the response with a submit method",
+                method);
+        }
     }
 
     #! Raises an exception if the handler may not start or send a response through this object (qore#9253)
@@ -19573,6 +19604,20 @@ class Http2HandlerSocket inherits Qore::Socket {
         refuseHttp1("sendHTTPChunkedBodyTrailer");
     }
 
+    #! Raises an exception if the calling code is restricted or the code of a tenant
+    /** A poll operation gives the I/O controller that runs it the connection's socket, which carries the requests of
+        other handlers too; such code sends the same responses with the submit methods
+
+        @param method the method that returns the operation
+    */
+    private:internal static checkPollOperation(string method) {
+        if (http_owner_rules_apply()) {
+            throw "HTTP2-HANDLER-SOCKET-ERROR", sprintf("Socket::%s() cannot be called by restricted code or the "
+                "code of a tenant on the socket of an HTTP/2 request; send the response with a submit method",
+                method);
+        }
+    }
+
     #! Raises an exception if the handler may not start or send a response through this object (qore#9253)
     /** While the server has a response filter, a handler of restricted code sends no response through the socket of
         its request: it returns it, and the filter sees it (see HandlerSocketState::setResponseSendGate()); after the
@@ -19605,6 +19650,7 @@ class Http2HandlerSocket inherits Qore::Socket {
             *data body) {
         checkStream(stream_id);
         checkSend("startPollSendHttp2Response");
+        checkPollOperation("startPollSendHttp2Response");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollSendHttp2Response(stream_id, status_code, headers, body);
@@ -19614,6 +19660,7 @@ class Http2HandlerSocket inherits Qore::Socket {
             *hash<auto> headers, InputStream body, *int chunk_size) {
         checkStream(stream_id);
         checkSend("startPollSendHttp2StreamingResponse");
+        checkPollOperation("startPollSendHttp2StreamingResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollSendHttp2StreamingResponse(stream_id, status_code, headers, body, chunk_size);
@@ -19654,6 +19701,7 @@ class Http2HandlerSocket inherits Qore::Socket {
     AbstractPollOperation<auto> startPollSendHttp2ConnectResponse(int stream_id, int status_code, *hash<auto> headers) {
         checkStream(stream_id);
         checkSend("startPollSendHttp2ConnectResponse");
+        checkPollOperation("startPollSendHttp2ConnectResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollSendHttp2ConnectResponse(stream_id, status_code, headers);
@@ -21593,6 +21641,7 @@ class Http1HandlerSocket inherits Qore::Socket {
     }
 
     nothing readHTTPChunkedBodyWithCallback(code receive_callback, timeout timeout_ms = -1) {
+        code recv = bodyCallback(receive_callback);
         rh.h1EnterChunkedRead(gen, "readHTTPChunkedBodyWithCallback", real);
         on_exit rh.h1Leave();
         # the body was read to its end only if the read returns
@@ -21605,13 +21654,14 @@ class Http1HandlerSocket inherits Qore::Socket {
         if (ownEncoding()) {
             real.setEncoding(enc);
             on_exit real.setEncoding(conn_enc);
-            runBodyRead(auto sub () { real.readHTTPChunkedBodyWithCallback(receive_callback, recvTimeout(timeout_ms)); });
+            runBodyRead(auto sub () { real.readHTTPChunkedBodyWithCallback(recv, recvTimeout(timeout_ms)); });
             return;
         }
-        runBodyRead(auto sub () { real.readHTTPChunkedBodyWithCallback(receive_callback, recvTimeout(timeout_ms)); });
+        runBodyRead(auto sub () { real.readHTTPChunkedBodyWithCallback(recv, recvTimeout(timeout_ms)); });
     }
 
     nothing readHTTPChunkedBodyBinaryWithCallback(code receive_callback, timeout timeout_ms = -1) {
+        code recv = bodyCallback(receive_callback);
         rh.h1EnterChunkedRead(gen, "readHTTPChunkedBodyBinaryWithCallback", real);
         on_exit rh.h1Leave();
         # the body was read to its end only if the read returns
@@ -21621,8 +21671,21 @@ class Http1HandlerSocket inherits Qore::Socket {
             real.setMaxChunkedBodySize(conn_max);
         }
         runBodyRead(auto sub () {
-            real.readHTTPChunkedBodyBinaryWithCallback(receive_callback, recvTimeout(timeout_ms));
+            real.readHTTPChunkedBodyBinaryWithCallback(recv, recvTimeout(timeout_ms));
         });
+    }
+
+    #! Returns the callback that the connection's socket gets for a read of the request's chunked body
+    /** The caller's callback gets the object itself as the socket that is read (the \c "obj" key of its last call),
+        as this is the socket whose method was called
+    */
+    private:internal code bodyCallback(code receive_callback) {
+        return auto sub (hash<auto> part) {
+            if (part.hasKey("obj")) {
+                part.obj = self;
+            }
+            return receive_callback(part);
+        };
     }
 
     #! Gives the connection's socket the object's own maximum size of a chunked body for a read of the request's
