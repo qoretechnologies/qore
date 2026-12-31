@@ -350,16 +350,9 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             # Only use SSE path when the client accepts text/event-stream; otherwise
             # fall through to JSON-RPC dispatch for polling-based streaming
             if (b && clientAcceptsSse(hdr)) {
-                *hash<auto> jsonrpc;
+                bool stream_start = False;
                 try {
-                    auto parsed = parse_json(b, json_peer_parse_options());
-                    if (parsed.typeCode() == NT_HASH) {
-                        jsonrpc = parsed;
-                    }
-                } catch () {
-                    # JSON parse error — fall through to JsonRpcHandler for proper error response
-                }
-                if (jsonrpc) {
+                    hash<auto> jsonrpc = parse_json(b, json_peer_parse_options());
                     string method = jsonrpc.method ?? "";
                     if (method == "message/stream" || method == "SendStreamingMessage") {
                         # Validate before committing to SSE response
@@ -385,8 +378,14 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
                             return handleStreamPostSync(cx, params, version);
                         }
                         # Return SSE response with send_callback for incremental delivery
-                        return handleStreamPostCallback(jsonrpc, version);
+                        return handleStreamPostCallback(jsonrpc, version, \stream_start);
                     }
+                } catch () {
+                    if (stream_start) {
+                        rethrow;
+                    }
+                    # JSON parse or request-shape error before task creation — fall through to
+                    # JsonRpcHandler for proper JSON-RPC error response
                 }
             }
 
@@ -1027,7 +1026,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         are produced.  This approach works through HTTP proxy infrastructure (remote
         services) and over both HTTP/1.1 (chunked transfer) and HTTP/2 (DATA frames).
     */
-    private hash<HttpResponseInfo> handleStreamPostCallback(hash<auto> jsonrpc, string version) {
+    private hash<HttpResponseInfo> handleStreamPostCallback(hash<auto> jsonrpc, string version,
+            *reference<bool> stream_start) {
         hash<auto> params = jsonrpc.params;
 
         # Normalize v1.0 params to v0.3 internal format
@@ -1036,12 +1036,14 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         }
         params = normalizeSendParamsContext(params);
 
+        # Validate message shape before creating a task so malformed requests fall through to JsonRpcHandler
+        hash<auto> handler_message = params.message;
+
         # Create task
         hash<A2aTaskInfo> task = createTask(params.contextId, params.metadata, params.sessionId);
         string task_id = task.id;
 
         # Build handler message with context history
-        hash<auto> handler_message = params.message;
         if (params.contextId) {
             list<hash<auto>> prior_history;
             {
@@ -1067,6 +1069,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         Queue queue();
 
         # Spawn background thread that runs the stream handler and pushes SSE events
+        stream_start = True;
         try {
             background streamMessageCallbackBackground(task_id, task, handler_message,
                 stream_message_handler, params.contextId, params.message, queue, version);
