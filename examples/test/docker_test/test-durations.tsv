@@ -2861,7 +2861,9 @@ examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-orpha
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-ownership.qtest	6.0	4.0	-	-	-	-	-	-	-	8.0	5.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-release-race.qtest	1.0	0.0	-	1.0	1.0	-	-	0.0	-	0.0	0.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-release.qtest	6.0	3.0	-	-	-	-	-	-	-	8.0	3.0
-examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep.qtest	65.0	41.0	-	-	-	-	-	-	-	280.0	53.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep-1.qtest	21.7	13.7	-	-	-	-	-	-	-	93.3	17.7
+examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep-2.qtest	21.6	13.6	-	-	-	-	-	-	-	93.4	17.6
+examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep-3.qtest	21.7	13.7	-	-	-	-	-	-	-	93.3	17.7
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-undo-kinds.qtest	8.0	4.0	-	-	-	-	-	-	-	12.0	5.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-undo.qtest	6.0	3.0	-	-	-	-	-	-	-	8.0	3.0
 examples/test/qlib/RpcClientHeaderValues/header-values.qtest	24.0	9.0	-	-	-	-	-	-	-	32.0	9.0

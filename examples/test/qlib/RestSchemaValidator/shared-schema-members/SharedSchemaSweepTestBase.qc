@@ -1,18 +1,5 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
-%requires QUnit
-%requires ../../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../../ExecModeHarness.qm
-
-%exec-class SharedSchemaSweepTest
 
 #! Regression test for qore#6843: no public method changes a shared REST or AsyncAPI schema for a tenant
 /** A tenant (a sandboxed Program) calls every public method of every object of a shared Swagger, OpenAPI 3 and
@@ -23,15 +10,20 @@
     SharedSchemaSweep.q checks these calls; its output must be the one in SharedSchemaSweep.expected in every execution
     mode, and in programs compiled with qcc -O0 and -O3.
 */
-class SharedSchemaSweepTest inherits QUnit::Test {
+class SharedSchemaSweepTestBase inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string fixture = get_script_dir() + "/SharedSchemaSweep.q";
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/SharedSchemaSweep.expected");
     }
 
-    constructor() : QUnit::Test("shared schema sweep", "1.0", \ARGV) {
+    constructor(int part) : QUnit::Test("shared schema sweep", "1.0", \ARGV) {
         foreach string mode in (ExecModeHarness::ExecModes) {
+            # Each mode runs the whole sweep. Keep the two native builds in their own file.
+            int mode_part = (mode == "ast" || mode == "ir") ? 1 : 2;
+            if (part != mode_part) {
+                continue;
+            }
             string execution_mode = mode;
             addTestCase("execution mode " + mode, sub () {
                 # the checks run in child Programs and in the library modules, whose code (the catalog worker that
@@ -40,8 +32,10 @@ class SharedSchemaSweepTest inherits QUnit::Test {
             });
         }
         # no IR tier case: the library modules' own code (the catalog worker) is compiled to native code there too
-        addTestCase("qcc -O0", sub () { checkQcc(0); });
-        addTestCase("qcc -O3", sub () { checkQcc(3); });
+        if (part == 3) {
+            addTestCase("qcc -O0", sub () { checkQcc(0); });
+            addTestCase("qcc -O3", sub () { checkQcc(3); });
+        }
 
         set_return_value(main());
     }
