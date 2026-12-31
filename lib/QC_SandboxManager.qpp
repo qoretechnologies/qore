@@ -515,7 +515,10 @@ bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms) {
 bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
     // the code of a method of a class whose owning Program has been deleted has unknown restrictions: it fails closed
     // (qore#8592)
-    if (qore_program_is_restricted(qore_call_reference_code_program(c)) || qore_call_reference_code_owner_deleted(c)) {
+    // a call enters the Program that created the reference if this is sandboxed: also one that got its sandbox after it
+    // created the reference, of which the provenance below knows nothing (qore#9709)
+    if (qore_program_is_restricted(qore_call_reference_code_program(c)) || qore_call_reference_code_owner_deleted(c)
+            || qore_program_is_restricted(qore_call_reference_creator_program(c))) {
         return true;
     }
     // a closure or call reference that restricted code created is that code's
@@ -3645,7 +3648,8 @@ static bool SandboxManager::isSandboxed() [flags=RET_VALUE_ONLY] {
     is @ref True for any code on a thread that a sandbox governs (also trusted code that sandboxed code calls), it
     tells trusted code that runs on such a thread from the code of a sandboxed %Program: library code that runs a
     callback of trusted code with the rights of that code uses it to check the code of a sandboxed %Program that the
-    callback calls as itself.
+    callback calls as itself.  A call that a call reference of a sandboxed %Program makes to library code is a call of
+    that %Program, whoever calls the reference (see getCallerProgramId()).
 
     It reveals only whether the calling code is sandboxed, so it is not restricted itself.
 
@@ -3948,8 +3952,10 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
 /** As isFromRestrictedProgram() decides for an object: the code is restricted when the %Program whose code a call of it
     runs is governed by a sandbox that does not trust its code (one that refuses uncontrolled APIs, see isRestricted()):
     the %Program that defines a closure, that declares the class of the method that a method reference calls (the
-    object's class, which a call dispatches on), or the %Program of a function reference; or when the code that
-    created the closure or call reference was restricted so.  It is evaluated at each call, and fails closed: a
+    object's class, which a call dispatches on), or the %Program of a function reference; or when the %Program that
+    created the call reference, which a call of it enters if it is sandboxed, is governed so now, also if its sandbox was
+    set after it created the reference; or when the code that created the closure or call reference was restricted so
+    then.  It is evaluated at each call, and fails closed: a
     %Program whose sandboxes are gone, or whose sandboxes cannot be combined, is restricted, and so is the code of a
     method of a class whose %Program has been deleted.
 
@@ -3957,7 +3963,8 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
     calls the callbacks of an application, uses it to give restricted code only what it may see, also when trusted code
     registered the callback; unlike isRestricted(), it does not depend on the code that is running.
 
-    A reference to builtin code, which has no %Program, is restricted only when restricted code created it.
+    A reference to builtin code, which has no %Program, is restricted only when restricted code created it or the
+    %Program that created it is restricted now.
 
     A function reference counts as code of the %Program that it was made in: a function that sandboxed code imported
     into another %Program (Program::importFunction(), given that %Program's object by the host, which passes the
@@ -4292,7 +4299,8 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
     - code that no sandbox governs is also refused if any registered value runs the code of a sandboxed %Program (an
       object of a class that such a %Program declares, or a closure or call reference that the code of a sandbox
       created, also one that host code creates while a sandboxed %Program is current, such as in a method of an object
-      that belongs to it), or holds builtin private data without a value rule (fail-closed), a weak reference to a hash
+      that belongs to it, or via @ref Qore::Program::getCallReference() "Program::getCallReference()" on a sandboxed
+      %Program), or holds builtin private data without a value rule (fail-closed), a weak reference to a hash
       or a list that the value does not also hold through a strong reference (the hash or list cannot be marked: one
       that the value also holds is reached and checked through that reference, in any order, as when a weak reference
       breaks a cycle; a weak reference to an object is followed to the object), or an object of a builtin class whose
@@ -5568,7 +5576,9 @@ static nothing SandboxManager::checkSharedObjectUpdate(object obj, string what) 
     caller of code that runs in such a thread is the caller of the code that started it.  Code runs as its own
     %Program's code: a closure or call reference that a %Program created runs that %Program's code wherever it is
     called, so library code that it calls gets that %Program's ID; calling another %Program's closure runs that
-    %Program's code.
+    %Program's code.  A call reference that a sandboxed %Program created to a method or function of library code gives
+    the ID of that %Program as well, whoever calls it: a call of a reference of a sandboxed %Program is a call that the
+    %Program makes, as if its closure made it, and raises \c PROGRAM-ERROR once the %Program has been destroyed.
 
     A module's %Program is a module's from its creation, also while the module is initialized: the initialization of
     a module that a %Program loads by its own path serves that %Program.  The initialization of library code (a module

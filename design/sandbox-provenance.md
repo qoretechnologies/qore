@@ -911,11 +911,14 @@ closure does and the scope makes that code the calling code:
 
 The Program is not torn down while the scope exists (`qore_program_private::tryHoldForCreation()`, the hold of a batch
 JIT compile), so whether it exists is decided once for every lookup. If it was deleted, a closure cannot be called, nor
-a reference to a method of a builtin class. A reference to a method of a class with an overload can, as before
+a reference to a method of a builtin class, nor any reference that a sandboxed Program created: a call of such a
+reference enters the Program (qore#9709, see "Call references" in design/program-thread-entry-handlers.md). A reference
+of a Program without a sandbox to a method of a class with an overload can, as before
 (`QoreCreationReference::lost`): the caller's Program stays current, but no code owns the object, whether or not the
-caller is sandboxed. If a sandbox ever governed the deleted Program (its flag is permanent), the object is governed also
-where no manager is found, and if it records any provenance, its owner is the one that matches no sandboxed caller
-(`qore_creation_receiver_lost()`). A Program that is sandboxed and has no manager is treated in the same way.
+caller is sandboxed. The rules for a creator with a sandbox that is not entered (a reference that it created in a
+detached call) are stricter: the object is governed also where no manager is found, and if it records any provenance,
+its owner is the one that matches no sandboxed caller (`qore_creation_receiver_lost()`). A Program that is sandboxed and
+has no manager is treated in the same way.
 
 The target is what `new` in the creating code creates. The table holds for direct calls, closures and references, for
 every class of the receiver and whoever created it; T is trusted code, A and B are tenants (with A and B exchanged as
@@ -933,7 +936,7 @@ examples/test/qore/security/caller-creation/caller-creation-references.qtest.
 |closure or reference|T, in a method of A's object|B, also in a method of its object|yes|none
 |reference, overload|T, deleted|T|no|none
 |reference, overload|T, deleted|A|yes|none
-|reference, overload|A, deleted|T, A or B|yes|unknown
+|reference, overload|A, deleted|T, A or B|refused|-
 
 If the call is made in a method of an object of another tenant, both tenants own what sandboxed code creates, also with
 `new`: the owner takes the provenance of the new object, which has the sandbox of the creating code and those of the

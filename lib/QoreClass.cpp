@@ -14953,8 +14953,9 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
                     // the parameters of a closure or of a reference to user code take the values of the call's own
                     // list over, so that a write to a parameter releases its argument (issue #5882); a closure runs
                     // Qore code, which takes no policy, but it takes the step of a call of a sandbox capability
-                    // (qore#9731)
-                    if (call_args.needsDeref()
+                    // (qore#9731); the list can also be one that the holder took over from the code that evaluated it
+                    // (QoreCallArgsOffer)
+                    if (*call_args && call_args.canEdit()
                             && (!Lexical || (ref->getType() == NT_RUNTIME_CLOSURE && !policy.hasCallStep()))) {
                         return qore_invoke_call_ref_given_args(ref, *call_args, xsink);
                     }

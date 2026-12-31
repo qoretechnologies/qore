@@ -11254,9 +11254,11 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         # - code of a tenant (with an isolation domain; qore#8977, qore#9135)
         # - code of a sandbox without an isolation domain, unless restricted from database access (PO_NO_DATABASE
         #   keeps the previous rule unchanged; qore#9135)
-        # Host code acting for sandboxed code (such as a host service object or closure forwarding SQL text, or a host
-        # function invoking a method reference created by sandboxed code) keeps the base rule
-        # (!SandboxManager::isRestricted()), because the library cannot tell the host's own SQL from forwarded text
+        # Host code acting for sandboxed code (such as a host service object or closure forwarding SQL text) keeps the
+        # base rule (!SandboxManager::isRestricted()), because the library cannot tell the host's own SQL from forwarded
+        # text.  A method reference that sandboxed code created and that host code calls is a call of the code that
+        # created it: the isolation domain and the ID of the caller are those of that code (qore#9709), so a lent
+        # object is not its own
         if (sqlutil_caller_is_tenant_code()
                 || (SandboxManager::isCallingCodeSandboxed() && !SandboxManager::isCallerRestricted(DOM_DATABASE))) {
             if (!exists owns) {

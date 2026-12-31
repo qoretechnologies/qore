@@ -56,7 +56,9 @@ Entries:
   callbacks, debugger callbacks, module initialization;
 - a call into the current Program when it is not the entered one (same helper, the path that used to return early);
 - a thread started in the Program by `background`, for its whole life;
-- a parse commit started from another Program (`ProgramRuntimeParseCommitContextHelper`), which runs initializers.
+- a parse commit started from another Program (`ProgramRuntimeParseCommitContextHelper`), which runs initializers;
+- a call reference that a Program created, also one to a method of another Program's object or class or to a builtin,
+  or one from `Program::getCallReference()`, called from outside the Program (qore#9709; see "Call references").
 
 A call within the entered Program is not an entry and runs no handler ("re-entry into the same Program").
 
@@ -78,6 +80,66 @@ exit A   (restores none)
 
 The code of core runs in the context of the Program that called it; that is intended (embedding code called by a
 child sees which child called it). Exits run in the reverse order of entries, including when an exception propagates.
+
+### Call references
+
+The target of a call reference can belong to another Program than the one that created the reference, or be a builtin.
+`QoreCallReferenceCreatorEntry` (`lib/thread.cpp`) gives the creating Program its part in the call all the same, if this
+Program is sandboxed, has thread entry handlers, or had them when it was deleted. For other Programs nothing changes,
+and the test for it costs an ordinary call a few loads.
+
+**A sandboxed creating Program** makes the call, whoever calls the reference: the thread enters it for the length of the
+call as it does for a closure of the Program (`ProgramThreadCountContextHelper`), and the target is called from there.
+
+- Every question about the calling code (the caller Program, the isolation domain, the policy of SQL text, the
+  application of timers and asynchronous operations, the owner of what is registered or created) is answered for this
+  Program because it is the one that is on the stack. No walk over the thread's Program contexts knows about
+  references, and a new one needs no rule for them.
+- `ThreadData::call_program_context` is the Program too, as in the body of its functions (qore#7394), so that a builtin
+  target is called by the Program's code and not by the code that calls the reference; and what the caller of the
+  reference passed on to module code (`QoreRuntimePoState`) does not reach the target.
+- If the Program is that of a module, the options for its code are determined before it is entered, as
+  `CodeEvaluationHelper::initImpl()` does it: a module that a sandboxed Program loaded has its sandbox, and once
+  entered would be found as the code that calls it.
+- A Program that was deleted is not entered: the call raises `PROGRAM-ERROR`, as that of its closure does.
+- `SandboxManager::getImmediateCaller()` in the target names the Program too.
+
+**A creating Program without a sandbox** has only its handlers run; the target is called by the code that calls the
+reference, with the answers that it had without handlers.
+
+- The Program is current only while one of its handlers runs. Kept during the call are only the thread count of the
+  Program, the entered Program and the frame that runs the exit handler.
+- If it was deleted and had handlers, the call raises `PROGRAM-ERROR`. If it had none, a target that needs nothing of
+  the deleted Program is still called.
+- If the Program cannot be entered again for its exit handler, the handler is skipped and the error is raised. So that
+  the stack limit is not such a case, the entry handler runs with `QORE_CREATOR_ENTRY_STACK_MARGIN` bytes less of the
+  stack than the exit handler: near the limit the entry fails with `STACK-LIMIT-EXCEEDED` and the target is not called.
+  If there is only an exit handler, `QORE_CREATOR_EXIT_STACK_RESERVE` bytes must be left. A larger reserve is not
+  required, as an exit block at the stack limit has only `QORE_EXIT_BLOCK_STACK_STEP` bytes for all its calls. If the
+  target reaches the limit, the Program is entered again and its exit handler runs with the stack of an exit block, as
+  for a closure (see "Exceptions"). An exit handler whose own calls go deeper than those of the entry handler can still
+  reach the limit when the target did not; its error is raised.
+- The thread initialization code runs after the entry handler if this is the thread's first entry into the Program. If
+  it fails, the target is not called, and the exit handler runs.
+
+For both:
+
+- The arguments are evaluated before, in the Program of the caller, and before it is decided if the call needs the
+  creating Program: an argument can give this Program its sandbox or its handlers, or take them away.
+- The call takes the evaluated arguments over as if it had evaluated them itself (`QoreCallArgsOffer`), so that a write
+  to a parameter destroys a temporary argument at once, as in a call within one Program.
+- The entry handler, like the evaluation of the arguments, can run any code, which can delete the object of a method
+  reference or the Program of its class: the call itself, made after them, refuses it (`OBJECT-ALREADY-DELETED`,
+  `PROGRAM-ERROR`).
+- The entry is made in a function of its own (`qore_call_in_creator_entry()`), so that a call without one has none of
+  its data on the stack; references can call references to any depth.
+- A reference that a Program creates in a detached call which leaves its own sandbox out does not bind to the Program
+  (`qore_thread_detach_omits_program()`); one that it creates there while another sandbox is left out does.
+
+`dbg_caller_decisions()` of debug builds gives the answers to all these questions at once.
+`examples/test/qore/classes/Program/callref-creator-decisions.qtest` compares them for creating Programs with and
+without restrictions and handlers, callers and targets, and each reference of a sandboxed Program with a closure of the
+Program that calls the same target.
 
 ### First entry and thread initialization
 
@@ -245,6 +307,9 @@ logger bridge gave a sink that went out of scope first, which is fixed (the sink
 
 ## Tests
 
+- `examples/test/qore/classes/Program/callref-thread-entry-handler.qtest`, `callref-creator-decisions.qtest`,
+  `callref-creator-questions.qtest` and `callref-argument-release.qtest` (the release of the arguments): call
+  references (qore#9709); see "Call references".
 - `examples/test/qore/classes/Program/thread-entry-handler.qtest`: single entry through every call kind, no re-entry,
   A-B-A on one `submitTask()` worker and on one timer worker (`setMaxCallbackWorkers(1)` before the pools exist),
   nesting, first entry and thread initialization (also after a failed first entry), threads started in the Program,

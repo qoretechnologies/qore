@@ -150,6 +150,9 @@ struct qore_list_private {
     //! true if the weak holders of the list hold one reference of their own since its free started (see
     //! QoreContainerWeakRefs); not in the bit field, as lockWeak() reads it while the free writes the bit field
     bool weak_hold = false;
+    //! true for the evaluated arguments of a call that has not taken them yet, which it can take over although it gets
+    //! a constant list (see QoreCallArgsOffer; qore#9709); not in the bit field, as only the calling thread uses it
+    bool args_offered = false;
 
     DLLLOCAL qore_list_private() : finalized(false), vlist(false), freed(false), implicit_argv(false) {
 #ifdef DEBUG

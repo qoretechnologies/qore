@@ -576,6 +576,36 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
 }
 ";
 
+        #! code that gives SQL text for the host's objects directly and through references that the host calls; parsed
+        #! after MethodRefSource, whose functions it uses
+        const LentObjectSource = "
+hash<string, string> sub lent_object_via_host(code run, AbstractDatasource ds, DbExecSqlDataProvider exec) {
+    return {
+        \"check, direct\": e(auto sub () { DbDataProviderBase::checkRawSqlAllowed(\"SQL text\", ds); }),
+        \"check, reference\": e(auto sub () {
+            run(\\DbDataProviderBase::checkRawSqlAllowed(), (\"SQL text\", ds));
+        }),
+        \"exec-sql, direct\": e(auto sub () { exec.doRequest({\"sql\": Sql}); }),
+        \"exec-sql, reference\": e(auto sub () { run(\\exec.doRequest(), ({\"sql\": Sql},)); }),
+    };
+}
+";
+
+        #! code of a tenant that gives SQL text for an object of its own; parsed after MethodRefSource, whose functions
+        #! it uses (code with PO_NO_DATABASE cannot have it)
+        const OwnObjectSource = "
+# gives the same SQL text directly and through a reference that the host calls
+hash<string, string> sub own_object_via_host(code run, string connstr) {
+    Datasource ds(connstr);
+    on_exit ds.rollback();
+    DbExecSqlDataProvider exec(AbstractDatabase::getDatabase(ds));
+    return {
+        \"direct\": e(auto sub () { exec.doRequest({\"sql\": Sql}); }),
+        \"reference\": e(auto sub () { run(\\exec.doRequest(), ({\"sql\": Sql},)); }),
+    };
+}
+";
+
         #! the uses of sql_text() whose SQL a driver may not support: the check is that SQL text is refused or not
         const DriverDependentUses = (
             "AbstractTable::getAddCheckConstraintSql()", "AbstractTable::getAddTriggerSql()",
@@ -627,6 +657,10 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
             addTestCase(db_name + ": plain sandbox without isolation domain", \nonDomainSandboxTest(), name);
             addTestCase(db_name + ": confused deputy host object and closure", \confusedDeputyTest(), name);
             addTestCase(db_name + ": method references invoked by a host runner", \methodRefHostRunnerTest(), name);
+            addTestCase(db_name + ": references for a lent object invoked by a host runner",
+                \lentObjectHostRunnerTest(), name);
+            addTestCase(db_name + ": references to the tenant's own object invoked by a host runner",
+                \ownObjectHostRunnerTest(), name);
             addTestCase(db_name + ": the host and host code that the tenant calls", \hostTest(), name);
         }
         set_return_value(main());
@@ -1087,8 +1121,12 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
                 hash<string, string> res = p.callFunction("method_ref_via_host", runner.fn, run_iter, run_bulk, exec,
                     dp, ds, tbl);
                 foreach hash<auto> i in (res.pairIterator()) {
-                    assertEq("DB-SANDBOX-ERROR", i.value,
-                        sprintf("%s (%s): %s", cfg.label, runner.name, i.key));
+                    # the check of a datasource that the calling code gives counts it as this code's own, and the code
+                    # that created the reference is the calling code (qore#9709; see lentObjectHostRunnerTest())
+                    string expected = i.key == "checkRawSqlAllowed(what, ds)" && cfg.domain && cfg.raw
+                        ? "ok"
+                        : "DB-SANDBOX-ERROR";
+                    assertEq(expected, i.value, sprintf("%s (%s): %s", cfg.label, runner.name, i.key));
                 }
                 ds.rollback();
                 # verify the write did NOT modify t_data!
@@ -1098,6 +1136,74 @@ hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_b
                     sprintf("%s (%s): host sees id=1 row unchanged", cfg.label, runner.name));
                 ds.rollback();
             }
+        }
+    }
+
+    #! a reference to the library's code that sandboxed code created gets the answer of this code's own call when host
+    #! code calls it, for a datasource and a provider that the host lent (qore#9709)
+    lentObjectHostRunnerTest(string name) {
+        checkDb(name);
+        Datasource ds(connstr(name));
+        on_exit ds.rollback();
+        DbExecSqlDataProvider exec(AbstractDatabase::getDatabase(ds));
+        code run = auto sub (code c, list<auto> args) {
+            return call_function_args(c, args);
+        };
+        # check: the answer for the datasource; exec: the answer for the provider
+        foreach hash<auto> cfg in ((
+            {"label": "tenant", "domain": True, "po": 0, "raw": True, "check": "ok", "exec": "ok"},
+            {"label": "tenant, PO_NO_DATABASE", "domain": True, "po": PO_NO_DATABASE, "raw": True, "check": "ok",
+                "exec": "DB-SANDBOX-ERROR"},
+            {"label": "tenant, SQL text off", "domain": True, "po": 0, "raw": False, "check": "DB-SANDBOX-ERROR",
+                "exec": "DB-SANDBOX-ERROR"},
+            {"label": "plain sandbox", "domain": False, "po": 0, "raw": True, "check": "ok", "exec": "ok"},
+            {"label": "plain sandbox, PO_NO_DATABASE", "domain": False, "po": PO_NO_DATABASE, "raw": True,
+                "check": "DB-SANDBOX-ERROR", "exec": "DB-SANDBOX-ERROR"},
+            {"label": "plain sandbox, SQL text off", "domain": False, "po": 0, "raw": False,
+                "check": "DB-SANDBOX-ERROR", "exec": "DB-SANDBOX-ERROR"},
+        )) {
+            SandboxManager sm();
+            sm.setRawDatasourcePolicy(True);
+            if (name == "sqlite") {
+                sm.setFilesystemSandboxRoot(dir);
+            } else {
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+            }
+            if (cfg.domain) {
+                sm.setIsolationDomain(sprintf("lent-ref-%s-%d", name, ++seq));
+            }
+            sm.setRawSqlAllowed(cfg.raw);
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | cfg.po, True);
+            map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
+            p.parse(MethodRefSource + LentObjectSource, "lent-ref-runner");
+            p.setSandboxManager(sm);
+            assertEq({
+                "check, direct": cfg.check,
+                "check, reference": cfg.check,
+                "exec-sql, direct": cfg.exec,
+                "exec-sql, reference": cfg.exec,
+            }, p.callFunction("lent_object_via_host", run, ds, exec), cfg.label);
+            ds.rollback();
+        }
+    }
+
+    #! a reference to a method of an object that the tenant created gets the answer of the tenant's own call when host
+    #! code calls it (qore#9709)
+    ownObjectHostRunnerTest(string name) {
+        checkDb(name);
+        string cs = connstr(name);
+        code run = auto sub (code c, list<auto> args) {
+            return call_function_args(c, args);
+        };
+        foreach bool raw_sql in ((True, False)) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
+            p.parse(MethodRefSource + OwnObjectSource, "own-ref-runner");
+            p.setSandboxManager(tenantSandbox(name, sprintf("own-ref-%s-%y", name, raw_sql), False, raw_sql));
+            string expected = raw_sql ? "ok" : "DB-SANDBOX-ERROR";
+            assertEq({"direct": expected, "reference": expected}, p.callFunction("own_object_via_host", run, cs),
+                sprintf("SQL text allowed: %y", raw_sql));
         }
     }
 

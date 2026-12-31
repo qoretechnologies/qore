@@ -80,8 +80,9 @@ int thread_capability_check_code(const QoreValue v, const char* name, const char
     }
     const ResolvedCallReferenceNode* rcr = v.get<const ResolvedCallReferenceNode>();
     QoreParseOptions code_po;
-    // the options and whether it is restricted of the same Program: the one whose code the reference runs (for a
-    // user function, the Program that defines it, also when another Program imported it or a copy of it)
+    // the options are those of the Program whose code the reference runs (for a user function, the Program that defines
+    // it, also when another Program imported it or a copy of it); it is restricted if this Program is, or the one that
+    // created the reference
     bool code_restricted;
     int rc = qore_call_reference_code_parse_options(rcr, code_po, xsink, &code_restricted);
     if (*xsink) {

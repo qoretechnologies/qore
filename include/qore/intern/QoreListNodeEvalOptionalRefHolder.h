@@ -189,6 +189,9 @@ private:
         tmp_source = false;
         if (exp) {
             val = exp->evalList(needs_deref, xsink);
+            if (!needs_deref) {
+                takeOffered();
+            }
             //printd(0, "QoreListNodeEvalOptionalRefHolder::evalIntern() this: %p exp: %p '%s' (%d) val: %p '%s' "
             //    "(%d)\n", this, exp, exp ? get_full_type_name(exp) : "n/a", exp->size(), val,
             //    val ? get_full_type_name(val) : "n/a", val ? val->size() : 0);
@@ -199,6 +202,10 @@ private:
     }
 
     DLLLOCAL void evalIntern(QoreListNode* exp);
+
+    //! makes the evaluated list given to the holder its temporary list if its owner offers its values to the first call
+    //! that takes them (see QoreCallArgsOffer)
+    DLLLOCAL void takeOffered();
 
     //! evalIntern() for the arguments of a named call bound at parse time, which have parameter positions
     DLLLOCAL QORE_INTERN_NOINLINE void evalInternMapped(QoreListNode* exp);
@@ -227,6 +234,26 @@ private:
     DLLLOCAL QoreListNodeEvalOptionalRefHolder(const QoreListNodeEvalOptionalRefHolder&) = delete;
     DLLLOCAL QoreListNodeEvalOptionalRefHolder& operator=(const QoreListNodeEvalOptionalRefHolder&) = delete;
     DLLLOCAL void *operator new(size_t) = delete;
+};
+
+//! Offers the values of evaluated arguments to the call that is made with them (qore#9709)
+/** For code that evaluates the arguments of a call before it makes the call with them as a constant list: without the
+    offer, the evaluated list would hold the values until the call returns.  The call takes them over as if it had
+    evaluated the arguments itself, so that a write to a parameter releases the argument at once (issue #5958).  Only
+    the first holder that evaluates the list takes them, and only while no other code has a reference to the list.  The
+    offer ends with this object, which must be destroyed before the holder of the list
+*/
+class QoreCallArgsOffer {
+public:
+    DLLLOCAL explicit QoreCallArgsOffer(QoreListNodeEvalOptionalRefHolder& args);
+    DLLLOCAL ~QoreCallArgsOffer();
+
+    QoreCallArgsOffer(const QoreCallArgsOffer&) = delete;
+    QoreCallArgsOffer& operator=(const QoreCallArgsOffer&) = delete;
+
+private:
+    //! the list whose values are offered, or nullptr if the holder has none of its own
+    QoreListNode* list;
 };
 
 #endif

@@ -3026,11 +3026,14 @@ bool qore_program_private::setThreadInit(const ResolvedCallReferenceNode* n_thr_
 }
 
 bool qore_program_private::setThreadEntryHandler(const ResolvedCallReferenceNode* on_enter,
-        const ResolvedCallReferenceNode* on_exit, ExceptionSink* xsink) {
+        const ResolvedCallReferenceNode* on_exit, ExceptionSink* xsink, bool for_delete) {
     QoreThreadEntryHandlers* nh = (on_enter || on_exit) ? new QoreThreadEntryHandlers(on_enter, on_exit) : nullptr;
     QoreThreadEntryHandlers* old;
     {
         AutoLocker al(tlock);
+        if (!for_delete) {
+            had_thread_entry_handlers.store(nh != nullptr, std::memory_order_relaxed);
+        }
         old = thread_entry_handlers.exchange(nh, std::memory_order_relaxed);
         if (scan_holder) {
             scanValuesChangedIntern(program_handlers_need_scan(old),
@@ -4080,7 +4083,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
         // clear the thread entry and exit handlers: they ran for the destructors run above, which are the last code
         // that runs in the Program on behalf of other threads' data
-        setThreadEntryHandler(nullptr, nullptr, xsink);
+        setThreadEntryHandler(nullptr, nullptr, xsink, true);
 
         // no thread can start in the Program anymore: the lifecycle subscriptions are closed once the threads that
         // have left it have published their FINISHED events
@@ -5948,7 +5951,7 @@ void qore_program_private::del(ExceptionSink* xsink) {
     }
 
     // a Program that never ran waitForTerminationAndClear() can still have handlers
-    setThreadEntryHandler(nullptr, nullptr, xsink);
+    setThreadEntryHandler(nullptr, nullptr, xsink, true);
 
     // and lifecycle subscriptions
     thread_hub->close(xsink);

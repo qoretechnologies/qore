@@ -945,6 +945,9 @@ DLLLOCAL std::string qore_caller_tenant_id();
 //! sandboxes of its creator, so that it records no provenance (qore#7882): a walk of the host follows the object that
 //! it is bound to (see QoreRegisteredGraphMarker::skipsBoundObject())
 DLLLOCAL bool qore_call_reference_created_detached(const ResolvedCallReferenceNode* ref);
+//! Returns true if the thread is in a detached call (qore_sandbox_call_detached()) that leaves the sandbox of the given
+//! Program out (qore#9709)
+DLLLOCAL bool qore_thread_detach_omits_program(const ThreadData* td, QoreProgram* pgm);
 //! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
 //! qore_get_call_reference_provenance() would return them; takes no reference
 DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);
