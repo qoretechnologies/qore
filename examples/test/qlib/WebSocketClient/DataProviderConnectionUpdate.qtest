@@ -385,10 +385,14 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         clients[1].asked.get(HangGuard);
         background change(clients[2]);
         assertThrows("QUEUE-TIMEOUT", \clients[2].asked.get(), 300ms);
+        # each change ends before the next one goes on: a client that is replaced while it still starts is disconnected
+        # once more when the start ends
+        assertEq("done", results.get(HangGuard));
         clients[1].go.dec();
         clients[2].asked.get(HangGuard);
+        assertEq("done", results.get(HangGuard));
         clients[2].go.dec();
-        assertEq(("done", "done", "done"), (map results.get(HangGuard), clients));
+        assertEq("done", results.get(HangGuard));
         assertEq(True, copied.current() === clients[2]);
         assertEq((1, 1, 0), (map $1.disconnects, clients));
     }
