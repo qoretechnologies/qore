@@ -125,6 +125,15 @@ public:
     */
     DLLLOCAL void setCompiledCodeOptions();
 
+    //! sets the options that parseInit() set for \a op
+    /** For a step of the path of a reference: it has the evaluated operands of \a op, and names the same element (see
+        ParseReferenceNode)
+    */
+    DLLLOCAL void setPathOptions(const QoreSquareBracketsOperatorNode& op) {
+        string_index_char = op.string_index_char;
+        negative_offsets = op.negative_offsets;
+    }
+
 protected:
     const QoreTypeInfo* typeInfo = nullptr;
     // is the RHS a list with a range?
