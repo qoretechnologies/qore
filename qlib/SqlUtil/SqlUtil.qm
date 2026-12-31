@@ -870,6 +870,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
     @section sqlutilv3_43 SqlUtil v3.43
+    - tables and databases restored from serialized data take from it exactly the members that the module writes: the
+      datasource, its description and the options; the public constant \c AbstractSqlUtilBase::TransientMembers is
+      replaced by @ref SqlUtil::AbstractSqlUtilBase::SerializedMembers "SerializedMembers"
     - an object given as a value is refused with \c VALUE-ERROR in all drivers
     - added @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()",
       @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()", and
