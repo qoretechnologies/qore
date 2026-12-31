@@ -2000,8 +2000,8 @@
           "message": "Vrací True, pokud řetězec obsahuje některý z daných podřetězců"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.desc": {
-          "source": "Returns `True` if the given string contains any of the given strings",
-          "message": "Vrací `True`, pokud daný řetězec obsahuje některý z daných řetězců"
+          "source": "Returns `True` if the given string contains any of the given strings.  In a condition, a last argument that is written without a value (`null`) leaves the option unset; if a field or another expression in this place has no value, the result is unknown",
+          "message": "Vrací `True`, pokud daný řetězec obsahuje některý z daných řetězců. V podmínce poslední argument zapsaný bez hodnoty (`null`) ponechá volbu nenastavenou; pokud pole nebo jiný výraz na tomto místě nemá hodnotu, je výsledek neznámý"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.arg.0.display_name": {
           "source": "String value",
@@ -4004,8 +4004,8 @@
           "message": "Formátuje hodnoty pomocí formátovacího řetězce zapsaného ve výrazu."
         },
         "app.UW9yZQ.expression.Zm9ybWF0.desc": {
-          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
-          "message": "Formátuje hodnoty pomocí formátovacího řetězce a pravidel Qore `sprintf()`, včetně `%y` pro libovolnou hodnotu: výsledek je stejný jako u `sprintf()`. Formátový řetězec musí být ve výrazu zapsán jako řetězcový literál, například `format(\"%s: %y\", @id, @data)`; formátový řetězec převzatý z pole, odkazu na šablonu nebo jiného výrazu je při ověření výrazu chybou. Počet zadaných hodnot musí být počet hodnot, které formátovací řetězec přijme (`%%` je znaménko procenta a nepřijímá žádné); šířka pole nebo přesnost může být maximálně 1024"
+          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A value that is missing is formatted as such, also in a condition",
+          "message": "Formátuje hodnoty pomocí formátovacího řetězce a pravidel Qore `sprintf()`, včetně `%y` pro libovolnou hodnotu: výsledek je stejný jako u `sprintf()`. Formátový řetězec musí být ve výrazu zapsán jako řetězcový literál, například `format(\"%s: %y\", @id, @data)`; formátový řetězec převzatý z pole, odkazu na šablonu nebo jiného výrazu je při ověření výrazu chybou. Počet zadaných hodnot musí být počet hodnot, které formátovací řetězec přijme (`%%` je znaménko procenta a nepřijímá žádné); šířka pole nebo přesnost může být maximálně 1024. Chybějící hodnota se formátuje jako chybějící, a to i v podmínce"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.arg.0.display_name": {
           "source": "Format",
