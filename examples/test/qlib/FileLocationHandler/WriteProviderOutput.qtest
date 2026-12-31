@@ -95,6 +95,7 @@ class MockSchemeState {
         static *string fail_write;
         static *string fail_close;
         static *string fail_wait;
+        static *code on_open;
         static *code on_write;
         static list<MockWrapperState> records = ();
     }
@@ -104,6 +105,7 @@ class MockSchemeState {
         remove fail_write;
         remove fail_close;
         remove fail_wait;
+        remove on_open;
         remove on_write;
         records = ();
     }
@@ -131,6 +133,10 @@ class MockLocationHandler inherits FileLocationHandler::AbstractFileLocationHand
     }
 
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        if (MockSchemeState::on_open) {
+            code cb = remove MockSchemeState::on_open;
+            cb();
+        }
         if (MockSchemeState::fail_open) {
             throw MockSchemeState::fail_open, "simulated open failure";
         }
@@ -338,7 +344,7 @@ class WriteProviderOutputTest inherits QUnit::Test {
                     thread_exit;
                 });
             }();
-            done.waitForZero();
+            assertEq(0, done.waitForZero(10s));
             assertFalse(is_file(thr_file), "thread_exit in single-use local write must remove incomplete file");
             assertThrows("STREAM-INTERRUPTED-ERROR", \local_out.checkWritten());
             assertThrows("STREAM-INTERRUPTED-ERROR", sub () {
@@ -346,7 +352,8 @@ class WriteProviderOutputTest inherits QUnit::Test {
                     fail("second write after thread_exit must not run callback");
                 });
             });
-            local_out.checkLost("TEST-LOST", thr_file);
+            assertThrows("TEST-LOST", "1 record created", \local_out.checkLost(), ("TEST-LOST", thr_file));
+            local_out.setDone();
 
             MockSchemeState::reset();
             on_exit MockSchemeState::reset();
@@ -360,7 +367,7 @@ class WriteProviderOutputTest inherits QUnit::Test {
                     thread_exit;
                 });
             }();
-            done2.waitForZero();
+            assertEq(0, done2.waitForZero(10s));
             assertEq(1, MockSchemeState::records.size());
             assertEq(1, MockSchemeState::records[0].cancel_count);
             assertEq("STREAM-INTERRUPTED-ERROR", MockSchemeState::records[0].cancel_ex.err);
@@ -368,7 +375,56 @@ class WriteProviderOutputTest inherits QUnit::Test {
             assertThrows("STREAM-INTERRUPTED-ERROR", sub () {
                 mock_out.write(sub (Qore::OutputStream os) {});
             });
-            mock_out.checkLost("TEST-LOST", "wpotest://single-thread-exit");
+            assertThrows("TEST-LOST", "1 record created", \mock_out.checkLost(), ("TEST-LOST", "wpotest://single-thread-exit"));
+            mock_out.setDone();
+
+            # Single-use location: thread_exit while the location is opened
+            MockSchemeState::reset();
+            MockSchemeState::on_open = sub () {
+                thread_exit;
+            };
+            WriteProviderOutput open_exit_out("wpotest://single-open-exit");
+            open_exit_out.recordCreated();
+            Counter done3(1);
+            background sub () {
+                on_exit done3.dec();
+                open_exit_out.write(sub (Qore::OutputStream os) {
+                    fail("callback must not run if open exits the thread");
+                });
+            }();
+            assertEq(0, done3.waitForZero(10s));
+            assertThrows("STREAM-INTERRUPTED-ERROR", \open_exit_out.checkWritten());
+            assertThrows("TEST-LOST", "1 record created", \open_exit_out.checkLost(), ("TEST-LOST", "wpotest://single-open-exit"));
+            assertThrows("STREAM-INTERRUPTED-ERROR", sub () {
+                open_exit_out.write(sub (Qore::OutputStream os) {
+                    fail("second write after open thread_exit must not run callback");
+                });
+            });
+            open_exit_out.setDone();
+
+            # Single-use caller stream: thread_exit inside stream.write()
+            RecordingOutputStream exit_stream();
+            exit_stream.on_write = sub () {
+                thread_exit;
+            };
+            WriteProviderOutput stream_exit_out(NOTHING, exit_stream);
+            stream_exit_out.recordCreated();
+            Counter done4(1);
+            background sub () {
+                on_exit done4.dec();
+                stream_exit_out.write(sub (Qore::OutputStream os) {
+                    os.write(binary("half"));
+                });
+            }();
+            assertEq(0, done4.waitForZero(10s));
+            assertThrows("STREAM-INTERRUPTED-ERROR", \stream_exit_out.checkWritten());
+            assertThrows("TEST-LOST", "1 record created", \stream_exit_out.checkLost(), ("TEST-LOST", "single-stream-exit"));
+            assertThrows("STREAM-INTERRUPTED-ERROR", sub () {
+                stream_exit_out.write(sub (Qore::OutputStream os) {
+                    fail("second write after stream thread_exit must not run callback");
+                });
+            });
+            stream_exit_out.setDone();
         }
 
         # Single-use cancel_thread() inside write_to removes partial local file AND cancels mock wrapper once
@@ -604,6 +660,56 @@ class WriteProviderOutputTest inherits QUnit::Test {
             assertEq("THREAD-CANCELLED", MockSchemeState::records[0].cancel_ex.err);
             assertThrows("THREAD-CANCELLED", \out.checkWritten());
         }
+
+        # Repeatable writeData(): thread_exit while the location is opened keeps STREAM-INTERRUPTED-ERROR and pending
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            MockSchemeState::on_open = sub () {
+                thread_exit;
+            };
+            WriteProviderOutput out("wpotest://rep-open-exit", NOTHING, True);
+            out.recordCreated();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                out.writeData(binary("part"), "wpotest://rep-open-exit");
+            }();
+            assertEq(0, done.waitForZero(10s));
+            assertEq(0, MockSchemeState::records.size());
+            assertThrows("STREAM-INTERRUPTED-ERROR", \out.checkWritten());
+            assertThrows("TEST-LOST", "1 record created", \out.checkLost(), ("TEST-LOST", "wpotest://rep-open-exit"));
+
+            # A subsequent retry succeeds and clears both the interrupted error and pending count
+            out.writeData(binary("ok"), "wpotest://rep-open-exit");
+            assertEq(1, MockSchemeState::records.size());
+            assertEq(binary("ok"), MockSchemeState::records[0].inner.data);
+            out.checkWritten();
+            out.checkLost("TEST-LOST", "wpotest://rep-open-exit");
+        }
+
+        # Repeatable writeData(): thread_exit during write cancels wrapper and keeps STREAM-INTERRUPTED-ERROR and pending
+        {
+            MockSchemeState::reset();
+            on_exit MockSchemeState::reset();
+            MockSchemeState::on_write = sub () {
+                thread_exit;
+            };
+            WriteProviderOutput out("wpotest://rep-write-exit", NOTHING, True);
+            out.recordCreated();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                out.writeData(binary("part"), "wpotest://rep-write-exit");
+            }();
+            assertEq(0, done.waitForZero(10s));
+            assertEq(1, MockSchemeState::records.size());
+            assertEq(1, MockSchemeState::records[0].cancel_count);
+            assertEq("STREAM-INTERRUPTED-ERROR", MockSchemeState::records[0].cancel_ex.err);
+            assertThrows("STREAM-INTERRUPTED-ERROR", \out.checkWritten());
+            assertThrows("TEST-LOST", "1 record created", \out.checkLost(), ("TEST-LOST", "wpotest://rep-write-exit"));
+            out.setDone();
+        }
     }
 
     forDeferredAndUrlParseModeFloorTest() {
@@ -741,6 +847,50 @@ class WriteProviderOutputTest inherits QUnit::Test {
             assertThrows("TEST-LOST", "1 record created.*is lost", \out.checkLost(), ("TEST-LOST", "cb-stream"));
             out.setDone();
             out.checkLost("TEST-LOST", "cb-stream");
+        }
+
+        # thread_exit inside writeStream() keeps STREAM-INTERRUPTED-ERROR and pending records
+        {
+            RecordingOutputStream s();
+            s.on_write = sub () {
+                thread_exit;
+            };
+            WriteProviderOutput out(NOTHING, s, True);
+            out.recordCreated();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                out.writeStream(s, binary("half"), False);
+            }();
+            assertEq(0, done.waitForZero(10s));
+            assertThrows("STREAM-INTERRUPTED-ERROR", \out.checkWritten());
+            assertThrows("TEST-LOST", "1 record created", \out.checkLost(), ("TEST-LOST", "ws-exit"));
+            out.setDone();
+        }
+
+        # Nested writeStream() + post-inner recordCreated() and in-write setDone() + recordCreated() must not
+        # double-subtract pending records
+        {
+            RecordingOutputStream s();
+            WriteProviderOutput out(NOTHING, s, True);
+            out.recordCreated();
+            s.on_write = sub () {
+                out.writeStream(s, binary("inner"), False);
+                out.recordCreated();
+            };
+            out.writeStream(s, binary("outer"), False);
+            out.checkWritten();
+            assertThrows("TEST-LOST", "1 record created.*is lost", \out.checkLost(), ("TEST-LOST", "nested-ws"));
+            out.setDone();
+
+            out.recordCreated();
+            s.on_write = sub () {
+                out.setDone();
+                out.recordCreated();
+            };
+            out.writeStream(s, binary("after-setdone"), False);
+            assertThrows("TEST-LOST", "1 record created.*is lost", \out.checkLost(), ("TEST-LOST", "setdone-ws"));
+            out.setDone();
         }
     }
 
@@ -964,6 +1114,104 @@ sub check_allowed(string p, bool rep) {
         string allowed_file = allowed_dir + "/ok.txt";
         pgm.callFunction("check_allowed", allowed_file, True);
         assertFalse(is_file(allowed_file), "repeatable WriteProviderOutput must not create file at construction");
+
+        # Callback whose Program is interrupted by SandboxManager::requestInterrupt() in the middle of write()
+        # raises PROGRAM-INTERRUPTED, removes the partial local file, and retains the error (both host-driven
+        # callback and lent output invoked from the sandboxed Program)
+        {
+            # 1. Host calls out.write(cb) where cb belongs to a sandboxed Program interrupted mid-write
+            string cb_file = allowed_dir + "/program-interrupted-cb.txt";
+            SandboxManager cb_sm();
+            Program cb_pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            cb_pgm.setSandboxManager(cb_sm);
+            cb_pgm.parse("%modern
+code sub make_cb(Counter started, Counter never) {
+    return sub (Qore::OutputStream os) {
+        os.write(binary(\"partial\"));
+        started.dec();
+        never.waitForZero(10s);
+    };
+}
+", "sb-interrupt-cb-wpo");
+
+            WriteProviderOutput cb_out(cb_file);
+            cb_out.recordCreated();
+            Counter cb_started(1);
+            Counter cb_never(1);
+            Counter cb_done(1);
+            *string cb_err;
+            code cb = cb_pgm.callFunction("make_cb", cb_started, cb_never);
+            background sub () {
+                on_exit cb_done.dec();
+                try {
+                    cb_out.write(cb);
+                } catch (hash<ExceptionInfo> ex) {
+                    cb_err = ex.err;
+                }
+            }();
+            on_exit {
+                cb_sm.requestInterrupt();
+                cb_never.dec();
+                cb_done.waitForZero(10s);
+            }
+            assertEq(0, cb_started.waitForZero(10s), "sandboxed callback entered write()");
+            cb_sm.requestInterrupt();
+            assertEq(0, cb_done.waitForZero(10s), "interrupted callback write() returned");
+            assertEq("PROGRAM-INTERRUPTED", cb_err);
+            assertFalse(is_file(cb_file), "interrupted callback write() must remove partial local file");
+            assertThrows("PROGRAM-INTERRUPTED", \cb_out.checkWritten());
+            assertThrows("PROGRAM-INTERRUPTED", sub () {
+                cb_out.write(sub (Qore::OutputStream os) {});
+            });
+            cb_out.checkLost("TEST-LOST", cb_file);
+
+            # 2. Lent host output invoked from inside a sandboxed Program interrupted mid-write
+            string int_file = allowed_dir + "/program-interrupted.txt";
+            SandboxManager int_sm();
+            int_sm.addFilesystemAllowedPath(allowed_dir, QSEC_ALL);
+            Program int_pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            int_pgm.loadModule("FileLocationHandler");
+            int_pgm.setSandboxManager(int_sm);
+            int_pgm.parse("%modern
+sub run_write(WriteProviderOutput out, Counter started, Counter never) {
+    out.write(sub (Qore::OutputStream os) {
+        os.write(binary(\"partial\"));
+        started.dec();
+        never.waitForZero(10s);
+    });
+}
+", "sb-interrupt-wpo");
+
+            WriteProviderOutput host_out(int_file);
+            host_out.recordCreated();
+            Counter started(1);
+            Counter never(1);
+            Counter done(1);
+            *string caught_err;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    int_pgm.callFunction("run_write", host_out, started, never);
+                } catch (hash<ExceptionInfo> ex) {
+                    caught_err = ex.err;
+                }
+            }();
+            on_exit {
+                int_sm.requestInterrupt();
+                never.dec();
+                done.waitForZero(10s);
+            }
+            assertEq(0, started.waitForZero(10s), "callback entered write()");
+            int_sm.requestInterrupt();
+            assertEq(0, done.waitForZero(10s), "interrupted write() returned");
+            assertEq("PROGRAM-INTERRUPTED", caught_err);
+            assertFalse(is_file(int_file), "interrupted Program write() must remove partial local file");
+            assertThrows("PROGRAM-INTERRUPTED", \host_out.checkWritten());
+            assertThrows("PROGRAM-INTERRUPTED", sub () {
+                host_out.write(sub (Qore::OutputStream os) {});
+            });
+            host_out.checkLost("TEST-LOST", int_file);
+        }
     }
 
     providerIntegrationTest() {

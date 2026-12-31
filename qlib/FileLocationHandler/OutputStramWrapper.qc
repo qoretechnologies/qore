@@ -1209,9 +1209,9 @@ public class ProviderOutputStream inherits Qore::OutputStream {
     #! Cancels an open destination whose output is not complete
     /** Has no effect if the destination is not open, was already completed, or was already cancelled.  Runs the
         cancellation under @ref Qore::Thread::defer_thread_cancel() "defer_thread_cancel()" so a cancelled thread still
-        cleans up an incomplete output.  If \a ex is a \c BROKEN-PIPE-ERROR on a background transfer, calls
-        @ref OutputStreamWrapper::waitForIo() "waitForIo()" after cancelling so the transfer error is raised instead
-        and recorded on this stream.
+        cleans up an incomplete output.  If the reason (\a ex, or any prior write error if \a ex is omitted) is a
+        \c BROKEN-PIPE-ERROR on a background transfer, calls @ref OutputStreamWrapper::waitForIo() "waitForIo()" after
+        cancelling so the transfer error is raised instead and recorded on this stream.
 
         @param ex the error that caused the cancellation, if any
 

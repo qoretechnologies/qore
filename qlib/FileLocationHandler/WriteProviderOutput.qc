@@ -74,6 +74,12 @@ output.writeData(binary("[]"), path);
 */
 public final class WriteProviderOutput {
     private:internal {
+        #! Error retained when a write terminates without completing (for example via @c thread_exit)
+        const InterruptedError = <ExceptionInfo>{
+            "err": "STREAM-INTERRUPTED-ERROR",
+            "desc": "the output was interrupted and is not complete",
+        };
+
         #! Single-use deferred output stream for a location (when repeatable is False)
         *ProviderOutputStream location;
 
@@ -98,11 +104,17 @@ public final class WriteProviderOutput {
         #! Whether there is a location or a stream
         bool has_output = False;
 
-        #! The number of records that were neither written, returned nor given up
-        int pending = 0;
+        #! Monotonic count of created records (pending count is @ref created_seq - @ref cleared_seq)
+        int created_seq = 0;
+
+        #! High-water mark of @ref created_seq written, reported by exception, or cleared via @ref setDone()
+        int cleared_seq = 0;
 
         #! The error of @ref write(), @ref writeData(), or @ref writeStream(), if it failed
         *hash<ExceptionInfo> error;
+
+        #! Number of in-flight writes (prevents an inner write from clearing @ref error while an outer write is active)
+        int active_writes = 0;
 
         #! The number of exceptions that were active when this output was created and still are
         /** They do not lead to its destruction: it is created and destroyed while they unwind, for example in an
@@ -179,7 +191,9 @@ public final class WriteProviderOutput {
         if (old.location || (!old.repeatable && old.has_output && !old.stream)) {
             throw "COPY-ERROR", "cannot copy a WriteProviderOutput bound to a single-use ProviderOutputStream";
         }
-        pending = 0;
+        created_seq = 0;
+        cleared_seq = 0;
+        active_writes = 0;
         remove error;
         exception_count = active_exception_count();
         exception_tid = gettid();
@@ -195,12 +209,12 @@ public final class WriteProviderOutput {
         if (exception_count) {
             updateExceptionCount();
         }
-        ++pending;
+        ++created_seq;
     }
 
     #! Marks all records created until now as returned or given up and clears any retained write error
     setDone() {
-        pending = 0;
+        cleared_seq = created_seq;
         remove error;
     }
 
@@ -244,45 +258,35 @@ public final class WriteProviderOutput {
         if (consumed) {
             throw "WRITE-PROVIDER-OUTPUT-ERROR", "single-use output location has already been written";
         }
-        # an error of the output is raised here, so that the destructor does not report the records again
-        pending = 0;
-        on_error {
-            error = $1;
-        }
-        if (location) {
-            consumed = True;
-            ProviderOutputStream os = remove location;
-            # a location that cannot be opened is reported before the data are made
-            os.open();
-            bool finished = False;
-            bool cancelled = False;
-            on_exit if (!finished && !cancelled) {
-                if (!error) {
-                    error = <ExceptionInfo>{
-                        "err": "STREAM-INTERRUPTED-ERROR",
-                        "desc": "the output was interrupted and is not complete",
-                    };
+        runWrite(sub () {
+            if (location) {
+                consumed = True;
+                ProviderOutputStream os = remove location;
+                bool done = False;
+                on_exit if (!done) {
+                    os.cancel(InterruptedError);
                 }
-                os.cancel(error);
-            }
-            try {
-                write_to(os);
-                os.finish();
-                finished = True;
-            } catch (hash<ExceptionInfo> ex) {
-                cancelled = True;
                 try {
-                    os.cancel(ex);
-                } catch (hash<ExceptionInfo> cex) {
-                    if (ex.err == "BROKEN-PIPE-ERROR" && cex.err != "OUTPUT-STREAM-BUSY-ERROR") {
-                        rethrow;
+                    # a location that cannot be opened is reported before the data are made
+                    os.open();
+                    write_to(os);
+                    os.finish();
+                    done = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    done = True;
+                    try {
+                        os.cancel(ex);
+                    } catch (hash<ExceptionInfo> cex) {
+                        if (ex.err == "BROKEN-PIPE-ERROR" && cex.err != "OUTPUT-STREAM-BUSY-ERROR") {
+                            rethrow;
+                        }
                     }
+                    rethrow;
                 }
-                rethrow;
+            } else if (stream) {
+                write_to(stream);
             }
-        } else if (stream) {
-            write_to(stream);
-        }
+        });
     }
 
     #! Writes complete binary data to a repeatable location
@@ -308,15 +312,12 @@ public final class WriteProviderOutput {
             throw "WRITE-PROVIDER-OUTPUT-ERROR", "writeData() requires a repeatable WriteProviderOutput; use write() "
                 "or construct with repeatable = True";
         }
-        pending = 0;
-        remove error;
-        on_error {
-            error = $1;
-        }
-        OutputStreamWrapper os = (exists prepared_path && prepared_path == path && opener)
-            ? opener()
-            : openChangedPath(path);
-        ProviderOutputStream::writeAll(os, data, completed);
+        runWrite(sub () {
+            OutputStreamWrapper os = (exists prepared_path && prepared_path == path && opener)
+                ? opener()
+                : openChangedPath(path);
+            ProviderOutputStream::writeAll(os, data, completed);
+        });
     }
 
     #! Writes complete binary data to a caller-supplied output stream
@@ -339,30 +340,27 @@ public final class WriteProviderOutput {
         if (!repeatable && error) {
             checkWritten();
         }
-        pending = 0;
-        remove error;
-        on_error {
-            error = $1;
-        }
-        # keep a local reference: code of the stream can delete the owning provider
-        Qore::OutputStream s = target;
-        s.write(data);
-        if (close_stream) {
-            if (s instanceof OutputStreamWrapper) {
-                OutputStreamWrapper wrapper = cast<OutputStreamWrapper>(s);
-                {
-                    # another call must not add the data again and complete both
-                    on_error {
-                        wrapper.cancel($1);
+        runWrite(sub () {
+            # keep a local reference: code of the stream can delete the owning provider
+            Qore::OutputStream s = target;
+            s.write(data);
+            if (close_stream) {
+                if (s instanceof OutputStreamWrapper) {
+                    OutputStreamWrapper wrapper = cast<OutputStreamWrapper>(s);
+                    {
+                        # another call must not add the data again and complete both
+                        on_error {
+                            wrapper.cancel($1);
+                        }
+                        wrapper.close();
                     }
-                    wrapper.close();
+                    # raises the error of a transfer in the background
+                    wrapper.waitForIo();
+                } else {
+                    s.close();
                 }
-                # raises the error of a transfer in the background
-                wrapper.waitForIo();
-            } else {
-                s.close();
             }
-        }
+        });
     }
 
     #! Raises an exception if there is an output and created records were not written, returned, or discarded
@@ -377,7 +375,7 @@ public final class WriteProviderOutput {
         concurrent calls
     */
     checkLost(string err, string name, *int lost_count) {
-        int lost = exists lost_count ? lost_count : pending;
+        int lost = exists lost_count ? lost_count : (created_seq - cleared_seq);
         if (lost <= 0 || !has_output
             || active_exception_count() > (gettid() == exception_tid ? exception_count : 0)) {
             return;
@@ -399,6 +397,38 @@ public final class WriteProviderOutput {
             exception_count = min(exception_count, active_exception_count());
         }
         return exception_count;
+    }
+
+    #! Runs a write action under one shared completion/interruption guard; keeps pending records on thread_exit
+    private:internal runWrite(code<nothing ()> action) {
+        int snapshot = created_seq;
+        if (!active_writes) {
+            remove error;
+        }
+        ++active_writes;
+        bool ended = False;
+        on_exit {
+            --active_writes;
+            if (!ended) {
+                error = InterruptedError;
+            }
+        }
+        on_error {
+            ended = True;
+            # an error of the output is raised here, so that the destructor does not report the records again
+            if (snapshot > cleared_seq) {
+                cleared_seq = snapshot;
+            }
+            error = $1;
+        }
+        action();
+        ended = True;
+        if (snapshot > cleared_seq) {
+            cleared_seq = snapshot;
+        }
+        if (active_writes == 1) {
+            remove error;
+        }
     }
 
     #! Opens a location without a prepared opener, applying the creator's URL parse mode as a floor
