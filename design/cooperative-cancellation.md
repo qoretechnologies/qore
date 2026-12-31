@@ -942,9 +942,10 @@ the pattern.
 **Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
 with a cancellation point between the steps, but not before the first one.
 
-`examples/test/qore/security/sandbox-long-operations.qtest` calls every function, pseudo-method and operator that a
-sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes it
-fail, and so does a new class that has neither a row nor a decision that it needs none.
+`examples/test/qore/security/SandboxLongOperations-<part>.qtest` call every function, pseudo-method and operator that
+a sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes
+them fail, and so does a new class that has neither a row nor a decision that it needs none.  The cases and rows are in
+`SandboxLongOperations.qc` beside them.
 
 #### Loop statements in the IR and in native code
 
