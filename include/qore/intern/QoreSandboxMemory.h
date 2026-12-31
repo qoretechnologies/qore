@@ -42,6 +42,7 @@
 #include <vector>
 
 class ExceptionSink;
+class QoreSandboxContext;
 class QoreSandboxManager;
 
 //! What a sandbox can have waiting in the queues of the async I/O controller; see QoreAsyncQueueSlot
@@ -199,7 +200,8 @@ private:
 class QoreAsyncQueueSlot {
 public:
     //! Returns a slot for work of the sandbox, or nullptr if there is no sandbox or \a xsink has an exception
-    /** @param sm the sandbox that governs the work, or nullptr
+    /** @param ctx the context of the work: it counts in the sandbox that governs it and in those of the calls that it
+        was started in (QoreSandboxContext::enclosing), as a thread does
         @param kind what is to wait
         @param method the name of the calling method for the exception
         @param reuse if given and it has a slot of the same accounts, this one is taken over, which cannot be refused
@@ -207,7 +209,7 @@ public:
 
         May throw std::bad_alloc
     */
-    DLLLOCAL static std::unique_ptr<QoreAsyncQueueSlot> take(const QoreSandboxManager* sm, QoreAsyncQueueKind kind,
+    DLLLOCAL static std::unique_ptr<QoreAsyncQueueSlot> take(const QoreSandboxContext& ctx, QoreAsyncQueueKind kind,
             const char* method, std::unique_ptr<QoreAsyncQueueSlot>* reuse, ExceptionSink* xsink);
 
     DLLLOCAL ~QoreAsyncQueueSlot();

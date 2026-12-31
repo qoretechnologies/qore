@@ -3025,13 +3025,27 @@ QoreAsyncQueueSlot::~QoreAsyncQueueSlot() {
     }
 }
 
-QoreAsyncQueueSlotPtr QoreAsyncQueueSlot::take(const QoreSandboxManager* sm, QoreAsyncQueueKind kind,
+//! Returns true if the account is the one of the sandbox, or of a member of it if it is a composition
+static bool is_own_account(const QoreSandboxManager* sm, const QoreSandboxMemoryAccount* account) {
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        return std::any_of(members->begin(), members->end(), [account](const QoreSandboxManager* member) {
+            return member->getMemoryAccount() == account;
+        });
+    }
+    return sm->getMemoryAccount() == account;
+}
+
+QoreAsyncQueueSlotPtr QoreAsyncQueueSlot::take(const QoreSandboxContext& ctx, QoreAsyncQueueKind kind,
         const char* method, QoreAsyncQueueSlotPtr* reuse, ExceptionSink* xsink) {
-    if (!sm) {
+    if (!ctx.manager) {
         return nullptr;
     }
     QoreSandboxAccountList accounts;
-    accounts.add(sm);
+    accounts.add(ctx.manager);
+    // also those of the calls that the code is in, each once: an inner sandbox does not go round their limits
+    for (const QoreSandboxManager* sm : ctx.enclosing.get()) {
+        accounts.add(sm);
+    }
     // a slot of the parent process counts nothing in a child
     if (reuse && *reuse && (*reuse)->kind == kind && (*reuse)->generation == qore_fork_get_generation()
             && (*reuse)->list == accounts) {
@@ -3041,11 +3055,18 @@ QoreAsyncQueueSlotPtr QoreAsyncQueueSlot::take(const QoreSandboxManager* sm, Qor
     QoreAsyncQueueSlotPtr rv(new QoreAsyncQueueSlot(std::move(accounts), kind));
     for (QoreSandboxMemoryAccount* account : rv->list.accounts) {
         if (!account->takeAsyncQueueSlot(kind, rv->generation)) {
-            const uint32_t max = QoreSandboxMemoryAccount::asyncQueueLimit(
-                account->async_limits.load(std::memory_order_relaxed), kind);
-            xsink->raiseException("SANDBOX-QUEUE-LIMIT", "AsyncIoController::%s(): the sandbox has reached its limit "
-                "of %u waiting %s; see SandboxManager::setAsyncQueueLimits()", method, max,
-                kind == QAQK_TASK ? "tasks" : "timers");
+            const char* what = kind == QAQK_TASK ? "tasks" : "timers";
+            if (is_own_account(ctx.manager, account)) {
+                const uint32_t max = QoreSandboxMemoryAccount::asyncQueueLimit(
+                    account->async_limits.load(std::memory_order_relaxed), kind);
+                xsink->raiseException("SANDBOX-QUEUE-LIMIT", "AsyncIoController::%s(): the sandbox has reached its "
+                    "limit of %u waiting %s; see SandboxManager::setAsyncQueueLimits()", method, max, what);
+            } else {
+                // the code is not told the limit of a sandbox that does not govern it
+                xsink->raiseException("SANDBOX-QUEUE-LIMIT", "AsyncIoController::%s(): a sandbox of the calls that "
+                    "the code is in, or one whose code created its sandbox, has reached its limit of waiting %s; see "
+                    "SandboxManager::setAsyncQueueLimits()", method, what);
+            }
             return nullptr;
         }
         ++rv->counted;
