@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,14 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev112 MssqlSqlUtilBase v1.12
+    - @ref MssqlSqlUtilBase::MssqlTable::getSqlValueImpl() "MssqlTable::getSqlValueImpl()" now formats ordinary date
+      values as \c cast('...' as datetime2(6)) in the program's local time zone while formatting dates marked for
+      \c datetimeoffset columns as \c cast('... Z' as datetimeoffset(6)) with their explicit UTC offset;
+      \c op_in() / \c op_not(op_in()) comparisons against \c datetimeoffset columns automatically mark absolute dates
+      so both FreeTDS and JDBC emit \c datetimeoffset(6) literals for \c datetimeoffset columns and \c datetime2(6)
+      literals for \c datetime / \c datetime2 columns
 
     @subsection MssqlSqlUtilBasev111 MssqlSqlUtilBase v1.11
     - an object given as a value is refused with \c VALUE-ERROR, or with
@@ -4193,9 +4201,63 @@ tc.constraint_name, c1.ordinal_position", schema, name);
             # issue #6586: T-SQL has no boolean literal; a bit value is given
             case NT_BOOLEAN: return v ? "1" : "0";
 
-            case NT_DATE: return sprintf("cast('%s' as datetimeoffset(6))",
-                TimeZone::get().date(v).format("YYYY-MM-DD HH:mm:SS.us Z"));
+            case NT_DATE: return sprintf("cast('%s' as datetime2(6))",
+                TimeZone::get().date(v).format("YYYY-MM-DD HH:mm:SS.us"));
+
+            # a date compared with a datetimeoffset column (see bindInstants()) is given with its UTC offset
+            case NT_HASH: {
+                if (v.type === "datetimeoffset" && v.value instanceof date) {
+                    return sprintf("cast('%s' as datetimeoffset(6))", v.value.format("YYYY-MM-DD HH:mm:SS.us Z"));
+                }
+            }
         }
+    }
+
+    #! Returns the SQL of a literal comparison (\c op_in()) of a \c datetimeoffset column with dates
+    private *string getWhereColumnComparisonIntern(reference<hash<QueryInfo>> info, string cn, string column_name,
+            *string cprefix, string op, auto arg) {
+        if (op != OP_IN || !MssqlTable::hasInstant(arg)) {
+            return;
+        }
+        *AbstractColumn col = getWhereColumnIntern(info, column_name, cprefix);
+        if (!col || !MssqlTable::isOffsetColumn(col)) {
+            return;
+        }
+        return info.where_operator_map{op}.code(\info, cn, MssqlTable::bindInstants(arg));
+    }
+
+    #! Formats an absolute date default value on a \c datetimeoffset column with its UTC offset
+    private validateColumnOptions(string cname, reference<hash> opt, bool nullable) {
+        *date dto_default;
+        if (exists opt.default_value && !opt.default_value_native && opt.native_type =~ /^datetimeoffset\b/i
+                && opt.default_value instanceof date && opt.default_value.absolute()) {
+            dto_default = opt.default_value;
+        }
+        AbstractTable::validateColumnOptions(cname, \opt, nullable);
+        if (exists dto_default) {
+            opt.default_value = getSqlValue(MssqlTable::bindInstants(dto_default));
+        }
+    }
+
+    #! Returns @ref True "True" if the value is an absolute date or a list with one
+    private static bool hasInstant(auto v) {
+        if (v instanceof list<auto>) {
+            return (map True, v, $1 instanceof date && $1.absolute()) ? True : False;
+        }
+        return v instanceof date && v.absolute();
+    }
+
+    #! Returns @ref True "True" if the column stores a date with its UTC offset
+    private static bool isOffsetColumn(AbstractColumn col) {
+        return col.native_type =~ /^datetimeoffset\b/i;
+    }
+
+    #! Returns the value with each absolute date wrapped for a \c datetimeoffset bind or literal
+    private static auto bindInstants(auto v) {
+        if (v instanceof list<auto>) {
+            return map MssqlTable::bindInstants($1), v;
+        }
+        return v instanceof date && v.absolute() ? {"type": "datetimeoffset", "value": v} : v;
     }
 
     #! returns the column name for use in SQL strings, as getSqlIdentifier() returns it
