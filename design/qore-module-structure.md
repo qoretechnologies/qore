@@ -968,6 +968,25 @@ question, so it fails the load of the AOT module, instead of loading it as it
 was compiled (with the branch for the optional module being unavailable) in a
 small thread and finding it stale in a larger one.
 
+### Errors that a load drops
+
+Values are released after the locks, as their release can run code. A load
+collects the errors of what it can do without (a child or an optional module, a
+compiled module replaced by its variant or its source), and the caller of the
+load releases them after the locks that it took for the load:
+`QoreModuleLoadDroppedExceptions`, declared before those locks. The module
+manager's lock stays held in between, because the loader looks for a module's
+optional modules before it reserves the module's name. Errors with plain values
+only are released at once.
+
+An object in an error that a module load drops is destroyed when the load that
+dropped it has returned to its caller. The order of the load's own errors does
+not depend on it; the errors of the objects' destructors are reported after the
+load. In a nested load (one made by the code of a module that is being loaded),
+the locks of the outer load, such as a Program's parse lock, are still held then.
+The child modules of a module loaded in a nested load are loaded by the outermost
+load, which drops their errors.
+
 ### Teardown, cycles, and concurrency
 
 A child holds references to the parent's classes and registers data into the

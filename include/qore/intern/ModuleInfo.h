@@ -54,8 +54,10 @@ extern "C" {
 #include <map>
 #include <set>
 #include <deque>
+#include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "qore/intern/SyncParseOptions.h"
@@ -788,6 +790,73 @@ struct QoreModuleFoundIn {
     //! path by the same spelling (\a process_path), when it is the directory of library code in which the name is
     //! found first: the module found is then the library module of the name, which every other user gets
     bool tenant_path = false;
+};
+
+//! Releases the exceptions that a module load drops after the locks of the load
+/** Values are released after the locks, as their release can run code.
+
+    The caller of a load, which locks the module manager mutex, declares an object of this class before it takes the
+    mutex and the other locks of the load; the load gives the exceptions of what it can do without (an optional module,
+    a child module, a binary module that is replaced by another file) to drop(), and they are released when the object
+    is destroyed.  The mutex stays held in between.
+
+    The objects of a thread are nested: the code of a module that is being loaded can load modules itself, and each
+    load releases what it dropped when it returns to its caller; the locks of an outer load can be held then.  The
+    child modules of a module loaded in a nested load are loaded, and their errors dropped, by the outermost load.
+*/
+class QoreModuleLoadDroppedExceptions {
+public:
+    DLLLOCAL QoreModuleLoadDroppedExceptions() noexcept;
+
+    //! Releases the exceptions in the order in which they were dropped; the mutex must not be held
+    DLLLOCAL ~QoreModuleLoadDroppedExceptions();
+
+    //! Empties the sink; its exceptions are released by the innermost object of this class in the current thread
+    /** Exceptions with plain values only (text and numbers), as the loader itself raises them, are released at once.
+
+        @param xsink the sink to empty; unchanged if this function throws
+        @param report if true, the exceptions are also reported before they are released, as a sink that is destroyed
+        does it
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL static void drop(ExceptionSink& xsink, bool report = false);
+
+private:
+    struct Dropped {
+        ExceptionSink xsink;
+        bool report;
+
+        DLLLOCAL Dropped(bool report) : report(report) {
+        }
+    };
+
+    // one sink for each call of drop(): the exceptions of each are released on their own, with their own limits
+    std::list<Dropped> dropped;
+    // the working sink of the release, made with the first entry, so that the destructor does not allocate it
+    std::optional<ExceptionSink> work;
+    QoreModuleLoadDroppedExceptions* prev;
+
+    QoreModuleLoadDroppedExceptions(const QoreModuleLoadDroppedExceptions&) = delete;
+    QoreModuleLoadDroppedExceptions& operator=(const QoreModuleLoadDroppedExceptions&) = delete;
+};
+
+//! Drops the exceptions left in a local sink of a module load, for example when a C++ exception is thrown
+/** They are reported and released as those of a sink that is destroyed, after the locks of the load (see
+    QoreModuleLoadDroppedExceptions).  Declare it after the sink, so that it is destroyed first.
+*/
+class QoreModuleLoadSinkGuard {
+public:
+    DLLLOCAL QoreModuleLoadSinkGuard(ExceptionSink& xsink) : xsink(xsink) {
+    }
+
+    DLLLOCAL ~QoreModuleLoadSinkGuard();
+
+private:
+    ExceptionSink& xsink;
+
+    QoreModuleLoadSinkGuard(const QoreModuleLoadSinkGuard&) = delete;
+    QoreModuleLoadSinkGuard& operator=(const QoreModuleLoadSinkGuard&) = delete;
 };
 
 class QoreModuleManager {
@@ -1723,6 +1792,7 @@ protected:
     DLLLOCAL void setTrustedModuleDirs();
 
     DLLLOCAL QoreAbstractModule* loadModuleIntern(const char* name, QoreProgram* pgm, ExceptionSink& xsink) {
+        QoreModuleLoadDroppedExceptions dropped;
         AutoLocker sl(mutex); // make sure checking and loading are atomic
 
         return loadModuleIntern(xsink, xsink, name, pgm);

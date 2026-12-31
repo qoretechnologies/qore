@@ -417,7 +417,7 @@ static ModuleLoadFailCacheHolder* get_module_load_fail_cache() {
     return module_load_fail_cache_ptr;
 }
 
-static bool is_cacheable_exception_arg(const QoreValue& arg) {
+static bool is_plain_exception_value(const QoreValue& arg) {
     qore_type_t t = arg.getType();
     return t == NT_NOTHING || t == NT_STRING || t == NT_INT || t == NT_FLOAT || t == NT_BOOLEAN;
 }
@@ -444,7 +444,7 @@ static bool is_cacheable_module_load_error(const ExceptionSink& xsink) {
         if (dt != NT_STRING && dt != NT_NOTHING) {
             return false;
         }
-        if (!is_cacheable_exception_arg(e->arg)) {
+        if (!is_plain_exception_value(e->arg)) {
             return false;
         }
         QoreStringValueHelper err_str(e->err);
@@ -4027,6 +4027,9 @@ int QoreModuleManager::runTimeLoadModule(ExceptionSink& xsink, ExceptionSink& ws
         }
     }
 
+    // released after the locks below
+    QoreModuleLoadDroppedExceptions dropped;
+
     // AOT module application can execute initializers that resolve committed
     // methods in another Program and therefore take that Program's parse lock.
     // Serialize cold runtime module loading before taking the target Program's
@@ -4075,6 +4078,7 @@ int QoreModuleManager::runTimeLoadModule(ExceptionSink& xsink, ExceptionSink& ws
 
 int QoreModuleManager::loadProviderModule(ExceptionSink& xsink, const char* name, QoreProgram* path_pgm) {
     assert(name);
+    QoreModuleLoadDroppedExceptions dropped;
     QoreModuleLoadLockHelper aot_init_al;
     OptLocker ol(&mutex);
     loadModuleIntern(xsink, xsink, name, nullptr, false, MOD_OP_NONE, nullptr, nullptr, nullptr,
@@ -4083,6 +4087,7 @@ int QoreModuleManager::loadProviderModule(ExceptionSink& xsink, const char* name
 }
 
 void QoreModuleManager::loadModuleForReexport(ExceptionSink& xsink, const char* name, QoreProgram* pgm) {
+    QoreModuleLoadDroppedExceptions dropped;
     OptLocker ol(&mutex);
     loadModuleIntern(xsink, xsink, name, pgm);
 }
@@ -4222,6 +4227,9 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
     if (qore_program_private::get(*tpgm)->hasCommittedFeature(feature)) {
         return 0;
     }
+
+    // released after the locks below
+    QoreModuleLoadDroppedExceptions dropped;
 
     // Match runTimeLoadModule()'s AOT-before-Program lock order.  This path is
     // AOT-specific and can otherwise participate in the same cross-Program
@@ -5305,6 +5313,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                 }
             }
             ExceptionSink binary_xsink;
+            QoreModuleLoadSinkGuard binary_xsink_guard(binary_xsink);
             mi = loadBinaryModuleFromPath(binary_xsink, raw_path, name, reexport, pholder.release(), p,
                 load_opt, mod_desc_func, source_available,
                 &wsink == &xsink ? nullptr : &wsink, warning_mask, found_link.empty() ? nullptr : found_link.c_str());
@@ -5320,7 +5329,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                     if (mi && !xsink) {
                         qore_warn_binary_module_source_fallback(xsink, wsink, warning_mask, name, raw_path,
                             source_path.c_str(), binary_xsink);
-                        binary_xsink.clear();
+                        QoreModuleLoadDroppedExceptions::drop(binary_xsink);
                     } else {
                         qore_raise_binary_module_source_fallback_error(xsink, name, raw_path, source_path.c_str(),
                             binary_xsink);
@@ -5596,6 +5605,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                     return nullptr;
                 }
                 ExceptionSink binary_xsink;
+                QoreModuleLoadSinkGuard binary_xsink_guard(binary_xsink);
                 // where it was found: whether it is library code does not depend on the form of the directory's
                 // path (qore#7319)
                 QoreModuleFoundIn found_in{dir.c_str(), found_rel, is_process_module_dir(dir),
@@ -5615,7 +5625,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                             if (mi && !xsink) {
                                 qore_warn_binary_module_source_fallback(xsink, wsink, warning_mask, name,
                                     str.c_str(), source_path.c_str(), binary_xsink);
-                                binary_xsink.clear();
+                                QoreModuleLoadDroppedExceptions::drop(binary_xsink);
                             } else {
                                 qore_raise_binary_module_source_fallback_error(xsink, name, str.c_str(),
                                     source_path.c_str(), binary_xsink);
@@ -5678,6 +5688,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                     return nullptr;
                 }
                 ExceptionSink binary_xsink;
+                QoreModuleLoadSinkGuard binary_xsink_guard(binary_xsink);
                 // where it was found: whether it is library code does not depend on the form of the directory's
                 // path (qore#7319)
                 QoreModuleFoundIn found_in{dir.c_str(), found_rel, is_process_module_dir(dir),
@@ -5697,7 +5708,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
                             if (mi && !xsink) {
                                 qore_warn_binary_module_source_fallback(xsink, wsink, warning_mask, name,
                                     str.c_str(), source_path.c_str(), binary_xsink);
-                                binary_xsink.clear();
+                                QoreModuleLoadDroppedExceptions::drop(binary_xsink);
                             } else {
                                 qore_raise_binary_module_source_fallback_error(xsink, name, str.c_str(),
                                     source_path.c_str(), binary_xsink);
@@ -7062,11 +7073,12 @@ bool QoreModuleManager::findAvailableOptionalModule(ExceptionSink& xsink, const 
             return false;
         }
         ExceptionSink tmp;
+        QoreModuleLoadSinkGuard tmp_guard(tmp);
         QoreString name;
         mod_op_e op;
         version_list_t version;
         if (qore_parse_module_spec(specs[i].c_str(), name, op, version, tmp)) {
-            tmp.clear();
+            QoreModuleLoadDroppedExceptions::drop(tmp);
             continue;
         }
         const unsigned found_count = qore_get_cancel_found_count();
@@ -7085,13 +7097,14 @@ bool QoreModuleManager::findAvailableOptionalModule(ExceptionSink& xsink, const 
             xsink.assimilate(tmp);
             return false;
         }
-        tmp.clear();
+        QoreModuleLoadDroppedExceptions::drop(tmp);
     }
     return false;
 }
 
 bool QoreModuleManager::checkAvailableOptionalModule(ExceptionSink& xsink, const std::vector<std::string>& specs,
         std::string& available) {
+    QoreModuleLoadDroppedExceptions dropped;
     // the locks of a module load, in its order (see runTimeLoadModule())
     QoreModuleLoadLockHelper aot_init_al;
     OptLocker ol(&mutex);
@@ -7379,6 +7392,8 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
     // it (qore#6351)
     uint64_t reg_seq_before = getModuleRegistrationSeq();
     {
+        // released after the mutex below
+        QoreModuleLoadDroppedExceptions dropped;
         // the warnings of the module loader for this load are reported by the parse action of pgm (see
         // qore_report_module_load_warning())
         QoreModuleLoadWarningFrameHelper mlwfh(pgm, loc);
@@ -7471,6 +7486,72 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
     }
 
     return xsink ? -1 : 0;
+}
+
+// the innermost object of the current thread
+static constinit thread_local QoreModuleLoadDroppedExceptions* module_load_dropped_exceptions = nullptr;
+
+QoreModuleLoadDroppedExceptions::QoreModuleLoadDroppedExceptions() noexcept : prev(module_load_dropped_exceptions) {
+    module_load_dropped_exceptions = this;
+}
+
+QoreModuleLoadDroppedExceptions::~QoreModuleLoadDroppedExceptions() {
+    assert(module_load_dropped_exceptions == this);
+    // the code that runs below makes module loads of its own
+    module_load_dropped_exceptions = prev;
+    for (Dropped& d : dropped) {
+        if (d.report) {
+            // reports the exceptions and releases them
+            d.xsink.handleExceptions();
+            continue;
+        }
+        QoreException* e = qore_exception_sink_ops(&d.xsink).catchException();
+        assert(e);
+        qore_es_private::releaseExceptions(e, *work);
+    }
+}
+
+void QoreModuleLoadDroppedExceptions::drop(ExceptionSink& xsink, bool report) {
+    bool plain = true;
+    for (const QoreException* e = qore_es_private::get(xsink)->head; e; e = e->next) {
+        if (!is_plain_exception_value(e->err) || !is_plain_exception_value(e->desc)
+                || !is_plain_exception_value(e->arg)) {
+            plain = false;
+            break;
+        }
+    }
+    QoreModuleLoadDroppedExceptions* top = module_load_dropped_exceptions;
+    // every caller that locks the mutex for a load has one
+    assert(plain || top);
+    if (plain || !top) {
+        if (report) {
+            xsink.handleExceptions();
+        } else {
+            xsink.clear();
+        }
+        return;
+    }
+    if (!top->work) {
+        top->work.emplace();
+    }
+    top->dropped.emplace_back(report);
+    // the exceptions are not counted as active in the thread while the rest of the load runs
+    ExceptionSink& held = top->dropped.back().xsink;
+    held.markExternallyManaged();
+    held.assimilate(xsink);
+    // a thread exit is dropped with the sink, as by ExceptionSink::clear()
+    qore_es_private::get(held)->thread_exit = false;
+}
+
+QoreModuleLoadSinkGuard::~QoreModuleLoadSinkGuard() {
+    if (!xsink.isException()) {
+        return;
+    }
+    try {
+        QoreModuleLoadDroppedExceptions::drop(xsink, true);
+    } catch (const std::bad_alloc&) {
+        // left in the sink, which reports and releases them when it is destroyed
+    }
 }
 
 ChildAttachHelper::ChildAttachHelper(QoreAbstractModule& mi, const std::string& name) : mi(mi), name(name) {
@@ -7640,6 +7721,7 @@ int QoreModuleManager::attachChildModules(QoreAbstractModule& mi, ExceptionSink&
         }
 
         ExceptionSink cx;
+        QoreModuleLoadSinkGuard cx_guard(cx);
         QoreString cname;
         mod_op_e op = MOD_OP_NONE;
         version_list_t version;
@@ -7692,7 +7774,7 @@ int QoreModuleManager::attachChildModules(QoreAbstractModule& mi, ExceptionSink&
         if (not_found) {
             // the child is not installed: this is not an error
             c.status = CMS_ABSENT;
-            cx.clear();
+            QoreModuleLoadDroppedExceptions::drop(cx);
             continue;
         }
 
@@ -7716,7 +7798,7 @@ int QoreModuleManager::attachChildModules(QoreAbstractModule& mi, ExceptionSink&
         c.desc = desc->c_str();
         // the description was built for the code that requested the load (qore#7507)
         c.desc_restricted_safe = qore_msg_restricted();
-        cx.clear();
+        QoreModuleLoadDroppedExceptions::drop(cx);
 
         qore_report_child_module_not_attached(xsink, wsink, warning_mask, mi.getName(), c);
     }
@@ -7756,9 +7838,10 @@ int QoreModuleManager::queueChildModules(QoreAbstractModule& mi, ExceptionSink& 
     // that is reported by the enclosing failure
     const bool use_scratch = (bool)xsink;
     ExceptionSink scratch;
+    QoreModuleLoadSinkGuard scratch_guard(scratch);
     // ensure that the scratch sink is empty on every exit path; a discarded sink would otherwise report the
     // exception on the console when it is destroyed
-    ON_BLOCK_EXIT_OBJ(scratch, &ExceptionSink::clear);
+    ON_BLOCK_EXIT([&scratch]() { QoreModuleLoadDroppedExceptions::drop(scratch); });
     ExceptionSink& sink = use_scratch ? scratch : xsink;
 
     int rc = 0;
@@ -7784,6 +7867,7 @@ int QoreModuleManager::queueChildModules(QoreAbstractModule& mi, ExceptionSink& 
 
 void QoreModuleManager::registerUserModuleFromSource(const char* name, const char* src, QoreProgram* pgm,
         ExceptionSink& xsink) {
+    QoreModuleLoadDroppedExceptions dropped;
     OptLocker ol(&mutex);
     loadModuleIntern(xsink, xsink, name, pgm, false, MOD_OP_NONE, 0, src);
 }
@@ -9100,6 +9184,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
             }
         }
         ExceptionSink variant_xsink;
+        QoreModuleLoadSinkGuard variant_xsink_guard(variant_xsink);
         failed_dep.clear();
         QoreProgram* vpgm = *variant_pgm;
         if (vpgm) {
@@ -9117,7 +9202,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         if (vm) {
             printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': loaded the variant '%s'\n", path,
                 variant_path.c_str());
-            xsink.clear();
+            QoreModuleLoadDroppedExceptions::drop(xsink);
             return vm;
         }
         // the variant also requires a module that cannot be loaded: the variant without both is tried; any other
@@ -9127,7 +9212,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         }
         printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': variant '%s' not loaded\n", path,
             variant_path.c_str());
-        variant_xsink.clear();
+        QoreModuleLoadDroppedExceptions::drop(variant_xsink);
         if (failed_dep.empty()) {
             break;
         }
@@ -10844,18 +10929,19 @@ void QoreModuleManager::issueParseCmd(const QoreProgramLocation* loc, const char
     // issue #4254: must run module commands unlocked
     QoreAbstractModule* mi;
     {
+        QoreModuleLoadDroppedExceptions dropped;
         OptLocker ol(&mutex);
         mi = loadModuleIntern(xsink, xsink, mname, pgm);
-
-        if (xsink) {
-            parseException(*loc, "PARSE-COMMAND-ERROR", loadModuleError(mname, xsink));
-            return;
-        }
-        if (!mi) {
-            parseException(*loc, "PARSE-COMMAND-ERROR", new QoreStringNodeMaker("cannot load builtin feature '%s' as "
-                "a module", mname));
-            return;
-        }
+    }
+    // the error of the load is released after the mutex (see QoreModuleLoadDroppedExceptions)
+    if (xsink) {
+        parseException(*loc, "PARSE-COMMAND-ERROR", loadModuleError(mname, xsink));
+        return;
+    }
+    if (!mi) {
+        parseException(*loc, "PARSE-COMMAND-ERROR", new QoreStringNodeMaker("cannot load builtin feature '%s' as "
+            "a module", mname));
+        return;
     }
     // the module that the directive loaded, with the options that it gave it, as for a module request: an AOT module
     // compiled from this Program loads it with them, and before its initialization if the directive precedes the
@@ -10973,6 +11059,7 @@ int QoreModuleManager::issueRuntimeCmd(const char* mname, QoreProgram* pgm, cons
         // parse lock held; the lock is not waited for: a parse of the Program in another thread could be waiting for
         // this thread (two commits that issue module commands to each other's Program, or a parse that waits for a
         // lock that this thread's caller holds, such as the Python GIL), so the command is refused then
+        QoreModuleLoadDroppedExceptions dropped;
         QoreModuleLoadLockHelper aot_init_al;
         ProgramRuntimeParseContextHelper pah(xsink, pgm, true);
         if (*xsink) {
