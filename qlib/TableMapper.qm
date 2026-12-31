@@ -40,7 +40,7 @@
 %requires SqlUtil >= 3.43
 
 module TableMapper {
-    version = "1.14";
+    version = "1.15";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -263,6 +263,19 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_15 TableMapper v1.15
+    - an insert with a column whose value is given by a sequence binds the output placeholders of its \c "returning"
+      clause with @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()" and
+      reads them with
+      @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()"; on Oracle,
+      the sequence values of the second and later rows or blocks have the type of those of the first
+      (\c Type::Int)
+    - the values of a mapper's SQL statement (the \c "bind" option) are given with the SQL to
+      @ref Qore::SQL::AbstractSQLStatement::prepare() "AbstractSQLStatement::prepare()": they are the values of the
+      \c %d and \c %s markers and of the placeholders of the SQL in its order, as with
+      @ref Qore::SQL::AbstractDatasource::exec() "AbstractDatasource::exec()"; a value that cannot be bound raises an
+      exception at the first read or description of the statement, also with the static input record
 
     @section tablemapperv1_14 TableMapper v1.14
     - @ref TableMapper::InboundTableMapper "InboundTableMapper" now passes the internal \c "bulk" option when flushing
@@ -939,8 +952,9 @@ InboundTableMapper mapper(table, DbMapper);
                     *AbstractSQLStatement stmt = row_stmts{kind};
                     if (!stmt) {
                         string sql;
-                        # the sequence columns are the same in every row; the table gives the values bound for them
-                        out_args = map Type::Number, ret_args;
+                        # the sequence columns are the same in every row; the table gives the values bound for the
+                        # output placeholders of its "returning" clause (none where the clause has none)
+                        out_args = table.getReturningBindArgs({"returning": getReturning()});
                         # the SQL that the table gives is prepared on the connection of the same table, which only
                         # the constructor sets (qore#8977)
                         AbstractTable t = table;
@@ -956,7 +970,7 @@ InboundTableMapper mapper(table, DbMapper);
                         # binds it, as PostgreSQL's nextval(%v) does, and nothing where it is in the SQL, as Oracle's
                         # seq.nextval is), then the output placeholders of the "returning" clause
                         stmt.execArgs(table.getInsertArgs(h) + out_args);
-                        rh = stmt.getOutput();
+                        rh = table.normalizeReturningOutput(stmt.getOutput(), {"returning": getReturning()});
                         # unwrap single-row RETURNING output (values come back as single-element lists)
                         if (rh) {
                             rh = map {$1.key: $1.value.typeCode() == NT_LIST
@@ -1601,8 +1615,9 @@ on_error table_mapper.rollback();
                         # when a block of this kind is written for the first time, get an SQLStatement for its SQL
                         if (!block_stmt) {
                             string sql;
-                            # the sequence columns are the same in every row; the table gives the values bound for them
-                            out_args = map Type::Number, ret_args;
+                            # the sequence columns are the same in every row; the table gives the values bound for
+                            # the output placeholders of its "returning" clause (none where the clause has none)
+                            out_args = t.getReturningBindArgs({"returning": getReturning()});
                             rh = t.insert(hbuf, \sql, {"returning": getReturning(), "bulk": True});
                             # create the statement for future inserts
                             AbstractSQLStatement s = t.getDatasource().getSQLStatement();
@@ -1615,7 +1630,8 @@ on_error table_mapper.rollback();
                             # the values that the insert's SQL binds, in its order (see insertRow())
                             block_stmt.execArgs(t.getInsertArgs(hbuf, True) + out_args);
                             # get sequence values
-                            rh = block_stmt.getOutput();
+                            rh = t.normalizeReturningOutput(block_stmt.getOutput(),
+                                {"returning": getReturning()});
                             # unwrap single-row RETURNING output (values come back as single-element lists)
                             if (rh) {
                                 rh = map {$1.key: $1.value.typeCode() == NT_LIST
@@ -2807,9 +2823,9 @@ printf("%Y\n", m.getDataRows());
         #! initializes the internal statement object
         private initStatement() {
             AbstractSQLStatement stmt = m_ds.getSQLStatement();
-            stmt.prepare(m_sql);
-            if (m_sqlargs)
-                stmt.bindArgs(m_sqlargs);
+            # the values are given with prepare(): they are those of the %d and %s markers and of the placeholders
+            # of the SQL in its order, as with AbstractDatasource::exec()
+            call_object_method_args(stmt, "prepare", (m_sql,) + (m_sqlargs ?? ()));
             setStatement(stmt);
         }
 
@@ -2849,10 +2865,8 @@ printf("%Y\n", m.getDataRows());
             on_exit if (!trans && ds.currentThreadInTransaction()) ds.rollback();
 
             AbstractSQLStatement stmt = ds.getSQLStatement();
-            stmt.prepare(sql);
-            if (args) {
-                stmt.bindArgs(args);
-            }
+            # the values of the %d and %s markers and of the placeholders, in their order (see initStatement())
+            call_object_method_args(stmt, "prepare", (sql,) + (args ?? ()));
 
             return AbstractSqlStatementOutboundMapper::getInputRecordFromStmt(stmt, input);
         }

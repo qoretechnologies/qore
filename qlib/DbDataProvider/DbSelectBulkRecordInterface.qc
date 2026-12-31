@@ -76,10 +76,8 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         # the destructor does not run if the constructor fails, so an implicit transaction acquired by a failed
         # statement is released here
         try {
-            stmt.prepare(select_options.sql);
-            if (select_options.args) {
-                stmt.bindArgs(select_options.args);
-            }
+            # the values of the %d and %s markers and of the placeholders of the SQL, in their order
+            call_object_method_args(stmt, "prepare", (select_options.sql,) + (select_options.args ?? ()));
         } catch (hash<ExceptionInfo> ex) {
             DbTableReadHelper::releaseImplicitTransaction(ds, !release_transaction);
             rethrow;

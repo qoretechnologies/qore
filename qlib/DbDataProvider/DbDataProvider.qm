@@ -607,6 +607,11 @@ while (*hash<auto> block = search.getValue()) {
       @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" (SQL bind-parameter filtering, column projection,
       grouping/aggregates, \c NULLS \c LAST ordering on supporting drivers, and \c limit/\c offset)
       (<a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
+    - the values of the SQL of a search (the \c "args" option given with the \c "sql" option) are given with the SQL
+      to @ref Qore::SQL::AbstractSQLStatement::prepare() "AbstractSQLStatement::prepare()": they are the values of the
+      \c %d and \c %s markers and of the placeholders of the SQL in its order, as with
+      @ref Qore::SQL::AbstractDatasource::exec() "AbstractDatasource::exec()"; a value that cannot be bound raises an
+      exception at the first read or description of the search, not in the constructor of its iterator
 
     @subsection dbdataprovider_v2_26 DbDataProvider v2.26
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

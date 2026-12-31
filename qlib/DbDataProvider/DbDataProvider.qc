@@ -276,10 +276,8 @@ public class DbDataProvider inherits DbDataProviderBase {
         }
 
         AbstractSQLStatement stmt = ds.getSQLStatement();
-        stmt.prepare(search_options.sql);
-        if (search_options.args) {
-            stmt.bindArgs(search_options.args);
-        }
+        # the values of the %d and %s markers and of the placeholders of the SQL, in their order
+        call_object_method_args(stmt, "prepare", (search_options.sql,) + (search_options.args ?? ()));
         return getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
     }
 
