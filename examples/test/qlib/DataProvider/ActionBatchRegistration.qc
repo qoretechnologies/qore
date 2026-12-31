@@ -91,6 +91,21 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
             all += modules;
         }
         assertEq(sort(keys snapshots), sort(all));
+
+        # every configured key in ProjectedAbsentActionOptions and ExclusiveWithOneWayExceptions must match a real
+        # module/app/action in the complete snapshots so a misspelled key cannot silently pass
+        foreach string k in (keys ProjectedAbsentActionOptions) {
+            list<string> p = k.split("/");
+            assertEq(3, p.size(), sprintf("ProjectedAbsentActionOptions key format: %y", k));
+            assertTrue(exists snapshots{p[0]}{p[1]}.actions{p[2]},
+                sprintf("ProjectedAbsentActionOptions key %y must exist in snapshots", k));
+        }
+        foreach string k in (keys ExclusiveWithOneWayExceptions) {
+            list<string> p = k.split(":")[0].split("/");
+            assertEq(3, p.size(), sprintf("ExclusiveWithOneWayExceptions key format: %y", k));
+            assertTrue(exists snapshots{p[0]}{p[1]}.actions{p[2]},
+                sprintf("ExclusiveWithOneWayExceptions key %y must exist in snapshots", k));
+        }
     }
 
     walkCountBoundsTest() {
@@ -304,6 +319,7 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
         hash<auto> updated = update ? snapshots : {};
         list<string> mismatches = ();
         list<string> excl_errors = ();
+        hash<string, int> absent_hits = {};
         int checked_modules = 0;
         int checked_actions = 0;
 
@@ -345,7 +361,7 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
                 }
 
                 hash<auto> actual_app = captureAppActions(mod, app_name);
-                checkExclusiveWithInvariants(mod, app_name, \excl_errors);
+                checkExclusiveWithInvariants(mod, app_name, \excl_errors, \absent_hits);
                 if (update) {
                     if (missing_onnx && mod_expected{app_name}.actions.hasKey("onnx-model")) {
                         # Preserve onnx-model from existing snapshot when updating on a build without ONNX
@@ -380,6 +396,14 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
 
         assertEq((), excl_errors, sprintf("%d exclusive_with invariant violation(s):\n%s",
             excl_errors.size(), excl_errors.join("\n")));
+        list<string> part_modules = getModules(part);
+        foreach string k in (keys ProjectedAbsentActionOptions) {
+            string kmod = k.split("/")[0];
+            if (inlist(kmod, part_modules)) {
+                assertEq(1, absent_hits{k} ?? 0,
+                    sprintf("ProjectedAbsentActionOptions key %y must be exercised exactly once in part %d", k, part));
+            }
+        }
 
         if (!update) {
             assertGt(0, checked_modules, "premise: checked parity for loaded modules");
@@ -438,13 +462,14 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
 
     #! Actions whose required option makes a provider-level alternative unusable and therefore omitted from the action
     const ProjectedAbsentActionOptions = {
-        "CsvUtil/CsvUtil/write": ("stream",),
-        "FixedLengthUtil/FixedLengthUtil/read": ("stream",),
-        "FixedLengthUtil/FixedLengthUtil/write": ("stream",),
+        "CsvUtil/Csv/write": ("stream",),
+        "FixedLengthUtil/FixedLength/read": ("stream",),
+        "FixedLengthUtil/FixedLength/write": ("stream",),
         "SGLangDataProvider/SGLang/generate": ("input_ids",),
     };
 
-    private checkExclusiveWithInvariants(string mod, string app_name, reference<list<string>> errors) {
+    private checkExclusiveWithInvariants(string mod, string app_name, reference<list<string>> errors,
+            reference<hash<string, int>> absent_hits) {
         *list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app_name, False);
         foreach hash<DataProviderActionInfo> act in (acts) {
             if (exists act.get_dynamic_options) {
@@ -452,6 +477,7 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
             }
             string act_key = sprintf("%s/%s/%s", mod, app_name, act.action);
             if (*list<string> forbidden = ProjectedAbsentActionOptions{act_key}) {
+                ++absent_hits{act_key};
                 foreach string opt_name in (forbidden) {
                     if (act.options.hasKey(opt_name)) {
                         push errors, sprintf("%s: incompatible option %y must not be offered on this action",
