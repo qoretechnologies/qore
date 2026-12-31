@@ -279,14 +279,19 @@ static void quicUnregisterSocketWaiter(std::mutex& waiters_mtx, std::unordered_m
     }
 }
 
-static void quicWakeSocketWaiters(std::mutex& waiters_mtx, const std::unordered_map<std::string, size_t>& waiters) {
+static void quicWakeSocketWaiters(std::mutex& waiters_mtx,
+        const std::unordered_map<std::string, size_t>& waiters) noexcept {
     std::vector<std::string> hashes;
-    {
+    try {
         std::lock_guard<std::mutex> lock(waiters_mtx);
         hashes.reserve(waiters.size());
         for (const auto& i : waiters) {
             hashes.push_back(i.first);
         }
+    } catch (const std::bad_alloc&) {
+        // no memory for the list
+        qore_http_stream_wake_all_sockets();
+        return;
     }
     for (const std::string& hash : hashes) {
         qore_http_stream_wake_socket(hash);
