@@ -616,6 +616,14 @@ public:
     **/
     DLLEXPORT QoreHashNode* hstat(ExceptionSink* xsink) const;
 
+    //! returns true if the open file has a non-trivial access control list inspected on this platform
+    /** @param xsink if an error occurs, the Qore-language exception info will be added here
+        @return true if a non-trivial access control list is found, false otherwise
+
+        @since %Qore 3.0
+    **/
+    DLLEXPORT bool hasAcl(ExceptionSink* xsink) const;
+
     //! returns a QoreHashNode with filesystem status information
     /** @param xsink if an error occurs, the Qore-language exception info will be added here
         @return a QoreHashNode with filesystem status information

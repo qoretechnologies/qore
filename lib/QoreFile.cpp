@@ -60,6 +60,11 @@
 #define PROC_SUPER_MAGIC 0x9fa0
 #endif
 #endif
+#ifdef __linux__
+#include <sys/xattr.h>
+#elif defined(__APPLE__)
+#include <sys/acl.h>
+#endif
 #include <climits>
 #include <condition_variable>
 #include <cstdio>
@@ -3396,6 +3401,179 @@ QoreListNode* QoreFile::stat(ExceptionSink* xsink) const {
 
 QoreHashNode* QoreFile::hstat(ExceptionSink* xsink) const {
     return priv->hstat(xsink);
+}
+
+#ifdef __linux__
+static bool q_posix_acl_access_nontrivial(const unsigned char* buf, ssize_t len) {
+    // POSIX ACL xattr layout (<linux/posix_acl_xattr.h>):
+    // 4-byte little-endian a_version (2) + 8-byte entries (le16 e_tag, le16 e_perm, le32 e_id)
+    constexpr ssize_t kHeaderSize = 4;
+    constexpr ssize_t kEntrySize = 8;
+    if (len < kHeaderSize + kEntrySize) {
+        return false;
+    }
+    uint32_t ver = static_cast<uint32_t>(buf[0])
+        | (static_cast<uint32_t>(buf[1]) << 8)
+        | (static_cast<uint32_t>(buf[2]) << 16)
+        | (static_cast<uint32_t>(buf[3]) << 24);
+    if (ver != 2 || ((len - kHeaderSize) % kEntrySize) != 0) {
+        // non-empty ACL xattr with unknown version or unexpected layout: treat conservatively as non-trivial
+        return true;
+    }
+    size_t count = static_cast<size_t>((len - kHeaderSize) / kEntrySize);
+    for (size_t i = 0; i < count; ++i) {
+        size_t off = kHeaderSize + i * kEntrySize;
+        uint16_t tag = static_cast<uint16_t>(buf[off]) | (static_cast<uint16_t>(buf[off + 1]) << 8);
+        // base POSIX mode tags: ACL_USER_OBJ (0x01), ACL_GROUP_OBJ (0x04), ACL_OTHER (0x20)
+        if (tag != 0x01 && tag != 0x04 && tag != 0x20) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool q_linux_xattr_missing(int err) {
+#ifdef ENOATTR
+    return err == ENODATA || err == ENOATTR;
+#else
+    return err == ENODATA;
+#endif
+}
+
+static bool q_linux_xattr_unsupported(int err) {
+    return err == ENOTSUP || err == EOPNOTSUPP;
+}
+
+template <typename GetXattrFn>
+static int q_linux_xattr_has_acl_fn(GetXattrFn&& get_fn, bool is_dir, bool& has_acl) {
+    has_acl = false;
+    // stack buffer holds up to 63 entries; ERANGE means > 63 entries (> 3 base tags), so non-trivial
+    unsigned char buf[512];
+    ssize_t rc;
+    do {
+        rc = get_fn("system.posix_acl_access", buf, sizeof(buf));
+    } while (rc < 0 && errno == EINTR);
+    if (rc > 0) {
+        if (q_posix_acl_access_nontrivial(buf, rc)) {
+            has_acl = true;
+            return 0;
+        }
+    } else if (rc < 0) {
+        if (errno == ERANGE) {
+            has_acl = true;
+            return 0;
+        }
+        if (q_linux_xattr_unsupported(errno)) {
+            return 0;
+        }
+        if (!q_linux_xattr_missing(errno)) {
+            return -1;
+        }
+    }
+
+    if (is_dir) {
+        ssize_t drc;
+        do {
+            drc = get_fn("system.posix_acl_default", nullptr, 0);
+        } while (drc < 0 && errno == EINTR);
+        // 4-byte header + at least one 8-byte entry
+        if (drc >= 12) {
+            has_acl = true;
+            return 0;
+        }
+        if (drc < 0) {
+            if (errno == ERANGE) {
+                has_acl = true;
+                return 0;
+            }
+            if (q_linux_xattr_missing(errno) || q_linux_xattr_unsupported(errno)) {
+                return 0;
+            }
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+int q_linux_path_xattr_has_acl(const char* path, bool is_dir, bool follow, bool& has_acl) {
+    if (follow) {
+        return q_linux_xattr_has_acl_fn(
+            [path](const char* name, void* buf, size_t size) -> ssize_t {
+                return getxattr(path, name, buf, size);
+            },
+            is_dir, has_acl);
+    }
+    return q_linux_xattr_has_acl_fn(
+        [path](const char* name, void* buf, size_t size) -> ssize_t {
+            return lgetxattr(path, name, buf, size);
+        },
+        is_dir, has_acl);
+}
+#elif defined(__APPLE__)
+static int q_apple_check_acl_result(acl_t acl, bool& has_acl) {
+    has_acl = false;
+    if (acl) {
+        acl_entry_t entry = nullptr;
+        // On Darwin/macOS, acl_get_entry() returns 0 when an entry is retrieved and -1 when none remain
+        has_acl = (acl_get_entry(acl, ACL_FIRST_ENTRY, &entry) == 0);
+        acl_free(acl);
+        return 0;
+    }
+    // On macOS, acl_get_* returns NULL with ENOENT when no extended ACL exists
+    // (target existence was already verified by stat/lstat/fstat)
+    if (errno == ENOENT || errno == ENOTSUP || errno == EOPNOTSUPP || errno == EINVAL) {
+        return 0;
+    }
+    return -1;
+}
+#endif
+
+int q_fd_has_acl(int fd, bool& has_acl) {
+    has_acl = false;
+    struct stat sbuf;
+    if (fstat(fd, &sbuf)) {
+        return -1;
+    }
+#ifdef __linux__
+    return q_linux_xattr_has_acl_fn(
+        [fd](const char* name, void* buf, size_t size) -> ssize_t {
+            return fgetxattr(fd, name, buf, size);
+        },
+        S_ISDIR(sbuf.st_mode), has_acl);
+#elif defined(__APPLE__)
+    return q_apple_check_acl_result(acl_get_fd_np(fd, ACL_TYPE_EXTENDED), has_acl);
+#else
+    return 0;
+#endif
+}
+
+int q_path_has_acl(const char* path, bool follow, bool& has_acl) {
+    has_acl = false;
+    struct stat sbuf;
+#ifdef HAVE_LSTAT
+    if ((follow ? stat(path, &sbuf) : lstat(path, &sbuf))) {
+#else
+    if (stat(path, &sbuf)) {
+#endif
+        return -1;
+    }
+#ifdef __linux__
+    if (!follow && S_ISLNK(sbuf.st_mode)) {
+        // symbolic links cannot hold POSIX ACLs on Linux
+        return 0;
+    }
+    return q_linux_path_xattr_has_acl(path, S_ISDIR(sbuf.st_mode), follow, has_acl);
+#elif defined(__APPLE__)
+    acl_t acl = follow ? acl_get_file(path, ACL_TYPE_EXTENDED) : acl_get_link_np(path, ACL_TYPE_EXTENDED);
+    return q_apple_check_acl_result(acl, has_acl);
+#else
+    return 0;
+#endif
+}
+
+bool QoreFile::hasAcl(ExceptionSink* xsink) const {
+    return priv->hasAcl(xsink);
 }
 
 #ifdef Q_HAVE_STATVFS
