@@ -90,6 +90,11 @@ printf("%Y\n", ans.body);
     @section onedriverestclientrelnotes Release Notes
 
     @subsection onedriverestclientv1_3 OneDriveRestClient v1.3
+    - @ref OneDriveRestConnection and @ref SharePointRestConnection now implement
+      @ref ConnectionProvider::AbstractConnection::supportsFileLocations() and
+      @ref ConnectionProvider::AbstractConnection::getFileLocationHandler(), returning native streaming file location
+      handlers (\c OneDriveDataProvider::OneDriveFileLocationHandler and
+      \c SharePointDataProvider::SharePointFileLocationHandler) for \c conn:// transfers
     - The asynchronous client reports an error on a write redirect because the app may already have acted.
 
     @subsection onedriverestclientv1_2 OneDriveRestClient v1.2
@@ -618,6 +623,17 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
         children_can_support_observers = True;
     }
 
+    #! Returns @ref True as OneDrive connections provide a native streaming file location handler
+    private bool supportsFileLocationsImpl() {
+        return True;
+    }
+
+    #! Returns a native file location handler supporting streaming reads and upload-session writes
+    private object getFileLocationHandlerImpl() {
+        load_module("OneDriveDataProvider");
+        return create_object("OneDriveDataProvider::OneDriveFileLocationHandler", getAsync());
+    }
+
     #! returns a @ref OneDriveRestClient object
     private OneDriveRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
         return new OneDriveRestClient(getClientCreationOptions(rtopts), !connect);
@@ -733,6 +749,12 @@ public class SharePointRestConnection inherits OneDriveRestConnection {
         # data provider object dynamically
         load_module("SharePointDataProvider");
         return create_object("SharePointDataProvider", getAsync());
+    }
+
+    #! Returns a native SharePoint file location handler supporting streaming reads and upload-session writes
+    private object getFileLocationHandlerImpl() {
+        load_module("SharePointDataProvider");
+        return create_object("SharePointDataProvider::SharePointFileLocationHandler", getAsync());
     }
 
     #! Returns the connection options with the SharePoint API profile pinned
