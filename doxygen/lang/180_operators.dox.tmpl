@@ -962,7 +962,9 @@ map printf("%s\n", $1), hash.keyIterator();
     to that element type as it is stored.
     If the type of the map expression is only inferred (ex: it reads an element of a variable declared
     <tt>list&lt;auto&gt;</tt>, or is the call of a typed code reference), the values are stored as they are, and an
-    empty list returned has the element type \c auto.
+    empty list returned has the element type \c auto (ex: a \c map over a <tt>list&lt;int&gt;</tt> that calls a
+    <tt>code&lt;int(int)&gt;</tt> whose code returns a string for each element returns a
+    <tt>list&lt;string&gt;</tt>).
     The @ref hmap "hash map" and @ref select "select" operators type their results in the same way.
 
     This operator does not throw any exceptions (however note that exceptions could be thrown by expressions executed by this operator).
