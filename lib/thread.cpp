@@ -33023,6 +33023,10 @@ void QoreThreadList::forkChild(int tid) {
     if (ThreadData* td = thread_data.get()) {
         td->vlock.renewAfterFork();
     }
+    // an open wakeup channel is the parent's, also if the child has the same process ID in a PID namespace of its own
+    if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available()) {
+        entry[tid].wake_pid = 0;
+    }
     // a registration of the forking thread (qore_cancel_wakeup_register()) goes on in the child with a channel of the
     // child's own on the same descriptor number; if it cannot be created, the next use of the registration tries again
     if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available() && entry[tid].wake_reg_depth > 0) {

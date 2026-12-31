@@ -545,6 +545,9 @@ public:
     */
     int wake_fd = -1;
     //! the process that created the wakeup channel; a forked child creates its own instead of sharing it
+    /** The child fork handler of the thread list sets it to 0, as a child in a PID namespace of its own can have the
+        process ID of its parent.
+    */
     pid_t wake_pid = 0;
     //! the nesting depth of qore_cancel_wakeup_register() registrations; only used by the thread itself
     int wake_reg_depth = 0;

@@ -11,6 +11,7 @@
 %requires cppapiuser
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class CancellablePollTest
 
@@ -39,7 +40,13 @@ class CancellablePollTest inherits QUnit::Test {
             "cancel": False,
             "own": False,
             "wait": False,
+            # the registration ends before the fork()
+            "new-wait": True,
+            "new-cancel": False,
         };
+
+        #! the steps that a child with the process ID of its parent makes
+        const SamePidSteps = ("check", "poll", "own", "nested", "new-wait", "new-cancel");
     }
 
     constructor() : QUnit::Test("CancellablePollTest", "1.0", \ARGV) {
@@ -51,6 +58,7 @@ class CancellablePollTest inherits QUnit::Test {
         foreach hash<auto> i in (ForkSteps.pairIterator()) {
             addTestCase("a registration at a fork(): " + i.key, \testFork(), (i.key, i.value));
         }
+        addTestCase("a registration at a fork() whose child has the parent's process ID", \testForkSamePid());
         addTestCase("a registration and a held Mutex at a fork()", \testForkWithLock());
         set_return_value(main());
     }
@@ -161,6 +169,33 @@ class CancellablePollTest inherits QUnit::Test {
             "and the parent is woken by its own cancellation only");
         # the calling thread's next wait starts unsignalled
         assertFalse(cpp_api_wakeup_fd_readable(), "no readiness is left in the parent");
+    }
+
+    #! the same with a child in a PID namespace of its own, where it has the process ID that the parent has in its own
+    /** Needs a parent with the process ID 1: ForkSamePid.qr runs in a user and PID namespace, which needs no privileges
+        where the system allows it
+    */
+    testForkSamePid() {
+        if (PlatformOS != "Linux") {
+            testSkip("PID namespaces exist only on Linux");
+        }
+        int rc;
+        # a PID namespace in another one, each with a process ID 1
+        string check = trim(backquote("unshare -Urpf --mount-proc unshare -pf sh -c 'echo $$' 2>/dev/null", \rc));
+        if (rc || check != "1") {
+            testSkip("this system does not let the test create PID namespaces");
+        }
+        list<string> args = (TestInterpreter::qore_interpreter(), get_script_dir() + "/ForkSamePid.qr")
+            + SamePidSteps;
+        string output = backquote("unshare -Urpf --mount-proc " + (map quote($1), args).join(" ") + " 2>&1", \rc);
+        string expected = foldl $1 + $2, (map sprintf("%s: child 0, readable %d, delivered %d\n", $1, ForkSteps{$1},
+            ForkSteps{$1}), SamePidSteps);
+        assertEq((0, expected), (rc, output), "every check of the children passed, and the parent is woken by its own "
+            "cancellation only");
+    }
+
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
     }
 
     #! in the child, the forking thread still holds its Mutex, and its registration has a channel of its own

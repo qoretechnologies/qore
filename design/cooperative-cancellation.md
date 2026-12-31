@@ -597,8 +597,9 @@ descriptors plus the thread's **wakeup channel**:
   canceller can never signal a closed descriptor.
 - **fork and exec.**  Every channel descriptor is close-on-exec.  The creating process ID is recorded:
   a forked child that waits replaces the inherited channel with its own, so a cancellation in either
-  process can never wake the other.  On macOS a kqueue is not inherited at all, and the child only
-  forgets the descriptor number.
+  process can never wake the other.  The child fork handler of the thread list clears the recorded ID, as a
+  child in a PID namespace of its own can have the process ID of its parent.  On macOS a kqueue is not
+  inherited at all, and the child only forgets the descriptor number.
 - **fork inside a registration.**  If the forking thread has an active `qore_cancel_wakeup_register()`
   registration, the child fork handler of the thread list gives it a channel of the child's own
   (`ThreadEntry::renewCancelWakeup()`), with `thread_list.lck` held since before the fork and nothing

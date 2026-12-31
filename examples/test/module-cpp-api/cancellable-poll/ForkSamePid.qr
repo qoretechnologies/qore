@@ -1,0 +1,16 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Run by cancellable-poll.qtest: ForkSamePid.qr <step>...
+#
+# Must be the first process of a PID namespace.  Calls cpp_api_fork_in_registration() with each step, with a child that
+# has the process ID of this process, and prints for each step:
+#   <step>: child <exit status of the child>, readable <0|1>, delivered <0|1>
+
+%requires cppapiuser
+
+foreach string step in (ARGV) {
+    hash<auto> h = cpp_api_fork_in_registration(step, NOTHING, True);
+    printf("%s: child %d, readable %d, delivered %d\n", step, h.child, h.readable, h.delivered);
+}
