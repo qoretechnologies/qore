@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - monotonic clocks, condition waits and thread cancellation
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%requires QUnit
+%requires DataProvider
+%exec-class ClockTest
+
+class ClockTest inherits QUnit::Test {
+    constructor() : Test("Deadline clocks", "1.0") {
+        addTestCase("two readings and bounds", \readings());
+        addTestCase("system waits", \systemWaits());
+        addTestCase("all due workers before the next deadline", \steps());
+        addTestCase("signal and cancellation", \signals());
+        addTestCase("forgotten finish", \forgotten());
+        addTestCase("jump without joining", \jump());
+        addTestCase("exceptional worker exit", \exceptional());
+        set_return_value(main());
+    }
+
+    readings() {
+        ManualClock c(2026-03-29T00:00:00Z);
+        assertEq(0, c.monotonicUs());
+        object shared = c;
+        assertThrows("METHOD-IS-PRIVATE", sub () { shared.copy(); });
+        c.advance(2h);
+        assertEq(7200000000, c.monotonicUs());
+        assertEq(2026-03-29T02:00:00Z, c.now());
+        c.setTime(2026-03-28T00:00:00Z, c.monotonicUs());
+        c.advance(1us);
+        assertEq(2026-03-28T00:00:00.000001Z, c.now());
+        assertThrows("CLOCK-ERROR", \c.setTime(), (c.now(), 1));
+        assertThrows("CLOCK-ERROR", \c.advance(), (-1us,));
+        assertThrows("CLOCK-ERROR", \c.advance(), (1M,));
+        assertThrows("CLOCK-ERROR", sub () { new ManualClock(1D); });
+        c.setTime(c.now(), 9223372036854775807);
+        assertThrows("CLOCK-ERROR", \c.advance(), (1us,));
+        assertEq(9223372036854775807, c.monotonicUs());
+        Mutex m();
+        Condition v();
+        AutoLock al(m);
+        on_exit c.finishWaiter();
+        c.waitUntil(v, m, c.monotonicUs());
+    }
+
+    systemWaits() {
+        SystemClock c();
+        assertFalse(c.now().relative());
+        Mutex m();
+        Condition v();
+        AutoLock al(m);
+        c.waitUntil(v, m, 0);
+        foreach int delta in ((1, 999, 1000, 1001)) {
+            int due = c.monotonicUs() + delta;
+            while (c.monotonicUs() < due) {
+                c.waitUntil(v, m, due);
+            }
+            assertTrue(c.monotonicUs() >= due);
+        }
+    }
+
+    private list<int> trace(bool small) {
+        ManualClock c(2026-01-01T00:00:00Z);
+        Mutex m();
+        Condition v();
+        Queue ready();
+        Queue events();
+        list<int> tids = ();
+        for (int i = 0; i < 2; ++i) {
+            tids += background sub () {
+                on_exit c.finishWaiter();
+                AutoLock al(m);
+                ready.push(True);
+                foreach int due in ((1800000000, 3600000000, 7200000000)) {
+                    while (c.monotonicUs() < due) {
+                        c.waitUntil(v, m, due);
+                    }
+                    events.push(c.monotonicUs());
+                }
+            }();
+        }
+        ready.get(5000);
+        ready.get(5000);
+        # Each worker sends ready under m. Acquiring it now proves both entered their first wait.
+        { AutoLock barrier(m); }
+        if (small) {
+            for (int i = 0; i < 120; ++i) {
+                c.advance(1m);
+            }
+        } else {
+            c.advance(2h);
+        }
+        list<int> out = ();
+        for (int i = 0; i < 6; ++i) {
+            out += events.get(5000);
+        }
+        foreach int tid in (tids) {
+            thread_join(tid);
+        }
+        return out;
+    }
+
+    steps() {
+        list<int> expected = (1800000000, 1800000000, 3600000000, 3600000000, 7200000000, 7200000000);
+        assertEq(expected, trace(False));
+        assertEq(expected, trace(True));
+    }
+
+    signals() {
+        foreach AbstractClock c in ((new ManualClock(2026-01-01T00:00:00Z), new SystemClock())) {
+            foreach bool cancel in ((False, True)) {
+                Mutex m();
+                Condition v();
+                Queue ready();
+                Queue result();
+                int tid = background sub () {
+                    on_exit c.finishWaiter();
+                    try {
+                        AutoLock al(m);
+                        ready.push(True);
+                        c.waitUntil(v, m, NOTHING);
+                        result.push("signal");
+                    } catch (hash<ExceptionInfo> ex) {
+                        defer_thread_cancel(sub () { result.push(ex.err); });
+                    }
+                }();
+                ready.get(5000);
+                {
+                    AutoLock al(m);
+                    if (cancel) {
+                        cancel_thread(tid, "clock wait");
+                    } else {
+                        v.broadcast();
+                    }
+                }
+                assertEq(cancel ? "THREAD-CANCELLED" : "signal", result.get(5000));
+                thread_join(tid);
+            }
+        }
+    }
+
+    forgotten() {
+        ManualClock c(2026-01-01T00:00:00Z, 100);
+        Mutex m();
+        Condition v();
+        Queue ready();
+        int tid = background sub () {
+            AutoLock al(m);
+            ready.push(True);
+            c.waitUntil(v, m, 10);
+        }();
+        ready.get(5000);
+        { AutoLock barrier(m); }
+        assertThrows("CLOCK-WAITER-TIMEOUT", sprintf("thread %d ", tid), \c.advance(), (20us,));
+        thread_join(tid);
+        assertEq(10, c.monotonicUs());
+    }
+
+    exceptional() {
+        ManualClock c(2026-01-01T00:00:00.999999Z);
+        Mutex m();
+        Condition v();
+        Queue ready();
+        Queue stopped();
+        int tid = background sub () {
+            try {
+                on_exit c.finishWaiter();
+                AutoLock al(m);
+                ready.push(True);
+                while (c.monotonicUs() < 1) {
+                    c.waitUntil(v, m, 1);
+                }
+                throw "WORKER-DONE", "test";
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(ex.err);
+            }
+        }();
+        ready.get(5000);
+        { AutoLock barrier(m); }
+        c.advance(2us);
+        assertEq("WORKER-DONE", stopped.get(5000));
+        thread_join(tid);
+        assertEq(2026-01-01T00:00:01.000001Z, c.now());
+    }
+
+    jump() {
+        ManualClock c(2026-01-01T00:00:00Z);
+        Mutex m();
+        Condition v();
+        Queue ready();
+        Queue release();
+        int tid = background sub () {
+            on_exit c.finishWaiter();
+            {
+                AutoLock al(m);
+                ready.push(True);
+                c.waitUntil(v, m, 10);
+            }
+            release.get(5000);
+        }();
+        ready.get(5000);
+        { AutoLock barrier(m); }
+        c.setTime(c.now(), 20);
+        release.push(True);
+        thread_join(tid);
+        assertEq(20, c.monotonicUs());
+    }
+}

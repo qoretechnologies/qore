@@ -71,11 +71,14 @@ for tool in gdb eu-stack; do
     : > "$dir/out"
     why=""
     status=""
-    if [ -n "$QORE_TEST_STACK_CAPTURE_HELPER" ] && [ -n "$QORE_TEST_PROCESS_MARK" ]; then
-        ask_helper $tool
-    else
-        run_tool $tool
-    fi
+    # the shell reports a command that a time limit killed on its own stderr: it is not part of the stacks
+    {
+        if [ -n "$QORE_TEST_STACK_CAPTURE_HELPER" ] && [ -n "$QORE_TEST_PROCESS_MARK" ]; then
+            ask_helper $tool
+        else
+            run_tool $tool
+        fi
+    } 2>/dev/null
     if grep -q '^#[0-9]' "$dir/out"; then
         echo "stacks of process $pid ($tool):"
         grep -v '^qore-stack-capture-status: ' "$dir/out"

@@ -352,10 +352,12 @@ int FunctionList::importSystemFunctions(const FunctionList& src, qore_ns_private
     for (fl_map_t::const_iterator i = src.begin(), e = src.end(); i != e; ++i) {
         if (i->second->hasBuiltin()) {
             fl_map_t::const_iterator ci = fl_map_t::find(i->second->getName());
-            if (ci != fl_map_t::end() && !ci->second->getFunction()->injected()) {
-                // a function of a binary module that the Program loaded itself, imported from the parent that has
-                // the module too, is the function to import (qore#8863)
-                if (qore_import_is_own_module_definition(i->second->getFunction()->getModuleName(),
+            if (ci != fl_map_t::end()) {
+                // an injected function stays in place of the system function, as an injected class does; a function of
+                // a binary module that the Program loaded itself, imported from the parent that has the module too, is
+                // the function to import (qore#8863)
+                if (ci->second->getFunction()->injected()
+                    || qore_import_is_own_module_definition(i->second->getFunction()->getModuleName(),
                         ci->second->getFunction()->getModuleName())) {
                     continue;
                 }

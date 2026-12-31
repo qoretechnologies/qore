@@ -1317,7 +1317,7 @@ DLLLOCAL const QoreStackLocation* push_aot_native_call_stack_location(void* thre
 DLLLOCAL void pop_native_call_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc,
         const AbstractStatement* runtime_stmt, const QoreProgramLocation* runtime_loc);
 //! Returns true if the location is the call stack frame of a call that AOT-compiled code makes directly to native code
-/** Such a call has no frame on the stack of local variables (see ProgramThreadCountContextHelper::getContextFrame())
+/** Such a call has no frame on the stack of local variables (see QoreInternalStackLocation::hasLocalVarFrame())
 */
 DLLLOCAL bool qore_is_aot_native_call_frame(const QoreStackLocation* loc);
 //! Returns true if the location is one where AOT-compiled native code runs, or if it is not known
@@ -1388,6 +1388,21 @@ DLLLOCAL void swap_toplevel_code_parse_options(const QoreParseOptions& po, const
     and the run of top-level code compiled ahead of time)
 */
 DLLLOCAL void set_toplevel_code_parse_options(const QoreParseOptions& po);
+
+//! Returns true if code with the given options can run in the current frame: the thread's runtime options are those
+//! that entering the code would set (enter_compiled_body_options())
+DLLLOCAL bool runtime_parse_options_match(const QoreParseOptions& po);
+
+//! Sets the runtime parse options of the thread for the lowered code of a function, method or closure that follows
+//! (QoreIROpcode::SetCodeParseOptions)
+/** The code of a module compiled ahead of time also keeps the restrictions that the module inherited from the Program
+    that loaded it, as the options that the function starts with have them (attachAOTEntryStatementBlock()): those of
+    the Program that the function's frame names, which is the one that compiled the code or, for some calls into
+    another Program, that Program, with an override that has the restrictions of the call.  The
+    options are restored by the runtime's call of the function; code whose options change is never called directly by
+    native code (qore_ir_call_keeps_parse_options()).  As when a function is entered, the RuntimeConfig is unchanged.
+*/
+DLLLOCAL void set_function_parse_options(const QoreParseOptions& po);
 
 //! Restores the runtime statement, location and parse options saved by swap_toplevel_code_parse_options()
 DLLLOCAL void restore_toplevel_code_parse_options(const AbstractStatement* stmt, const QoreProgramLocation* loc,
@@ -3469,6 +3484,12 @@ public:
     bool origin_sandboxed = false;
     //! the ID of the sandboxed Program of that code, or 0 if it is not known
     qore_program_id_t origin_pgm_id = 0;
+    //! The owner of the asynchronous operation or timer that the context was captured for, or an empty string
+    /** Set by capture_async_io_sandbox_context() only, and only in a context with a sandbox.  The references that are
+        released in this context count for the owner (see QoreCallDispatchTypes::AsyncWorkItem::release_counted).  Not
+        copied with the governing properties: other work that runs in a copy isn't work of the operation
+    */
+    std::string async_owner;
     //! The functional-domain restrictions of the code that captured the context (qore_get_calling_code_restrictions())
     /** Work that the context continues on another thread (a step of a poll operation on a worker of the async I/O
         controller, a task of a pool that applies a QoreSandboxCapture) runs for that code: the restrictions replace
@@ -3646,13 +3667,14 @@ DLLLOCAL void qore_set_thread_ending();
 class QoreOsThreadCharge {
 public:
     DLLLOCAL QoreOsThreadCharge() = default;
-    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm) {
+    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm), generation(o.generation) {
         o.sm = nullptr;
     }
     DLLLOCAL QoreOsThreadCharge& operator=(QoreOsThreadCharge&& o) noexcept {
         if (this != &o) {
             reset();
             sm = o.sm;
+            generation = o.generation;
             o.sm = nullptr;
         }
         return *this;
@@ -3692,6 +3714,12 @@ public:
 
 private:
     QoreSandboxManager* sm = nullptr;
+    //! the generation of the process that counted the thread (see qore_fork_get_generation()): a child process created
+    //! with fork() counts from zero
+    unsigned generation = 0;
+
+    //! records the count that was made
+    DLLLOCAL void set(QoreSandboxManager* m);
 };
 
 //! The sandbox that a new thread inherits from the code that starts it
@@ -7698,6 +7726,16 @@ public:
     DLLLOCAL virtual const QoreStackLocation* getCodeOwnerFrame() const {
         return this;
     }
+
+    //! Returns true if the call has a frame on the thread's stack of local variables
+    /** Asked for the entries of calls of user code only.  A fast path that makes a call without a frame pushes an entry
+        of a type that returns false, so that get_local_vars() and set_local_var_value() can tell that the frame is
+        missing and the call itself does nothing for it (qore#10307; see
+        ProgramThreadCountContextHelper::getContextFrame())
+    */
+    DLLLOCAL virtual bool hasLocalVarFrame() const {
+        return true;
+    }
 };
 
 #ifdef DEBUG
@@ -8856,8 +8894,19 @@ static inline void qore_publish_type_epoch(std::atomic<uint64_t>& slot) {
 */
 class QoreTypeEpochEntryHelper {
 public:
-    DLLLOCAL QoreTypeEpochEntryHelper();
+    //! Publishes the epoch if @a enter is true
+    /** The condition is an argument, and not a reason to hold the object in a std::optional: the slot has a value in
+        any case.  Clang on aarch64 reads the slot of an empty std::optional together with its flag, without a branch,
+        which valgrind reports although the value does not matter
+    */
+    DLLLOCAL explicit QoreTypeEpochEntryHelper(bool enter = true);
     DLLLOCAL ~QoreTypeEpochEntryHelper();
+
+    DLLLOCAL QoreTypeEpochEntryHelper(const QoreTypeEpochEntryHelper&) = delete;
+    DLLLOCAL QoreTypeEpochEntryHelper& operator=(const QoreTypeEpochEntryHelper&) = delete;
+
+    //! Clears the epoch if this object published it; the destructor does nothing afterwards
+    DLLLOCAL void leave();
 
 private:
     std::atomic<uint64_t>* slot = nullptr;
@@ -9176,6 +9225,11 @@ public:
         sandbox_clear_pgm = cur_pgm;
         sandbox_clear_gen = gen;
     }
+
+private:
+    //! raises AOT-FRAME-ERROR if a frame up to the given one is a call without a frame of its own; see lib/thread.cpp
+    DLLLOCAL static int checkFramelessCalls(ThreadData* td, int frame, ExceptionSink* xsink,
+            const QoreProgramLocation*& frame_loc);
 
 protected:
     // a context is created on every call; the members without an initializer are written by set() before they are

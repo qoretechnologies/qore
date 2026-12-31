@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.43
+%requires(reexport) SqlUtil >= 3.44
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.20";
+    version = "1.21";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -266,7 +266,7 @@ list<hash<auto>> l = ds.selectRows("select * from schema.table where created > c
 
     @section ora_fk_actions Foreign Constraint Referential Actions on Oracle
 
-    Oracle supports only these @ref SqlUtil::fk_actions "referential actions" of a foreign constraint (the
+    Oracle supports only these @ref fk_actions "referential actions" of a foreign constraint (the
     \c on_delete and \c on_update foreign constraint options):
     - \c on_delete: @ref SqlUtil::FK_CASCADE "FK_CASCADE" (<tt>ON DELETE CASCADE</tt>),
       @ref SqlUtil::FK_SET_NULL "FK_SET_NULL" (<tt>ON DELETE SET NULL</tt>), or no value or
@@ -416,6 +416,14 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle121 OracleSqlUtilBase v1.21
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - fixed looking up reserved-word object names using their SQL catalog name and updated code-object
+      reverse-engineering support
+      (<a href="https://github.com/qoretechnologies/qore/issues/10469">issue 10469</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section oracle120 OracleSqlUtilBase v1.20
     - an object given as a value is refused with \c VALUE-ERROR, or with
@@ -787,6 +795,16 @@ string sub oracle_get_sql_identifier(string name) {
             "an identifier", name);
     }
     return AbstractSqlUtilBase::getDelimitedIdentifier(name.upr(), "\"", "\"", "Oracle");
+}
+
+# returns the catalog name under which Oracle stores an identifier formatted with oracle_get_sql_identifier():
+# a reserved word is quoted with its case as given (so Oracle stores it with that case); any other name is
+# either unquoted or quoted in upper case, so Oracle stores it in upper case
+string sub oracle_get_catalog_name(string name) {
+    if (name =~ /\A\p{L}[\p{L}\p{N}_$#]*\z/ && OracleDatabase::OracleReservedWords{name.lwr()}) {
+        return name;
+    }
+    return name.upr();
 }
 
 # resolves a tablespace name (quoted or unquoted) to its Oracle catalog tablespace_name matching CREATE TABLE ... TABLESPACE
@@ -1393,7 +1411,7 @@ public class OracleForeignConstraint inherits SqlUtil::AbstractForeignConstraint
     /** @param rule the \c DELETE_RULE of the constraint in \c ALL_CONSTRAINTS: \c "CASCADE", \c "SET NULL" or
         \c "NO ACTION"
 
-        @return the referential action (see @ref SqlUtil::fk_actions "fk_actions"), or NOTHING for the database
+        @return the referential action (see @ref fk_actions "fk_actions"), or NOTHING for the database
         default (\c "NO ACTION")
 
         @since OracleSqlUtilBase 1.7
@@ -2579,7 +2597,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         *hash<auto> row = ds.selectRow("select s.*, o.generated" + fields + " from all_sequences s "
             "left join all_objects o on o.owner = s.sequence_owner and o.object_name = s.sequence_name "
             "and o.object_type = 'SEQUENCE' " + identity_join + "where s.sequence_owner = %v and s.sequence_name = %v",
-            schema.upr(), name.upr());
+            schema.upr(), oracle_get_catalog_name(name));
         if (!row)
             return;
         bool ascending = row.increment_by > 0;
@@ -2611,7 +2629,8 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         string schema;
         getSchemaName(\name, \schema);
 
-        *hash<auto> row = ds.selectRow("select * from all_views where owner = %v and view_name = %v", schema.upr(), name.upr());
+        *hash<auto> row = ds.selectRow("select * from all_views where owner = %v and view_name = %v", schema.upr(),
+            oracle_get_catalog_name(name));
         if (!row)
             return;
 
@@ -2627,7 +2646,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
                                 row.read_only == 'N', row.container_data == 'Y');
         # issue #1427: the comment of the view
         *string comment = ds.selectRow("select comments from all_tab_comments where owner = %v and table_name = %v",
-            schema.upr(), name.upr()).comments;
+            schema.upr(), oracle_get_catalog_name(name)).comments;
         v.comment = comment.val() ? comment : NOTHING;
         return v;
     }
@@ -2637,7 +2656,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return new OracleView(name, src, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, False, False);
     }
 
-    #! Returns @ref True: Oracle has view comments
+    #! Returns @ref True "True": Oracle has view comments
     /** @since OracleSqlUtilBase 1.7
     */
     bool supportsViewComments() {
@@ -2980,10 +2999,11 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
 
     #! returns the last value issued for the given sequence
     private softint getCurrentSequenceValueImpl(string name) {
-        *softint rv = ds.selectRow("select last_number from all_sequences where sequence_name = %v", name.upr())
+        string cat_name = oracle_get_catalog_name(name);
+        *softint rv = ds.selectRow("select last_number from all_sequences where sequence_name = %v", cat_name)
             .last_number;
         if (!exists rv) {
-            throw "INVALID-SEQUENCE", sprintf("Could not find any value for sequence %y", name.upr());
+            throw "INVALID-SEQUENCE", sprintf("Could not find any value for sequence %y", cat_name);
         }
         return rv;
     }
@@ -3094,6 +3114,20 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     #! returns @ref True "True" if the database supports packages
     private bool supportsPackagesImpl() {
         return True;
+    }
+
+    #! returns the set of schema export sections supported by Oracle
+    private hash<string, bool> getExportSectionsImpl() {
+        return {
+            "tables": True,
+            "sequences": True,
+            "views": True,
+            "types": True,
+            "functions": True,
+            "procedures": True,
+            "packages": True,
+            "materialized_views": True,
+        };
     }
 
     #! analyze index with ALTER INDEX ANAYZE. Then it checks INDEX_STATS for advices to rebuild.
@@ -3879,6 +3913,11 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                     return "systimestamp";
                 },
             },
+            DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return "systimestamp";
+                },
+            },
             # --- Duration functions for Oracle ---
             DP_FUNC_YEARS: DefaultExpressionMap{DP_FUNC_YEARS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
@@ -4630,7 +4669,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
     private list<auto> getSetStatsPreferencesSqlImpl(hash<auto> preferences) {
         string owner = native_case ? schema : schema.upr();
-        string table_name = native_case ? name : name.upr();
+        string table_name = native_case ? name : getCatalogTableName();
         string sql = "begin";
 
         foreach string pref in (preferences.keyIterator()) {
@@ -4665,7 +4704,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         # the container table of a materialized view is in dba_tables and user_tables like any table
         if (!m_isView) {
             m_isMaterializedView = exists ds.selectRow("select 1 as v from " + systemView("dba_mviews")
-                + (dblink ? "@" + dblink : "") + " where owner = %v and mview_name = %v", schema.upr(), name.upr());
+                + (dblink ? "@" + dblink : "") + " where owner = %v and mview_name = %v", schema.upr(),
+                getCatalogTableName());
         }
 
         # a dropped table in the recycle bin (named "BIN$...") is in user_tables and dba_tables with dropped = 'YES'
@@ -4681,7 +4721,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
         # get any comment
         if (!m_isView) {
-            auto cm = ds.selectRow("select * from " + systemView("dba_tab_comments") + (dblink ? "@" + dblink : "") + " where owner = %v and table_name = %v", schema.upr(), name.upr()).comments;
+            auto cm = ds.selectRow("select * from " + systemView("dba_tab_comments") + (dblink ? "@" + dblink : "")
+                + " where owner = %v and table_name = %v", schema.upr(), getCatalogTableName()).comments;
             comment = cm ? cm : NOTHING;
         }
 
@@ -4737,6 +4778,11 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     #! returns the name of the table without its schema for SQL
     private string getSqlTableName() {
         return oracle_get_sql_object_name(name);
+    }
+
+    #! returns the catalog name under which Oracle stores this table (matching oracle_get_sql_identifier())
+    private string getCatalogTableName() {
+        return oracle_get_catalog_name(name);
     }
 
     #! returns a column alias for SQL
@@ -4806,20 +4852,20 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     #! Looks up a table row in user_tables or dba_tables; refuses to silently resolve a quoted mixed-case
     #! (or, with native_case, lowercase) catalog table name to its upper-case folded counterpart (qore#10432)
     private *hash<auto> selectTableCatalogRow(string view_sql, *string owner) {
-        string up = name.upr();
-        if (name != up && (native_case || name != name.lwr())) {
+        string cat = getCatalogTableName();
+        if (name != cat && (native_case || name != name.lwr())) {
             *hash<auto> exact = exists owner
                 ? ds.selectRow(view_sql + " where owner = %v and table_name = %v", owner, name)
                 : ds.selectRow(view_sql + " where table_name = %v", name);
             if (exact && exact.table_name == name) {
                 throw "TABLE-ERROR", sprintf("Oracle: table %y exists in the catalog as a quoted mixed-case or "
                     "lowercase table, which OracleSqlUtilBase does not support (refusing to silently resolve %y to "
-                    "%y; %s)", name, name, up, getDBString()), "QUOTED-MIXED-CASE";
+                    "%y; %s)", name, name, cat, getDBString()), "QUOTED-MIXED-CASE";
             }
         }
         return exists owner
-            ? ds.selectRow(view_sql + " where owner = %v and table_name = %v", owner, up)
-            : ds.selectRow(view_sql + " where table_name = %v", up);
+            ? ds.selectRow(view_sql + " where owner = %v and table_name = %v", owner, cat)
+            : ds.selectRow(view_sql + " where table_name = %v", cat);
     }
 
     private hash<auto> setSchemaTable() {
@@ -4830,7 +4876,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             return row;
 
         if (!opts.base_tables_only) {
-            row = ds.selectRow("select * from " + systemView("dba_views") + (dblink ? "@" + dblink : "") + " where owner = %v and view_name = %v", schema.upr(), name.upr());
+            row = ds.selectRow("select * from " + systemView("dba_views") + (dblink ? "@" + dblink : "")
+                + " where owner = %v and view_name = %v", schema.upr(), getCatalogTableName());
             if (row) {
                 m_isView = True;
                 return row;
@@ -4935,7 +4982,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                 getMessageName(), getDBString());
         }
 
-        row = ds.selectRow("select * from user_views where view_name = %v", name.upr());
+        row = ds.selectRow("select * from user_views where view_name = %v", getCatalogTableName());
         if (row) {
             m_isView = True;
             schema = getUserSchema();
@@ -4957,10 +5004,11 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
         # update the table name if necessary
         string orig_name = name;
-        if (name.upr() != row.table_name) {
+        if (getCatalogTableName() != row.table_name) {
             name = row.table_name;
-            if (!native_case)
+            if (!native_case && !OracleDatabase::OracleReservedWords{name.lwr()}) {
                 name = name.lwr();
+            }
         }
 
         if (row.db_link) {
@@ -4980,13 +5028,13 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
         # get the table information if possible
         row = ds.selectRow("select * from " + systemView("dba_tables") + (dblink ? "@" + dblink : "") +
-            " where owner = %v and table_name = %v", schema.upr(), name.upr());
+            " where owner = %v and table_name = %v", schema.upr(), getCatalogTableName());
         if (row) {
             return row;
         }
 
         row = ds.selectRow("select * from " + systemView("dba_views") + (dblink ? "@" + dblink : "") +
-            " where owner = %v and view_name = %v", schema.upr(), name.upr());
+            " where owner = %v and view_name = %v", schema.upr(), getCatalogTableName());
         if (row) {
             m_isView = True;
             return row;
@@ -5045,7 +5093,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             # a table has at most one materialized view log
             *hash<auto> row = ds.selectRow("select o.object_id as id from all_mview_logs l join all_objects o "
                 + "on o.owner=l.log_owner and o.object_name=l.log_table and o.object_type='TABLE' "
-                + "where l.log_owner=%v and l.master=%v", schema.upr(), name.upr());
+                + "where l.log_owner=%v and l.master=%v", schema.upr(), getCatalogTableName());
             if (!row || row.id.toInt() != log_id) {
                 rollbackQuietly();
                 return row
@@ -5095,7 +5143,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
     #! Reserved interim-table name, stable across process restarts and the final segment swap
     private string timestampInterimTable() {
-        return "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        return "QORE_TZ_" + SHA256(getCatalogTableName()).substr(0, 22).upr();
     }
 
     #! Checks the reserved interim name even when an interrupted cutover already installed the target type
@@ -5256,7 +5304,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                 ds.exec("declare own constant varchar2(128) := %v; src constant varchar2(128) := %v; "
                     + "target_col constant varchar2(128) := %v; target_tstz constant boolean := "
                     + timestampTargetZonedSql(target_type) + "; mode_ pls_integer; begin "
-                    + timestampEligibilitySql() + " end;", schema.upr(), name.upr(),
+                    + timestampEligibilitySql() + " end;", schema.upr(), getCatalogTableName(),
                     timestampCatalogColumn(oracle_get_sql_identifier(column)));
                 return;
             } catch (hash<ExceptionInfo> ex) {
@@ -5456,7 +5504,7 @@ exception when others then
         end;
     end if;
     raise;
-end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
+end;", getSqlValue(schema.upr()), getSqlValue(getCatalogTableName()), getSqlValue(interim),
             getSqlValue(timestampCatalogColumn(column)), getSqlValue(source_type.upr()),
             timestampTargetZonedSql(target_type), timestampEligibilitySql(),
             getSqlValue(conversion),
@@ -5502,7 +5550,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         return tablespace;
     }
 
-    #! Returns @ref True: Oracle has table comments
+    #! Returns @ref True "True": Oracle has table comments
     /** @since OracleSqlUtilBase 1.7
     */
     bool supportsTableComments() {
@@ -5896,7 +5944,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             setTableInfoIntern();
         *hash<auto> qh = ds.select("select column_name, data_type, data_precision, data_scale from "
             + systemView("dba_tab_columns") + (dblink ? "@" + dblink : "") + " where owner = %v and table_name = %v",
-            schema.upr(), name.upr());
+            schema.upr(), getCatalogTableName());
         hash<string, string> rv;
         context (qh) {
             string col = %column_name.lwr();
@@ -5961,7 +6009,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             + (dblink ? "@" + dblink : "") + " col, " + systemView("dba_col_comments")
             + (dblink ? "@" + dblink : "") + " com where col.owner = %v and col.table_name = %v and "
             "com.owner = col.owner and com.table_name = col.table_name and com.column_name = col.column_name "
-            "order by column_id", schema.upr(), name.upr());
+            "order by column_id", schema.upr(), getCatalogTableName());
         if (!qh.column_name) {
             throw "TABLE-ERROR", sprintf("cannot retrieve table information for table %s in %y",
                 getSchemaMessageName(schema, name), dsdesc);
@@ -5974,7 +6022,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
                     "i.identity_options, c.default_on_null from " + systemView("dba_tab_identity_cols") + link
                     + " i join " + systemView("dba_tab_columns") + link + " c on i.owner = c.owner "
                     "and i.table_name = c.table_name and i.column_name = c.column_name "
-                    "where i.owner = %v and i.table_name = %v", schema.upr(), name.upr())) {
+                    "where i.owner = %v and i.table_name = %v", schema.upr(), getCatalogTableName())) {
                 identities{col.column_name} = col;
             }
         }
@@ -5985,7 +6033,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         # above :(
         *hash nnq = ds.select("select * from " + systemView("dba_constraints") + (dblink ? "@" + dblink : "") +
             " where owner = %v and table_name = %v and generated = 'GENERATED NAME' and constraint_type = 'C' "
-            "and status = 'ENABLED' and validated != 'VALIDATED'", schema.upr(), name.upr());
+            "and status = 'ENABLED' and validated != 'VALIDATED'", schema.upr(), getCatalogTableName());
         hash cnh;
         context (nnq) {
             *string cn = (%search_condition =~ x/"([^"]+)" IS NOT NULL$/)[0];
@@ -6096,7 +6144,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         hash rv;
 
         # get primary key description
-        *hash qh = ds.select("select cons.constraint_name, cols.column_name, cols.position, cons.status, cons.index_name from " + systemView("dba_constraints") + (dblink ? "@" + dblink : "") + " cons, " + systemView("dba_cons_columns") + (dblink ? "@" + dblink : "") + " cols where cols.owner = %v and cols.table_name = %v and cons.constraint_type = 'P' and cons.owner = cols.owner and cons.constraint_name = cols.constraint_name order by cols.position", schema.upr(), name.upr());
+        *hash qh = ds.select("select cons.constraint_name, cols.column_name, cols.position, cons.status, cons.index_name from " + systemView("dba_constraints") + (dblink ? "@" + dblink : "") + " cons, " + systemView("dba_cons_columns") + (dblink ? "@" + dblink : "") + " cols where cols.owner = %v and cols.table_name = %v and cons.constraint_type = 'P' and cons.owner = cols.owner and cons.constraint_name = cols.constraint_name order by cols.position", schema.upr(), getCatalogTableName());
         if (!qh.constraint_name)
             return new OraclePrimaryKey();
 
@@ -6133,7 +6181,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             + " c on (i.index_name = c.index_name and i.owner = c.index_owner and i.table_owner = c.owner "
             "and i.table_name = c.table_name) left join " + systemView("dba_part_indexes") + suffix
             + " pi on (i.index_name = pi.index_name and i.owner = pi.owner and i.table_name = pi.table_name) "
-            "where i.table_owner = %v and i.table_name = %v", schema.upr(), name.upr());
+            "where i.table_owner = %v and i.table_name = %v", schema.upr(), getCatalogTableName());
         if (qh.index_name) {
             # Indexes and their columns are keyed by unqualified name. Never combine two owners' indexes.
             hash<string, string> owners;
@@ -6158,7 +6206,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
 from " + systemView("dba_ind_partitions") + (dblink ? "@" + dblink : "") + " p, "
                     + systemView("dba_indexes") + (dblink ? "@" + dblink : "") + " i
 where p.index_owner = i.owner and p.index_name = i.index_name and i.table_owner = %v and i.table_name = %v
-group by p.index_name", schema.upr(), name.upr());
+group by p.index_name", schema.upr(), getCatalogTableName());
                 foreach hash<auto> row in (ptqh.contextIterator()) {
                     if (row.min_tablespace_name && row.min_tablespace_name == row.max_tablespace_name) {
                         string index_name = native_case ? row.index_name : row.index_name.lwr();
@@ -6174,7 +6222,7 @@ group by p.index_name", schema.upr(), name.upr());
                 + systemView("dba_ind_columns") + suffix + " c left join " + systemView("dba_ind_expressions") + suffix
                 + " e on (c.index_owner = e.index_owner and c.index_name = e.index_name "
                 "and c.column_position = e.column_position) where c.table_owner = %v and c.table_name = %v "
-                "order by c.index_name, c.column_position", schema.upr(), name.upr());
+                "order by c.index_name, c.column_position", schema.upr(), getCatalogTableName());
             foreach hash<auto> row in (iqh.contextIterator()) {
                 if (!native_case)
                     map row.$1 = row.$1.lwr(), ("index_name", "column_name", "column_expression"), row.$1;
@@ -6261,7 +6309,7 @@ group by p.index_name", schema.upr(), name.upr());
         # the constraints of the table's schema, which can be another user's
         *hash qh = ds.select("select constraint_name, status, deferrable, deferred, delete_rule from "
             + systemView("dba_constraints") + (dblink ? "@" + dblink : "")
-            + " where owner = %v and table_name = %v and constraint_type = 'R'", schema.upr(), name.upr());
+            + " where owner = %v and table_name = %v and constraint_type = 'R'", schema.upr(), getCatalogTableName());
         if (qh.status) {
             hash rv;
             foreach hash<auto> row in (qh.contextIterator()) {
@@ -6282,7 +6330,7 @@ group by p.index_name", schema.upr(), name.upr());
                 + " cols1 on cols1.owner = c.owner and c.constraint_name = cols1.constraint_name join " + cols
                 + " cols2 on cols2.owner = c.r_owner and c.r_constraint_name = cols2.constraint_name "
                 "and cols1.position = cols2.position where c.owner = %v and c.table_name = %v "
-                "and c.constraint_type = 'R' order by cols1.position", schema.upr(), name.upr());
+                "and c.constraint_type = 'R' order by cols1.position", schema.upr(), getCatalogTableName());
             # a target table in another schema than the connection's is given with its schema, as SQL names it
             string user = ds.getUserName().upr();
             foreach hash<auto> row in (qh.contextIterator()) {
@@ -6349,7 +6397,7 @@ group by p.index_name", schema.upr(), name.upr());
             "left join " + cols + " cols2 on cols2.owner = c.r_owner and cols2.constraint_name = c.r_constraint_name "
             "and cols2.position = cols1.position "
             "where c.owner = %v and c.table_name = %v and c.constraint_type = 'R' "
-            "order by c.constraint_name, cols1.position", schema.upr(), name.upr());
+            "order by c.constraint_name, cols1.position", schema.upr(), getCatalogTableName());
         hash<string, hash<ForeignConstraintInfo>> rv();
         if (!qh.constraint_name) {
             return rv;
@@ -6406,7 +6454,7 @@ group by p.index_name", schema.upr(), name.upr());
             "c.rely, cc.column_name from " + systemView("dba_constraints") + suffix + " c left join "
             + systemView("dba_cons_columns") + suffix + " cc on c.owner = cc.owner and "
             "c.constraint_name = cc.constraint_name where c.owner = %v and c.table_name = %v "
-            "and c.constraint_type = 'C' and c.generated != 'GENERATED NAME'", schema.upr(), name.upr());
+            "and c.constraint_type = 'C' and c.generated != 'GENERATED NAME'", schema.upr(), getCatalogTableName());
         hash rv;
         foreach hash<auto> row in (qh.contextIterator()) {
             string cname = native_case ? row.constraint_name : row.constraint_name.lwr();
@@ -6431,7 +6479,7 @@ group by p.index_name", schema.upr(), name.upr());
         Constraints c(rv);
 
         # now get unique constraints
-        qh = ds.select("select c.constraint_name, status, cols.column_name, cols.position, status, c.index_name from " + systemView("dba_constraints") + (dblink ? "@" + dblink : "") + " c, " + systemView("dba_cons_columns") + (dblink ? "@" + dblink : "") + " cols where c.owner = %v and c.table_name = %v and c.constraint_name = cols.constraint_name and constraint_type = 'U' and cols.owner = c.owner and generated != 'GENERATED NAME' order by cols.position", schema.upr(), name.upr());
+        qh = ds.select("select c.constraint_name, status, cols.column_name, cols.position, status, c.index_name from " + systemView("dba_constraints") + (dblink ? "@" + dblink : "") + " c, " + systemView("dba_cons_columns") + (dblink ? "@" + dblink : "") + " cols where c.owner = %v and c.table_name = %v and c.constraint_name = cols.constraint_name and constraint_type = 'U' and cols.owner = c.owner and generated != 'GENERATED NAME' order by cols.position", schema.upr(), getCatalogTableName());
         delete rv;
         foreach hash<auto> row in (qh.contextIterator()) {
             if (!native_case)
@@ -6460,7 +6508,7 @@ group by p.index_name", schema.upr(), name.upr());
 
         # get trigger description
         *hash<auto> qh = ds.select("select * from " + systemView("dba_triggers") + (dblink ? "@" + dblink : "")
-            + " where table_owner = %v and table_name = %v", schema.upr(), name.upr());
+            + " where table_owner = %v and table_name = %v", schema.upr(), getCatalogTableName());
         foreach hash<auto> row in (qh.contextIterator()) {
             if (!native_case)
                 row.trigger_name = row.trigger_name.lwr();
@@ -7041,7 +7089,7 @@ group by p.index_name", schema.upr(), name.upr());
         # a DATE never equals a value with fractional seconds; the generic comparison is used
     }
 
-    #! Returns @ref False: Oracle refuses bind values in a create-as-select, whose values are given in the SQL
+    #! Returns @ref False "False": Oracle refuses bind values in a create-as-select, whose values are given in the SQL
     /** The values are given with getInlineSqlValue(), in the time zone of the datasource (its \c "timezone" option),
         as the oracle driver binds them
 
@@ -7337,7 +7385,7 @@ group by p.index_name", schema.upr(), name.upr());
     private *hash<PartitionStrategy> getPartitionStrategyImpl() {
         *hash<auto> row = ds.selectRow("select partitioning_type, interval from "
             + systemView("dba_part_tables") + (dblink ? "@" + dblink : "")
-            + " where owner = %v and table_name = %v", schema.upr(), name.upr());
+            + " where owner = %v and table_name = %v", schema.upr(), getCatalogTableName());
         if (!row) {
             return;
         }
@@ -7348,7 +7396,7 @@ group by p.index_name", schema.upr(), name.upr());
         *hash<auto> qh = ds.select("select column_name from " + systemView("dba_part_key_columns")
             + (dblink ? "@" + dblink : "")
             + " where owner = %v and name = %v and object_type = %v order by column_position",
-            schema.upr(), name.upr(), "TABLE");
+            schema.upr(), getCatalogTableName(), "TABLE");
         if (!qh.column_name) {
             return;
         }
@@ -7409,7 +7457,7 @@ group by p.index_name", schema.upr(), name.upr());
         *hash<auto> qh = ds.select("select p.partition_name, p.partition_position, p.high_value, "
             "p.num_rows estimated_row_count from " + systemView("dba_tab_partitions") + dblink_suffix
             + " p where p.table_owner = %v and p.table_name = %v order by p.partition_position",
-            schema.upr(), name.upr());
+            schema.upr(), getCatalogTableName());
 
         *string prev_bound_sql;
         *auto prev_bound;
@@ -7472,7 +7520,7 @@ group by p.index_name", schema.upr(), name.upr());
         *hash<auto> row = ds.selectRow("select p.partition_name, p.partition_position, p.high_value, "
             "p.num_rows estimated_row_count from " + systemView("dba_tab_partitions") + dblink_suffix
             + " p where p.table_owner = %v and p.table_name = %v and p.partition_name = %v",
-            schema.upr(), name.upr(), native_case ? pname : pname.upr());
+            schema.upr(), getCatalogTableName(), native_case ? pname : pname.upr());
         if (!row) {
             return;
         }
@@ -7516,7 +7564,7 @@ group by p.index_name", schema.upr(), name.upr());
                     *hash<auto> prev = ds.selectRow("select high_value from "
                         + systemView("dba_tab_partitions") + (dblink ? "@" + dblink : "")
                         + " where table_owner = %v and table_name = %v and partition_position = %v",
-                        schema.upr(), name.upr(), row.partition_position - 1);
+                        schema.upr(), getCatalogTableName(), row.partition_position - 1);
                     if (prev) {
                         string prev_high_value = prev.high_value;
                         trim prev_high_value;
@@ -8075,7 +8123,7 @@ group by p.index_name", schema.upr(), name.upr());
         return "with";
     }
 
-    #! Returns @ref False: a recursive query needs \c UNION \c ALL on Oracle
+    #! Returns @ref False "False": a recursive query needs \c UNION \c ALL on Oracle
     /** @since OracleSqlUtilBase 1.7
     */
     private bool recursiveQuerySupportsUnionDistinctImpl() {

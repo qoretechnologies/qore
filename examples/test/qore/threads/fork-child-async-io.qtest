@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the checks run in child processes of the test's own binary, started without an execution mode
+# test-platform: macos - fork() from a thread other than the main thread, with the threads of the asynchronous I/O
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class ForkChildAsyncIoTest
+
+#! A child that a thread other than the main thread forks ends also if it has used the asynchronous I/O (qore#10408)
+/** The threads of the asynchronous I/O wait for work without end: they must not keep a child alive that has no other
+    thread left.  The work that is queued when the last other thread ends is run first, as at the end of any other
+    process
+*/
+class ForkChildAsyncIoTest inherits QUnit::Test {
+    public {
+        #! what each action of the child writes, in any order
+        const Output = {
+            "nothing": (),
+            "connect": (),
+            "tasks": ("child: task 1 ended", "child: task 2 ended", "child: task 3 ended"),
+            "timer": ("child: task ended", "child: timer callback ended"),
+            "callback": ("child: callback ended",),
+            "late": ("child: late thread ended",),
+            "idle": (),
+            "starting": (),
+            "other": ("child: other thread ended",),
+            "grandchild": ("grandchild: thread returns",),
+        };
+
+        #! the threads that fork
+        const Forkers = ("background", "pool", "task", "callback", "main");
+    }
+
+    constructor() : Test("ForkChildAsyncIoTest", "1.0") {
+        foreach string forker in (Forkers) {
+            foreach string action in (keys Output) {
+                addTestCase(sprintf("%s: %s", forker, action), \forkTest(), (forker, action));
+            }
+        }
+        set_return_value(main());
+    }
+
+    forkTest(string forker, string action) {
+        if (!Option::HAVE_FORK) {
+            testSkip("no fork()");
+        }
+        # the output of all processes; it ends when all have ended
+        string out = backquote(sprintf("%s %s %s %s 2>&1", TestInterpreter::qore_interpreter(),
+            get_script_dir() + "fork-child-async-io/fork-child-async-io.q", forker, action));
+        # the processes write at their own ends: the order of the lines is not fixed
+        list<string> expected = Output{action} + ("child: thread returns", "parent: the child ended");
+        if (action == "grandchild") {
+            # the grandchild continues with the code of the child
+            expected += "child: thread returns";
+        }
+        assertEq(sort(expected), sort((select out.split("\n"), $1.val())), out);
+    }
+}

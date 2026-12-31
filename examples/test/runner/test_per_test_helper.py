@@ -442,7 +442,8 @@ class PerTestHelperBehaviorTest(unittest.TestCase):
 
     @unittest.skipUnless(IS_LINUX, "Linux subreaper orphan adoption only")
     def test_parallel_two_workers_double_fork_env_i_orphans(self):
-        # Spinster test: -j 2 where each worker leaks a double-forked env -i + setsid() orphan ->
+        # -j 2 where each worker leaks a double-forked setsid() orphan without an environment (Popen() returns once the
+        # process has become sleep, so it has none when its process ID is written) ->
         # each test names its own orphan; and when one worker leaks while another is clean -> clean worker stays green.
         with tempfile.TemporaryDirectory(prefix="qore-helper-par2-") as directory:
             tree = RunnerTree(directory)
@@ -455,7 +456,7 @@ class PerTestHelperBehaviorTest(unittest.TestCase):
                     "import os, subprocess\\n"
                     "if os.fork() == 0:\\n"
                     "    os.setsid()\\n"
-                    "    p = subprocess.Popen(['env', '-i', '/bin/sleep', '300'], "
+                    "    p = subprocess.Popen(['/bin/sleep', '300'], env={}, "
                     "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\\n"
                     "    open(%r, 'w').write(str(p.pid))\\n"
                     "    os._exit(0)\\n"

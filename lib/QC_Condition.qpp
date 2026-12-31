@@ -261,5 +261,10 @@ printf("%d thread(s) waiting on the Condition\n", cond.wait_count(m));
     @endcode
  */
 int Condition::wait_count(AbstractSmartLock[AbstractSmartLock] lock) [flags=NAMED_ARGS] {
+    // the call setup returns if there is no lock object, which gcc 15 does not see at -O3: without this check it warns of
+    // a write to address zero (-Wstringop-overflow) where the waiting threads of the lock are dropped
+    if (!lock) {
+        return 0;
+    }
     return c->wait_count(*lock);
 }

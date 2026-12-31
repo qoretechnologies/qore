@@ -340,7 +340,7 @@ AbstractIterator <list>::iterator() [flags=CONSTANT] {
 //! Returns a @ref Qore::RangeIterator "RangeIterator" object for the list elements
 /** @par Example:
     @code{.py}
-map printf("+ %y\n", $1), l.ranegIterator();
+map printf("+ %y\n", $1), l.rangeIterator();
     @endcode
 
     @param value an optional value to be returned instead of the default integer value

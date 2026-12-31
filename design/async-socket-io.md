@@ -56,10 +56,23 @@ whose callbacks in turn issue controller commands) can never be satisfied on the
 every other controller user, including shutdown.  The I/O thread therefore never drops such references itself:
 `PollInfo::cleanup()`, abandoned submissions, results that are dropped in `deliverResult()`, owner-barrier discards
 in `QoreCallDispatchLane::enqueue()` and timer user data go through `AsyncIoControllerPriv::releaseOffIoThread()`,
-which hands them to a callback worker as a `DT_RELEASE` item.  A release item is not owner-tracked, so no owner
-barrier waits for or discards it; it is released on the calling thread only when the dispatcher is stopping (after
-the I/O threads have exited) or the objects' program is shutting down.  Builtin objects whose destruction is pure
-C++ (e.g. `Promise`, `EventNotifier`) may still be released on the I/O thread.
+which hands them to a callback worker as a `DT_RELEASE` item.  So do the registration of an object in the event loop
+(also when the thread ends: these references go before those of the operations), the poll info and the exception of a
+step whose operation is gone, a timer callback that was replaced while the thread called it, and the private data of
+an object that was deleted meanwhile (`releaseObject()`, `releaseStepResult()`, `releasePollable()`,
+`releasePollOperation()`).  To save the worker, `releaseObject()` and the last two release a reference at once if it
+is not the last one; for an object only `RObject::tryDerefNotLast()` can tell, as an object in a cycle can be
+destroyed by the release of any reference.  Without memory for the hand-over a reference is left unreleased on
+purpose: released on the I/O thread, it could run a destructor there, which can block every operation of the thread.
+The release runs with the context of the submitter of the operation: its C++ code has no sandbox context on the I/O
+thread, so `AsyncIoWorkScope` names the operation while its code runs, and a `CloseSocket` command that nobody waits for
+carries the context of the operation that queued it.  The references that the I/O thread takes itself for a short time
+(to look up what an operation waits for, to register it and to take it out of the event loop) are released with the
+context of that operation, which the functions of the registration get as a parameter: another thread can delete the
+object meanwhile, and the reference is then the last one. A release item is not owner-tracked, so no owner barrier waits
+for or discards it; it is released on the calling thread only when the dispatcher is stopping (after the I/O threads
+have exited) or the objects' program is shutting down. Builtin objects whose destruction is pure C++ (e.g. `Promise`,
+`EventNotifier`) may still be released on the I/O thread.
 
 The controller's references to an operation whose result goes to a result `Queue` are handed over before the result
 is pushed: `PollInfo::cleanup()` runs before `deliverResult()` on the completion paths, and `deliverResult()` releases
@@ -2310,14 +2323,25 @@ same path as an owner's, from a check of `shutting_down_programs` beside that of
 lock (`m`) and lock for the Qore-level `continuePoll()` calls (`qore_continue_poll_lock`):
 
 - `governed`: the items whose submitter was governed by a `SandboxManager` (`AsyncIoSandboxContext::manager`);
-- `host`: all others, and the items without a context: releases (`DT_RELEASE`) and native tasks.  A context with a
-  policy manager alone is one of host code that runs with the policy of a caller
-  (`SandboxManager::createTrustedBuildCall()`), such as the connections, timers and watches of a host's connection
-  manager that a request of a sandbox starts and that all users of the manager share.
+- `host`: all others, and the items without a context.  A context with a policy manager alone is one of host code that
+  runs with the policy of a caller (`SandboxManager::createTrustedBuildCall()`), such as the connections, timers and
+  watches of a host's connection manager that a request of a sandbox starts and that all users of the manager share.
 
 A callback or a step of sandboxed code that takes long, or that queues much work, thus takes no worker, queue lock or
 step lock that the work of the host needs.  The steps of each lane run one at a time, as before; a step of the host and
 one of governed code can run at the same time.  `setMaxCallbackWorkers(n)` sets the limit of each lane.
+
+Two kinds of items are not submitted by any code, and take the context of the code that caused them:
+
+- **Releases** (`DT_RELEASE`): the references that the controller drops for an operation or a timer, whose destructors
+  can be those of sandboxed code, keep the context of its submitter (`AsyncIoDeferredRelease::setContext()`).
+  `release()` applies it wherever it runs: on a worker, on the thread of other code that cancels the operation, or at
+  the stop of the dispatcher.  The caller of a synchronous `exec()` releases them in the context that it runs in.  The
+  last reference of an operation that is dropped without the controller (`releaseOpOnWorker()`) takes the context of
+  the code that drops it.
+- **Native tasks** (`dispatchNativeTask()`): the context that the operation keeps of its submitter, given with the task,
+  as a C++ step on the I/O thread does not run in it: the acquisition of the connection for a redirect of the HTTP
+  client.
 
 What covers the work of the whole controller covers both lanes:
 
@@ -2332,7 +2356,12 @@ What covers the work of the whole controller covers both lanes:
   callback of a sandbox that has nothing to do with the server can take any time.  Called by governed code it is a
   general flush.  The callbacks of an owner are counted in its entry of `active_per_owner` (`OwnerCount::callbacks`)
   from the time that they are queued until their references have been released, so one that runs for no application
-  (the code of a thread that a module started) is waited for too, and a worker allocates nothing to count it.
+  (the code of a thread that a module started) is waited for too, and a worker allocates nothing to count it.  A
+  release in the governed lane counts there as well (`AsyncWorkItem::release_counted`), as the destructors that it runs
+  can use the server: its owner is that of the operation or timer whose references it releases, which the context
+  captured at the submission holds (`QoreSandboxContext::async_owner`).  It has no owner of its own: a mark of the
+  owner does not drop it, and `flushCallbacksByOwner()` does not wait for it.  One that is parked for a Program that
+  ends is not counted: the thread that ends the Program releases it.
   `asyncio_flush_host_callbacks.qtest` checks it.
 - **Program marks:** `markProgramShuttingDown()` marks and drains both lanes in one critical section; all memory is
   reserved before the first change, so a failure to allocate leaves both queues and marks as they were.

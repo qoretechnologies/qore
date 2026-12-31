@@ -36,7 +36,7 @@
 module AzureOpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "Azure OpenAI actions for inference, media, files, batches, evaluation, and model customization";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -177,6 +177,10 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section azureopenaidataproviderrelnotes Release Notes
+
+    @subsection azureopenaidataprovider_v1_6 AzureOpenAiDataProvider v1.6
+    - declared optional \c system_fingerprint and \c service_tier fields on
+      \c AzureOpenAiChatCompletionResponseDataType
 
     @subsection azureopenaidataprovider_v1_5 AzureOpenAiDataProvider v1.5
     - the \c setLogger() method of the data providers gives the logger to their REST client, which is

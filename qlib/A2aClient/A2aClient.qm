@@ -30,7 +30,7 @@
 %requires Logger >= 1.12
 %requires DataProvider
 %requires ServerSentEventClient
-%requires HttpClientIo >= 1.55
+%requires HttpClientIo >= 1.56
 %requires HttpClientStreamingIo >= 1.6
 %requires(reexport) ConnectionProvider >= 3.41
 
@@ -124,7 +124,7 @@ module A2aClient {
     @par Protocol Selection
     @code{.py}
     # Force HTTP/1.1 (disables HTTP/2 multiplexing)
-    A2aClient client("https://server/a2a", {"http_version": "1.1"});
+    A2aClient http1_client("https://server/a2a", {"http_version": "1.1"});
 
     # Default: auto-selects best protocol (HTTP/3 → HTTP/2 → HTTP/1.1)
     A2aClient client("https://server/a2a");

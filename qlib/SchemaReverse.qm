@@ -26,7 +26,7 @@
 %requires qore >= 0.8.13
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.44
 
 # requires the Util module
 %requires Util >= 1.1
@@ -43,7 +43,7 @@
 %modern
 
 module SchemaReverse {
-    version = "1.6";
+    version = "1.7";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module for reverse engineering of database SQL schemas";
@@ -173,6 +173,10 @@ The output will be:
     @endcode
 
     @section schemareverse_relnotes SchemaReverse Module Release History
+
+    @subsection schemareverse_v1_7 SchemaReverse Module v1.7
+    - fixed code-object exports and optional filter sections
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @subsection schemareverse_v1_6 SchemaReverse Module v1.6
     - the generated source code gives the original values of strings, dates and numbers (\c Qorize 0.1.4)
@@ -364,6 +368,7 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             AbstractDatasource m_ds;
             Database m_db;
             string m_name;
+            *string m_export_name;
             hash<auto> m_options;
         }
 
@@ -406,9 +411,23 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             return m_db;
         }
 
+        #! Returns @ref True if the underlying @ref SqlUtil::AbstractDatabase implementation has a callable method named \a method_name
+        /** @ref SqlUtil::Database forwards driver-specific calls via \c methodGate(), so \c hasCallableMethod() on
+            the wrapper always returns @ref False for driver-specific methods; this checks the contained
+            @ref SqlUtil::AbstractDatabase instance directly.
+        */
+        bool hasDatabaseMethod(string method_name) {
+            return database().getDatabase().hasCallableMethod(method_name);
+        }
+
         #! @return a string with exact name or regex to match names
         string name() {
             return m_name;
+        }
+
+        #! @return the key name to use when exporting this object in a collection
+        string exportName() {
+            return m_export_name ?? m_name;
         }
 
         #! @return option hash for reverse-engineering behavior
@@ -510,8 +529,12 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
-            if (database().supportsTypes()) {
-                return (name(): database().getType(name()).src);
+            if (database().getExportSections().types && hasDatabaseMethod("getType")) {
+                *object t = database().getType(name());
+                if (!t) {
+                    return {};
+                }
+                return (name(): t.src);
             }
             return {};
         }
@@ -528,7 +551,7 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
-            if (!database().supportsTypes()) {
+            if (!database().getExportSections().types || !hasDatabaseMethod("typeIterator")) {
                 return {};
             }
 
@@ -754,11 +777,14 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
-            if (!database().hasCallableMethod(m_function_name)) {
+            if (!hasDatabaseMethod(m_function_name)) {
                 return hash();
             }
 
-            object o = call_object_method(database(), m_function_name, name());
+            *object o = call_object_method(database(), m_function_name, name());
+            if (!o) {
+                return hash();
+            }
             ObjectIterator it = o.iterator();
             hash ret = hash();
             while (it.next()) {
@@ -782,6 +808,15 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         private {
             string m_object_type;
             string m_function_name;
+
+            #! Maps object types to the export section name declared by AbstractDatabase::getExportSections()
+            const TypeToSection = {
+                "view": "views",
+                "mview": "materialized_views",
+                "function": "functions",
+                "procedure": "procedures",
+                "package": "packages",
+            };
         }
 
         /*! @param object_type a string with DB type name see TYPE_TO_CLASS map
@@ -804,17 +839,43 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
-            if (!database().hasCallableMethod(m_function_name)) {
+            *string section = TypeToSection{m_object_type};
+            if (section && !database().getExportSections(){section}) {
+                return hash();
+            }
+            if (!hasDatabaseMethod(m_function_name)) {
                 return hash();
             }
 
-            ListIterator<string> it = call_object_method(database(), m_function_name);
+            ListIterator<string> it;
+            try {
+                it = call_object_method(database(), m_function_name);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "UNIMPLEMENTED") {
+                    throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
+                        sprintf("driver %y does not support exporting %y: %s",
+                            datasource().getDriverName(), m_object_type, ex.desc);
+                }
+                rethrow;
+            }
             hash ret = hash();
             while (it.next()) {
                 string s = it.getValue();
                 if (s.regex(name())) {
                     AbstractReverseObject o = create_object(TYPE_TO_CLASS{m_object_type}, datasource(), s);
-                    ret{s} = o.toQore();
+                    try {
+                        auto val = o.toQore();
+                        if (val) {
+                            ret{o.exportName()} = val;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "UNIMPLEMENTED") {
+                            throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
+                                sprintf("driver %y does not support exporting %y %y: %s",
+                                    datasource().getDriverName(), m_object_type, s, ex.desc);
+                        }
+                        rethrow;
+                    }
                 }
             }
             return ret;
@@ -876,10 +937,17 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         string toQore() {
-            if (database().hasCallableMethod("getFunction")) {
+            if (!hasDatabaseMethod("getFunction")) {
                 return "";
             }
-            object o = database().getFunction(name());
+            *object o = database().getFunction(name());
+            if (!o) {
+                return "";
+            }
+            *string full_args = (o.name =~ x/\((.*)\)\s*$/)[0];
+            if (exists full_args && m_name =~ /\(.*\)\s*$/) {
+                m_export_name = regex_subst(m_name, "\\(.*\\)\\s*$", "(" + full_args + ")");
+            }
             return o.src;
         }
     } # class FunctionReverse
@@ -906,10 +974,17 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         string toQore() {
-            if (database().hasCallableMethod("getProcedure")) {
+            if (!hasDatabaseMethod("getProcedure")) {
                 return "";
             }
-            object o = database().getProcedure(name());
+            *object o = database().getProcedure(name());
+            if (!o || (o instanceof SqlUtil::AbstractFunction && o.getType() != "procedure")) {
+                return "";
+            }
+            *string full_args = (o.name =~ x/\((.*)\)\s*$/)[0];
+            if (exists full_args && m_name =~ /\(.*\)\s*$/) {
+                m_export_name = regex_subst(m_name, "\\(.*\\)\\s*$", "(" + full_args + ")");
+            }
             return o.src;
         }
     } # class ProcedureReverse
@@ -936,10 +1011,13 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
-            if (database().hasCallableMethod("getPackage")) {
+            if (!hasDatabaseMethod("getPackage")) {
                 return hash();
             }
-            object o = database().getPackage(name());
+            *object o = database().getPackage(name());
+            if (!o) {
+                return hash();
+            }
             return ("src": o.src, "body": o.body_src);
         }
     } # class ProcedureReverse
@@ -996,21 +1074,34 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             return out;
         }
 
+        #! Verifies that the database driver declares support for exporting the explicitly requested section
+        private checkExportSectionSupport(Database db, string section) {
+            if (!db.getExportSections(){section}) {
+                throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
+                    sprintf("driver %y does not support exporting %y", m_ds.getDriverName(), section);
+            }
+        }
+
         #! Returns a hash with schema objects suitable for YAML/JSON serialization (data-schema format)
         /** @param filter an optional set of data-schema object-type keys to include, each mapped to an optional
-            name mask (a regular expression); when @ref nothing or empty, the full schema is returned. Valid keys
-            are \c tables, \c sequences, \c types, \c functions, \c procedures, \c packages, and
-            \c materialized_views. This lets callers export only selected object types as a complete, valid
-            data-schema document without re-implementing the driver-specific object wrapping.
+            name mask (a regular expression); when @ref nothing or empty, \c tables, \c sequences, and (when
+            supported) \c types are exported.  Optional code and view sections (\c functions, \c procedures,
+            \c packages, and \c materialized_views) are included only when explicitly requested in \a filter;
+            requesting a section that the database driver cannot export raises \c SCHEMA-REVERSE-UNSUPPORTED-ERROR.
 
-            @return a hash with a \c schema metadata key plus the requested object-type keys (\c tables,
-            \c sequences, \c types, \c functions, \c procedures, \c packages, \c materialized_views)
+            @return a hash with a \c schema metadata key plus the exported object-type keys (\c tables,
+            \c sequences, \c types, and any requested \c functions, \c procedures, \c packages,
+            \c materialized_views)
+
+            @throw SCHEMA-REVERSE-UNSUPPORTED-ERROR a section requested in \a filter is not supported by the
+            database driver
 
             @since SchemaReverse 1.2
         */
         hash<auto> toQore(*hash<auto> filter) {
             bool all = !filter;
             code want = bool sub (string key) { return all || filter.hasKey(key); };
+            code want_explicit = bool sub (string key) { return filter && filter.hasKey(key); };
             code mask = string sub (string key) { return filter{key} ?? ".*"; };
 
             # build incrementally with an empty hash<auto> to avoid value-type narrowing from the initializer
@@ -1027,14 +1118,20 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
                 result.sequences = new SequencesReverse(m_ds, mask("sequences")).toQore();
             }
 
-            # Add types if supported
-            if (want("types") && new Database(m_ds).supportsTypes()) {
+            Database db(m_ds);
+
+            # Add types: if explicitly requested in filter, require driver support; when unfiltered, include if supported
+            if (want_explicit("types")) {
+                checkExportSectionSupport(db, "types");
+                result.types = new TypesReverse(m_ds, mask("types")).toQore();
+            } else if (all && db.getExportSections().types) {
                 result.types = new TypesReverse(m_ds, mask("types")).toQore();
             }
 
-            # Add driver-specific objects
+            # Optional code and materialized-view sections are exported only when explicitly requested in filter
             string drv = m_ds.getDriverName();
-            if (want("functions")) {
+            if (want_explicit("functions")) {
+                checkExportSectionSupport(db, "functions");
                 hash<auto> functions = new FunctionsReverse(m_ds, mask("functions")).toQore();
                 if (functions) {
                     if (SqlUtil::AbstractDatabase::SchemaDescriptionOptions.hasKey("functions")) {
@@ -1045,7 +1142,8 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
                 }
             }
 
-            if (want("procedures")) {
+            if (want_explicit("procedures")) {
+                checkExportSectionSupport(db, "procedures");
                 hash<auto> procedures = new ProceduresReverse(m_ds, mask("procedures")).toQore();
                 if (procedures) {
                     if (SqlUtil::AbstractDatabase::SchemaDescriptionOptions.hasKey("procedures")) {
@@ -1056,14 +1154,16 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
                 }
             }
 
-            if (want("materialized_views")) {
+            if (want_explicit("materialized_views")) {
+                checkExportSectionSupport(db, "materialized_views");
                 hash<auto> mviews = new MViewsReverse(m_ds, mask("materialized_views")).toQore();
                 if (mviews) {
                     result.materialized_views = mviews;
                 }
             }
 
-            if (want("packages")) {
+            if (want_explicit("packages")) {
+                checkExportSectionSupport(db, "packages");
                 hash<auto> packages = new PackagesReverse(m_ds, mask("packages")).toQore();
                 if (packages) {
                     if (SqlUtil::AbstractDatabase::SchemaDescriptionOptions.hasKey("packages")) {

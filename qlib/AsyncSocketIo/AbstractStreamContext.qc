@@ -427,7 +427,7 @@ public class AbstractStreamContext {
         connection's I/O thread is late.  If that thread must read again before the answer is known, the call wakes it
         and returns @ref nothing; the caller asks again a little later.
 
-        @param since_us a time of the monotonic clock in microseconds (@ref clock_get_monotonic_us()) from which the
+        @param since_us a time of the monotonic clock in microseconds (@ref Qore::clock_get_monotonic_us() "clock_get_monotonic_us()") from which the
         caller knows of no data; data that the transport received later counts from its arrival
         @param idle_us the idle time in microseconds, which has passed since \a since_us
 

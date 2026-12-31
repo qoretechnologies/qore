@@ -75,7 +75,7 @@ public class ConnectServiceDataProvider inherits DataProvider::AbstractDataProvi
         @param env_proof the permission to replace the environment variable references in the locations of the TLS
         files, given by the provider that creates this one; without it, the permission is taken as described for
         @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
-        %ConnectDataProvider 1.8)
+        %ConnectDataProvider 1.9)
     */
     constructor(string service, hash<ConnectDataProviderOptions> opts,
             *EnvReferenceProof env_proof) {
@@ -91,7 +91,7 @@ public class ConnectServiceDataProvider inherits DataProvider::AbstractDataProvi
         @param env_proof the permission to replace the environment variable references in the locations of the TLS
         files, given by the provider that creates this one; without it, the permission is taken as described for
         @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
-        %ConnectDataProvider 1.8)
+        %ConnectDataProvider 1.9)
     */
     constructor(string service, hash<ConnectDataProviderOptions> opts,
             hash<auto> service_desc,

@@ -61,11 +61,13 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         #! the shapes of testSizeReferenceOwnEdgeReleases() (see getPredicateCode()): the code, whether the edges of
         #! the size reference mode's own checks release temporaries that the lowered code's edges do not (extra), and
         #! the budgets of the inline releases of the release sequences (QORE_JIT_TEMP_CODE_BUDGET) in which the lowered
-        #! code starts releasing them inline (at 29 at top level, at 48 and 36 in the subs, with a debug build, LLVM 21)
+        #! code starts releasing them inline (at 36 at top level, at 52 and 49 in the subs, with a debug build, LLVM 21).
+        #! The map of these shapes is an iterator loop: a loop keeps the size and the entries of its list only if nothing
+        #! that it runs can change the list, and the + over a string is not known to be such an operation
         const OwnEdgeShapes = (
             {"site": "top", "local": "float", "n": 4, "extra": True, "range": (20, 40)},
             {"site": "sub", "local": "number", "n": 12, "extra": True, "range": (38, 58)},
-            {"site": "sub", "local": "number", "n": 4, "extra": False, "range": (24, 40)},
+            {"site": "sub", "local": "number", "n": 4, "extra": False, "range": (38, 58)},
         );
     }
 

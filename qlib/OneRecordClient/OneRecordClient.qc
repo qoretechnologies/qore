@@ -109,12 +109,6 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
     }
 
     private:internal {
-        #! the identity of the object that the connections belong to
-        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
-            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
-        */
-        *string holder_id;
-
         #! The connection manager of the requests to another origin, created at the first one (qore#9130)
         *HttpClientIo::HttpClientConnectionManager other_mgr;
 
@@ -155,7 +149,6 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
         of the code that makes a request applies to its connection (qore#9899)
     */
     constructor(string url, *hash<OneRecordClientOptions> opts) {
-        holder_id = get_object_unique_hash(self);
         self.url = url;
         url_path = parse_url(url).path ?? "";
         connect_timeout = opts.connect_timeout ?? DefaultConnectTimeout;
@@ -200,10 +193,6 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
 
     #! Destroys the client
     destructor() {
-        # only for the object that the constructor created
-        if (holder_id != get_object_unique_hash(self)) {
-            return;
-        }
         try {
             close();
         } catch (hash<ExceptionInfo> ex) {

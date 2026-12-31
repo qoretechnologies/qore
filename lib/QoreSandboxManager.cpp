@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreRetryableOnce.h"
 #include "qore/intern/QoreOpenFlags.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/TypedHashDecl.h>
@@ -87,6 +88,9 @@
 #include <fcntl.h>
 #ifdef __linux__
 #include <sys/vfs.h>
+#ifndef PROC_SUPER_MAGIC
+#define PROC_SUPER_MAGIC 0x9fa0
+#endif
 #endif
 #include <map>
 #include <memory>
@@ -372,7 +376,7 @@ public:
 
 private:
     QoreSandboxRulesReclaimer::ReadGuard guard;
-    std::unique_lock<std::mutex> lck;
+    std::unique_lock<QoreForkSafeMutex> lck;
     const Rules* rules;
 };
 
@@ -408,7 +412,7 @@ public:
         QoreSandboxRulesReclaimer::Retirement retirement;
         const Rules* old;
         {
-            std::lock_guard<std::mutex> lock_guard(lock);
+            std::lock_guard<QoreForkSafeMutex> lock_guard(lock);
             old = current.load(std::memory_order_relaxed);
             std::unique_ptr<Rules> rules(new Rules(*old));
             if (change(*rules)) {
@@ -428,8 +432,9 @@ private:
 
     //! the current set, which checks read without a lock
     std::atomic<const Rules*> current;
-    //! serializes the changes of the set
-    std::mutex lock;
+    //! serializes the changes of the set; a change makes a new set and stores it last, so that a child process created
+    //! with fork() during one finds a complete set
+    QoreForkSafeMutex lock;
 
     static Rules* publish(Rules* rules) noexcept {
 #ifdef DEBUG
@@ -671,15 +676,31 @@ struct DLLLOCAL qore_fs_security_private {
     std::atomic<int> enforcement_level{QSEL_TENANT_ISOLATION};
     //! true once the enforcement level was raised explicitly: it can no longer be lowered
     std::atomic<bool> enforcement_level_fixed{false};
-    //! the isolation domain (tenant) of the QoreSandboxManager, or empty; written only before the manager governs
+    //! the isolation domain (tenant) of the QoreSandboxManager, or nullptr; written only before the manager governs
     //! code (see QoreSandboxManager::setIsolationDomain(); manager state, kept here for the same reason; qore#6536)
-    std::string isolation_domain;
+    /** A finished string that is never changed, published in one step: a reader needs no lock, and a child process
+        created with fork() finds the whole domain or none, never a part of one
+    */
+    std::atomic<const std::string*> isolation_domain{nullptr};
     //! true once the manager governs code (see QoreSandboxManager::setGoverns()): the domain cannot be set any more
     std::atomic<bool> governs{false};
-    //! serializes QoreSandboxManager::setIsolationDomain() and the reads of the domain by getIsolationDomain()
-    std::mutex domain_lock;
+    //! serializes QoreSandboxManager::setIsolationDomain() and setGoverns(); no read of the domain takes it
+    QoreForkSafeMutex domain_lock;
     //! the current rules of the policy, which checks read without a lock; a change replaces them (qore#8727)
     QoreSandboxRulesSlot<QoreFilesystemRules> rules;
+
+    qore_fs_security_private() = default;
+
+    ~qore_fs_security_private() {
+        delete isolation_domain.load(std::memory_order_relaxed);
+    }
+
+    //! Sets the domain of a manager that no other thread has yet; it replaces that of the source of a copy
+    void setNewIsolationDomain(std::string&& domain) {
+        assert(!governs.load(std::memory_order_relaxed));
+        std::unique_ptr<const std::string> d(domain.empty() ? nullptr : new std::string(std::move(domain)));
+        std::unique_ptr<const std::string> old(isolation_domain.exchange(d.release(), std::memory_order_acq_rel));
+    }
 
     //! returns the current rules for a read
     QoreSandboxRulesRead<QoreFilesystemRules> read() {
@@ -2741,14 +2762,17 @@ namespace {
 //! (qore#6750); kept apart from QoreSandboxManager, so that its layout, which is part of the C++ API, does not change
 struct QoreSandboxSerials {
     std::mutex lck;
+    //! a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{lck, QFLR_SIDE_TABLES, "sandbox_serials"};
     std::unordered_map<const QoreSandboxManager*, uint64_t> map;
     uint64_t next = 0;
 };
 
+// never destroyed: managers can be destroyed after static destruction has begun
+QoreNeverDestroyed<QoreSandboxSerials> sandbox_serials_storage;
+
 QoreSandboxSerials& qore_sandbox_serials() {
-    // never destroyed: managers can be destroyed after static destruction has begun
-    static QoreSandboxSerials* serials = new QoreSandboxSerials;
-    return *serials;
+    return sandbox_serials_storage.value;
 }
 }
 
@@ -3467,30 +3491,27 @@ int QoreSandboxManager::setIsolationDomain(const char* domain, ExceptionSink* xs
     }
     // the error is raised after the lock is released: raising an exception resolves the sandbox of the code that
     // raises it (qore#7139), which can take the domain lock of this manager as a member of a composition
-    std::string current;
-    bool governs = false;
+    std::unique_ptr<const std::string> new_domain(new std::string(domain));
+    const std::string* current;
     {
-        std::lock_guard<std::mutex> lck(fs_mgr.priv->domain_lock);
-        if (fs_mgr.priv->isolation_domain == domain) {
+        std::lock_guard<QoreForkSafeMutex> lck(fs_mgr.priv->domain_lock);
+        current = fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
+        if (!current && !fs_mgr.priv->governs.load(std::memory_order_acquire)) {
+            // before the domain can be seen: a reader that finds the domain finds that domains are used
+            qore_isolation_domains_used.store(true, std::memory_order_release);
+            fs_mgr.priv->isolation_domain.store(new_domain.release(), std::memory_order_release);
             return 0;
         }
-        if (fs_mgr.priv->isolation_domain.empty()) {
-            governs = fs_mgr.priv->governs.load(std::memory_order_acquire);
-            if (!governs) {
-                fs_mgr.priv->isolation_domain = domain;
-                qore_isolation_domains_used.store(true, std::memory_order_release);
-                return 0;
-            }
-        } else {
-            current = fs_mgr.priv->isolation_domain;
-        }
     }
-    if (!current.empty()) {
+    if (current) {
+        // a domain that is set stays until the manager is deleted
+        if (*current == domain) {
+            return 0;
+        }
         xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the isolation domain of "
-            "the sandbox is already set to '%s'; it cannot be changed", current.c_str());
+            "the sandbox is already set to '%s'; it cannot be changed", current->c_str());
         return -1;
     }
-    assert(governs);
     xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the sandbox already "
         "governs code; its isolation domain must be set before it is given to a Program");
     return -1;
@@ -3515,19 +3536,13 @@ std::string qore_caller_isolation_domain() {
 }
 
 const std::string* QoreSandboxComposition::governingIsolationDomain(const QoreSandboxManager* sm) {
-    // the domain of a manager cannot change once it governs code, so it is read without a lock
-    const std::string& domain = sm->fs_mgr.priv->isolation_domain;
-    return domain.empty() ? nullptr : &domain;
+    // the domain of a manager cannot change once it governs code
+    return sm->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
 }
 
 bool QoreSandboxComposition::hasIsolationDomain(const QoreSandboxManager* sm) {
     auto has_domain = [] (const QoreSandboxManager* m) -> bool {
-        // the domain is fixed once the manager governs code (see setGoverns()): no lock is needed then
-        if (m->fs_mgr.priv->governs.load(std::memory_order_acquire)) {
-            return !m->fs_mgr.priv->isolation_domain.empty();
-        }
-        std::lock_guard<std::mutex> lck(m->fs_mgr.priv->domain_lock);
-        return !m->fs_mgr.priv->isolation_domain.empty();
+        return m->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
     };
     if (const auto* managers = members(sm)) {
         for (const QoreSandboxManager* member : *managers) {
@@ -3541,10 +3556,17 @@ bool QoreSandboxComposition::hasIsolationDomain(const QoreSandboxManager* sm) {
 }
 
 void QoreSandboxComposition::setGoverns(QoreSandboxManager* sm) {
-    // after a concurrent setIsolationDomain() has written the domain
-    std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
+    // after a concurrent setIsolationDomain() has stored the domain
+    std::lock_guard<QoreForkSafeMutex> lck(sm->fs_mgr.priv->domain_lock);
     sm->fs_mgr.priv->governs.store(true, std::memory_order_release);
 }
+
+#ifdef DEBUG
+void QoreSandboxComposition::dbgCallWithDomainLock(QoreSandboxManager& sm, const std::function<void()>& call) {
+    std::lock_guard<QoreForkSafeMutex> lck(sm.fs_mgr.priv->domain_lock);
+    call();
+}
+#endif
 
 std::string QoreSandboxManager::getIsolationDomain() const {
     std::string domain;
@@ -3562,11 +3584,11 @@ int QoreSandboxComposition::foldIsolationDomain(const QoreSandboxManager* sm, st
     domain.clear();
     const auto* managers = members(sm);
     if (!managers) {
-        std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
-        domain = sm->fs_mgr.priv->isolation_domain;
-        if (domain.empty()) {
+        const std::string* d = sm->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
+        if (!d) {
             return 0;
         }
+        domain = *d;
         return qore_isolation_domain_is_mixed(domain) ? -1 : 1;
     }
     // the sandboxes of different tenants govern code together when one tenant calls code or an object of another
@@ -3574,20 +3596,16 @@ int QoreSandboxComposition::foldIsolationDomain(const QoreSandboxManager* sm, st
     // mixed, which every caller treats as refused (fails closed); a member without a domain belongs to no tenant and
     // adds nothing, as for the isolation of trusted builds
     for (const QoreSandboxManager* member : *managers) {
-        std::string d;
-        {
-            std::lock_guard<std::mutex> lck(member->fs_mgr.priv->domain_lock);
-            d = member->fs_mgr.priv->isolation_domain;
-        }
-        if (d.empty()) {
+        const std::string* d = member->fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
+        if (!d) {
             continue;
         }
-        if (qore_isolation_domain_is_mixed(d) || (!domain.empty() && d != domain)) {
+        if (qore_isolation_domain_is_mixed(*d) || (!domain.empty() && *d != domain)) {
             domain = MixedIsolationDomain;
             return -1;
         }
         if (domain.empty()) {
-            domain = std::move(d);
+            domain = *d;
         }
     }
     return domain.empty() ? 0 : 1;
@@ -3624,9 +3642,8 @@ int QoreSandboxComposition::inheritIsolationDomain(QoreSandboxManager* sm, Excep
             "isolation domain govern together cannot create a sandbox");
         return -1;
     }
-    std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
-    assert(!sm->fs_mgr.priv->governs.load(std::memory_order_relaxed));
-    sm->fs_mgr.priv->isolation_domain = std::move(domain);
+    // the manager is new, or a new copy: no other thread has it yet
+    sm->fs_mgr.priv->setNewIsolationDomain(std::move(domain));
     return 0;
 }
 
@@ -3813,6 +3830,26 @@ struct QoreOsThreadTable {
 };
 static QoreNeverDestroyed<QoreOsThreadTable> os_thread_table_storage;
 static QoreOsThreadTable& os_thread_table = os_thread_table_storage.value;
+
+//! The fork handler of the counts of the OS threads
+/** The threads counted do not exist in the child: no reaper joins them there, so a start would wait for ever for one
+    that had ended and was not joined yet.  The child counts from zero, and a charge that was made in another process
+    is not given back (QoreOsThreadCharge::reset()).
+*/
+class QoreOsThreadTableForkHandler : public QoreForkStdMutex {
+public:
+    QoreOsThreadTableForkHandler() : QoreForkStdMutex(os_thread_table_storage.value.lck, QFLR_THREAD_COUNTERS,
+        "sandbox_os_threads", QFLM_ACQUIRE, {&os_thread_table_storage.value.cond}) {
+    }
+
+    void child() noexcept override {
+        QoreForkStdMutex::child();
+        os_thread_table_storage.value.counts.clear();
+        os_thread_table_storage.value.waiters = 0;
+    }
+};
+
+static QoreNeverDestroyed<QoreOsThreadTableForkHandler> os_thread_table_fork_handler;
 
 //! Calls \a f for each manager that a charge of \a b counts against: the members of a composition, else \a b
 /** \a b is never null (the OS threads are counted only for a manager that governs the thread): the null test of
@@ -4834,7 +4871,7 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     result->fs_mgr.priv->enforcement_level.store(getEnforcementLevel(), std::memory_order_release);
     result->fs_mgr.priv->enforcement_level_fixed.store(isEnforcementLevelFixed(), std::memory_order_release);
     // the copy belongs to the same tenant
-    result->fs_mgr.priv->isolation_domain = getIsolationDomain();
+    result->fs_mgr.priv->setNewIsolationDomain(getIsolationDomain());
     // Don't copy interrupt state
 
     return result;
@@ -13639,6 +13676,86 @@ int q_sandbox_pinned_stat(QoreSandboxManager& sm, const char* name, bool follow,
         return fstat(pin.dirfd, &sbuf) ? -1 : 0;
     }
     return fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) ? -1 : 0;
+#endif
+}
+
+int q_sandbox_pinned_has_acl(QoreSandboxManager& sm, const char* name, bool follow, bool& has_acl,
+        ExceptionSink* xsink) {
+    has_acl = false;
+#ifdef _Q_WINDOWS
+    errno = ENOSYS;
+    return -1;
+#elif defined(__linux__)
+    QoreSandboxPinnedPath pin;
+    if (q_sandbox_pin_path(sm, name, QSEC_READ, !follow, pin, xsink, true)) {
+        return -1;
+    }
+    if (pin.alias) {
+        return q_fd_has_acl(pin.dirfd, has_acl);
+    }
+#ifdef O_PATH
+    // reach the pinned entry without following a link and without opening the object
+    // (same pattern as q_fchmodat_nofollow(); avoids side effects on devices and FIFOs)
+    int fd;
+    do {
+        fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    struct stat sbuf;
+    if (fstat(fd, &sbuf)) {
+        return -1;
+    }
+    if (S_ISLNK(sbuf.st_mode)) {
+        if (follow) {
+            // the object was replaced by a link after it was pinned
+            errno = ELOOP;
+            return -1;
+        }
+        // symbolic links cannot hold POSIX ACLs on Linux
+        return 0;
+    }
+    // without procfs /proc/self/fd, refuse rather than race or open the object for reading
+    struct statfs sfs;
+    if (statfs("/proc/self/fd", &sfs) || sfs.f_type != PROC_SUPER_MAGIC) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    char proc_path[64];
+    snprintf(proc_path, sizeof proc_path, "/proc/self/fd/%d", fd);
+    return q_linux_path_xattr_has_acl(proc_path, S_ISDIR(sbuf.st_mode), true, has_acl);
+#else
+    // without O_PATH, refuse rather than race or open the object for reading
+    errno = ENOTSUP;
+    return -1;
+#endif
+#elif defined(__APPLE__)
+    QoreSandboxPinnedPath pin;
+    if (q_sandbox_pin_path(sm, name, QSEC_READ, !follow, pin, xsink, true)) {
+        return -1;
+    }
+    if (pin.alias) {
+        return q_fd_has_acl(pin.dirfd, has_acl);
+    }
+    // O_EVTONLY queries metadata without requiring read permission; O_NONBLOCK prevents blocking on FIFOs
+    // (on macOS O_EVTONLY alone still blocks in fifo_open() until a writer appears); O_NOCTTY avoids acquiring
+    // a controlling terminal; O_NOFOLLOW refuses a link swap when follow is true, O_SYMLINK opens a link itself
+    int flags = O_EVTONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | (follow ? O_NOFOLLOW : O_SYMLINK);
+    int fd;
+    do {
+        fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), flags));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    return q_fd_has_acl(fd, has_acl);
+#else
+    // other platforms: perform the same sandbox-pinned existence check as hstat(), then return false
+    struct stat sbuf;
+    return q_sandbox_pinned_stat(sm, name, follow, sbuf, xsink);
 #endif
 }
 

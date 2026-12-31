@@ -892,15 +892,42 @@ Krb5Util::createImpersonatedClientContext(\"HTTP/backend.example.com@EXAMPLE.COM
     }
 
     private testContextDefaults() {
+        *string saved_krb5_config;
+        bool config_overridden = False;
+        *string tmp_conf;
+        on_exit {
+            if (config_overridden) {
+                if (exists saved_krb5_config) {
+                    setenv("KRB5_CONFIG", saved_krb5_config);
+                } else {
+                    unsetenv("KRB5_CONFIG");
+                }
+            }
+            if (tmp_conf && is_file(tmp_conf)) {
+                unlink(tmp_conf);
+            }
+        }
         Qore::Krb5::Krb5Context ctx();
         string realm;
         try {
             realm = ctx.getDefaultRealm();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "KRB5-REALM-ERROR") {
-                testSkip("no default Kerberos realm configured on this host");
+                # No default realm configured on this host: use a temporary krb5.conf with an invented RFC 2606
+                # .invalid realm and DNS lookups disabled so libkrb5 never contacts any server
+                saved_krb5_config = getenv("KRB5_CONFIG");
+                tmp_conf = sprintf("%s/qore-krb5-defaults-%d-%d.conf", tmp_location(), getpid(), rand() % 1000000);
+                File f();
+                f.open2(tmp_conf, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+                f.write("[libdefaults]\n    default_realm = QORE-TEST.INVALID\n    dns_lookup_realm = false\n    dns_lookup_kdc = false\n");
+                f.close();
+                setenv("KRB5_CONFIG", tmp_conf);
+                config_overridden = True;
+                ctx = new Qore::Krb5::Krb5Context();
+                realm = ctx.getDefaultRealm();
+            } else {
+                rethrow;
             }
-            rethrow;
         }
         assertFalse(realm == "");
         assertFalse(ctx.getDefaultCredentialCacheName() == "");

@@ -34,7 +34,9 @@ public namespace ConnectDataProvider {
     - @ref EVENT_CONNECT_DATAGRAM_ERROR — an error occurred on the datagram channel
 
     Messages supported:
-    - @ref MESSAGE_CONNECT_DATAGRAM_SEND — send a datagram message to the server
+    - @ref MESSAGE_CONNECT_DATAGRAM_SEND — send a datagram message to the server; if too many datagrams wait to be sent
+      on the connection, the message is refused with \c QUIC-DATAGRAM-BUFFER-FULL, and the sender leaves it out; with
+      \c QUIC-STREAM-CLOSED the connection has ended
 
     @par Example
     @code{.py}
@@ -109,7 +111,7 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
         @param env_proof the permission to replace the environment variable references in the locations of the TLS
         files, given by the provider that creates this one; without it, the permission is taken as described for
         @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
-        %ConnectDataProvider 1.8)
+        %ConnectDataProvider 1.9)
     */
     constructor(string service, string method, hash<ConnectDataProviderOptions> opts,
             *AbstractDataProviderType request_type,

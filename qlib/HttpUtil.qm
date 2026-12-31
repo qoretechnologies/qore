@@ -85,6 +85,7 @@ module HttpUtil {
     gives it from \c "headers" and, for a hash built by user code with the fields only at its top level, from there:
 
     @code{.py}
+%requires Mime
 string ct = http_get_field(hdr, "content-type") ?? MimeTypeText;
     @endcode
 

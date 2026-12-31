@@ -6761,11 +6761,11 @@ hash<auto> net_config = sm.getNetworkConfiguration();
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
-assert(sm.restricts());  # binds are still denied: the default enforcement level denies them
+@assert(sm.restricts());  # binds are still denied: the default enforcement level denies them
 sm.setNetworkBindDefaultPolicy(True);
-assert(!sm.restricts());
+@assert(!sm.restricts());
 sm.setMaxThreads(4);
-assert(sm.limitsRestrict() && !sm.networkRestricts());
+@assert(sm.limitsRestrict() && !sm.networkRestricts());
     @endcode
 
     A check that is about outgoing connections only, as the one that the datasource drivers get (the destinations of

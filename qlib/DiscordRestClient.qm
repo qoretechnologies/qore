@@ -81,7 +81,7 @@ module DiscordRestClient {
 %requires DiscordRestClient
 %requires ConnectionProvider
 
-DiscordRestClient rest = get_connection("my-discord-connection");
+DiscordRestClient rest = cast<DiscordRestClient>(get_connection("my-discord-connection").get());
 hash<auto> ans = rest.get("/calendar/users/me/calendarList");
 printf("%Y\n", ans.body);
     @endcode

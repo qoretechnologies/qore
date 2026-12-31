@@ -92,9 +92,9 @@ heap-corrupting read of a garbage pointer in release builds, where `assert` comp
 `AVRO_MAX_NESTING_DEPTH` is 256 and applies to both the schema parser and the datum codec, in all
 builds, regardless of whether a `QoreSandboxManager` is installed.
 
-This differs deliberately from `JSON_MAX_NESTING_DEPTH`, which the `json` module enforces in
-sandbox mode only. In JSON the nesting of the *document* bounds recursion, and a trusted caller
-parsing its own trusted document cannot hurt itself.
+The limit of the `json` module, `JSON_MAX_NESTING_DEPTH`, has the same value for its parsers and
+serializers, but a caller outside a sandbox can raise it with the `max_depth` option, as in JSON
+the nesting of the *document* bounds recursion. The limit here is fixed.
 In Avro a **recursive schema** — a record with a field of its
 own type, which is legal and common (linked lists, trees) — means the *datum* drives recursion
 depth without limit. Sixteen bytes of crafted input can request a hundred thousand levels of

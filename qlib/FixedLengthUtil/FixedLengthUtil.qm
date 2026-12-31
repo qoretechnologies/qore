@@ -315,7 +315,7 @@ module FixedLengthUtil {
     - \c "date_format": the default date format for \c "date" fields (see @ref date_formatting "date formatting" for the value in this case)
     - \c "encoding": the output encoding for strings parsed or returned
     - \c "encoding_errors": for the iterators, what text read that is not valid in its encoding gives, one of the
-      @ref encoding_errors_constants: \c "raise" (the default) raises \c INVALID-ENCODING, \c "latin1" reads the
+      @ref encoding_errors_constants "encoding error constants": \c "raise" (the default) raises \c INVALID-ENCODING, \c "latin1" reads the
       invalid line as \c ISO-8859-1 with its bytes, \c "keep" keeps it in the encoding without a check (a line that
       is not valid then raises \c INVALID-ENCODING when its fields are taken); see @ref encoding_errors
       (@since %FixedLengthUtil 1.7)
@@ -511,7 +511,7 @@ hash<auto> global_options = {
 
 FixedLengthFileIterator i(file, specs, global_options);
 while (i.next()) {
-    operation_with_hash(i.getValue())
+    printf("%y\n", i.getValue());
 }
     @endcode
 

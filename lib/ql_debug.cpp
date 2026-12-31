@@ -151,6 +151,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreRetryableOnce.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreJIT.h"
@@ -10650,6 +10651,39 @@ public:
             ctrl.io_waiting = false;
         }
         return 0;
+    }
+
+    //! Makes a running I/O thread stop and waits until it is held on its way
+    /** @param after_cancel true: held after it canceled the operations that it had; false: while it still accepts
+        commands, which its last drain finds
+
+        @return 0 if the thread is held, -1 if the controller has no running I/O thread with the index
+    */
+    static int quitHeldIoThread(AsyncIoControllerPriv& ctrl, int index, bool after_cancel) {
+        AutoLocker al(ctrl.m);
+        if (index < 0 || index >= static_cast<int>(ctrl.io_threads.size()) || !ctrl.io_threads[index]->tid) {
+            return -1;
+        }
+        AsyncIoControllerPriv::IoThreadContext& t = *ctrl.io_threads[index];
+        (after_cancel ? t.dbg_hold_after_cancel : t.dbg_hold_before_close) = true;
+        AsyncIoControllerPriv::Command cmd;
+        cmd.cmd = AsyncIoControllerPriv::IoCommand::Quit;
+        t.cmdq.push(std::move(cmd));
+        t.notifier->notify();
+        while (!(after_cancel ? t.dbg_held_after_cancel : t.dbg_held_before_close)) {
+            t.dbg_cond.wait(ctrl.m);
+        }
+        return 0;
+    }
+
+    //! Ends the hold of quitHeldIoThread()
+    static void releaseHeldIoThreads(AsyncIoControllerPriv& ctrl) {
+        AutoLocker al(ctrl.m);
+        for (auto& tp : ctrl.io_threads) {
+            tp->dbg_hold_after_cancel = false;
+            tp->dbg_hold_before_close = false;
+            tp->dbg_cond.broadcast();
+        }
     }
 
     //! Returns the index of the I/O thread that the operations on the pollable object are routed to
@@ -21660,7 +21694,7 @@ private:
         const uint64_t op_id = 1;
         const std::string sock_hash = AsyncIoControllerPriv::getSocketHash(sock);
         if (change) {
-            ctrl->updateEventLoopRegistration(t, op_id, *sock_obj, sock_hash, SOCK_POLLIN, false, &xsink);
+            ctrl->updateEventLoopRegistration(t, op_id, *sock_obj, sock_hash, SOCK_POLLIN, false, {}, &xsink);
             UT_ASSERT(c, !xsink, "the listener's descriptor is registered for reading");
             xsink.clear();
         }
@@ -21681,7 +21715,7 @@ private:
             registered_open = is_socket_descriptor();
         });
         ctrl->updateEventLoopRegistration(t, op_id, *sock_obj, sock_hash, change ? (SOCK_POLLIN | SOCK_POLLOUT)
-            : SOCK_POLLIN, false, &xsink);
+            : SOCK_POLLIN, false, {}, &xsink);
         t.loop->dbgSetBeforeRegister(nullptr);
 
         UT_ASSERT(c, hooked, what);
@@ -21693,7 +21727,7 @@ private:
         // the descriptor is held open while it is registered, so its number cannot be given to another connection
         UT_ASSERT(c, is_socket_descriptor(), "the descriptor stays open until it is removed from the event loop");
 
-        ctrl->unregisterFromEventLoop(t, op_id, &xsink);
+        ctrl->unregisterFromEventLoop(t, op_id, {}, &xsink);
         UT_ASSERT(c, !xsink, "the operation is unregistered");
         xsink.clear();
         UT_ASSERT(c, !is_socket_descriptor(), "the descriptor is closed once it has been removed from the event loop");
@@ -21811,7 +21845,7 @@ private:
         }
         const uint64_t op_id = 1;
         const std::string sock_hash = AsyncIoControllerPriv::getSocketHash(p);
-        ctrl->updateEventLoopRegistration(t, op_id, *obj, sock_hash, SOCK_POLLIN, false, &xsink);
+        ctrl->updateEventLoopRegistration(t, op_id, *obj, sock_hash, SOCK_POLLIN, false, {}, &xsink);
         UT_ASSERT(c, !xsink && t.registered_fds.count(sock_hash), "deleted object: the descriptor is registered");
         xsink.clear();
         const int fd = t.registered_fds[sock_hash];
@@ -21821,7 +21855,7 @@ private:
         UT_ASSERT(c, !xsink, "deleted object: the object is deleted");
         xsink.clear();
 
-        ctrl->unregisterFromEventLoop(t, op_id, &xsink);
+        ctrl->unregisterFromEventLoop(t, op_id, {}, &xsink);
         UT_ASSERT(c, !xsink, "deleted object: the operation is unregistered without an exception");
         xsink.clear();
         UT_ASSERT(c, !t.loop->hasRegistration(fd, key), "deleted object: the registration is removed");
@@ -21867,7 +21901,7 @@ private:
         const std::string sock_hash = AsyncIoControllerPriv::getSocketHash(p);
         if (reg != Registration::First) {
             ctrl->updateEventLoopRegistration(t, reg == Registration::Again ? op_id : other_op_id, *obj, sock_hash,
-                SOCK_POLLIN, false, &xsink);
+                SOCK_POLLIN, false, {}, &xsink);
             UT_ASSERT(c, !xsink && t.registered_fds.count(sock_hash), "the open object's descriptor is registered");
             xsink.clear();
             UT_ASSERT(c, t.wake_socket_hashes.empty(), "the operation waiting for the open object is not run again");
@@ -21879,7 +21913,7 @@ private:
 
         // a shared registration changes the registered events
         ctrl->updateEventLoopRegistration(t, op_id, *obj, sock_hash, reg == Registration::Shared ? SOCK_POLLOUT
-            : SOCK_POLLIN, false, &xsink);
+            : SOCK_POLLIN, false, {}, &xsink);
         UT_ASSERT(c, !xsink, "the registration of the closed object raises no exception");
         xsink.clear();
         UT_ASSERT(c, !t.registered_fds.count(sock_hash), "the closed object has no registered descriptor");
@@ -21889,9 +21923,9 @@ private:
         UT_ASSERT(c, t.wake_socket_hashes.count(sock_hash),
             "the operations of an object closed before its registration run again and see the close");
 
-        ctrl->unregisterFromEventLoop(t, op_id, &xsink);
+        ctrl->unregisterFromEventLoop(t, op_id, {}, &xsink);
         if (reg == Registration::Shared) {
-            ctrl->unregisterFromEventLoop(t, other_op_id, &xsink);
+            ctrl->unregisterFromEventLoop(t, other_op_id, {}, &xsink);
         }
         UT_ASSERT(c, !xsink, "the operations are unregistered");
         xsink.clear();
@@ -37344,6 +37378,50 @@ static QoreValue f_dbg_async_io_quit_io_thread(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Debug-only: makes one I/O thread of the global async I/O controller stop and returns when it is held on its way
+/** With @a after_cancel true, the thread is held after it canceled the operations that it had, with @a after_cancel
+    false while it still accepts commands, which its last drain finds.  A test must end the hold with
+    dbg_async_io_release_quit_io_threads(), also when it fails.  DEBUG builds only.
+*/
+static QoreValue f_dbg_async_io_quit_io_thread_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int index = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
+    if (*xsink || !ctl_obj) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(
+        static_cast<AsyncIoControllerPriv*>(ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, xsink)), xsink);
+    if (*xsink || !ctrl) {
+        return QoreValue();
+    }
+    if (AsyncIoCloseTest::quitHeldIoThread(**ctrl, index, get_param_value(params, 1).getAsBool())) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the async I/O controller has no running I/O thread %d",
+            index);
+    }
+    return QoreValue();
+}
+
+//! Debug-only: ends the hold of dbg_async_io_quit_io_thread_held()
+static QoreValue f_dbg_async_io_release_quit_io_threads(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
+    if (*xsink || !ctl_obj) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(
+        static_cast<AsyncIoControllerPriv*>(ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, xsink)), xsink);
+    if (!*xsink && ctrl) {
+        AsyncIoCloseTest::releaseHeldIoThreads(**ctrl);
+    }
+    return QoreValue();
+}
+
+//! Debug-only: returns True if the calling thread is an I/O thread of an async I/O controller
+static QoreValue f_dbg_on_async_io_thread(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_on_async_io_thread();
+}
+
 //! Debug-only: waits until a waitForProcessing() call of the global async I/O controller waits, then queues a Quit
 //! command for its running I/O threads and releases them from dbg_async_io_hold_io_commands() (qore#8962)
 /** The held threads drain the Quit command with the operations that the call waits for, which they admit and then
@@ -38623,6 +38701,66 @@ static QoreValue f_dbg_async_io_hold_io_commands(const QoreListNode* params, Run
         ctrl->dbgHoldIoCommands(get_param_value(params, 0).getAsBool());
     }
     return QoreValue();
+}
+
+//! Debug-only: the next step of an operation on the async I/O thread drops the last reference to a new socket
+/** The socket has the event queue @a queue with @a arg as its argument, which are released with the socket.
+
+    @param op a C++ poll operation (@c SocketPollOperationBase) that has not been submitted yet
+    @param queue the event queue
+    @param arg the argument of the event queue
+    @param close True: the step closes the socket first, so that the queued close has the last reference
+*/
+static QoreValue f_dbg_async_io_drop_socket_in_step(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<SocketPollOperationBase> op(static_cast<SocketPollOperationBase*>(
+        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATIONBASE, xsink)), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Queue> queue(static_cast<Queue*>(
+        get_param_value(params, 1).get<QoreObject>()->getReferencedPrivateData(CID_QUEUE, xsink)), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSocketObject> sock(new QoreSocketObject, xsink);
+    sock->setEventQueue(xsink, queue.release(), get_param_value(params, 2).refSelf(), false);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (!AsyncIoControllerPriv::dbgDropSocketInStep(*op, *sock, get_param_value(params, 3).getAsBool())) {
+        xsink->raiseException("DEBUG-ERROR", "another socket is waiting for its step");
+        return QoreValue();
+    }
+    sock.release();
+    return QoreValue();
+}
+
+//! Debug-only: counts the references to a pollable object that async I/O threads release
+/** @param obj the object, whose releases are counted from now on; it must live until the function is called without
+    it, which ends the count
+    @return without \a obj: a hash with the number of the releases counted (\c "all"), and of those that were made for
+    a submitter whose code a sandbox governs (\c "sandboxed")
+*/
+static QoreValue f_dbg_async_io_watch_releases(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    if (v.getType() == NT_OBJECT) {
+        ReferenceHolder<AbstractPollableIoObjectBase> sock(static_cast<AbstractPollableIoObjectBase*>(
+            v.get<QoreObject>()->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink)), xsink);
+        if (!*xsink) {
+            AsyncIoControllerPriv::dbgWatchReleases(*sock);
+        }
+        return QoreValue();
+    }
+    int64 all;
+    int64 sandboxed;
+    AsyncIoControllerPriv::dbgGetWatchedReleases(all, sandboxed);
+    AsyncIoControllerPriv::dbgWatchReleases(nullptr);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("all", all, xsink);
+    rv->setKeyValue("sandboxed", sandboxed, xsink);
+    return *xsink ? QoreValue() : QoreValue(rv.release());
 }
 
 //! Debug-only: waits until the first I/O thread is held before its command queue; False if the wait timed out
@@ -42484,6 +42622,84 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     return rv.release();
 }
 
+//! Debug-only: returns the number of smart locks in the list of the locks that the calling thread holds (qore#9941)
+static QoreValue f_dbg_held_lock_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(getVLock()->dbgSize());
+}
+
+//! Debug-only: calls \a call while another thread holds the internal mutex of a lock or a queue (qore#9941)
+/** The other thread is inside the mutex that a \c Mutex, an \c RWLock, a \c Gate or a \c Queue holds for a few
+    instructions in each of its methods, until \a call has returned; \a call must not use the object itself, but a child
+    process that it creates with fork() can: the thread does not exist there.  With \a changing, the state behind the
+    mutex is overwritten until then, as a thread that is changing it can leave any part of it half written; the holder of
+    the lock (if it is held, also for reading) is not changed, as such a thread does not touch it.  DEBUG builds only.
+
+    With a \c SandboxManager, the other thread holds the lock under which the isolation domain is set; the domain can be
+    read by \a call, and \a changing has no effect.
+
+    @return the value that \a call returned
+*/
+static QoreValue f_dbg_call_while_internal_lock_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    const bool changing = get_param_value(params, 2).getAsBool();
+    ReferenceHolder<Queue> queue(xsink);
+    ReferenceHolder<AbstractSmartLock> lock(xsink);
+    ReferenceHolder<QoreSandboxManager> manager(xsink);
+    if (obj->getClass(CID_QUEUE)) {
+        queue = static_cast<Queue*>(obj->getReferencedPrivateData(CID_QUEUE, xsink));
+    } else if (obj->getClass(CID_SANDBOXMANAGER)) {
+        manager = static_cast<QoreSandboxManager*>(obj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink));
+    } else {
+        // a Gate has its private data under its own class only
+        lock = static_cast<AbstractSmartLock*>(obj->getReferencedPrivateData(
+            obj->getClass(CID_GATE) ? CID_GATE : CID_ABSTRACTSMARTLOCK, xsink));
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::mutex m;
+    std::condition_variable cv;
+    bool held = false;
+    bool release = false;
+    auto wait = [&]() {
+        std::unique_lock<std::mutex> ul(m);
+        held = true;
+        cv.notify_all();
+        cv.wait(ul, [&] { return release; });
+    };
+    std::thread holder([&]() {
+        if (queue) {
+            qore_queue_private::get(**queue)->dbgHold(changing, wait);
+            return;
+        }
+        if (manager) {
+            QoreSandboxComposition::dbgCallWithDomainLock(**manager, wait);
+            return;
+        }
+        qore_smart_lock_guard al(*lock);
+        QoreDbgHalfChanged state;
+        if (changing) {
+            qore_smart_lock_ops(*lock).dbgHalfChange(state);
+        }
+        wait();
+        state.restore();
+    });
+    {
+        std::unique_lock<std::mutex> ul(m);
+        cv.wait(ul, [&] { return held; });
+    }
+    ValueHolder rv(call->execValue(nullptr, xsink), xsink);
+    {
+        std::lock_guard<std::mutex> lg(m);
+        release = true;
+        cv.notify_all();
+    }
+    holder.join();
+    return *xsink ? QoreValue() : rv.release();
+}
+
 //! Debug-only: creates a child process with fork() while another thread runs an action that is run once
 /** The other thread is inside the action of a QoreRetryableOnce (\a what is \c "once") or holds a QoreForkSafeMutex
     (\c "mutex") when fork() is called; it does not exist in the child, which then runs the action, or takes the lock,
@@ -44437,6 +44653,32 @@ static QoreValue f_dbg_dsp_fail_storage_growth(const QoreListNode* params, Runti
         xsink);
     if (dsp) {
         dsp->dbgFailNextStorageGrowth();
+    }
+    return QoreValue();
+}
+
+static QoreValue f_dbg_dsp_idle_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink), xsink);
+    return dsp ? dsp->dbgIdleInfo() : QoreValue();
+}
+
+static QoreValue f_dbg_dsp_idle_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    int what = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+    int64 arg = get_param_value(params, 2).getAsBigInt();
+    int timeout_ms = static_cast<int>(get_param_value(params, 3).getAsBigInt());
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink), xsink);
+    return dsp ? dsp->dbgIdleWait(what, arg, timeout_ms) : QoreValue();
+}
+
+static QoreValue f_dbg_dsp_idle_ctrl(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    int op = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+    int64 arg = get_param_value(params, 2).getAsBigInt();
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink), xsink);
+    if (dsp) {
+        dsp->dbgIdleCtrl(op, arg);
     }
     return QoreValue();
 }
@@ -48332,6 +48574,7 @@ static size_t ut_aot_read(AotCraft& a, const std::vector<uint8_t>& payload, std:
 
 static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
     AotCraft a;
+    a.w.feature_flags |= QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
     // valid values of every kind that needs no Program, written by the writer: reading and skipping each consume the
     // same bytes, as a value that fails is skipped
     std::vector<std::vector<uint8_t>> valid;
@@ -48508,8 +48751,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             } else {
                 e.intv(5);
             }
-            // varargs flag (old form), no captures, IR of 4 bytes
-            e.u8(0).u16(0).u8(1).u32(4).u32(0);
+            // closure flags with the parse options, no captures, IR of 4 bytes
+            e.u16(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS).i64(0).i64(0).u16(0).u8(1).u32(4).u32(0);
             return e;
         };
         Bytes full = closure(true);
@@ -48555,10 +48798,12 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
 
         // the headers of the batches before the format floor are refused: v56 (AOT5), v57 (AOT6, whose closure
-        // records have no implicit-arguments bit, qore#8613), v58 (AOT7) and v59 (AOT8)
+        // records have no implicit-arguments bit, qore#8613), v58 (AOT7), v59 (AOT8) and v64, whose closure records
+        // have the flags but no parse options: it is refused by its version, before a record is read
         for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION,
-                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION}) {
-            static_assert(QORE_AOT_BATCH_AOT8_VERSION < QORE_AOT_BINARY_MIN_VERSION,
+                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION, QORE_AOT_LOOP_LIST_SOURCE_VERSION}) {
+            static_assert(QORE_AOT_BATCH_AOT8_VERSION < QORE_AOT_BINARY_MIN_VERSION
+                && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BINARY_MIN_VERSION,
                 "the old versions of the case are below the format floor");
             QoreAOTBinaryWriter w_old;
             uint32_t sec_old = w_old.beginSection(QoreAOTSectionType::TYPEDEFS);
@@ -48579,7 +48824,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
                 + " image is refused by the v" + std::to_string(QORE_AOT_BINARY_MIN_VERSION) + " format floor";
             UT_ASSERT(c, w_old.finalize(hdr_old, img_old)
                 && !r_old.open(img_old.data(), static_cast<uint32_t>(img_old.size()), err_old)
-                && err_old.find(expected) != std::string::npos, label.c_str());
+                && err_old.find(expected) != std::string::npos
+                && err_old.find("rebuild the artifact with this version of qcc") != std::string::npos, label.c_str());
         }
 
         // Minimal valid closure IR payload
@@ -48596,6 +48842,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, ir_ok, "AOT closure flags: minimal closure IR serializes");
         const std::vector<uint8_t>& ir_bytes = ir_w.getBuffer();
 
+        // options that this Program does not have, so that a closure cannot get them from it
+        const QoreParseOptions closure_options(static_cast<int64>(1) << 62, static_cast<int64>(1) << 62);
         auto make_v57_closure = [&](uint16_t cflags, uint32_t msg_ref) {
             Bytes e;
             e.u8(static_cast<uint8_t>(AOTExprKind::CLOSURE_CREATE)).u32(flags_ref).u32(empty_ref);
@@ -48609,6 +48857,9 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             if (cflags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
                 e.u32(msg_ref);
             }
+            if (cflags & QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS) {
+                e.i64(closure_options.getLo()).i64(closure_options.getHi());
+            }
             // 0 captures, has_ir=1, ir_size, ir_bytes
             e.u16(0).u8(1).u32(static_cast<uint32_t>(ir_bytes.size()));
             e.b.insert(e.b.end(), ir_bytes.begin(), ir_bytes.end());
@@ -48620,7 +48871,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             uint16_t cflags = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
                 | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
                 | QORE_AOT_CLOSURE_FLAG_DEPRECATED
-                | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+                | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS;
             int64 expected_qcf = QCF_USES_EXTRA_ARGS | QCF_DEPRECATED;
             Bytes pos = make_v57_closure(cflags, dep_msg_ref);
 
@@ -48655,13 +48907,17 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
                 const QoreStringNode* msg = cv->getDeprecationMessage();
                 UT_ASSERT(c, msg && !strcmp(msg->c_str(), "use replacement"),
                     "AOT closure flags: deprecation message preserved");
+                const QoreParseOptions* known = cv->getUniformParseOptions();
+                UT_ASSERT(c, known && *known == closure_options
+                    && cv->UserVariantBase::getParseOptions(QoreParseOptions()) == closure_options,
+                    "AOT closure flags: the closure's parse options are preserved");
             }
             v.discard(nullptr);
         }
 
         // Negative case: plain closure (closure_flags == 0) stays unsynchronized and non-deprecated
         {
-            Bytes neg = make_v57_closure(0, 0);
+            Bytes neg = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, 0);
             const uint8_t* p = neg.b.data();
             const uint8_t* end = p + neg.b.size();
             std::string err;
@@ -48685,7 +48941,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         // The implicit-arguments bit (v58, qore#8613) marks the closure's variant, which keeps it off the call
         // paths that do not set its implicit arguments; a closure without the bit has no mark
         for (bool marked : {true, false}) {
-            Bytes rec = make_v57_closure(marked ? QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS : 0, 0);
+            Bytes rec = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+                | (marked ? QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS : 0), 0);
             const uint8_t* p = rec.b.data();
             const uint8_t* end = p + rec.b.size();
             std::string err;
@@ -48708,11 +48965,66 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             v.discard(nullptr);
         }
 
+        // Options that change inside the closure are the ones of its block, and not known for all of its code
+        {
+            Bytes rec = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY, 0);
+            const uint8_t* p = rec.b.data();
+            const uint8_t* end = p + rec.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            const QoreClosureParseNode* cpn = (v.hasNode() && v.getType() == NT_CLOSURE)
+                ? static_cast<const QoreClosureParseNode*>(v.getInternalNode()) : nullptr;
+            const UserClosureVariant* cv = (cpn && cpn->getFunction())
+                ? static_cast<const UserClosureVariant*>(cpn->getFunction()->first()) : nullptr;
+            UT_ASSERT(c, err.empty() && p == end && cv != nullptr,
+                ("AOT closure flags: parse options closure record decodes cleanly: " + err).c_str());
+            if (cv) {
+                UT_ASSERT(c, !cv->getUniformParseOptions(),
+                    "AOT closure flags: varying parse options are not known for all of the code");
+                UT_ASSERT(c, cv->UserVariantBase::getParseOptions(QoreParseOptions()) == closure_options,
+                    "AOT closure flags: the closure starts with the parse options of its block");
+            }
+            v.discard(nullptr);
+        }
+
+        // An image without closure flags has an older form of the record: a good record of this form is refused there
+        {
+            AotCraft a_old;
+            a_old.w.feature_flags &= ~QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
+            // the same strings in the same order, so that the references of the record are right
+            a_old.ref("");
+            a_old.ref("0,0,0");
+            a_old.ref("use replacement");
+            UT_ASSERT(c, a_old.finish(), "AOT closure flags: the craft image without closure flags opens");
+            Bytes rec = make_v57_closure(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, 0);
+            const uint8_t* p = rec.b.data();
+            const uint8_t* end = p + rec.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_old.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            UT_ASSERT(c, err.find("no closure flags") != std::string::npos && p <= end && !v.hasNode(),
+                ("AOT closure flags: a closure of an image without closure flags is rejected: " + err).c_str());
+            v.discard(nullptr);
+        }
+
+        // Malformed case 0: a record without parse options must fail, for this reason, whatever else it has
+        for (uint16_t cflags : {static_cast<uint16_t>(0), QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY,
+                QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED}) {
+            Bytes bad = make_v57_closure(cflags, 0);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, err.find("no parse options") != std::string::npos && p <= end,
+                ("AOT closure flags: a record without parse options is rejected: " + err).c_str());
+        }
+
         // Malformed case 1: unknown closure_flags bits (0x0040 and 0x8000) must fail
         static_assert(!(QORE_AOT_CLOSURE_FLAG_VALID_MASK & 0x0040) && !(QORE_AOT_CLOSURE_FLAG_VALID_MASK & 0x8000),
             "the bits of the malformed case are unknown");
         for (uint16_t bad_bit : {static_cast<uint16_t>(0x0040), static_cast<uint16_t>(0x8000)}) {
-            Bytes bad = make_v57_closure(bad_bit, 0);
+            Bytes bad = make_v57_closure(bad_bit | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, 0);
             const uint8_t* p = bad.b.data();
             const uint8_t* end = p + bad.b.size();
             std::string err;
@@ -48724,7 +49036,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
 
         // Malformed case 2: HAS_DEPRECATION_MSG without DEPRECATED must fail
         {
-            Bytes bad = make_v57_closure(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG, dep_msg_ref);
+            Bytes bad = make_v57_closure(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS, dep_msg_ref);
             const uint8_t* p = bad.b.data();
             const uint8_t* end = p + bad.b.size();
             std::string err;
@@ -48736,7 +49049,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
 
         // Malformed case 3: out-of-range deprecation message string-table reference must fail
         {
-            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_DEPRECATED | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_DEPRECATED | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+                | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS;
             Bytes bad = make_v57_closure(cflags, 0xFFFFFFFFu);
             const uint8_t* p = bad.b.data();
             const uint8_t* end = p + bad.b.size();
@@ -51060,6 +51374,166 @@ static void ut_quic_send_batch_take_back(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, 0LL, static_cast<long long>(qore_quic_test_undelivered_to(to)),
         "QUIC send take-back: no datagram is waited for after the wait");
 }
+
+//! Debug-only: verifies recvQuicPacket() counts truncated/0-byte datagrams and error text reports socket drops
+static void ut_quic_clock_drop_diagnostics(UnitTestCounters& c) {
+    int rfd = socket(AF_INET, SOCK_DGRAM, 0);
+    int sfd = socket(AF_INET, SOCK_DGRAM, 0);
+    bool counting = qore_quic_test_set_counting(true);
+    ON_BLOCK_EXIT([rfd, sfd, counting] () {
+        if (rfd >= 0) {
+            qore_quic_test_forget_receive_fd(rfd);
+            // sweep the forgotten address entry from quic_test_addr_counts before closing rfd
+            (void)qore_quic_test_describe_undelivered();
+            ::close(rfd);
+        }
+        if (sfd >= 0) {
+            ::close(sfd);
+        }
+        qore_quic_test_set_counting(counting);
+    });
+
+    struct sockaddr_in raddr{};
+    raddr.sin_family = AF_INET;
+    raddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    raddr.sin_port = 0;
+    socklen_t rlen = sizeof(raddr);
+    struct timeval tv = {5, 0};
+    if (rfd < 0 || sfd < 0 || ::bind(rfd, reinterpret_cast<struct sockaddr*>(&raddr), sizeof(raddr))
+            || getsockname(rfd, reinterpret_cast<struct sockaddr*>(&raddr), &rlen)
+            || setsockopt(rfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv))) {
+        UT_ASSERT(c, false, "QUIC drop diagnostics: loopback UDP sockets created");
+        return;
+    }
+    qore_quic_test_note_receive_fd(rfd);
+    const struct sockaddr* to = reinterpret_cast<const struct sockaddr*>(&raddr);
+
+    // 1. Truncated (MSG_TRUNC -> EMSGSIZE) datagram read via recvQuicPacket() is counted as received
+    {
+        QuicPacketBatch b;
+        static const uint8_t payload[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+        b.addPacket(payload, sizeof(payload));
+        UT_ASSERT_EQ(c, 1, sendQuicPacketsBatch(sfd, b, to, rlen),
+            "QUIC drop diagnostics: 16-byte datagram sent for truncation check");
+        uint8_t small_buf[4];
+        struct sockaddr_storage src{};
+        socklen_t srclen = sizeof(src);
+        alignas(alignof(struct cmsghdr)) uint8_t cmsg[QUIC_CMSG_BUF_SIZE];
+        size_t cmsg_len = sizeof(cmsg);
+        errno = 0;
+        ssize_t rc = recvQuicPacket(rfd, small_buf, sizeof(small_buf), 0,
+            reinterpret_cast<struct sockaddr*>(&src), &srclen, cmsg, &cmsg_len);
+        UT_ASSERT(c, rc == -1 && errno == EMSGSIZE,
+            "QUIC drop diagnostics: truncated datagram returns -1 with EMSGSIZE");
+        UT_ASSERT_EQ(c, 0LL, static_cast<long long>(qore_quic_test_undelivered_to(to)),
+            "QUIC drop diagnostics: truncated datagram is counted as received");
+    }
+
+    // 2. 0-byte datagram read via recvQuicPacket() is counted as received
+    {
+        UT_ASSERT(c, qore_quic_test_note_sent(sfd, to, rlen, 1),
+            "QUIC drop diagnostics: 0-byte datagram counted as sent");
+        ssize_t sent = ::sendto(sfd, "", 0, 0, to, rlen);
+        if (sent < 0) {
+            qore_quic_test_take_back_sent(sfd, to, rlen, 1);
+        }
+        UT_ASSERT_EQ(c, static_cast<ssize_t>(0), sent,
+            "QUIC drop diagnostics: 0-byte datagram sent");
+        uint8_t buf[16];
+        struct sockaddr_storage src{};
+        socklen_t srclen = sizeof(src);
+        alignas(alignof(struct cmsghdr)) uint8_t cmsg[QUIC_CMSG_BUF_SIZE];
+        size_t cmsg_len = sizeof(cmsg);
+        ssize_t rc = recvQuicPacket(rfd, buf, sizeof(buf), 0,
+            reinterpret_cast<struct sockaddr*>(&src), &srclen, cmsg, &cmsg_len);
+        UT_ASSERT_EQ(c, static_cast<ssize_t>(0), rc,
+            "QUIC drop diagnostics: 0-byte datagram read");
+        UT_ASSERT_EQ(c, 0LL, static_cast<long long>(qore_quic_test_undelivered_to(to)),
+            "QUIC drop diagnostics: 0-byte datagram is counted as received");
+    }
+
+    // 3. Socket's own kernel drop counter appears in qore_quic_test_describe_undelivered()
+    {
+        int drop_rfd = socket(AF_INET, SOCK_DGRAM, 0);
+        ON_BLOCK_EXIT([drop_rfd] () {
+            if (drop_rfd >= 0) {
+                qore_quic_test_forget_receive_fd(drop_rfd);
+                (void)qore_quic_test_describe_undelivered();
+                ::close(drop_rfd);
+            }
+        });
+        struct sockaddr_in daddr{};
+        daddr.sin_family = AF_INET;
+        daddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        daddr.sin_port = 0;
+        socklen_t dlen = sizeof(daddr);
+        int small_rcvbuf = 4096;
+        if (drop_rfd < 0
+                || setsockopt(drop_rfd, SOL_SOCKET, SO_RCVBUF, &small_rcvbuf, sizeof(small_rcvbuf))
+                || ::bind(drop_rfd, reinterpret_cast<struct sockaddr*>(&daddr), sizeof(daddr))
+                || getsockname(drop_rfd, reinterpret_cast<struct sockaddr*>(&daddr), &dlen)) {
+            UT_ASSERT(c, false, "QUIC drop diagnostics: small-SO_RCVBUF socket created");
+            return;
+        }
+        qore_quic_test_note_receive_fd(drop_rfd);
+        const struct sockaddr* dto = reinterpret_cast<const struct sockaddr*>(&daddr);
+
+        std::vector<uint8_t> pkt(1200, 0x5a);
+        int total_sent = 0;
+        for (int round = 0; round < 8; ++round) {
+            QuicPacketBatch batch;
+            for (int k = 0; k < 16; ++k) {
+                batch.addPacket(pkt.data(), pkt.size());
+            }
+            int n = sendQuicPacketsBatch(sfd, batch, dto, dlen);
+            if (n > 0) {
+                total_sent += n;
+            }
+            if (n < 16) {
+                break;
+            }
+        }
+        UT_ASSERT(c, total_sent > 0, "QUIC drop diagnostics: burst sent to small-buffer loopback socket");
+
+#if defined(__linux__) && defined(SO_MEMINFO)
+        // Drain every datagram that fit in SO_RCVBUF; any kernel-dropped datagrams remain undelivered
+        int total_read = 0;
+        while (true) {
+            uint8_t buf[2048];
+            struct sockaddr_storage src{};
+            socklen_t srclen = sizeof(src);
+            alignas(alignof(struct cmsghdr)) uint8_t cmsg[QUIC_CMSG_BUF_SIZE];
+            size_t cmsg_len = sizeof(cmsg);
+            ssize_t rc = recvQuicPacket(drop_rfd, buf, sizeof(buf), MSG_DONTWAIT,
+                reinterpret_cast<struct sockaddr*>(&src), &srclen, cmsg, &cmsg_len);
+            if (rc < 0) {
+                break;
+            }
+            ++total_read;
+        }
+        int64_t undelivered = qore_quic_test_undelivered_to(dto);
+        UT_ASSERT(c, undelivered > 0 && undelivered == static_cast<int64_t>(total_sent - total_read),
+            "QUIC drop diagnostics: small SO_RCVBUF burst forced at least one real kernel drop");
+        std::string desc = qore_quic_test_describe_undelivered();
+        size_t pos = desc.find(", drops ");
+        int64_t reported_drops = -1;
+        if (pos != std::string::npos) {
+            const char* p = desc.c_str() + pos + 8;
+            char* end = nullptr;
+            unsigned long long parsed = std::strtoull(p, &end, 10);
+            if (end != p) {
+                reported_drops = static_cast<int64_t>(parsed);
+            }
+        }
+        UT_ASSERT(c, reported_drops >= 1 && reported_drops <= undelivered,
+            "QUIC drop diagnostics: error text includes per-socket SO_MEMINFO drop count in [1, undelivered]");
+#else
+        std::string desc = qore_quic_test_describe_undelivered();
+        UT_ASSERT(c, desc.find("drops unavailable") != std::string::npos,
+            "QUIC drop diagnostics: non-Linux error text reports drops unavailable");
+#endif
+    }
+}
 #endif
 
 #ifdef DEBUG
@@ -52117,6 +52591,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     QuicStatelessResetTest::run(c);
     ut_quic_send_batch_paths(c);
     ut_quic_send_batch_take_back(c);
+    ut_quic_clock_drop_diagnostics(c);
     ut_quic_send_keeping_unsent(c);
 #ifndef _Q_WINDOWS
     HappyEyeballsLayeredConnectTest::run(c);
@@ -70612,6 +71087,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_hold_io_commands", f_dbg_async_io_hold_io_commands,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_async_io_drop_socket_in_step", f_dbg_async_io_drop_socket_in_step,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "op",
+        QC_QUEUE->getTypeInfo(), QORE_PARAM_NO_ARG, "queue", autoTypeInfo, QORE_PARAM_NO_ARG, "arg", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "close");
+    qns.addBuiltinVariant("dbg_async_io_watch_releases", f_dbg_async_io_watch_releases, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, objectOrNothingTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_async_io_wait_io_commands_held", f_dbg_async_io_wait_io_commands_held,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_cancel_owner_on_io_thread", f_dbg_async_io_cancel_owner_on_io_thread,
@@ -70755,6 +71236,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_async_io_quit_io_thread", f_dbg_async_io_quit_io_thread,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "index");
+    qns.addBuiltinVariant("dbg_async_io_quit_io_thread_held", f_dbg_async_io_quit_io_thread_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "index",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "after_cancel");
+    qns.addBuiltinVariant("dbg_async_io_release_quit_io_threads", f_dbg_async_io_release_quit_io_threads,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_on_async_io_thread", f_dbg_on_async_io_thread,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_quit_held_after_processing_wait",
         f_dbg_async_io_quit_held_after_processing_wait, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
@@ -70880,6 +71369,20 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_dsp_idle_info", f_dbg_dsp_idle_info,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool");
+    qns.addBuiltinVariant("dbg_dsp_idle_wait", f_dbg_dsp_idle_wait,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 4,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "what",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "arg",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_dsp_idle_ctrl", f_dbg_dsp_idle_ctrl,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "op",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "arg");
     qns.addBuiltinVariant("dbg_hold_program_release_at_thread_exit", f_dbg_hold_program_release_at_thread_exit,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_wait_program_release_held", f_dbg_wait_program_release_held, QCF_NO_FLAGS,
@@ -72057,6 +72560,11 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_parse_start_gate", f_dbg_release_parse_start_gate, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_held_lock_count", f_dbg_held_lock_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_call_while_internal_lock_held", f_dbg_call_while_internal_lock_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo, QORE_PARAM_NO_ARG,
+        "call", boolTypeInfo, QORE_PARAM_NO_ARG, "changing");
     qns.addBuiltinVariant("dbg_fork_while_class_lock_held", f_dbg_fork_while_class_lock_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", objectTypeInfo,
         QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "cname", codeOrNothingTypeInfo,

@@ -4076,8 +4076,20 @@
           "message": "Restituisce la data/ora corrente con precisione di microsecondi"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Restituisce la data/ora corrente con precisione di microsecondi"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Restituisce l’ora corrente, che in un database può coincidere con l’inizio della transazione."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Ora dell’istruzione"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Restituisce l’ora dell’istruzione."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Legge l’orologio a partire dall’inizio dell’istruzione o a ogni valutazione in memoria."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

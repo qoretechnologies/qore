@@ -237,7 +237,7 @@ module EmpathicBuildingDataProvider {
 
     @subsection empathicbuildingdataprovider_v1_9 EmpathicBuildingDataProvider v1.9
     - fixed data provider constructors so the default \c url option no longer replaces the URL of a supplied
-      \c restclient (including clients created by @ref EmpathicBuildingRestConnection::getDataProvider()); explicit
+      \c restclient (including clients created by @ref EmpathicBuildingDataProvider::EmpathicBuildingRestConnection::getDataProvider() "EmpathicBuildingRestConnection::getDataProvider()"); explicit
       \c url overrides still apply, and child providers now also use the default URL when neither \c restclient nor
       \c url is given (<a href="https://github.com/qoretechnologies/qore/issues/10100">issue 10100</a>)
 

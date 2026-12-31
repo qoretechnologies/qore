@@ -33,14 +33,19 @@ public namespace ServerSentEventClient {
 
     @par Example:
     @code{.py}
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
+    }
+}
+
 ServerSentEventClientIo sse({
     "url": "https://example.com/events",
 });
-sse.registerObserver(sub (string event_type, auto data) {
-    if (event_type == EVENT_SSE_DATA) {
-        printf("SSE event: %y\n", data);
-    }
-});
+sse.registerObserver(new EventPrinter());
 sse.connect();
 # ... wait for events ...
 sse.disconnect();
@@ -51,7 +56,7 @@ sse.disconnect();
     - @ref EVENT_SSE_DATA "EVENT_SSE_DATA": raised for each event received; the data is deserialized according to the serialization
       option
     - @ref EVENT_SSE_CLOSED "EVENT_SSE_CLOSED": raised when the event stream ends, including when it is stopped with
-      @ref disconnect()
+      @ref ServerSentEventClient::ServerSentEventClientIo::disconnect() "disconnect()"
 
     @note The event loop runs in a background thread.  Event callbacks are invoked from
     that thread.  This class is thread-safe for connect/disconnect/reconnect calls; the event thread holds the

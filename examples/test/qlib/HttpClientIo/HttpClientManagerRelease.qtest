@@ -1,0 +1,467 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 connections closed when their last holder is released
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a connection manager that its last holder releases closes its idle connections, while a stream or an
+    operation that is still used keeps it.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires Mime
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientManagerReleaseTest
+
+#! Counts down when it is deleted: a member of a manager, deleted after the manager's destructor
+class EndMarker {
+    private {
+        Counter c;
+    }
+
+    constructor(Counter c) {
+        self.c = c;
+    }
+
+    destructor() {
+        c.dec();
+    }
+}
+
+#! A manager whose end can be waited for; its connections stay open for ten minutes if nothing else closes them
+class MarkedManager inherits HttpClientConnectionManager {
+    private {
+        EndMarker marker;
+    }
+
+    constructor(string protocol, Counter ended, *hash<HttpClientConnectionManagerOptions> opts)
+            : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                "protocol": protocol,
+                "accept_all_certs": True,
+                "idle_timeout": 10m,
+            } + opts) {
+        marker = new EndMarker(ended);
+    }
+}
+
+#! A connection that holds the thread that brings the end of its operation
+class HeldConnection inherits Http1ClientConnection {
+    public {
+        #! zero once the end of the operation is there
+        Counter reached(1);
+        #! zero once the end may go on to the manager
+        Counter go_on(1);
+        #! gets the exception of the end, or nothing
+        Queue result();
+    }
+
+    constructor(hash<auto> url_info) : Http1ClientConnection(url_info) {
+    }
+
+    handleCompletion(hash<SocketPollResultInfo> info) {
+        if (info.canceled) {
+            Http1ClientConnection::handleCompletion(info);
+            return;
+        }
+        reached.dec();
+        go_on.waitForZero();
+        try {
+            Http1ClientConnection::handleCompletion(info);
+            result.push({"done": True});
+        } catch (hash<ExceptionInfo> ex) {
+            result.push({"ex": ex});
+        }
+    }
+}
+
+#! A manager that makes held connections
+class HeldManager inherits MarkedManager {
+    public {
+        #! the last connection
+        *HeldConnection made;
+    }
+
+    constructor(Counter ended) : MarkedManager("h1", ended) {
+    }
+
+    private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
+        return made = new HeldConnection(url_info);
+    }
+}
+
+#! A manager whose processing of the end of a connection meets another deleted object
+class FailingManager inherits MarkedManager {
+    constructor(Counter ended) : MarkedManager("h1", ended) {
+    }
+
+    handleConnectionResult(string key, HttpClientConnection conn, hash<SocketPollResultInfo> result) {
+        HttpClientConnectionManager::handleConnectionResult(key, conn, result);
+        throw "OBJECT-ALREADY-DELETED", "another object";
+    }
+}
+
+#! Answers at once, or when the gate is opened
+class GateHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! counts the requests that wait at the gate
+        Counter blocked();
+        #! open when zero
+        Counter gate();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        switch (hdr.path) {
+            case "block":
+                blocked.dec();
+                gate.waitForZero();
+                break;
+            case "move":
+                return makeResponse(307, "", {"Location": "/block"});
+            case "close":
+                return makeResponse(200, "ok", {"Content-Type": MimeTypeText, "Connection": "close"});
+        }
+        return makeResponse(200, "ok:" + body.size(), {"Content-Type": MimeTypeText});
+    }
+}
+
+class HttpClientManagerReleaseTest inherits QUnit::Test {
+    private {
+        #! the time after which a wait has failed, less than the idle time of the connections
+        const GuardMs = 60000;
+        #! protocol -> the option of the managers
+        const Protocols = ("h1", "h2", "h3");
+
+        HttpServer server;
+        GateHandler handler;
+        #! protocol -> URL
+        hash<string, string> urls;
+    }
+
+    constructor() : Test("HttpClient connection manager release test", "1.0", \ARGV) {
+        addTestCase("a released manager closes its idle connections", \idleTest());
+        addTestCase("many released managers", \manyTest());
+        addTestCase("a stream keeps the manager until its response is read", \streamTest());
+        addTestCase("an upload keeps the manager", \uploadTest());
+        addTestCase("the other stream of a connection goes on", \twoStreamsTest());
+        addTestCase("an asynchronous request keeps the manager", \asyncTest());
+        addTestCase("a request operation keeps the manager over a redirect", \operationTest());
+        addTestCase("the last stream is released on a callback worker", \workerTest());
+        addTestCase("a connection ends while its manager is being deleted", \endDuringDeletionTest());
+        addTestCase("a connection whose manager is gone", \noManagerTest());
+        addTestCase("an error of the manager's own work", \managerErrorTest());
+        addTestCase("a manager that is held", \heldManagerTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        handler = new GateHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("gate", handler);
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(TestCertificates::KeyPem);
+        urls = {
+            "h1": "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+                "service": 0}).port,
+            "h2": "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+                "service": 0, "cert": cert, "key": key, "http_version": "2.0", "enable_h3": False}).port,
+        };
+        try {
+            urls.h3 = "https://127.0.0.1:" + server.addQuicListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+                "cert": cert, "key": key}).port;
+        } catch (hash<ExceptionInfo> ex) {
+            if (get_feature_list().contains("HTTP3")) {
+                rethrow;
+            }
+        }
+        server.waitForAsyncIo();
+    }
+
+    tearDown() {
+        while (handler.gate.getCount()) {
+            handler.gate.dec();
+        }
+        server.stop();
+        delete server;
+    }
+
+    #! Runs a check for each protocol that the server has
+    private eachProtocol(code<nothing(string, string)> check) {
+        map check($1, urls{$1}), Protocols, urls{$1};
+    }
+
+    #! Checks that the manager ends
+    private assertEnds(Counter ended, string label) {
+        assertEq(0, ended.waitForZero(GuardMs), label + ": the manager is deleted");
+    }
+
+    private idleTest() {
+        eachProtocol(sub (string protocol, string url) {
+            Counter ended(1);
+            *MarkedManager mgr = new MarkedManager(protocol, ended);
+            *HttpClientStreamHandle stream = mgr.acquireStream(url);
+            assertEq(200, stream.request("GET", "/fast").status_code, protocol);
+            HttpClientConnection conn = stream.getConnection();
+            remove stream;
+            assertEq(HttpClientConnectionState::Ready, conn.getConnectionState(), protocol + ": in the pool");
+            remove mgr;
+            assertEnds(ended, protocol);
+            # the destructor closes the connections, so they are closed once the manager is gone
+            assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(), protocol + ": closed");
+        });
+        # the default protocol, and the request methods of the manager
+        Counter ended(1);
+        *MarkedManager mgr = new MarkedManager("auto", ended);
+        assertEq(200, mgr.request(urls.h1, "GET", "/fast").status_code);
+        assertEq(200, mgr.request(urls.h2, "GET", "/fast").status_code);
+        remove mgr;
+        assertEnds(ended, "auto");
+    }
+
+    private manyTest() {
+        Counter ended(40);
+        for (int i = 0; i < 40; ++i) {
+            MarkedManager mgr("h1", ended);
+            mgr.request(urls.h1, "GET", "/fast");
+        }
+        assertEnds(ended, "40 managers");
+    }
+
+    private streamTest() {
+        eachProtocol(sub (string protocol, string url) {
+            Counter ended(1);
+            *MarkedManager mgr = new MarkedManager(protocol, ended);
+            handler.blocked.inc();
+            handler.gate.inc();
+            *HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/block");
+            assertEq(0, handler.blocked.waitForZero(GuardMs), "the request is there");
+            remove mgr;
+            assertEq(1, ended.getCount(), protocol + ": the stream holds the manager");
+            handler.gate.dec();
+            string body;
+            while (True) {
+                auto data = stream.readData(GuardMs);
+                if (data.typeCode() == NT_BINARY) {
+                    body += data.toString();
+                } else if (data.end_stream) {
+                    break;
+                } else if (data.body) {
+                    body += data.body;
+                }
+            }
+            assertEq("ok:0", body, protocol);
+            assertEq(200, stream.getResponse().status_code, protocol);
+            assertEq(1, ended.getCount(), protocol + ": also after its end");
+            remove stream;
+            assertEnds(ended, protocol);
+        });
+    }
+
+    private uploadTest() {
+        eachProtocol(sub (string protocol, string url) {
+            Counter ended(1);
+            *MarkedManager mgr = new MarkedManager(protocol, ended);
+            *HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "POST", "/fast",
+                {"Content-Type": MimeTypeOctetStream}, True);
+            stream.sendData(binary("one"));
+            remove mgr;
+            stream.sendData(binary("three"));
+            stream.sendData(binary(), True);
+            while (!stream.isDone()) {
+                stream.readData(GuardMs);
+            }
+            assertEq(200, stream.getResponse().status_code, protocol);
+            assertEq(1, ended.getCount(), protocol);
+            remove stream;
+            assertEnds(ended, protocol);
+        });
+    }
+
+    private twoStreamsTest() {
+        Counter ended(1);
+        *MarkedManager mgr = new MarkedManager("h2", ended);
+        # the connection is there before the two requests, so both use it
+        assertEq(200, mgr.request(urls.h2, "GET", "/fast").status_code);
+        *hash<auto> first = mgr.submitRequestAsync(urls.h2, "GET", "/fast");
+        handler.blocked.inc();
+        handler.gate.inc();
+        *hash<auto> second = mgr.submitRequestAsync(urls.h2, "GET", "/block");
+        assertEq(0, handler.blocked.waitForZero(GuardMs), "the request is there");
+        assertTrue(first.stream.getConnection() === second.stream.getConnection(), "one connection");
+        remove mgr;
+        assertEq(200, first.future.get(60s).status_code);
+        remove first;
+        assertEq(1, ended.getCount(), "the second stream holds the manager");
+        handler.gate.dec();
+        assertEq("ok:0", second.future.get(60s).body);
+        remove second;
+        assertEnds(ended, "h2");
+    }
+
+    private asyncTest() {
+        eachProtocol(sub (string protocol, string url) {
+            Counter ended(1);
+            *MarkedManager mgr = new MarkedManager(protocol, ended);
+            handler.blocked.inc();
+            handler.gate.inc();
+            *hash<auto> req = mgr.submitRequestAsync(url, "GET", "/block");
+            assertEq(0, handler.blocked.waitForZero(GuardMs), "the request is there");
+            remove mgr;
+            handler.gate.dec();
+            assertEq("ok:0", req.future.get(60s).body, protocol);
+            assertEq(1, ended.getCount(), protocol);
+            remove req;
+            assertEnds(ended, protocol);
+        });
+    }
+
+    private operationTest() {
+        eachProtocol(sub (string protocol, string url) {
+            Counter ended(1);
+            *MarkedManager mgr = new MarkedManager(protocol, ended);
+            handler.blocked.inc();
+            handler.gate.inc();
+            *HttpCancellableFuture future = new HttpClientRequestPollOperation(mgr, url, "GET", NOTHING, NOTHING,
+                <HttpClientRequestPollOptions>{"path": "/move"}).startAsync();
+            remove mgr;
+            # the request that follows the redirect is there
+            assertEq(0, handler.blocked.waitForZero(GuardMs), "the request is there");
+            assertEq(1, ended.getCount(), protocol);
+            handler.gate.dec();
+            hash<auto> resp = future.get(60s);
+            assertEq((200, "ok:0"), (resp.status_code, resp.body), protocol);
+            remove future;
+            assertEnds(ended, protocol);
+        });
+    }
+
+    private workerTest() {
+        eachProtocol(sub (string protocol, string url) {
+            Counter ended(1);
+            hash<auto> box;
+            {
+                MarkedManager mgr(protocol, ended);
+                box.stream = mgr.acquireStream(url);
+            }
+            assertEq(200, box.stream.request("GET", "/fast").status_code, protocol);
+            Queue q();
+            AsyncIoController::addTimerDelay(1ms, sub () {
+                on_exit q.push(AsyncIoController::onCallbackWorker());
+                remove box.stream;
+            });
+            assertTrue(q.get(GuardMs), protocol + ": released on a callback worker");
+            assertEnds(ended, protocol);
+        });
+    }
+
+    private endDuringDeletionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbgSetAsyncRaceStepHook())");
+        }
+        Counter ended(1);
+        *HeldManager mgr = new HeldManager(ended);
+        # the server closes the connection after the response, and the end of the connection's operation is held
+        assertEq(200, mgr.request(urls.h1, "GET", "/close").status_code);
+        HeldConnection conn = mgr.made;
+        bool released;
+        on_exit if (!released) { conn.go_on.dec(); }
+        assertEq(0, conn.reached.waitForZero(GuardMs), "the operation ended");
+
+        # the end goes on once the manager's destructor runs; the destructor then waits for it
+        int destroying_tid;
+        *hash<auto> result;
+        call_static_method("HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", sub (string key, string point) {
+            if (point == "closing" && !released) {
+                destroying_tid = gettid();
+                released = True;
+                conn.go_on.dec();
+                # the end is processed while the destructor is here
+                result = conn.result.get(GuardMs);
+            }
+        });
+        on_exit call_static_method("HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", NOTHING);
+        remove mgr;
+        assertEnds(ended, "held");
+        assertEq(gettid(), destroying_tid, "the destructor was running");
+        assertEq({"done": True}, result, "the end was processed without an exception");
+        assertEq(HttpClientConnectionState::Closed, conn.getConnectionState());
+        assertEq("its connection manager was deleted", conn.getCloseReason());
+    }
+
+    private noManagerTest() {
+        Counter ended(1);
+        HttpClientConnection conn;
+        {
+            MarkedManager mgr("h1", ended);
+            HttpClientStreamHandle stream = mgr.acquireStream(urls.h1);
+            assertEq(200, stream.request("GET", "/fast").status_code);
+            conn = stream.getConnection();
+        }
+        assertEnds(ended, "gone");
+        string reason = conn.getCloseReason();
+        # neither the end of an operation nor another close needs the manager, and the first reason stays
+        conn.handleCompletion(<SocketPollResultInfo>{"canceled": True});
+        conn.handleCompletion(<SocketPollResultInfo>{"canceled": False});
+        conn.close();
+        assertEq(reason, conn.getCloseReason());
+        assertEq(HttpClientConnectionState::Closed, conn.getConnectionState());
+    }
+
+    #! An error of a manager that is there is raised, also if it is that of a deleted object
+    private managerErrorTest() {
+        Counter ended(1);
+        *FailingManager mgr = new FailingManager(ended);
+        *HttpClientStreamHandle stream = mgr.acquireStream(urls.h1);
+        assertEq(200, stream.request("GET", "/fast").status_code);
+        HttpClientConnection conn = stream.getConnection();
+        assertThrows("OBJECT-ALREADY-DELETED", "another object", \conn.handleCompletion(),
+            <SocketPollResultInfo>{"canceled": True});
+        assertEq(HttpClientConnectionState::Ready, conn.getConnectionState(), "the connection is still used");
+        assertEq(200, mgr.request(urls.h1, "GET", "/fast").status_code);
+        remove stream;
+        remove mgr;
+        assertEnds(ended, "error");
+    }
+
+    private heldManagerTest() {
+        eachProtocol(sub (string protocol, string url) {
+            Counter ended(1);
+            *MarkedManager mgr = new MarkedManager(protocol, ended);
+            *HttpClientStreamHandle stream = mgr.acquireStream(url);
+            assertEq(200, stream.request("GET", "/fast").status_code, protocol);
+            int id = stream.getConnection().getConnectionId();
+            remove stream;
+            stream = mgr.acquireStream(url);
+            assertEq(id, stream.getConnection().getConnectionId(), protocol + ": the idle connection is used again");
+            assertEq(200, stream.request("GET", "/fast").status_code, protocol);
+            assertEq(1, ended.getCount(), protocol);
+            remove stream;
+            remove mgr;
+            assertEnds(ended, protocol);
+        });
+    }
+}

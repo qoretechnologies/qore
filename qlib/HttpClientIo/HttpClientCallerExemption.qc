@@ -180,6 +180,16 @@ class HttpClientIoSocketAccess {
         stream.markReservationHeld(token);
     }
 
+    #! Records that the connection manager processes the result of the operation of a connection
+    static setManagerHasResult(HttpClientConnection conn) {
+        conn.setManagerHasResultFor(token);
+    }
+
+    #! Lets a new stream hold the connection manager that made it
+    static setManager(HttpClientStreamHandle stream, HttpClientConnectionManager manager) {
+        stream.setManager(token, manager);
+    }
+
     #! Sets if the connection of a new stream must have TLS, as the URL of its request says
     static setTlsRequired(HttpClientStreamHandle stream, bool required) {
         stream.setTlsRequired(token, required);

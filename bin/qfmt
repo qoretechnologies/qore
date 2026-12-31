@@ -105,7 +105,7 @@ class QfmtApp {
             return;
         }
 
-        sort(entries);
+        entries = sort(entries);
         foreach string entry in (entries) {
             bool match = False;
             foreach string ext in (extensions) {

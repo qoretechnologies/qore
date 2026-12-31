@@ -29,7 +29,7 @@
 %requires Util >= 3.13
 %requires Logger >= 1.12
 %requires DataProvider >= 3.3
-%requires HttpClientIo >= 1.55
+%requires HttpClientIo >= 1.56
 %requires HttpClientStreamingIo >= 1.14
 %requires AsyncSocketIo >= 3.10
 # masks the request and response data in the log
@@ -154,7 +154,7 @@ module McpClient {
     McpClient client("https://server:8080/mcp");
 
     # Initialize connection
-    hash<auto> server_info = client.initialize({
+    hash<auto> server_info = client.initialize(<McpClientInfo>{
         "name": "MyApp",
         "version": "1.0",
     });
@@ -178,7 +178,7 @@ module McpClient {
     @par SSE Notification Listener Example
     @code{.py}
     McpClient client("https://server:8080/mcp");
-    client.initialize({"name": "MyApp", "version": "1.0"});
+    client.initialize(<McpClientInfo>{"name": "MyApp", "version": "1.0"});
 
     # Register callbacks for server notifications
     client.setCallback("onToolsChanged", sub () { printf("Tools changed!\n"); });

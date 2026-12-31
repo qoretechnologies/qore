@@ -31,6 +31,8 @@
 #include <qore/Qore.h>
 #include <qore/AutoVLock.h>
 #include <qore/intern/QoreLibIntern.h>
+#include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/VLock.h"
 #ifdef DEBUG
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
@@ -39,6 +41,7 @@
 
 #include <cassert>
 #include <cerrno>
+#include <limits>
 #include <new>
 #include <string>
 #include <vector>
@@ -291,6 +294,18 @@ VLock::VLock(int tid) : waiting_on(nullptr), tid(tid) {
 
 }
 
+// its TID is not one of a thread
+VLock::VLock(UnknownHolder) : waiting_on(nullptr), tid(std::numeric_limits<int>::max()), fork_generation(NoGeneration) {
+}
+
+// never destroyed: a lock can refer to it for as long as it exists.  Not a static object of the function, whose
+// initialization another thread could have been making at the moment of fork()
+static QoreNeverDestroyed<VLock> qore_unknown_lock_holder{VLock::UnknownHolder()};
+
+VLock* VLock::unknownHolder() {
+    return &qore_unknown_lock_holder.value;
+}
+
 int VLock::condWait(QoreCondition& cond, AbstractSmartLock* asl, int64 timeout_ms) {
     if (!cancel_op) {
         return timeout_ms ? cond.wait2(&asl->asl_lock, timeout_ms) : cond.wait(&asl->asl_lock);
@@ -313,6 +328,12 @@ int VLock::waitIntern(QoreCondition& cond, AbstractSmartLock* asl, ExceptionSink
 }
 
 int VLock::raiseVanished(const AbstractSmartLock* asl, const VLock* holder, ExceptionSink* xsink) const {
+    if (holder->isUnknownHolder()) {
+        xsink->raiseException("LOCK-ERROR", "TID %d cannot use the %s object: another thread was changing it when this "
+            "process was created with fork(), so the threads that hold it are not known, and it is never released",
+            tid, asl->getName());
+        return -1;
+    }
     xsink->raiseException("LOCK-ERROR", "TID %d cannot acquire the %s object: it was held by TID %d when this process "
         "was created with fork(); this thread does not exist in this process and can never release it", tid,
         asl->getName(), holder->tid);

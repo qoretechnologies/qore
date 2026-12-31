@@ -1961,7 +1961,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
         @param type the schema-derived type of the field, or of its elements
         @param choices the values the overlay offers: raw values or
-        @ref DataProvider::AllowedValueInfo "AllowedValueInfo" records, as for @ref DataProvider::AbstractDataField::setAllowedValues()
+        @ref Util::AllowedValueInfo "AllowedValueInfo" records, as for @ref DataProvider::AbstractDataField::setAllowedValues()
         "AbstractDataField::setAllowedValues()"
         @param key the overlay key that offers them
 

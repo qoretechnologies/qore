@@ -1,0 +1,670 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - POSIX/extended ACL detection on paths, directories, symbolic links, open files, and under sandbox policy
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class HasAclTest
+
+class HasAclTest inherits QUnit::Test {
+    private {
+        string dir;
+        bool acl_tool_ok = False;
+        string acl_skip_reason = "";
+    }
+
+    constructor() : QUnit::Test("has_acl", "1.0", \ARGV) {
+        addTestCase("regular file without ACL", \plainFileTest());
+        addTestCase("regular file with ACL and removal", \fileWithAclTest());
+        addTestCase("directory with access ACL and default ACL", \directoryAclTest());
+        addTestCase("symbolic links follow and no-follow", \symlinkAclTest());
+        addTestCase("open ReadOnlyFile and File hasAcl()", \openFileTest());
+        addTestCase("mode 0000 file and FIFO without opening", \modeZeroAndFifoTest());
+        addTestCase("error handling: missing, NUL, ENOTDIR, non-UTF8, parse option", \errorTest());
+        addTestCase("sandbox policy matches hstat() and protects pinned paths", \sandboxTest());
+        addTestCase("sandbox TOCTOU symlink swap is rejected", \sandboxSwapTest());
+        addTestCase("sandbox descriptor alias (/dev/fd/<n>)", \sandboxDescriptorAliasTest());
+        addTestCase("named arguments", \namedArgsTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = sprintf("%s/qore-has-acl-%d-%d", tmp_location(), getpid(), clock_getmicros());
+        mkdir_ex(dir, 0700, True);
+        probeAclTool();
+    }
+
+    globalTearDown() {
+        if (dir) {
+            removeTree(dir);
+        }
+    }
+
+    private removeTree(string path) {
+        if (!exists hlstat(path)) {
+            return;
+        }
+        hash<StatInfo> st = hlstat(path);
+        if (st.type == "DIRECTORY") {
+            chmod(path, 0700);
+            Dir d();
+            d.chdir(path);
+            foreach string entry in (d.list()) {
+                removeTree(path + DirSep + entry);
+            }
+            rmdir(path);
+        } else {
+            if (st.type == "REGULAR") {
+                chmod(path, 0600);
+            }
+            unlink(path);
+        }
+    }
+
+    private string makeFile(string name, string content = "data") {
+        string p = dir + DirSep + name;
+        File f();
+        f.open2(p, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(content);
+        f.close();
+        return p;
+    }
+
+    private int runCmd(string cmd) {
+        return system(cmd + " >/dev/null 2>&1");
+    }
+
+    private string shQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    private probeAclTool() {
+        if (PlatformOS == "Linux") {
+            if (runCmd("command -v setfacl") != 0) {
+                acl_skip_reason = "setfacl is not installed on this host";
+                return;
+            }
+            string probe = makeFile("acl-probe");
+            on_exit unlink(probe);
+            string uid = string(getuid());
+            int rc = runCmd(sprintf("setfacl -m u:%s:r-- %s", uid, shQuote(probe)));
+            if (rc != 0) {
+                acl_skip_reason = sprintf("filesystem at %s does not support POSIX ACLs via setfacl (rc=%d)", dir, rc);
+                return;
+            }
+            acl_tool_ok = True;
+        } else if (PlatformOS == "Darwin") {
+            string probe = makeFile("acl-probe");
+            on_exit unlink(probe);
+            int rc = runCmd(sprintf("chmod +a 'everyone allow read' %s", shQuote(probe)));
+            if (rc != 0) {
+                acl_skip_reason = sprintf("filesystem at %s does not support macOS ACLs via chmod +a (rc=%d)", dir, rc);
+                return;
+            }
+            acl_tool_ok = True;
+        } else {
+            acl_skip_reason = sprintf("ACL inspection is not supported on platform %s", PlatformOS);
+        }
+    }
+
+    private bool addAccessAcl(string path) {
+        if (PlatformOS == "Linux") {
+            return runCmd(sprintf("setfacl -m u:%d:r-- %s", getuid(), shQuote(path))) == 0;
+        }
+        if (PlatformOS == "Darwin") {
+            return runCmd(sprintf("chmod +a 'everyone allow read' %s", shQuote(path))) == 0;
+        }
+        return False;
+    }
+
+    private bool removeAllAcls(string path) {
+        if (PlatformOS == "Linux") {
+            return runCmd(sprintf("setfacl -b %s", shQuote(path))) == 0;
+        }
+        if (PlatformOS == "Darwin") {
+            return runCmd(sprintf("chmod -N %s", shQuote(path))) == 0;
+        }
+        return False;
+    }
+
+    private bool addDefaultDirAcl(string path) {
+        if (PlatformOS == "Linux") {
+            return runCmd(sprintf("setfacl -d -m u:%d:r-- %s", getuid(), shQuote(path))) == 0;
+        }
+        return False;
+    }
+
+    private bool removeDefaultDirAcl(string path) {
+        if (PlatformOS == "Linux") {
+            return runCmd(sprintf("setfacl -k %s", shQuote(path))) == 0;
+        }
+        return False;
+    }
+
+    plainFileTest() {
+        string p = makeFile("plain.txt");
+        assertFalse(has_acl(p));
+        assertFalse(has_acl(p, True));
+        assertFalse(has_acl(p, False));
+    }
+
+    fileWithAclTest() {
+        if (!acl_tool_ok) {
+            testSkip(acl_skip_reason);
+        }
+        string p = makeFile("with-acl.txt");
+        assertFalse(has_acl(p));
+        assertTrue(addAccessAcl(p), "setfacl/chmod +a succeeded");
+        assertTrue(has_acl(p));
+        assertTrue(has_acl(p, True));
+        assertTrue(has_acl(p, False));
+
+        assertTrue(removeAllAcls(p), "ACL removal succeeded");
+        assertFalse(has_acl(p));
+        assertFalse(has_acl(p, False));
+    }
+
+    directoryAclTest() {
+        string subdir = dir + DirSep + "sub-dir";
+        mkdir_ex(subdir, 0700);
+        assertFalse(has_acl(subdir));
+        assertFalse(has_acl(subdir, False));
+
+        if (!acl_tool_ok) {
+            testSkip(acl_skip_reason);
+        }
+
+        assertTrue(addAccessAcl(subdir), "access ACL on directory succeeded");
+        assertTrue(has_acl(subdir));
+        assertTrue(removeAllAcls(subdir));
+        assertFalse(has_acl(subdir));
+
+        if (PlatformOS == "Linux") {
+            assertTrue(addDefaultDirAcl(subdir), "default ACL on directory succeeded");
+            assertTrue(has_acl(subdir), "directory default ACL counts as True on Linux");
+            assertTrue(has_acl(subdir, False), "directory default ACL counts as True with follow_symlinks=False");
+            {
+                ReadOnlyFile dro(subdir);
+                assertTrue(dro.hasAcl(), "ReadOnlyFile::hasAcl() on open directory detects default ACL");
+            }
+            assertTrue(removeDefaultDirAcl(subdir));
+            assertFalse(has_acl(subdir), "removing default ACL returns False");
+            {
+                ReadOnlyFile dro(subdir);
+                assertFalse(dro.hasAcl(), "ReadOnlyFile::hasAcl() on open directory returns False after removal");
+            }
+
+            # minimal 3-entry default ACL (base tags only) still counts as True for a directory
+            assertEq(0, runCmd(sprintf("setfacl -d -m u::rwx,g::rx,o::rx %s", shQuote(subdir))));
+            assertTrue(has_acl(subdir), "minimal 3-entry default ACL on directory counts as True");
+            assertTrue(removeDefaultDirAcl(subdir));
+            assertFalse(has_acl(subdir));
+        }
+    }
+
+    symlinkAclTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("Windows");
+        }
+        string plain = makeFile("sym-plain.txt");
+        string link_plain = dir + DirSep + "link-plain";
+        symlink(plain, link_plain);
+        assertFalse(has_acl(link_plain));
+        assertFalse(has_acl(link_plain, True));
+        assertFalse(has_acl(link_plain, False));
+
+        string dangling = dir + DirSep + "link-dangling";
+        symlink(dir + DirSep + "does-not-exist", dangling);
+        try {
+            has_acl(dangling);
+            fail("expected FILE-ACL-ERROR for dangling symlink when following links");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq(ENOENT, ex.arg);
+        }
+        assertFalse(has_acl(dangling, False), "dangling symlink with follow_symlinks=False checks the link itself");
+
+        if (!acl_tool_ok) {
+            testSkip(acl_skip_reason);
+        }
+        string target = makeFile("sym-target.txt");
+        assertTrue(addAccessAcl(target));
+        string link_acl = dir + DirSep + "link-acl";
+        symlink(target, link_acl);
+        assertTrue(has_acl(link_acl), "following symlink sees target ACL");
+        assertTrue(has_acl(link_acl, True));
+        if (PlatformOS == "Linux") {
+            assertFalse(has_acl(link_acl, False), "not following symlink on Linux returns False");
+        }
+    }
+
+    openFileTest() {
+        File f_closed();
+        assertThrows("FILE-READ-ERROR", \f_closed.hasAcl());
+
+        string p = makeFile("open-test.txt", "hello");
+        {
+            ReadOnlyFile ro(p);
+            assertFalse(ro.hasAcl());
+            ro.close();
+            assertThrows("FILE-READ-ERROR", \ro.hasAcl());
+        }
+        {
+            File fw();
+            fw.open2(p, O_WRONLY);
+            assertFalse(fw.hasAcl(), "write-only File::hasAcl() works on open fd");
+            fw.close();
+        }
+
+        # %no-terminal-io forbids ReadOnlyFile::hasAcl() on stdin just like ReadOnlyFile::hstat()
+        {
+            Program prog(PO_MODERN | PO_NO_TERMINAL_IO);
+            prog.parse("bool sub t() { return stdin.hasAcl(); }", "no-term-io-has-acl");
+            assertThrows("ILLEGAL-EXPRESSION", sub () { prog.callFunction("t"); });
+        }
+
+        if (!acl_tool_ok) {
+            testSkip(acl_skip_reason);
+        }
+        assertTrue(addAccessAcl(p));
+        {
+            ReadOnlyFile ro(p);
+            assertTrue(ro.hasAcl(), "ReadOnlyFile::hasAcl() detects ACL on open fd");
+            File f();
+            f.open2(p, O_RDONLY);
+            assertTrue(f.hasAcl(), "File::hasAcl() inherits ReadOnlyFile::hasAcl() and detects ACL");
+            assertTrue(removeAllAcls(p));
+            assertFalse(ro.hasAcl(), "ReadOnlyFile::hasAcl() reflects live removal on open fd");
+            assertFalse(f.hasAcl(), "File::hasAcl() reflects live removal on open fd");
+        }
+    }
+
+    modeZeroAndFifoTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("Windows");
+        }
+        string fifo = dir + DirSep + "test-fifo";
+        assertEq(0, mkfifo(fifo, 0600));
+        assertFalse(has_acl(fifo), "has_acl() on FIFO does not block");
+
+        string zero = makeFile("mode-zero.txt");
+        on_exit chmod(zero, 0600);
+        if (acl_tool_ok) {
+            assertTrue(addAccessAcl(fifo));
+            assertTrue(has_acl(fifo), "has_acl() detects ACL on FIFO without blocking");
+            assertTrue(addAccessAcl(zero));
+        }
+        assertEq(0, chmod(zero, 0));
+        if (acl_tool_ok) {
+            assertTrue(has_acl(zero), "has_acl() works on mode 0000 file");
+        } else {
+            assertFalse(has_acl(zero), "has_acl() works on mode 0000 file without ACL");
+        }
+    }
+
+    errorTest() {
+        string missing = dir + DirSep + "missing-file";
+        try {
+            has_acl(missing);
+            fail("expected FILE-ACL-ERROR for missing file");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq(ENOENT, ex.arg);
+        }
+
+        try {
+            has_acl("");
+            fail("expected FILE-ACL-ERROR for empty path");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq(ENOENT, ex.arg);
+        }
+
+        try {
+            has_acl(dir + DirSep + "bad\0name");
+            fail("expected FILE-ACL-ERROR for NUL byte in path");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq(EINVAL, ex.arg);
+        }
+
+        string reg = makeFile("not-a-dir");
+        try {
+            has_acl(reg + DirSep + "child");
+            fail("expected FILE-ACL-ERROR for ENOTDIR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq(ENOTDIR, ex.arg);
+        }
+
+        # invalid UTF-8 bytes in path must yield a valid UTF-8 error message with escaped bytes
+        string bad_utf8 = dir + DirSep + binary_to_string(<fffe>, "UTF-8");
+        try {
+            has_acl(bad_utf8);
+            fail("expected FILE-ACL-ERROR for missing invalid UTF-8 path");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq("UTF-8", ex.desc.encoding());
+            # length() validates UTF-8 character sequences and throws INVALID-ENCODING on raw invalid bytes
+            assertTrue(ex.desc.length() > 0);
+            assertTrue(ex.desc.find("\\xff\\xfe") >= 0, "invalid UTF-8 bytes are escaped in error description");
+        }
+
+        # non-UTF-8 encoding (ISO-8859-1) is converted to the default encoding in the error description
+        string latin1_path = convert_encoding(dir + DirSep, "ISO-8859-1") + binary_to_string(<636166e9>, "ISO-8859-1");
+        assertEq("ISO-8859-1", latin1_path.encoding(), "input path must remain ISO-8859-1 before has_acl()");
+        try {
+            has_acl(latin1_path);
+            fail("expected FILE-ACL-ERROR for missing ISO-8859-1 path");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq("UTF-8", ex.desc.encoding());
+            assertTrue(ex.desc.length() > 0);
+            assertTrue(ex.desc.find("café") >= 0, "converted UTF-8 path appears in error description");
+            assertEq(-1, ex.desc.find("\\xe9"), "converted path must not show escaped ISO-8859-1 byte");
+        }
+
+        # %no-filesystem rejects has_acl() at parse time
+        {
+            Program prog(PO_MODERN | PO_NO_FILESYSTEM);
+            assertThrows("PARSE-EXCEPTION", sub () {
+                prog.parse("bool sub t(string p) { return has_acl(p); }", "no-fs-has-acl");
+            });
+        }
+    }
+
+    sandboxTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("Windows");
+        }
+        string allowed = dir + DirSep + "sb-allowed";
+        string denied = dir + DirSep + "sb-denied";
+        mkdir_ex(allowed, 0700);
+        mkdir_ex(denied, 0700);
+
+        string allowed_plain = allowed + DirSep + "plain.txt";
+        {
+            File f();
+            f.open2(allowed_plain, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("ok");
+        }
+        string denied_file = denied + DirSep + "secret.txt";
+        {
+            File f();
+            f.open2(denied_file, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("secret");
+        }
+        string allowed_fifo = allowed + DirSep + "sb-fifo";
+        assertEq(0, mkfifo(allowed_fifo, 0600));
+        string allowed_zero = allowed + DirSep + "sb-zero.txt";
+        {
+            File f();
+            f.open2(allowed_zero, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("z");
+        }
+        on_exit chmod(allowed_zero, 0600);
+
+        string allowed_acl = allowed + DirSep + "acl.txt";
+        string allowed_defdir = allowed + DirSep + "defdir";
+        mkdir_ex(allowed_defdir, 0700);
+        {
+            File f();
+            f.open2(allowed_acl, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("acl");
+        }
+        if (acl_tool_ok) {
+            assertTrue(addAccessAcl(allowed_acl));
+            assertTrue(addAccessAcl(allowed_fifo));
+            assertTrue(addAccessAcl(allowed_zero));
+            if (PlatformOS == "Linux") {
+                assertTrue(addDefaultDirAcl(allowed_defdir));
+            }
+        }
+        assertEq(0, chmod(allowed_zero, 0));
+
+        string link_in = allowed + DirSep + "link-in";
+        symlink(allowed_acl, link_in);
+        string link_out = allowed + DirSep + "link-out";
+        symlink(denied_file, link_out);
+
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(allowed, QSEC_READ);
+
+        Program prog(PO_MODERN);
+        prog.setSandboxManager(sm);
+        prog.parse("
+bool sub check_acl(string p, bool follow = True) {
+    return has_acl(p, follow);
+}
+*hash<StatInfo> sub check_hstat(string p) {
+    return hstat(p);
+}
+*hash<StatInfo> sub check_hlstat(string p) {
+    return hlstat(p);
+}
+", "sandbox-has-acl");
+
+        # Refused path gives the exact same exception code as hstat()
+        string hstat_err = "";
+        try {
+            prog.callFunction("check_hstat", denied_file);
+            fail("expected sandbox refusal from hstat()");
+        } catch (hash<ExceptionInfo> ex) {
+            hstat_err = ex.err;
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", hstat_err);
+
+        try {
+            prog.callFunction("check_acl", denied_file, True);
+            fail("expected sandbox refusal from has_acl()");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(hstat_err, ex.err, "has_acl() sandbox refusal matches hstat()");
+        }
+
+        # Missing path inside denied directory must refuse (not leak ENOENT)
+        try {
+            prog.callFunction("check_acl", denied + DirSep + "absent", True);
+            fail("expected sandbox refusal for absent path in denied dir");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(hstat_err, ex.err);
+        }
+
+        # Missing path inside allowed directory raises FILE-ACL-ERROR (ENOENT)
+        try {
+            prog.callFunction("check_acl", allowed + DirSep + "absent", True);
+            fail("expected FILE-ACL-ERROR for absent path in allowed dir");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq(ENOENT, ex.arg);
+        }
+
+        # Allowed paths work through pinned sandbox path (including FIFO and mode 0000)
+        assertFalse(prog.callFunction("check_acl", allowed_plain, True));
+        assertFalse(prog.callFunction("check_acl", allowed_plain, False));
+        if (acl_tool_ok) {
+            assertTrue(prog.callFunction("check_acl", allowed_acl, True));
+            assertTrue(prog.callFunction("check_acl", allowed_acl, False));
+            assertTrue(prog.callFunction("check_acl", allowed_fifo, True), "sandboxed FIFO ACL check does not block");
+            assertTrue(prog.callFunction("check_acl", allowed_fifo, False),
+                "sandboxed FIFO ACL check (follow=False) does not block");
+            assertTrue(prog.callFunction("check_acl", allowed_zero, True), "sandboxed mode 0000 ACL check works");
+            assertTrue(prog.callFunction("check_acl", link_in, True));
+            if (PlatformOS == "Linux") {
+                assertFalse(prog.callFunction("check_acl", link_in, False));
+                assertTrue(prog.callFunction("check_acl", allowed_defdir, True));
+            }
+        } else {
+            assertFalse(prog.callFunction("check_acl", allowed_fifo, True),
+                "sandboxed FIFO ACL check without ACL does not block");
+            assertFalse(prog.callFunction("check_acl", allowed_fifo, False),
+                "sandboxed FIFO ACL check (follow=False) without ACL does not block");
+            assertFalse(prog.callFunction("check_acl", allowed_zero, True));
+        }
+
+        # Symlink inside allowed dir pointing outside sandbox matches hstat()/hlstat() refusal
+        string hlstat_err = "";
+        try {
+            prog.callFunction("check_hlstat", link_out);
+            fail("expected sandbox refusal from hlstat() on escape symlink");
+        } catch (hash<ExceptionInfo> ex) {
+            hlstat_err = ex.err;
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", hlstat_err);
+        assertThrows(hstat_err, sub () { prog.callFunction("check_acl", link_out, True); });
+        assertThrows(hlstat_err, sub () { prog.callFunction("check_acl", link_out, False); });
+    }
+
+    sandboxSwapTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("Windows");
+        }
+        if (!exists_function("dbg_fs_swap_on_open")) {
+            testSkip("TOCTOU swap test requires dbg_fs_swap_on_open() (debug build)");
+        }
+        string allowed = dir + DirSep + "swap-allowed";
+        string outside = dir + DirSep + "swap-outside";
+        mkdir_ex(allowed, 0700);
+        mkdir_ex(outside, 0700);
+
+        string race = allowed + DirSep + "race.txt";
+        {
+            File f();
+            f.open2(race, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("inside");
+        }
+        string secret = outside + DirSep + "secret.txt";
+        {
+            File f();
+            f.open2(secret, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("outside");
+        }
+        if (acl_tool_ok) {
+            assertTrue(addAccessAcl(secret));
+        }
+
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(allowed, QSEC_READ);
+        Program prog(PO_MODERN);
+        prog.setSandboxManager(sm);
+        prog.parse("bool sub check_acl(string p, bool follow = True) { return has_acl(p, follow); }", "swap-has-acl");
+
+        # Arm TOCTOU swap: right after q_sandbox_pin_path pins race.txt, replace it with a symlink to outside/secret.txt
+        call_function("dbg_fs_swap_on_open", race, secret);
+        on_exit call_function("dbg_fs_swap_on_open", "", "");
+        try {
+            prog.callFunction("check_acl", race, True);
+            fail("expected FILE-ACL-ERROR (ELOOP) when pinned file is swapped to symlink");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-ACL-ERROR", ex.err);
+            assertEq(ELOOP, ex.arg, "TOCTOU swap to outside symlink is rejected with ELOOP");
+        }
+        assertEq("SYMBOLIC-LINK", hlstat(race).type, "swap hook replaced target with symlink");
+
+        # Second row with follow_symlinks = False: swapped symlink must NOT read outside/secret.txt's ACL
+        string race_nofollow = allowed + DirSep + "race-nofollow.txt";
+        {
+            File f();
+            f.open2(race_nofollow, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("inside-nofollow");
+        }
+        call_function("dbg_fs_swap_on_open", race_nofollow, secret);
+        assertFalse(prog.callFunction("check_acl", race_nofollow, False),
+            "TOCTOU swap with follow_symlinks=False returns False, never reading outside target ACL");
+        assertEq("SYMBOLIC-LINK", hlstat(race_nofollow).type, "second swap hook replaced target with symlink");
+    }
+
+    private *string findDescriptor(string file) {
+        if (!is_dir("/dev/fd")) {
+            return NOTHING;
+        }
+        int inode = hstat(file).inode;
+        Dir fds();
+        fds.chdir("/dev/fd");
+        foreach string name in (fds.list()) {
+            try {
+                hash<StatInfo> h = hstat("/dev/fd/" + name);
+                if (h.inode == inode && h.type == "REGULAR") {
+                    return name;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # descriptor of directory listing itself or closed concurrently
+            }
+        }
+    }
+
+    sandboxDescriptorAliasTest() {
+        if (PlatformOS == "Windows" || !is_dir("/dev/fd")) {
+            testSkip("/dev/fd descriptor aliases are not available on this platform");
+        }
+        string allowed = dir + DirSep + "fd-allowed";
+        string denied = dir + DirSep + "fd-denied";
+        mkdir_ex(allowed, 0700);
+        mkdir_ex(denied, 0700);
+
+        string allowed_plain = allowed + DirSep + "plain.txt";
+        string allowed_acl = allowed + DirSep + "acl.txt";
+        string denied_acl = denied + DirSep + "secret.txt";
+        foreach string p in ((allowed_plain, allowed_acl, denied_acl)) {
+            File f();
+            f.open2(p, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("fd-alias");
+        }
+        if (acl_tool_ok) {
+            assertTrue(addAccessAcl(allowed_acl));
+            assertTrue(addAccessAcl(denied_acl));
+        }
+
+        ReadOnlyFile f_plain(allowed_plain);
+        ReadOnlyFile f_acl(allowed_acl);
+        ReadOnlyFile f_denied(denied_acl);
+        *string fd_plain = findDescriptor(allowed_plain);
+        *string fd_acl = findDescriptor(allowed_acl);
+        *string fd_denied = findDescriptor(denied_acl);
+        if (!fd_plain || !fd_acl || !fd_denied) {
+            testSkip("open file descriptors were not found in /dev/fd");
+        }
+
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(allowed, QSEC_READ);
+        Program prog(PO_MODERN);
+        prog.setSandboxManager(sm);
+        prog.parse("
+bool sub check_acl(string p, bool follow = True) { return has_acl(p, follow); }
+*hash<StatInfo> sub check_hstat(string p) { return hstat(p); }
+", "sandbox-fd-alias");
+
+        assertFalse(prog.callFunction("check_acl", "/dev/fd/" + fd_plain, True),
+            "descriptor alias for allowed plain file returns False");
+        if (acl_tool_ok) {
+            assertTrue(prog.callFunction("check_acl", "/dev/fd/" + fd_acl, True),
+                "descriptor alias for allowed file with ACL returns True");
+        } else {
+            assertFalse(prog.callFunction("check_acl", "/dev/fd/" + fd_acl, True));
+        }
+
+        string hstat_err = "";
+        try {
+            prog.callFunction("check_hstat", "/dev/fd/" + fd_denied);
+            fail("expected sandbox refusal from hstat() on denied /dev/fd alias");
+        } catch (hash<ExceptionInfo> ex) {
+            hstat_err = ex.err;
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", hstat_err);
+        assertThrows(hstat_err, sub () { prog.callFunction("check_acl", "/dev/fd/" + fd_denied, True); },
+            NOTHING, "descriptor alias for denied file matches hstat() refusal");
+    }
+
+    namedArgsTest() {
+        string p = makeFile("named.txt");
+        assertFalse(has_acl(path: p, follow_symlinks: False));
+        assertFalse(has_acl(path: p, follow_symlinks: True));
+    }
+}

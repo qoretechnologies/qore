@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.78";
+    version = "3.79";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -644,7 +644,7 @@ module DataProvider {
     The %Qore command-line program \c qdp provides a user-friendly interface to data provider functionality.
     It auto-detects DPQL search expressions and also supports forcing DPQL parsing with the <tt>-q/--dpql</tt> option,
     for example:
-    @code{.py}
+    @code{.sh}
 qdp mydb/tables/users search -q '@name == "John"'
     @endcode
 
@@ -698,7 +698,7 @@ qdp mydb/tables/users search -q '@name == "John"'
     reference, see @ref dataprovider_dpql "DPQL - Data Provider Query Language".
 
     @par Example Searches
-    @code{.py}
+    @code{.sh}
 qdp mydb/tables/users search '@name == "John"'
 qdp mydb/tables/users search '@age between 18 and 65'
 qdp mydb/tables/users search '(@active == true) && (@age >= 21)'
@@ -716,7 +716,7 @@ qdp mydb/tables/users search '@role in ("admin", "editor")'
     Implement a public function with the following signature to support dynamic discovery of data providers:
     @code{.py}
 # returns a hash of connection provider factory names to module names
-public hash<string, string> sub get_data_provider_map() { ... }
+public hash<string, string> sub get_data_provider_map() { return {"myfactory": "MyModule"}; }
     @endcode
 
     @subsection dataprovider_type_dynamic_discovery Data Provider Type Dynamic Discovery
@@ -724,7 +724,7 @@ public hash<string, string> sub get_data_provider_map() { ... }
     Implement a public function with the following signature to support dynamic discovery of data provider types:
     @code{.py}
 # returns a hash of type prefix paths (ex: "qore/sftp") to module names
-public hash<string, string> sub get_type_provider_map() { ... }
+public hash<string, string> sub get_type_provider_map() { return {"qore/sftp": "SftpClient"}; }
     @endcode
 
     The modules that the variable names by their module name in the environment that the process started with
@@ -1571,19 +1571,23 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
       is validated.
     - \c duration_ms (@ref DataProvider::DP_FUNC_DURATION_MS "DP_FUNC_DURATION_MS", since DataProvider 3.18) gives a
       duration (a relative date) as an integer number of milliseconds; a part of a millisecond is truncated toward
-      zero, as with @ref get_duration_milliseconds().  An absolute date, a value of another type, and a duration with
-      years or months, which have no fixed length (@ref get_duration_milliseconds() counts a month as 31 days), are
+      zero, as with @ref Qore::get_duration_milliseconds() "get_duration_milliseconds()".
+      An absolute date, a value of another type, and a duration with
+      years or months, which have no fixed length
+      (@ref Qore::get_duration_milliseconds() "get_duration_milliseconds()" counts a month as 31 days), are
       errors.
     - \c parse_bool (@ref DataProvider::DP_FUNC_PARSE_BOOL "DP_FUNC_PARSE_BOOL", since DataProvider 3.18) accepts
       \c true and \c false in any case of their ASCII letters (\c TRUE, \c False), \c 1 and \c 0, and nothing else:
       no space or line break before or after them, no \c yes, \c on or \c t.  A boolean is returned as it is; a
       value of any other type is an error, and invalid text never gives \c False.
     - \c format (@ref DataProvider::DP_FUNC_FORMAT "DP_FUNC_FORMAT", since DataProvider 3.18) formats its values with
-      @ref vsprintf(), so the result is the one of @ref sprintf() with the same format string and values, including
+      @ref Qore::vsprintf() "vsprintf()", so the result is the one of
+      @ref Qore::sprintf() "sprintf()" with the same format string and values, including
       \c %y.  The format string must be written as a string literal (see below), and the number of values given must
       be the number that it takes: a conversion with one of the characters \c s, \c w, \c p, \c d, \c o, \c x,
       \c X, \c a, \c A, \c e, \c E, \c f, \c F, \c g, \c G, \c n, \c N, \c y and \c Y takes one value, and
-      \c %% (a percent sign) none.  @ref sprintf() itself formats a missing value as no value and ignores values
+      \c %% (a percent sign) none.
+      @ref Qore::sprintf() "sprintf()" itself formats a missing value as no value and ignores values
       that are left over; \c format refuses both.  A field width or precision can be at most 1024, as with a larger
       one the format string alone could make output of any size (\c "%2000000000s" is two billion characters, and
       the field width of \c %N is the indentation of every nested level of the value); the output still grows with
@@ -1720,9 +1724,9 @@ hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('!(@deleted
     @par Using with Data Providers
     @code{.py}
 # Search a data provider using parsed DPQL
-hash<DataProviderExpression> where = DataProvider::parseDpqlExpression(
+hash<DataProviderExpression> where_cond = DataProvider::parseDpqlExpression(
     '@created > 2024-01-01 && @type == "order"');
-AbstractDataProviderRecordIterator i = provider.searchRecords(where);
+AbstractDataProviderRecordIterator i = provider.searchRecords(where_cond);
 
 # Providers that support search expressions can also accept a DPQL string directly
 AbstractDataProviderRecordIterator i2 = provider.searchRecords(
@@ -1934,9 +1938,9 @@ list<hash<DpqlCompletionItem>> items = DataProvider::getDpqlCompletions('@na', 3
 %requires DpqlWebSocket
 
 DataProvider::DpqlWebSocketHandler handler();
-HttpServer server({"port": 8080});
-server.addHandler("/ws/dpql", handler);
-server.start();
+HttpServer server();
+server.setHandler("dpql", "/ws/dpql", NOTHING, handler);
+server.addListener(<HttpListenerOptionInfo>{"service": 8080});
     @endcode
 
     The WebSocket message protocol is defined in:
@@ -1993,7 +1997,7 @@ if (errors) {
     @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider" implements
     the sequence every ordered watch provider needs:
 
-    @code
+    @code{.unparsed}
 fetch
   -> discard items at or before the durable cursor
   -> sort ascending by the provider-defined ordering key
@@ -2264,7 +2268,7 @@ DataProvider::registerKnownFactories();
     @endcode
 
     The same from the command line:
-    @code{.py}
+    @code{.sh}
 qdp -a                          # every app with its scheme, its number of actions and its description
 qdp @Gmail list                 # the actions of an app
 qdp '@Csv/read-data' ai         # an action: its kind and its options with their types and values
@@ -2426,6 +2430,7 @@ private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<au
     (\c cls) with the options that the class takes in its constructor (those with \c loc \c "constructor") and
     removes them from the options:
     @code{.py}
+%requires ConnectionProvider
 # an app without a scheme
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Csv", "read-data");
 hash<auto> opts = {"data": "sku,qty\nA,1\nB,2\n", "header_names": True};
@@ -2448,6 +2453,7 @@ auto rv = prov.doRequest({"to": "ops@example.com", "subject": "Nightly import", 
     (@ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper") and then gets the provider at the
     path; the parent of the event takes them from there when it creates the provider:
     @code{.py}
+%requires ConnectionProvider
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Gitlab", "new_issue");
 AbstractDataProvider prov = get_connection("my-gitlab").getDataProvider(action.subtype);
 {
@@ -2614,9 +2620,27 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_78 DataProvider v3.78
+    @section dataprovider_v3_79 DataProvider v3.79
     - added @ref DataProvider::ConnectionOptionInfo::keep_env_refs "ConnectionOptionInfo.keep_env_refs" for options
       whose references to environment variables are replaced only when the connection uses the option
+
+    @section dataprovider_v3_78 DataProvider v3.78
+    - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare
+      and format values by exact decimal representation instead of truncated string formatting, preserving full
+      precision for numbers with more than 9 digits and rejecting integers outside 64-bit signed range and non-finite
+      values across all constraints; added
+      @ref DataProvider::AbstractDataProviderType::getNumericEnumKey() "AbstractDataProviderType::getNumericEnumKey()",
+      @ref DataProvider::AbstractDataProviderType::getEnumValueKey() "AbstractDataProviderType::getEnumValueKey()", and
+      @ref DataProvider::AbstractDataProviderType::formatConstraintValue() "AbstractDataProviderType::formatConstraintValue()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+    - added @ref DataProvider::AbstractClock, @ref DataProvider::SystemClock and
+      @ref DataProvider::ManualClock for deadlines and tests with controlled time
+      (<a href="https://github.com/qoretechnologies/qore/issues/10457">issue 10457</a>)
+    - added the \c statement_time expression for database and in-memory record expressions
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - @ref DataProvider::DataProviderPipeline "DataProviderPipeline" skips unused logging and reuses the submitted
+      record shape
+      (<a href="https://github.com/qoretechnologies/qore/issues/10470">issue 10470</a>)
 
     @section dataprovider_v3_77 DataProvider v3.77
     - added typed query objects (@ref DataProvider::DataProviderQuery "DataProviderQuery",
@@ -2794,6 +2818,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       providers for JSON, YAML, CSV, EDIFACT and fixed-length files keep in memory
 
     @section dataprovider_v3_73 DataProvider v3.73
+    - added @ref DataProvider::DP_FUNC_STATEMENT_TIME "statement_time()" to read the clock at statement start or
+      later, or on each evaluation in memory (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()": trusted code can
       count and limit the values that the processors without a bound of their own keep until a flush
@@ -3784,11 +3810,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/9468">issue 9468</a>)
     - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n,
       <tt>\\&quot;</tt>, \c \\' and the others), so that a value in a list that
-      @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a
+      @ref DataProvider::DataProvider::serializeDpqlExpression() "serializeDpqlExpression()"
+      wrote is read back unchanged and a
       quote can be written in it; a backslash in such a string was doubled on every round trip
       (<a href="https://github.com/qoretechnologies/qore/issues/9466">issue 9466</a>)
     - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
-      expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
+      expression with \c "===" or \c "!==" serialized by @ref DataProvider::DataProvider::serializeDpqlExpression()
       "serializeDpqlExpression()" is read back unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/9467">issue 9467</a>)
     - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
@@ -4393,7 +4420,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::DpqlSerializer::fieldReference() "DpqlSerializer::fieldReference()" and
       @ref DataProvider::DpqlSerializer::accessorForm() "DpqlSerializer::accessorForm()", which give the forms in
       which @ref DataProvider::DataProvider::renderExpression() "DataProvider::renderExpression()" and the DPQL
-      serializer write a field reference and the accessors and wildcards on it: \c @pos,
+      serializer write a field reference and the accessors and wildcards on it: <tt>\@pos</tt>,
       <tt>\@&quot;create.order-id&quot;</tt>, <tt>\@&quot;Unit\\.Price&quot;</tt>, <tt>\@orders[*].id</tt>
     - added @ref DataProvider::AbstractDataProvider::getFieldListOption() "AbstractDataProvider::getFieldListOption()",
       with which the processors read a list option of fields: each element of a list is one field, as it is given,
@@ -4425,7 +4452,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       it is set for @ref DataProvider::DP_FUNC_WILDCARD_ITEM "DP_FUNC_WILDCARD_ITEM", the item of a list
       wildcard, so that user interfaces can leave it out of their lists of expressions; DPQL completion does not
       offer internal expressions
-    - added the DPQL operator @ref dpql_exists "exists" (@ref DP_OP_EXISTS): <tt>exists \@field</tt> is \c true
+    - added the DPQL operator @ref dpql_exists "exists" (@ref DataProvider::DP_OP_EXISTS "DP_OP_EXISTS"):
+      <tt>exists \@field</tt> is \c true
       when the record has the field, also with no value, and \c false when it does not, without the error that a
       field reference to a missing field raises, so records of different shapes can be tested, as with
       <tt>exists \@type && \@type == &quot;return&quot;</tt>; the field reference can have accessors that read one key or
@@ -4576,7 +4604,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       <tt>(1,234.00)</tt> or <tt>1.234,56-</tt>) as numbers, and reports how a column writes them in
       \c amount_format (@ref DataProvider::TabularAmountFormat "TabularAmountFormat")
     - the tabular profile reports, per column, the cells whose text stands for a missing value, such as \c n/a,
-      \c - or \c #N/A, with their counts in \c empty_markers; the markers come from the fixed
+      \c - or <tt>\#N/A</tt>, with their counts in \c empty_markers; the markers come from the fixed
       @ref DataProvider::TabularProfiler::EmptyMarkers "TabularProfiler::EmptyMarkers" vocabulary and are matched
       exactly as written, so they are reported unredacted
     - added @ref DataProvider::DataProviderOptionInteraction "DataProviderOptionInteraction" and

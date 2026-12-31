@@ -51,7 +51,7 @@ public namespace TallyDataProvider {
 
     @par Checkpoint
     The checkpoint format is
-    @code{.py}
+    @code{.unparsed}
 {
     "version": 2,
     "since": <submissions up to this time are not read any more>,

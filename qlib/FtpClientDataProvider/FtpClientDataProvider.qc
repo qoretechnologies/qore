@@ -99,8 +99,10 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
 
         const ChildMap = {
             "create-file": Class::forName("FtpClientDataProvider::FtpClientCreateFileDataProvider"),
+            "create-file-location": Class::forName("FtpClientDataProvider::FtpClientCreateFileLocationDataProvider"),
             "delete": Class::forName("FtpClientDataProvider::FtpClientDeleteDataProvider"),
             "get-file": Class::forName("FtpClientDataProvider::FtpClientGetFileDataProvider"),
+            "get-file-location": Class::forName("FtpClientDataProvider::FtpClientGetFileLocationDataProvider"),
             "list": Class::forName("FtpClientDataProvider::FtpClientListDataProvider"),
             "mkdir": Class::forName("FtpClientDataProvider::FtpClientMkdirDataProvider"),
             "move": Class::forName("FtpClientDataProvider::FtpClientMoveDataProvider"),

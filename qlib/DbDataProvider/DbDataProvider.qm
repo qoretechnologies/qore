@@ -31,10 +31,10 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.77
+%requires(reexport) DataProvider >= 3.78
 
 # supports using the SqlUtil module
-%requires(reexport) SqlUtil >= 3.30
+%requires(reexport) SqlUtil >= 3.44
 
 # supports using the BulkSqlUtil module
 %requires(reexport) BulkSqlUtil
@@ -48,7 +48,7 @@ module DbDataProvider {
     # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
     # search is ended also in a cancelled thread
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.27";
+    version = "2.28";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -602,6 +602,10 @@ while (*hash<auto> block = search.getValue()) {
 
     @section dbdataprovider_relnotes Release Notes
 
+    @subsection dbdataprovider_v2_28 DbDataProvider v2.28
+    - added support for the \c statement_time expression in database table queries
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+
     @subsection dbdataprovider_v2_27 DbDataProvider v2.27
     - added native @ref DataProvider::DataProviderQuery "DataProviderQuery" capabilities and pushdown to
       @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" (SQL bind-parameter filtering, column projection,
@@ -619,6 +623,8 @@ while (*hash<auto> block = search.getValue()) {
     - a deserialized datasource connection takes only the members that its own class declares from the serialized data
 
     @subsection dbdataprovider_v2_25 DbDataProvider v2.25
+    - a client-side filter cannot substitute the client clock for the database clock in
+      @ref sqlutil_statement_time "statement_time()" (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - the record iterators and bulk record interfaces of a search cannot be copied: a copy raises a
       \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 

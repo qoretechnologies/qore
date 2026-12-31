@@ -1,0 +1,14 @@
+# Approved batch-gate exceptions for tools/check-test-network.py --ci.
+# Format (tab-separated, 4 columns):
+#   <repo-relative-test-path>\t<lookup|connect>\t<pattern>\t<reason>
+# Rules:
+# - Every listed test file must exist in the repository.
+# - Every entry must carry a non-empty reason.
+# - A stale entry (not observed when its test runs under --ci) fails the check.
+# - RFC 5737 / RFC 3849 documentation IP connects and RFC 2606 *.invalid DNS
+#   lookups are allowed by --ci directly and do not belong in this file.
+examples/test/qlib/UnstructuredRestClient/UnstructuredTransformSandbox.qtest	lookup	transform.unstructured.io	local HostedProxy answers all HTTP; SandboxManager resolves built-in hosted domain names
+examples/test/qlib/UnstructuredRestClient/UnstructuredTransformSandbox.qtest	lookup	api.transform.unstructured.io	local HostedProxy answers all HTTP; SandboxManager resolves built-in hosted domain names
+examples/test/qlib/UnstructuredRestClient/UnstructuredTransformSandbox.qtest	lookup	platform-api.transform.unstructured.io	local HostedProxy answers all HTTP; SandboxManager resolves built-in hosted domain names
+examples/test/qore/classes/Socket/resolve-numeric.qtest	lookup	127.1	tests AI_NUMERICHOST refusal on shortened IPv4 literal
+examples/test/qore/classes/Socket/resolve-numeric.qtest	lookup	1.2.3	tests AI_NUMERICHOST refusal on shortened IPv4 literal

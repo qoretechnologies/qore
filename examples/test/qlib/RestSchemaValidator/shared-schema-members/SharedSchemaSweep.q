@@ -3,7 +3,7 @@
 # A sandboxed Program calls every public method of every object of a shared Swagger, OpenAPI 3 and AsyncAPI schema
 # (the classes of the RestSchemaValidator, Swagger, OpenApi3 and AsyncApi modules, and the methods that they inherit,
 # such as those of LoggerWrapper), with arguments of the types that the method accepts: no call changes the shared
-# schema, except for the caches that it builds from itself (qore#6843); see shared-schema-sweep.qtest
+# schema, except for the caches that it builds from itself (qore#6843); see shared-schema-sweep-*.qtest
 
 %modern
 %enable-all-warnings

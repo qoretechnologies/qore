@@ -497,6 +497,11 @@
     controlling terminal and the process is in its foreground, so that it can read keys and set the terminal's
     attributes (<a href="https://github.com/qoretechnologies/qore/issues/7387">issue 7387</a>).
 
+    @par Access Control List Detection
+    @ref Qore::has_acl() "has_acl()" and @ref Qore::ReadOnlyFile::hasAcl() "ReadOnlyFile::hasAcl()" report whether a
+    path or an open file has a non-trivial access control list inspected on the current platform
+    (<a href="https://github.com/qoretechnologies/qore/issues/10326">issue 10326</a>).
+
     @par Standard Descriptors at Startup
     \c qore, \c qcc and library initialization open a missing standard file descriptor on the null device before
     opening any other file, so a script or data file can never receive output meant for standard output or error;
@@ -733,6 +738,10 @@
     @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()", and
     @ref Qore::SQL::AbstractDatasource::currentThreadTransactionId() "AbstractDatasource::currentThreadTransactionId()"
     return a per-allocation transaction ID for the current thread (@ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID "Option::HAVE_DATASOURCE_TRANSACTION_ID"; <a href="https://github.com/qoretechnologies/qore/issues/9337">issue 9337</a>).
+
+    @par DatasourcePool Idle Connection Timeout
+    DatasourcePool: idle connections above the minimum can be closed (option \c idle_timeout_ms;
+    <a href="https://github.com/qoretechnologies/qore/issues/9913">issue 9913</a>).
 
     @par DBI Drivers Check Their Own Reconnects Against the Sandbox
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it

@@ -631,7 +631,8 @@ constexpr uint32_t QORE_AOT_BINARY_MAGIC = 0x44524F51;
 //!      - top-level code whose statements have different parse options sets the options of each statement where they
 //!        change with a SetCodeParseOptions instruction (QoreIROpcode::SetCodeParseOptions, 439: the options as four
 //!        32-bit ConstInt words), whose native code calls qore_rt_set_code_parse_options(); the AOT runtime identity
-//!        changes with the runtime entry (qore#6293)
+//!        changes with the runtime entry (qore#6293); in a function it has a fifth operand and calls
+//!        qore_rt_set_function_parse_options()
 //! v43 (batch AC; one format version for the format changes of the batch, one line each):
 //!      - the encoded metadata is followed by the XXH64 checksum (seed 0, u64 little-endian) of all of its bytes,
 //!        and the header flags have QORE_AOT_FLAG_METADATA_CHECKSUM; the reader checks it before it reads anything
@@ -969,6 +970,20 @@ constexpr uint16_t QORE_AOT_WEAK_CONTAINER_READ_VERSION = 63;
 //!        QoreIRIteratorValueFlag::WeakTargets
 //!        (a v63 reader refuses a v64 image by its version first)
 constexpr uint16_t QORE_AOT_LOOP_LIST_SOURCE_VERSION = 64;
+//! v65 (the parse options of compiled code; the reader refuses v64 and older images, also those that a qcc executable
+//! embeds):
+//!      - each CLOSURE_CREATE record has the parse options of the closure's own code
+//!        (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS), and a record without them is refused
+//!      - closure records and the signatures of user variants mark code whose parse options change inside its body
+//!        (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY, QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY); in an earlier image a
+//!        missing mark says nothing
+//!        (a v64 reader refuses a v65 image by its version first)
+constexpr uint16_t QORE_AOT_BODY_PARSE_OPTIONS_VERSION = 65;
+//! v66 (release of unobservable index receivers, qore#9234):
+//!      - adds opcode ReleaseIndexReceiver (455) at the end of QoreIROpcode / aot_opcode_layouts
+//!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454 and read cleanly,
+//!        so QORE_AOT_BINARY_MIN_VERSION stays at v65)
+constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1105,7 +1120,10 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! the same way; the native code of a v64 image gives the loops that read a list through the address of its values
 //! their source with qore_rt_list_loop_source(), and its IteratorCreateSource instructions can have
 //! QoreIRIteratorValueFlag::WeakTargets
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_LOOP_LIST_SOURCE_VERSION;
+//! Old compiled artifacts must be rebuilt (see v65 above): the reader refuses v64 and older images the same way; the
+//! closure records of a v65 image have the parse options of the closure's code, and its closures and variants are
+//! marked when these options change inside them
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BODY_PARSE_OPTIONS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1135,8 +1153,12 @@ constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! which is not above the format floor (QORE_AOT_BINARY_MIN_VERSION), so every image that a reader accepts has it
 //! where the parse of the source sets the mark
 constexpr uint16_t QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS = 0x0040;
+//! Signature-flags bit of a user variant's signature (writeVariantSignature()): the parse options change inside the
+//! variant's body (StatementBlock::parse_options_vary), so that the options in the record, which are those of its
+//! block, are not the ones of all of its code, and no direct native call is made of it or by it
+constexpr uint16_t QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY = 0x0080;
 //! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
-//! qore#8236; bit 5 added in v58, qore#8613)
+//! qore#8236; bit 5 added in v58, qore#8613; bits 7 and 8: the options of the closure's own code)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS     = 0x0001; //!< variant->hasVarargs() (QCF_USES_EXTRA_ARGS)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED        = 0x0002; //!< variant->isSynchronized() (per-closure VRMutex gate)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SIG_VARARGS         = 0x0004; //!< sig->hasVarargs() (literal `...` in signature)
@@ -1145,12 +1167,22 @@ constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0010; //!< u32 
 //! the closure reads the implicit arguments of its own call ($1, $$): the reader marks its variant
 //! (UserVariantBase::readsImplicitArgs(), see v58 above, qore#8613)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS = 0x0020;
+//! the parse options of the closure's block follow the deprecation message, if any, as two i64 words; the closure runs
+//! with them, and not with those of its Program, as the functions of the image do (UserClosureVariant::
+//! setAOTParseOptions()); always set: a closure has a block, and a record without the bit is refused; bit 6 is unknown
+//! (aot-closure-flags.qtest)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS       = 0x0080;
+//! only with QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS: they change inside the closure, as in
+//! QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY  = 0x0100;
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_VALID_MASK = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
     | QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
     | QORE_AOT_CLOSURE_FLAG_DEPRECATED
     | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
-    | QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS;
+    | QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS
+    | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+    | QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY;
 static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS & (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
@@ -1162,7 +1194,11 @@ static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
     && (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG & (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS
-    && (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS & (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS - 1)) == 0,
+    && (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS & (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS
+    && (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS & (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY
+    && (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY & (QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY - 1)) == 0,
     "closure flag constants must each be a single non-zero bit");
 static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
     == static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS)
@@ -1171,6 +1207,8 @@ static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_DEPRECATED)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY)
     && static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK) <= 0xFFFFu,
     "closure flag constants must be pairwise distinct and fit in uint16_t");
 //! First format version with source locations of calls, members and default arguments (see v26 above).
@@ -1319,7 +1357,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_LOOP_LIST_SOURCE_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1349,9 +1387,12 @@ static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
 static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
     && QORE_AOT_DECLARED_TYPE_CHECKS_VERSION < QORE_AOT_WEAK_CONTAINER_READ_VERSION
     && QORE_AOT_WEAK_CONTAINER_READ_VERSION < QORE_AOT_LOOP_LIST_SOURCE_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_LOOP_LIST_SOURCE_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_LOOP_LIST_SOURCE_VERSION,
-    "rebuild images whose loops read a list through the address of its values without their source (v64), those "
+    && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BODY_PARSE_OPTIONS_VERSION < QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION,
+    "rebuild images whose closures have no parse options of their own (v65), those whose loops read a list through "
+    "the address of its values without their source (v64), those "
     "whose native code calls the helpers of member reads with their earlier arguments (v63), whose code takes the "
     "declared type of a value as proven (v62), and those whose class hashes depend on constant "
     "initialization order (v61)");

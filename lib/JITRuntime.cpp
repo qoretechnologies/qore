@@ -203,6 +203,20 @@ static inline __attribute__((always_inline)) auto qore_rt_string_fast_path(Excep
 }
 
 
+// Constants that calls use, in every unit that compiles this file.  They are never destroyed: code run by static
+// destructors and atexit handlers can still use them (qore#8424).  They are not function-local statics, whose first
+// use is made under a guard of the C++ runtime: a child process created with fork() while another thread is in that
+// first use would wait for ever at its first call (see "One-time initialization" in design/fork-handlers.md)
+//! the name of the frame of a closure call, as an AST call of a closure names it
+[[maybe_unused]] static const QoreNeverDestroyed<std::string> qore_rt_closure_call_name_storage("<anonymous closure>");
+[[maybe_unused]] static const std::string& qore_rt_closure_call_name = qore_rt_closure_call_name_storage.value;
+//! the name of the frame of a call whose callee is not known
+[[maybe_unused]] static const QoreNeverDestroyed<std::string> qore_rt_unknown_call_name_storage;
+[[maybe_unused]] static const std::string& qore_rt_unknown_call_name = qore_rt_unknown_call_name_storage.value;
+//! the body locals of a function that has neither AOT code nor IR
+[[maybe_unused]] static const QoreNeverDestroyed<std::vector<LocalVar*>> qore_rt_no_body_locals_storage;
+[[maybe_unused]] static const std::vector<LocalVar*>& qore_rt_no_body_locals = qore_rt_no_body_locals_storage.value;
+
 // JITRuntimeGivenArgs.cpp compiles this file with QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT defined, outside the single
 // compilation unit, for the code of the calls that give the references of their temporary arguments to the callee
 // (the CONSUME instantiations of the fast call executors, issue #5882): it leaves out what that code does not use,
@@ -1495,6 +1509,14 @@ extern "C" DLLEXPORT void qore_rt_release_reference_read(uint64_t* slot, uint64_
     }
     *slot = 0;
     qore_rt_decref(val, xsink);
+}
+
+extern "C" DLLEXPORT void qore_rt_release_index_receiver(uint64_t* slot, uint64_t empty) {
+    uint64_t val = *slot;
+    if (val != empty && QoreStatementTempScope::canReleaseIndexReceiver(fromBits(val))) {
+        *slot = empty;
+        qore_rt_decref_nothrow(val);
+    }
 }
 
 extern "C" DLLEXPORT void qore_rt_release_unobservable_reference_read(uint64_t* slot, uint64_t val) {
@@ -17209,7 +17231,8 @@ struct QoreFrameCode {
     }
 };
 
-// Stack location for JIT/AOT-executed frames.
+// Stack location for JIT/AOT-executed frames; the helper that makes the call pushes a frame on the stack of local
+// variables for it (ThreadFrameBoundaryHelper, or ThreadCallFrameHelper for a method)
 class QoreJITStackLocation : public QoreInternalStackLocation {
 public:
     //! \a call_name must outlive the location: the variant's name (UserVariantBase::getCallName()), built once, or a
@@ -17309,9 +17332,14 @@ public:
         pop();
     }
 
+    //! A native entry keeps its local variables in native code, and the call pushes no frame boundary (qore#10307)
+    DLLLOCAL bool hasLocalVarFrame() const override {
+        return false;
+    }
+
     //! Pops the frame (see the destructor), for qore_rt_pop_native_call_frame()
-    /** Not virtual: QoreAOTNativeCallStackLocation, the only class derived from this one, adds no member, and the
-        destructors of both do nothing beyond the pop (their members and those of QoreStackLocation are pointers and a
+    /** Not virtual: the classes derived from this one add no member, and the destructors of all of them do nothing
+        beyond the pop (their members and those of QoreStackLocation are pointers and a
         reference), so the storage of either frame can be reused once it is popped; a virtual destructor call through
         the base class was an out-of-line call for every native call frame (#5578)
     */
@@ -17465,6 +17493,16 @@ public:
     }
 };
 
+//! The call stack frame of a direct native call whose caller pushed a frame boundary for it (qore#10307)
+class QoreNativeCallWithFrameStackLocation final : public QoreNativeCallStackLocation {
+public:
+    using QoreNativeCallStackLocation::QoreNativeCallStackLocation;
+
+    DLLLOCAL bool hasLocalVarFrame() const override {
+        return true;
+    }
+};
+
 // AOT-compiled code allocates the storage of either frame with the size and alignment that it got when it was
 // compiled
 static_assert(sizeof(QoreAOTNativeCallStackLocation) == sizeof(QoreNativeCallStackLocation));
@@ -17524,9 +17562,8 @@ static void qore_rt_push_native_call_frame_aot_impl(void* storage, void* thread_
     const QoreAOTCallTarget& target = ctx->call_targets[target_slot];
     const UserVariantBase* callee = target.uvb ? target.uvb
         : (target.variant ? target.variant->getUserVariantBase() : nullptr);
-    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& unknown_call_name = *new std::string;
-    new (storage) QoreAOTNativeCallStackLocation(thread_data, callee ? callee->getCallName() : unknown_call_name,
+    new (storage) QoreAOTNativeCallStackLocation(thread_data,
+        callee ? callee->getCallName() : qore_rt_unknown_call_name,
         callee ? QoreFrameCode::fromVariant(callee) : nullptr, call_loc,
         inline_body && callee ? callee->getAOTBodyLocation() : nullptr);
 }
@@ -17592,11 +17629,8 @@ extern "C" DLLEXPORT void qore_rt_push_native_call_frame_aot_named(void* storage
 
 extern "C" DLLEXPORT void qore_rt_push_native_closure_call_frame(void* storage) {
     assert(storage);
-    // the name of the frame of a closure call, as an AST call of a closure names it; never destroyed: code run by
-    // static destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& closure_call_name = *new std::string("<anonymous closure>");
     // only the function that makes the closure calls it so (defineAOTClosureNativeDispatch())
-    new (storage) QoreAOTNativeCallStackLocation(get_thread_data_for_native_calls(), closure_call_name,
+    new (storage) QoreAOTNativeCallStackLocation(get_thread_data_for_native_calls(), qore_rt_closure_call_name,
         QoreFrameCode::sameAsCaller());
 }
 
@@ -17946,10 +17980,8 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // instantiation.  Skip body_local pre-instantiation in that case.
     bool skip_body_locals = (!has_aot && !has_ir)
         || (!has_aot && uvb->areAllBodyLocalsIROnly());
-    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    static const std::vector<LocalVar*>& empty_body_locals = *new std::vector<LocalVar*>;
     const std::vector<LocalVar*>& body_locals = has_aot
-        ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : empty_body_locals);
+        ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : qore_rt_no_body_locals);
     // the Program's own options: a call takes them at run time, not the scoped options of a parse (#6207)
     QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*runtime_pgm));
     // Closure-use vars must not be pre-instantiated here: doing so creates empty CVVs in the current frame and shadows
@@ -17991,11 +18023,8 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     const AbstractStatement* old_stmt = nullptr;
     const QoreProgramLocation* old_loc = nullptr;
     QoreParseOptions old_po;
-    bool swapped_runtime_ctx = false;
-    if (parse_loc) {
-        enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
-        swapped_runtime_ctx = true;
-    }
+    // always, as the body can change the options (QoreIROpcode::SetCodeParseOptions)
+    enter_compiled_body_options(xsink, po, old_stmt, old_loc, old_po);
 
     bool fn_invalidated = false;
     uint64_t result_bits = 0;
@@ -18084,12 +18113,9 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // Restore thread-local runtime parse options/location saved above.  The callers' code depends on it: native
     // code and the IR interpreter store their runtime location only when their statement changes
     // (QoreIRInstruction::stmt_loc, qore#6646), so the location must be the caller's again after the call.  It is
-    // restored only when the variant has a parse location, and not when an exception other than QoreJITException
-    // leaves exec_fn() (native code and the IR interpreter report errors through xsink); not RAII, as it is restored
-    // before the body locals are released
-    if (swapped_runtime_ctx) {
-        restore_compiled_body_options(xsink, old_stmt, old_loc, old_po);
-    }
+    // not restored when an exception other than QoreJITException leaves exec_fn() (native code and the IR
+    // interpreter report errors through xsink); not RAII, as it is restored before the body locals are released
+    restore_compiled_body_options(xsink, old_stmt, old_loc, old_po);
 
     if (!skip_body_locals) {
         for (int i = (int)body_locals.size() - 1; i >= 0; --i) {
@@ -18308,10 +18334,7 @@ struct QoreRtCrossModuleCallState {
             call_ctx.emplace(exec_pgm, caller_pgm);
         }
         // A native fast entry inherits the caller's statement and uses the callee's parse options.
-        const QoreProgramLocation* parse_loc = uvb->getUserSignature()->getParseLocation();
-        if (parse_loc) {
-            runtime_context.emplace(uvb->getParseOptions(qore_program_private::getParseOptions(*exec_pgm)));
-        }
+        runtime_context.emplace(uvb->getParseOptions(qore_program_private::getParseOptions(*exec_pgm)));
         // the frame that the callee pushes records the caller's Program, not the callee's that was entered (qore#7101)
         if (ptcch) {
             call_site_pgm.emplace(caller_pgm);
@@ -19639,9 +19662,9 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_method_reference_t(const 
     - no exception is pending (code whose exceptions are checked later), as the value of the call is told from an
       exception that it raises by the sink;
     - no thread entry handler of the Program must run first (the runtime's fast call runs them);
-    - the body has the parse options of its Program (\a check_body_po; the rule of the static method fast entry,
-      isStaticMethodFastEntryBodyEligible(), qore#5697): the runtime's fast call gives the body its own options, which
-      the fast entry does not set;
+    - the body has the parse options that are in effect in the calling code
+      (UserVariantBase::getUniformParseOptions()): the runtime's fast call gives the body its own options, which the
+      fast entry does not set, as no direct native call does (qore_ir_call_keeps_parse_options());
     - each argument of a native parameter is a value of the plain type of its kind (an int, a float or a bool).
 
     @param cls the class of a static method, whose context the call switches to, or nullptr for a plain function
@@ -19700,7 +19723,7 @@ private:
 
 template <bool CONSUME>
 static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_jit_callref_entry_t(const UserVariantBase* uvb,
-        const qore_class_private* cls, bool check_body_po, bool check_background, ThreadData* td,
+        const qore_class_private* cls, bool check_background, ThreadData* td,
         QoreProgram* caller_pgm, const uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
         uint64_t& result) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_JIT_CALLREF_ENTRIES");
@@ -19713,11 +19736,9 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_jit_callref_entry_t(const
     if (qore_program_private::hasThreadEntryHandlers(*caller_pgm) && thread_entry_pending(caller_pgm)) {
         return false;
     }
-    if (check_body_po) {
-        QoreParseOptions pgm_po = qore_program_private::getParseOptions(*caller_pgm);
-        if (!(uvb->getParseOptions(pgm_po) == pgm_po)) {
-            return false;
-        }
+    if (const QoreParseOptions* body_po = uvb->getUniformParseOptions();
+            !body_po || !(*body_po == runtime_get_parse_options(td))) {
+        return false;
     }
     uint64_t raw_args[QORE_JIT_CALLREF_MAX_PARAMS];
     for (int i = 0; i < nargs; ++i) {
@@ -19842,7 +19863,7 @@ static QORE_INTERN_NOINLINE bool qore_rt_call_function_reference_native_t(const 
     // (creatorContextIsCurrent(), which looks it up in the same registry; a reference has it from its construction
     // on, or never), so the helper would apply nothing
     // only a function of the caller's Program (not a module's, which runs in its own Program)
-    if (uvb->pgm == caller_pgm && qore_rt_try_call_jit_callref_entry_t<CONSUME>(uvb, nullptr, true, false, td,
+    if (uvb->pgm == caller_pgm && qore_rt_try_call_jit_callref_entry_t<CONSUME>(uvb, nullptr, false, td,
             caller_pgm, args, arg_cleanups, nargs, xsink, result)) {
 #ifdef DEBUG
         qore_dbg_function_reference_native_entry_calls.fetch_add(1, std::memory_order_relaxed);
@@ -20419,11 +20440,6 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_closure_program_has_module_lifetim
     return true;
 }
 
-//! the name of the frame of a closure call, as an AST call of a closure names it (see
-//! qore_rt_push_native_closure_call_frame())
-static const QoreNeverDestroyed<std::string> qore_rt_closure_call_name_storage("<anonymous closure>");
-static const std::string& qore_rt_closure_call_name = qore_rt_closure_call_name_storage.value;
-
 //! returns true if a closure of the given class has a call path that the call-reference entries can take
 /** Only a closure created outside a method (QoreClosureNode, exactly: an object closure, QoreObjectClosureNode,
     runs with its object and class, which keep their generic call path)
@@ -20597,7 +20613,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
     Like a direct call of a native fast entry, and unlike the runtime's fast call (qore_rt_call_fast()), this sets no
     object or class context and no implicit arguments (CalleeContextHelper), and, within the caller's Program, no runtime
     parse-option override of the callee's code (QoreRtUserCallOverrideHelper) and does not clear a calling closure's
-    environment: the entry exists only for a body that observes none of them (a context-independent fast entry: scalar
+    environment, nor the parse options of the body: the entry exists only for a body that observes none of them (a
+    context-independent fast entry: scalar
     operations on its own locals and direct calls of other such bodies, no builtin call, see
     qore_aot_callref_entry_eligible()), so a change that admits other bodies must set them up here.  The reference's
     sandbox provenance is not applied (QoreSandboxProvenanceHelper) as the admission found none recorded
@@ -21243,9 +21260,8 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
         (*static_cast<decltype(release_given)*>(rp))();
     };
 
-    // the name of the frame, as an AST call of a closure names it; never destroyed: code run by static destructors and
-    // atexit handlers can still use it (qore#8424)
-    static const std::string& call_name = *new std::string("<anonymous closure>");
+    // the name of the frame
+    const std::string& call_name = qore_rt_closure_call_name;
     // the closure is kept on the stack through the check of its return value, which can raise after its body ended,
     // as the AST interpreter checks it in the call's frame (qore#7762, as for qore_rt_call_fast_t())
     std::optional<QoreJITStackLocation> frame;
@@ -22610,15 +22626,24 @@ extern "C" DLLEXPORT int64_t qore_rt_handler_run_hand_over_count() {
     return static_cast<int64_t>(qore_handler_run_hand_over_count());
 }
 
+//! Returns the parse options given as four 32-bit words, from the lowest
+static QoreParseOptions qore_rt_parse_options_from_words(int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
+    uint64_t lo = (static_cast<uint64_t>(static_cast<uint32_t>(w1)) << 32) | static_cast<uint32_t>(w0);
+    uint64_t hi = (static_cast<uint64_t>(static_cast<uint32_t>(w3)) << 32) | static_cast<uint32_t>(w2);
+    return QoreParseOptions(static_cast<int64>(lo), static_cast<int64>(hi));
+}
+
+extern "C" DLLEXPORT void qore_rt_set_code_parse_options(int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
+    set_toplevel_code_parse_options(qore_rt_parse_options_from_words(w0, w1, w2, w3));
+}
+
+extern "C" DLLEXPORT void qore_rt_set_function_parse_options(int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
+    set_function_parse_options(qore_rt_parse_options_from_words(w0, w1, w2, w3));
+}
+
 //! Hands the value of a return statement of a handler run out of line to the function that it runs for (#6074)
 /** The native code of QoreIROpcode::HandlerReturn; \a value_bits is borrowed.  See QoreHandlerRunContext.
 */
-extern "C" DLLEXPORT void qore_rt_set_code_parse_options(int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
-    uint64_t lo = (static_cast<uint64_t>(static_cast<uint32_t>(w1)) << 32) | static_cast<uint32_t>(w0);
-    uint64_t hi = (static_cast<uint64_t>(static_cast<uint32_t>(w3)) << 32) | static_cast<uint32_t>(w2);
-    set_toplevel_code_parse_options(QoreParseOptions(static_cast<int64>(lo), static_cast<int64>(hi)));
-}
-
 extern "C" DLLEXPORT void qore_rt_handler_return(uint64_t value_bits, ExceptionSink* xsink) {
     qore_handler_return(fromBits(value_bits), xsink);
 }
@@ -28714,7 +28739,7 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
     // runtime location, as the frames that the other call helpers push; the frame stays on the stack until the
     // parameters, which hold the arguments, have been released, so that their destructors see the call, as in the
     // AST interpreter (qore#9978)
-    std::optional<QoreNativeCallStackLocation> frame;
+    std::optional<QoreNativeCallWithFrameStackLocation> frame;
     frame.emplace(get_thread_data_for_native_calls(), uvb->getCallName(), QoreFrameCode::fromVariant(uvb));
     uint64_t result_bits = 0;
     if (body_locals_ok) {
@@ -33260,14 +33285,6 @@ static QORE_INTERN_ALWAYS_INLINE QoreMethodReferenceAdmission qore_rt_admit_meth
             || (qore_program_private::hasThreadEntryHandlers(*caller_pgm) && thread_entry_pending(caller_pgm))) {
         return Admission::Miss;
     }
-    // the body has the parse options of its Program: the same rule as for the fast entry of a static method
-    // (isStaticMethodFastEntryBodyEligible(), qore#5697)
-    {
-        QoreParseOptions pgm_po = qore_program_private::getParseOptions(*caller_pgm);
-        if (!(uvb->getParseOptions(pgm_po) == pgm_po)) {
-            return Admission::Miss;
-        }
-    }
     // the arguments need no binding, with the guards of the calls through references to functions (the tier of the
     // callee was tested above)
     if (!closureDirectArgsNeedNoBinding<true, false>(uvb, args, nargs, xsink)) {
@@ -33473,11 +33490,11 @@ static QORE_INTERN_NOINLINE bool qore_rt_call_static_method_reference_native_t(c
     const UserVariantBase* uvb = variant->getUserVariantBase();
     ThreadData* td = qore_get_thread_data();
     assert(uvb && uvb->pgm == runtime_get_program(td));
-    // the admission checked the parse options of the body, and that it runs in the caller's Program; the reference's
-    // sandbox provenance is not applied to the native entry's call, as none is recorded for it (see
-    // qore_rt_call_function_reference_native_t())
+    // the admission checked that the body runs in the caller's Program; the native entry compares the parse options of
+    // the body, which the runtime's fast call sets; the reference's sandbox provenance is not applied to the native
+    // entry's call, as none is recorded for it (see qore_rt_call_function_reference_native_t())
     if (qore_rt_try_call_jit_callref_entry_t<CONSUME>(uvb, variant->getMethodVariantBase()->getClassPriv(),
-            false, true, td, uvb->pgm, args, arg_cleanups, nargs, xsink, result)) {
+            true, td, uvb->pgm, args, arg_cleanups, nargs, xsink, result)) {
 #ifdef DEBUG
         qore_dbg_static_method_reference_native_entry_calls.fetch_add(1, std::memory_order_relaxed);
 #endif

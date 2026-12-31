@@ -657,6 +657,16 @@ public hashdecl LlmRequestOptions {
         @since QoreLlmTypes 1.7
     */
     *code<nothing(hash<auto>)> transport_attempt_callback;
+    #! Attempt reporting of the facade call that this request belongs to, set by @ref QoreLlmUtils::LlmBackend "LlmBackend"
+    /** @ref QoreLlmUtils::LlmBackend::chatCompletions() "LlmBackend::chatCompletions()" and
+        @ref QoreLlmUtils::LlmBackend::chatCompletionsStream() "LlmBackend::chatCompletionsStream()" set it in the options
+        that they give to \c chat() and \c chatStream(), so that all requests of one call are reported together; an
+        overriding method passes it on with the other options.  Another backend ignores it and reports its requests as
+        a call of its own, and it is not given to the provider.  Callers do not set it.
+
+        @since QoreLlmTypes 1.7
+    */
+    *hash<auto> attempt_state;
     #! Optional cancellation token for this call
     /** When the token is cancelled, a request not yet sent is not sent, a retry backoff wait ends, and a
         streaming request in flight has its connection closed at once so the provider stops generating the
@@ -1633,7 +1643,7 @@ public class AbstractLlmProvider {
     }
 
     #! Returns @ref True if the provider gives @ref LlmBackendConfig::tls_options to the clients that it creates
-    /** The default implementation returns @ref False: a provider that creates no client of its own (ex: a provider
+    /** The default implementation returns @ref False "False": a provider that creates no client of its own (ex: a provider
         that calls a callback) cannot apply the options, and creating it with them raises \c LLM-CONFIG-ERROR.  A
         provider that creates its REST clients itself overrides this method to return @ref True and gives the
         options of @ref getClientTlsOptions() to every client it creates for its service.
@@ -2147,7 +2157,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         # a cancelled call does not start the step: mark request_sent = False since nothing was written
         if (opts.cancellation && opts.cancellation.isCancelled()) {
             *string reason = opts.cancellation.getReason();
-            throw "LLM-CANCELLED", reason.val() ? sprintf("LLM request cancelled: %s", reason) : "LLM request cancelled",
+            throw "LLM-CANCELLED", sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
                 {"reason": reason, "request_sent": False};
         }
         auto rv;
@@ -2259,7 +2269,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
                         retry_info = state.record;
                         *string reason = opts.cancellation.getReason();
                         throw "LLM-CANCELLED",
-                            reason.val() ? sprintf("LLM request cancelled: %s", reason) : "LLM request cancelled",
+                            sprintf("the LLM request was cancelled%s", reason.val() ? ": " + reason : ""),
                             {"reason": reason, "request_sent": False};
                     }
                 } else {
@@ -3168,6 +3178,7 @@ public hashdecl LlmAsyncSubmission {
 
     @par Example
     @code{.py}
+%requires QoreLlmUtils
 LlmThreadPoolExecutor executor(4);
 LlmCancellation stop();
 LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{

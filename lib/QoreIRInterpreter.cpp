@@ -97,7 +97,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 454,
+static_assert(QORE_IR_MAX_OPCODE == 455,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -606,11 +606,13 @@ public:
 
     //! the node type of these nodes, which no other node has
     DLLLOCAL static qore_type_t getNodeType() {
-        static const qore_type_t type = get_next_type_id();
-        return type;
+        return node_type;
     }
 
 protected:
+    //! assigned when the library is loaded (see "One-time initialization" in design/fork-handlers.md)
+    DLLLOCAL inline static const qore_type_t node_type = get_next_type_id();
+
     QoreValue ref;
 
     //! the reference itself, borrowed from the node
@@ -2831,12 +2833,13 @@ static inline QoreValue getIRValue(const IRValueSlots& values, QoreIRValue id) {
 }
 
 //! The IR interpreter's QoreIROpcode::SetCodeParseOptions (qore#6293)
-/** In a function of its own, so that the code of execute() does not grow for an instruction that only top-level code
-    whose statements have different options has
+/** In a function of its own, so that the code of execute() does not grow for an instruction that only code whose
+    statements have different options has
 */
 static __attribute__((noinline, cold)) void qore_ir_set_code_parse_options(const QoreIRInstruction* inst,
         const IRValueSlots& values) {
-    qore_rt_set_code_parse_options(getIRValue(values, inst->operands[0]).getAsBigInt(),
+    auto set_options = inst->operands.size() > 4 ? qore_rt_set_function_parse_options : qore_rt_set_code_parse_options;
+    set_options(getIRValue(values, inst->operands[0]).getAsBigInt(),
         getIRValue(values, inst->operands[1]).getAsBigInt(), getIRValue(values, inst->operands[2]).getAsBigInt(),
         getIRValue(values, inst->operands[3]).getAsBigInt());
 }
@@ -7539,6 +7542,14 @@ static bool qore_ir_opcode_is_call(QoreIROpcode op) {
     }
 }
 
+// The names of the frames of calls of closures and of code without a name.  Never destroyed: code run by static
+// destructors and atexit handlers can still use them (qore#8424); not function-local statics, see "One-time
+// initialization" in design/fork-handlers.md
+static const QoreNeverDestroyed<std::string> ir_closure_call_name_storage("<anonymous closure>");
+static const std::string& ir_closure_call_name = ir_closure_call_name_storage.value;
+static const QoreNeverDestroyed<std::string> ir_unknown_call_name_storage;
+static const std::string& ir_unknown_call_name = ir_unknown_call_name_storage.value;
+
 class QoreIRInlineCallStackLocation : public QoreInternalStackLocation {
 public:
     //! \a uvb must outlive the location: it supplies both the variant's call name (UserVariantBase::getCallName(),
@@ -7560,15 +7571,12 @@ public:
 
     DLLLOCAL const std::string& getCallName() const override {
         if (is_closure) {
-            // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-            static const std::string& closure_call_name = *new std::string("<anonymous closure>");
-            return closure_call_name;
+            return ir_closure_call_name;
         }
         if (uvb) {
             return uvb->getCallName();
         }
-        static const std::string& unknown_call_name = *new std::string;
-        return unknown_call_name;
+        return ir_unknown_call_name;
     }
 
     DLLLOCAL qore_call_t getCallType() const override {
@@ -7585,6 +7593,14 @@ public:
 
     DLLLOCAL const AbstractStatement* getStatement() const override {
         return stmt;
+    }
+
+    //! an inlined call has no frame on the stack of local variables (qore#10307)
+    /** A closure gets one if a variable that it captured needs it (interpreterInlineClosureNeedsFrame()); it holds the
+        captured variables only, so that it is not one that can be inspected either
+    */
+    DLLLOCAL bool hasLocalVarFrame() const override {
+        return false;
     }
 
 private:
@@ -8502,6 +8518,10 @@ static QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf_intern(QoreIRCa
     ensureInterpreterNativeLeafState() returns false for both, as every other check of the probe can only add a refusal;
     the test here spares a call of a function that is not a leaf the frame of the probe (its locals take ~1.4 KB and a
     stack protector), which costs it about 45 Ir per call
+
+    A leaf runs with the parse options of the calling code.  No leaf reads one: arithmetic, comparisons and sizes of
+    arguments and captured values.  A new kind of leaf that reads one, such as an element of a string or a list
+    (PO_NEGATIVE_OFFSETS), must require the options of the body (qore_ir_call_keeps_parse_options())
 */
 QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
@@ -10510,6 +10530,11 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
             *may_invalidate_external_caches = true;
         }
         return true;
+    }
+    // the closure runs with the options of the code that calls it here: a closure with others, or whose options change
+    // inside it, is called through the runtime, which sets and restores them
+    if (const QoreParseOptions* po = uvb->getUniformParseOptions(); !po || !runtime_parse_options_match(*po)) {
+        return false;
     }
     // the closure's call stack frame, from the call site, as an AST call of a closure pushes it
     QoreIRInlineCallStackLocation stack_loc(call_loc ? call_loc : sig->getParseLocation(), uvb,
@@ -23575,13 +23600,23 @@ load_local_done:
                 ++ip;
                 break;
             }
+            case QoreIROpcode::ReleaseIndexReceiver: {
+                uint32_t id = inst->operands.front().id;
+                if (id >= values.size() || !hasReleasableTemp(cleanup, id)
+                        || !QoreStatementTempScope::canReleaseIndexReceiver(values[id])) {
+                    ++ip;
+                    break;
+                }
+                [[fallthrough]];
+            }
             case QoreIROpcode::ReleasePlainLocalRead: {
                 // a value read through a reference whose lifetime can be observed stays a temporary of the statement,
                 // as the AST interpreter keeps it in the statement's temp scope (QoreStatementTempScope::holdRead());
                 // one that cannot be observed (a string, a binary, ...) is released, as the AST interpreter does not
                 // keep it (qore#8702)
                 uint32_t id = inst->operands.front().id;
-                if (id < local_owned_slots.size() && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)
+                if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead && id < local_owned_slots.size()
+                        && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)
                         && (id >= values.size() || QoreStatementTempScope::isObservable(values[id]))) {
                     ++ip;
                     break;
@@ -23627,9 +23662,10 @@ load_local_done:
                         return exitAfterUnwind();
                     }
                 }
-                // no exception check otherwise: the instruction also runs on the path of an exception, which stays
-                // raised; an exception raised by a destructor is added to it, and the CheckException that follows the
-                // releases of a statement's exit, as UninstantiateLocal, branches to the handler
+                // no exception check otherwise: a single-operand release checks only when it has an exception_target
+                // (normal-path release inside a try block, qore#10084); without a target (or when already unwinding),
+                // an exception raised by a destructor is added to the pending one, and the CheckException that
+                // follows the releases of a statement's exit, as UninstantiateLocal, branches to the handler
                 ++ip;
                 break;
             }

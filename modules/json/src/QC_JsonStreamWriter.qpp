@@ -29,8 +29,8 @@
 #include <cmath>
 
 /** @cond INTERNAL */
-JsonStreamWriter::JsonStreamWriter(QoreObject* stream, OutputStream* os, int format)
-    : stream(stream), os(os), format(format), iteration(0) {
+JsonStreamWriter::JsonStreamWriter(QoreObject* stream, OutputStream* os, int format, int max_depth)
+    : stream(stream), os(os), format(format), iteration(0), max_depth(max_depth) {
 }
 
 JsonStreamWriter::~JsonStreamWriter() {
@@ -41,14 +41,6 @@ bool JsonStreamWriter::checkSandboxLimits(ExceptionSink* xsink) {
         return true;
     }
 
-    // Check depth limit
-    if (depth() > JSON_MAX_NESTING_DEPTH) {
-        xsink->raiseException("JSON-STREAM-WRITER-ERROR",
-            "maximum nesting depth (%d) exceeded",
-            JSON_MAX_NESTING_DEPTH);
-        return false;
-    }
-
     // Check for interrupt periodically
     if ((++iteration % JSON_INTERRUPT_CHECK_INTERVAL) == 0) {
         if (qore_check_cancel(xsink, "writing JSON stream")) {
@@ -56,6 +48,46 @@ bool JsonStreamWriter::checkSandboxLimits(ExceptionSink* xsink) {
         }
     }
     return true;
+}
+
+int JsonStreamWriter::checkDepth(int level, ExceptionSink* xsink) {
+    int limit = json_get_nesting_limit(max_depth, smh.get());
+    if (level < limit) {
+        return 0;
+    }
+    xsink->raiseException("JSON-STREAM-WRITER-ERROR", "maximum nesting depth (%d) exceeded; %s", limit,
+        json_get_nesting_hint(limit, smh.get()));
+    return -1;
+}
+
+int JsonStreamWriter::checkValueDepth(QoreValue v, int level, ExceptionSink* xsink) {
+    qore_type_t t = v.getType();
+    if (t != NT_LIST && t != NT_HASH) {
+        return 0;
+    }
+    if (checkDepth(level, xsink)) {
+        return -1;
+    }
+    // each nested list or hash uses stack space
+    if (q_check_stack(xsink)) {
+        return -1;
+    }
+    if (t == NT_LIST) {
+        ConstListIterator li(v.get<const QoreListNode>());
+        while (li.next()) {
+            if (!checkSandboxLimits(xsink) || checkValueDepth(li.getValue(), level + 1, xsink)) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+    ConstHashIterator hi(v.get<const QoreHashNode>());
+    while (hi.next()) {
+        if (!checkSandboxLimits(xsink) || checkValueDepth(hi.get(), level + 1, xsink)) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 bool JsonStreamWriter::ensureKeyAllowed(ExceptionSink* xsink) {
@@ -185,6 +217,7 @@ int JsonStreamWriter::writeJsonString(const QoreStringNode* str, ExceptionSink* 
 
 int JsonStreamWriter::startObject(ExceptionSink* xsink) {
     if (!ensureValueAllowed(xsink)) return -1;
+    if (checkDepth(depth(), xsink)) return -1;
     if (writeCommaIfNeeded(xsink)) return -1;
 
     // If we're in an array, we need newline before the object
@@ -196,7 +229,6 @@ int JsonStreamWriter::startObject(ExceptionSink* xsink) {
 
     stack.push_back(ContainerState(CT_OBJECT));
 
-    // Check depth limit after push (so depth reflects the new level)
     if (!checkSandboxLimits(xsink)) return -1;
 
     return flush(xsink);
@@ -231,6 +263,7 @@ int JsonStreamWriter::endObject(ExceptionSink* xsink) {
 
 int JsonStreamWriter::startArray(ExceptionSink* xsink) {
     if (!ensureValueAllowed(xsink)) return -1;
+    if (checkDepth(depth(), xsink)) return -1;
     if (writeCommaIfNeeded(xsink)) return -1;
 
     // If we're in an array, we need newline before nested array
@@ -242,7 +275,6 @@ int JsonStreamWriter::startArray(ExceptionSink* xsink) {
 
     stack.push_back(ContainerState(CT_ARRAY));
 
-    // Check depth limit after push (so depth reflects the new level)
     if (!checkSandboxLimits(xsink)) return -1;
 
     return flush(xsink);
@@ -382,6 +414,13 @@ int JsonStreamWriter::nullValue(ExceptionSink* xsink) {
 }
 
 int JsonStreamWriter::value(QoreValue v, ExceptionSink* xsink) {
+    if (!ensureValueAllowed(xsink)) return -1;
+    // the whole value is checked before its first byte is written, as what is in the stream cannot be taken back
+    if (checkValueDepth(v, depth(), xsink)) return -1;
+    return valueIntern(v, xsink);
+}
+
+int JsonStreamWriter::valueIntern(QoreValue v, ExceptionSink* xsink) {
     // Note: ensureValueAllowed is checked here; sandbox limits are checked by
     // the individual value methods (nullValue, boolValue, etc.) or startArray/startObject
     if (!ensureValueAllowed(xsink)) return -1;
@@ -413,7 +452,7 @@ int JsonStreamWriter::value(QoreValue v, ExceptionSink* xsink) {
             if (startArray(xsink)) return -1;
             ConstListIterator li(l);
             while (li.next()) {
-                if (value(li.getValue(), xsink)) return -1;
+                if (valueIntern(li.getValue(), xsink)) return -1;
             }
             return endArray(xsink);
         }
@@ -427,7 +466,7 @@ int JsonStreamWriter::value(QoreValue v, ExceptionSink* xsink) {
             while (hi.next()) {
                 SimpleRefHolder<QoreStringNode> k(new QoreStringNode(hi.getKey()));
                 if (key(*k, xsink)) return -1;
-                if (value(hi.get(), xsink)) return -1;
+                if (valueIntern(hi.get(), xsink)) return -1;
             }
             return endObject(xsink);
         }
@@ -517,7 +556,39 @@ JsonStreamWriter::constructor(Qore::OutputStream[OutputStream] os, int format = 
     if (self->setMemberValue("stream", QC_JSONSTREAMWRITER, obj_os->refSelf(), xsink)) {
         return;
     }
-    self->setPrivate(CID_JSONSTREAMWRITER, new JsonStreamWriter(const_cast<QoreObject*>(obj_os), os.release(), format));
+    self->setPrivate(CID_JSONSTREAMWRITER, new JsonStreamWriter(const_cast<QoreObject*>(obj_os), os.release(), format,
+        JSON_MAX_NESTING_DEPTH));
+}
+
+//! Creates a new JsonStreamWriter with options
+/** @par Example:
+    @code{.py}
+    JsonStreamWriter writer(sos, {"format": JGF_ADD_FORMATTING, "max_depth": 300});
+    @endcode
+
+    @param os the output stream to write to
+    @param options the options; other keys are refused:
+    - \c format: (int, default @ref JGF_NONE) formatting flags; see @ref json_generation_constants
+    - \c max_depth: (int, default 256) how many levels deep objects and arrays may be nested; in a sandbox, at most
+      256 levels are allowed, and a greater value has the same effect as 256
+
+    @throw JSON-STREAM-WRITER-ERROR unknown option or invalid option value
+
+    @since json 3.0
+*/
+JsonStreamWriter::constructor(Qore::OutputStream[OutputStream] os, hash<auto> options) {
+    int format = JGF_NONE;
+    int max_depth = JSON_MAX_NESTING_DEPTH;
+    if (json_get_write_options(options, "JSON-STREAM-WRITER-ERROR", format, nullptr, max_depth, xsink)) {
+        return;
+    }
+    // the internal member holds the stream, where the garbage collector can follow it (a stream that refers to the
+    // writer is a cycle)
+    if (self->setMemberValue("stream", QC_JSONSTREAMWRITER, obj_os->refSelf(), xsink)) {
+        return;
+    }
+    self->setPrivate(CID_JSONSTREAMWRITER, new JsonStreamWriter(const_cast<QoreObject*>(obj_os), os.release(), format,
+        max_depth));
 }
 
 //! JsonStreamWriter objects cannot be copied
@@ -533,7 +604,8 @@ JsonStreamWriter::copy() {
     writer.startObject();
     @endcode
 
-    @throw JSON-STREAM-WRITER-ERROR if maximum nesting depth exceeded (in sandbox)
+    @throw JSON-STREAM-WRITER-ERROR if the maximum nesting depth is exceeded (see the \c max_depth option of the
+    constructor); nothing is written then
 */
 nothing JsonStreamWriter::startObject() {
     QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
@@ -563,7 +635,8 @@ nothing JsonStreamWriter::endObject() {
     writer.startArray();
     @endcode
 
-    @throw JSON-STREAM-WRITER-ERROR if maximum nesting depth exceeded (in sandbox)
+    @throw JSON-STREAM-WRITER-ERROR if the maximum nesting depth is exceeded (see the \c max_depth option of the
+    constructor); nothing is written then
 */
 nothing JsonStreamWriter::startArray() {
     QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
@@ -697,6 +770,8 @@ nothing JsonStreamWriter::nullValue() {
 
     @param v the value to write
 
+    @throw JSON-STREAM-WRITER-ERROR if the maximum nesting depth is exceeded (see the \c max_depth option of the
+    constructor), counted with the objects and arrays that are open; nothing of the value is written then
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 */
 nothing JsonStreamWriter::value(auto v) {

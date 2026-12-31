@@ -1118,13 +1118,13 @@ string sub test_depth(int depth) {
         writer.endArray();
         assertEq("[1,2]", HookOutputStream::text);
 
-        # data nested too deeply for the stack
+        # data nested too deeply for the stack, with a limit of the levels that does not refuse it first
         auto deep = 1;
         for (int i = 0; i < 200000; ++i) {
             deep = (deep,);
         }
         HookOutputStream::reset();
-        JsonStreamWriter other(new HookOutputStream());
+        JsonStreamWriter other(new HookOutputStream(), {"max_depth": 400000});
         assertThrows("STACK-LIMIT-EXCEEDED", \other.value(), (deep,));
         other.value(1);
         assertRegex("1$", HookOutputStream::text);

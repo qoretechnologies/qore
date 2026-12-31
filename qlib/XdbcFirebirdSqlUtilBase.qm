@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.42
+%requires SqlUtil >= 3.44
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.9";
+    version = "0.10";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -135,6 +135,8 @@ string sql = table.getCreateTableSql();
 
     @par Example:
     @code{.py}
+%requires SqlUtil
+%requires DataProvider
 # alter table order_lines add constraint fk_order_lines_order foreign key (order_id) references orders (id)
 #   on delete cascade
 string sql;
@@ -184,6 +186,8 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 
     @par Example:
     @code{.py}
+%requires SqlUtil
+%requires DataProvider
 # select cast(%v as bigint) - cast(%v as bigint) as "diff" from orders where id = %v
 *hash<auto> row = table.selectRow({
     "columns": (<DataProviderExpression>{"exp": COP_AS, "args": (
@@ -211,8 +215,10 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 
     @par Example:
     @code{.py}
+%requires SqlUtil
+%requires DataProvider
 # select id from orders where created > dateadd(-(cast(%v as bigint)) day to current_timestamp)
-*list<hash<auto>> rows = table.selectRows({
+*list<auto> rows = table.selectRows({
     "columns": ("id",),
     "where": <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (
         <DataProviderFieldReference>{"field": "created"},
@@ -237,6 +243,12 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_10 XdbcFirebirdSqlUtilBase Module v0.10
+    - added support for the \c statement_time database clock expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - updated database code-object reverse-engineering support
+      (<a href="https://github.com/qoretechnologies/qore/issues/10473">issue 10473</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_9 XdbcFirebirdSqlUtilBase Module v0.9
     - an object given as a value is refused with \c VALUE-ERROR
@@ -1644,6 +1656,15 @@ string sql = db.getSqlIdentifier("Order Date");
             return False;
         }
 
+        #! returns the set of schema export sections supported by XdbcFirebird
+        private hash<string, bool> getExportSectionsImpl() {
+            return {
+                "tables": True,
+                "sequences": True,
+                "views": True,
+            };
+        }
+
         #! rebuild index implementation. See @ref SqlUtil::AbstractDatabase::rebuildIndex()
         private bool rebuildIndexImpl(string name, *hash<auto> options) {
             throw "REBUILD-INDEX-ERROR", "Firebird does not support index rebuilding";
@@ -2081,6 +2102,11 @@ string sql = db.getSqlIdentifier("Order Date");
                 DP_FUNC_NOW: DefaultExpressionMap{DP_FUNC_NOW} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                         return "current_timestamp";
+                    },
+                },
+                DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return "current_timestamp(3)";
                     },
                 },
                 # --- Duration functions for Firebird ---
@@ -3567,13 +3593,13 @@ string str = table.getSqlValue(date);
             return AbstractTable::getSetOperatorSql(op);
         }
 
-        #! Returns @ref nothing: Firebird supports recursive queries (see @ref select_option_recursive)
+        #! Returns @ref nothing "nothing": Firebird supports recursive queries (see @ref select_option_recursive)
         /** @since XdbcFirebirdSqlUtilBase 0.2
         */
         private *string getRecursiveQueryUnsupportedReasonImpl() {
         }
 
-        #! Returns @ref False: a recursive query needs \c UNION \c ALL on Firebird
+        #! Returns @ref False "False": a recursive query needs \c UNION \c ALL on Firebird
         /** @since XdbcFirebirdSqlUtilBase 0.2
         */
         private bool recursiveQuerySupportsUnionDistinctImpl() {

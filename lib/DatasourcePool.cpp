@@ -38,8 +38,11 @@
 #include "qore/intern/qore_thread_intern.h"
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstdint>
 #include <memory>
+#include <utility>
+#include <vector>
 
 DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
     if (!ds)
@@ -127,7 +130,8 @@ ManagedDatasource* DatasourceConfig::newDatasource(const qore_ds_setter_t& copie
     dspriv->addOptionSetters(opt_setters);
     ConstHashIterator hi(opts);
     while (hi.next()) {
-        if (!strcmp(hi.getKey(), "min") || !strcmp(hi.getKey(), "max")) {
+        if (!strcmp(hi.getKey(), "min") || !strcmp(hi.getKey(), "max")
+                || !strcmp(hi.getKey(), "idle_timeout_ms")) {
             continue;
         }
         if (dspriv->setOption(hi.getKey(), hi.get(), getOptionSetter(hi.getKey()), xsink)) {
@@ -217,8 +221,9 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
     dspriv->addOptionSetters(opt_setters);
     ConstHashIterator hi(opts);
     while (hi.next()) {
-        // skip "min" and "max" options
-        if (!strcmp(hi.getKey(), "min") || !strcmp(hi.getKey(), "max")) {
+        // skip "min", "max", and "idle_timeout_ms" options
+        if (!strcmp(hi.getKey(), "min") || !strcmp(hi.getKey(), "max")
+                || !strcmp(hi.getKey(), "idle_timeout_ms")) {
             continue;
         }
 
@@ -235,7 +240,7 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
 
 DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass,
                                const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port, const QoreHashNode* opts,
-                               Queue* q, QoreValue a, const qore_ds_option_setter* source) :
+                               Queue* q, QoreValue a, const qore_ds_option_setter* source, int64 idle_ms) :
     min(mn),
     max(mx),
     cmax(0),
@@ -243,6 +248,7 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char
     wait_count(0),
     wait_max(0),
     tl_warning_ms(0),
+    idle_timeout_ms(idle_ms > 0 ? idle_ms : 0),
     tl_timeout_ms(120000),
     stats_reqs(0),
     stats_hits(0),
@@ -287,6 +293,7 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
     // the mutation observer of the original observes it, which it cannot change; no copy keeps the event queue
     // (qore#8320, qore#9059, qore#9040)
     tl_warning_ms(mx ? 0 : old.tl_warning_ms),
+    idle_timeout_ms(old.idle_timeout_ms),
     tl_timeout_ms(old.tl_timeout_ms),
     stats_reqs(0),
     stats_hits(0),
@@ -327,6 +334,7 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, qore_ds_co
     wait_count(0),
     wait_max(0),
     tl_warning_ms(0),
+    idle_timeout_ms(0),
     tl_timeout_ms(120000),
     stats_reqs(0),
     stats_hits(0),
@@ -417,6 +425,9 @@ void DatasourcePool::init(ExceptionSink* xsink) {
             pool[cmax] = ds.release();
             tid_list[cmax] = 0;
             tx_id_list[cmax] = 0;
+            if (last_released_us) {
+                last_released_us[cmax] = q_get_monotonic_us();
+            }
             if (!cmax) {
                 first_ds = pool[0];
             }
@@ -446,9 +457,16 @@ void DatasourcePool::reserveStorage(unsigned n) {
     std::unique_ptr<Datasource*[]> new_pool(new Datasource*[n]());
     std::unique_ptr<int[]> new_tid_list(new int[n]());
     std::unique_ptr<int64[]> new_tx_id_list(new int64[n]());
+    std::unique_ptr<int64[]> new_last_released_us;
+    if (idle_timeout_ms) {
+        new_last_released_us.reset(new int64[n]());
+    }
     std::copy(pool.get(), pool.get() + cmax, new_pool.get());
     std::copy(tid_list.get(), tid_list.get() + cmax, new_tid_list.get());
     std::copy(tx_id_list.get(), tx_id_list.get() + cmax, new_tx_id_list.get());
+    if (new_last_released_us && last_released_us) {
+        std::copy(last_released_us.get(), last_released_us.get() + cmax, new_last_released_us.get());
+    }
     // a child process created with fork() while this thread replaces the arrays reads them in forkCheckUnlocked()
     // with the pool lock that it held: each array is filled before it replaces the old one with a single store, and
     // the old ones are freed after all are replaced, so the child reads the first cmax entries of either.  Compiler
@@ -459,6 +477,9 @@ void DatasourcePool::reserveStorage(unsigned n) {
     pool.swap(new_pool);
     tid_list.swap(new_tid_list);
     tx_id_list.swap(new_tx_id_list);
+    if (new_last_released_us) {
+        last_released_us.swap(new_last_released_us);
+    }
     // the capacity is stored after all arrays, so that a child never grows past the end of an old array
     std::atomic_signal_fence(std::memory_order_seq_cst);
     capacity = n;
@@ -497,6 +518,9 @@ int DatasourcePool::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck mod
         }
         tid_list[i] = 0;
         tx_id_list[i] = 0;
+        if (last_released_us) {
+            last_released_us[i] = 0;
+        }
         qore_ds_private* priv = qore_ds_private::get(*pool[i]);
         if (priv->isInherited()) {
             // the transaction state of a connection is the pool's: it is the state of the thread that held it
@@ -574,11 +598,15 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
    if (i == tmap.get().end() || i->second != idx) {
        return;
    }
-   free_list.get().push_back(idx);
    tid_list[idx] = 0;
    tx_id_list[idx] = 0;
    // erase thread map entry
    tmap.get().erase(i);
+   if (idle_timeout_ms) {
+       freeDSIdleLocked(idx, sl);
+       return;
+   }
+   free_list.get().push_back(idx);
    // signal any waiting threads
    if (wait_count)
       signal();
@@ -594,6 +622,9 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
 
     // mark object as invalid in case any threads are waiting on a free Datasource
     valid = false;
+    if (idle_timeout_ms) {
+        stopIdleReaperLocked(sl);
+    }
 
     int tid = q_gettid();
     thread_use_t* tm = tmap.peek();
@@ -687,6 +718,11 @@ void DatasourcePool::freeDS(ExceptionSink* xsink) {
 
    int tid = q_gettid();
 
+   if (idle_timeout_ms) {
+      freeDSIdle(tid, xsink);
+      return;
+   }
+
    AutoLocker al((QoreThreadLock*)this);
 
    thread_use_t::iterator i = tmap.get().find(tid);
@@ -707,6 +743,264 @@ void DatasourcePool::freeDS(ExceptionSink* xsink) {
 
    if (wait_count)
       signal();
+}
+
+void DatasourcePool::freeDSIdle(int tid, ExceptionSink* xsink) {
+    SafeLocker sl((QoreThreadLock*)this);
+    thread_use_t::iterator i = tmap.get().find(tid);
+    assert(i != tmap.get().end());
+    if (i == tmap.get().end()) {
+        return;
+    }
+    int idx = i->second;
+    assert(!pool[idx]->isInTransaction());
+    tid_list[idx] = 0;
+    tx_id_list[idx] = 0;
+    qore_ds_private::get(*pool[idx])->transactionDone(true, true, xsink);
+    tmap.get().erase(i);
+    freeDSIdleLocked(idx, sl);
+}
+
+void DatasourcePool::freeDSIdleLocked(int idx, SafeLocker& sl) {
+    free_list_t& fl = free_list.get();
+    if (pool[idx]->isOpen()) {
+        last_released_us[idx] = q_get_monotonic_us();
+        // MRU order when idle_timeout_ms is active, keeping first_ds (idx 0) at the front so light traffic
+        // reuses the hot minimum connections while excess connections at the tail age out (qore#9913)
+        if (idx == 0 || fl.empty() || fl.front() != 0) {
+            fl.push_front(idx);
+        } else {
+            fl.insert(fl.begin() + 1, idx);
+        }
+    } else {
+        last_released_us[idx] = 0;
+        fl.push_back(idx);
+    }
+
+    if (wait_count) {
+        signal();
+    }
+    bool has_closable = false;
+    if (valid && !reaper_stop && !reaper_running && countOpenLocked(has_closable) > min && has_closable) {
+        startOrFallbackIdleReaperLocked(sl);
+    }
+}
+
+unsigned DatasourcePool::countOpenLocked(bool& has_closable) {
+    has_closable = false;
+    const free_list_t* fl = free_list.peek();
+    const thread_use_t* tm = tmap.peek();
+    unsigned open_effective = tm ? static_cast<unsigned>(tm->size()) : 0;
+    if (fl) {
+        for (int idx : *fl) {
+            if (pool[idx]->isOpen()) {
+                ++open_effective;
+                if (idx != 0) {
+                    has_closable = true;
+                }
+            }
+        }
+    }
+    return open_effective;
+}
+
+int64 DatasourcePool::collectExpiredIdleLocked(std::vector<std::pair<int, Datasource*>>& to_close) {
+    to_close.clear();
+    bool has_closable = false;
+    unsigned open_effective = countOpenLocked(has_closable);
+    if (!has_closable || open_effective <= min) {
+        return 0;
+    }
+    unsigned removable = open_effective - min;
+    const int64 now = q_get_monotonic_us();
+    const int64 timeout_us = idle_timeout_ms * 1000;
+    int64 earliest_us = 0;
+
+    // scan from the back (oldest MRU entries first); never close first_ds (idx 0) or an in-transaction connection;
+    // capture pool[idx] under the pool lock because reserveStorage() replaces pool[] when the pool grows
+    free_list_t& fl = free_list.get();
+    for (auto it = fl.end(); it != fl.begin(); ) {
+        --it;
+        int idx = *it;
+        Datasource* ds = pool[idx];
+        if (idx == 0 || !ds->isOpen() || ds->isInTransaction()) {
+            continue;
+        }
+        int64 rel = last_released_us[idx];
+        if (removable > 0 && (now - rel) >= timeout_us) {
+            to_close.emplace_back(idx, ds);
+            tid_list[idx] = REAPER_TID;
+            it = fl.erase(it);
+            --removable;
+        } else if (!earliest_us || rel < earliest_us) {
+            earliest_us = rel;
+        }
+    }
+    return removable ? earliest_us : 0;
+}
+
+void DatasourcePool::closeIdleSlotsUnlocked(const std::vector<std::pair<int, Datasource*>>& to_close, SafeLocker& sl,
+        bool is_fallback) {
+    if (is_fallback) {
+        ++fallback_closing;
+    }
+    sl.unlock();
+
+    for (const auto& item : to_close) {
+        Datasource* const ds = item.second;
+#ifdef DEBUG
+        if (!is_fallback) {
+            AutoLocker dl((QoreThreadLock*)this);
+            if (dbg_pause_idle_close) {
+                dbg_idle_closing = true;
+                dbg_idle_cond.broadcast();
+                while (dbg_pause_idle_close == 1 || (dbg_pause_idle_close == 2 && !reaper_stop)) {
+                    dbg_idle_cond.wait((QoreThreadLock*)this);
+                }
+                dbg_idle_closing = false;
+                dbg_idle_cond.broadcast();
+            }
+        }
+#endif
+        ExceptionSink close_xsink;
+        ds->close(&close_xsink);
+        if (close_xsink) {
+            printd(1, "DatasourcePool::closeIdleSlotsUnlocked() %s: error closing idle connection %d\n",
+                config.getMaskedDesc().c_str(), item.first);
+            try {
+                qore_dbi_private::reportCloseWarnings(ds, close_xsink);
+            } catch (const std::bad_alloc&) {
+                close_xsink.clear();
+            }
+        }
+    }
+
+    sl.lock();
+    for (const auto& item : to_close) {
+        const int idx = item.first;
+        tid_list[idx] = 0;
+        if (last_released_us) {
+            last_released_us[idx] = 0;
+        }
+        free_list.get().push_back(idx);
+#ifdef DEBUG
+        ++dbg_idle_closed;
+#endif
+    }
+    if (is_fallback) {
+        --fallback_closing;
+        if (reaper_stop && !fallback_closing) {
+            idle_done_cond.broadcast();
+        }
+    }
+    if (wait_count) {
+        broadcast();
+    }
+#ifdef DEBUG
+    dbg_idle_cond.broadcast();
+#endif
+}
+
+void DatasourcePool::startOrFallbackIdleReaperLocked(SafeLocker& sl) {
+    reaper_running = true;
+#ifdef DEBUG
+    bool force_fail = dbg_fail_reaper_start;
+#endif
+    sl.unlock();
+
+    int rc = -1;
+    ExceptionSink start_xsink;
+#ifdef DEBUG
+    if (!force_fail)
+#endif
+    {
+        rc = q_start_thread(&start_xsink, idleReaperEntry, this, QTF_EXTERNAL_LIFECYCLE | QTF_NO_SANDBOX_INHERIT);
+    }
+    if (start_xsink) {
+        start_xsink.clear();
+    }
+    if (rc >= 0) {
+        return;
+    }
+
+    // thread start failed: release reaper_running and fall back to lazy close of already-expired excess connections
+    sl.lock();
+    reaper_running = false;
+    idle_done_cond.broadcast();
+#ifdef DEBUG
+    dbg_idle_cond.broadcast();
+#endif
+    if (!valid || reaper_stop) {
+        return;
+    }
+    std::vector<std::pair<int, Datasource*>> to_close;
+    collectExpiredIdleLocked(to_close);
+    if (!to_close.empty()) {
+        closeIdleSlotsUnlocked(to_close, sl, true);
+    }
+}
+
+void DatasourcePool::stopIdleReaperLocked(SafeLocker& sl) {
+    reaper_stop = true;
+    idle_cond.broadcast();
+#ifdef DEBUG
+    dbg_idle_cond.broadcast();
+#endif
+    while (reaper_running || fallback_closing) {
+        idle_done_cond.wait((QoreThreadLock*)this);
+    }
+}
+
+void DatasourcePool::stopIdleReaper() {
+    SafeLocker sl((QoreThreadLock*)this);
+    valid = false;
+    stopIdleReaperLocked(sl);
+}
+
+void DatasourcePool::idleReaperEntry(ExceptionSink* xsink, void* arg) {
+    (void)xsink;
+    static_cast<DatasourcePool*>(arg)->idleReaperLoop();
+}
+
+void DatasourcePool::idleReaperLoop() {
+#ifdef DEBUG
+    bool no_pgm = (getProgram() == nullptr);
+    QoreSandboxManager* sm = qore_find_thread_sandbox_manager_ref();
+    bool no_sm = (sm == nullptr);
+    if (sm) {
+        sm->deref();
+    }
+#endif
+    SafeLocker sl((QoreThreadLock*)this);
+#ifdef DEBUG
+    dbg_reaper_no_program = no_pgm;
+    dbg_reaper_no_sandbox = no_sm;
+#endif
+    std::vector<std::pair<int, Datasource*>> to_close;
+    while (valid && !reaper_stop && fork_generation == qore_fork_get_generation()) {
+        int64 earliest_us = collectExpiredIdleLocked(to_close);
+        if (!to_close.empty()) {
+            closeIdleSlotsUnlocked(to_close, sl, false);
+            continue;
+        }
+        if (!earliest_us) {
+            break;
+        }
+        const int64 remaining_us = (earliest_us + idle_timeout_ms * 1000) - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            continue;
+        }
+        int64 wait_ms = (remaining_us + 999) / 1000;
+        if (wait_ms > INT_MAX) {
+            wait_ms = INT_MAX;
+        }
+        idle_cond.wait2((QoreThreadLock*)this, wait_ms);
+    }
+    reaper_running = false;
+    idle_done_cond.broadcast();
+#ifdef DEBUG
+    dbg_idle_cond.broadcast();
+#endif
 }
 
 void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
@@ -1312,6 +1606,9 @@ QoreHashNode* DatasourcePool::getConfigHash(ExceptionSink* xsink) {
     }
     opt->setKeyValue("min", min, nullptr);
     opt->setKeyValue("max", max, nullptr);
+    if (idle_timeout_ms) {
+        opt->setKeyValue("idle_timeout_ms", idle_timeout_ms, nullptr);
+    }
 
     return h;
 }
@@ -1326,8 +1623,11 @@ QoreStringNode* DatasourcePool::getConfigString(ExceptionSink* xsink) {
         str = dpah->getConfigString();
     }
 
-    // add min and max options
+    // add min, max, and optional idle_timeout_ms options
     QoreStringMaker mm(",min=%d,max=%d", min, max);
+    if (idle_timeout_ms) {
+        mm.sprintf(",idle_timeout_ms=" QLLD, idle_timeout_ms);
+    }
     if ((*str)[str->size() - 1] == '}')
         str->splice(str->size() - 1, 0, mm, xsink);
     else
@@ -1389,6 +1689,16 @@ QoreHashNode* DatasourcePool::getUsageInfo() const {
     h->setKeyValue("wait_max", wait_max, nullptr);
     h->setKeyValue("stats_reqs", stats_reqs, nullptr);
     h->setKeyValue("stats_hits", stats_hits, nullptr);
+    unsigned open_conns = 0;
+    if (fork_generation == qore_fork_get_generation()) {
+        for (unsigned i = 0; i < cmax; ++i) {
+            if (tid_list[i] != REAPER_TID && pool[i]->isOpen()) {
+                ++open_conns;
+            }
+        }
+    }
+    h->setKeyValue("idle_timeout_ms", idle_timeout_ms, nullptr);
+    h->setKeyValue("open_connections", static_cast<int64>(open_conns), nullptr);
     return h.release();
 }
 
@@ -1545,6 +1855,51 @@ void DatasourcePool::dbgGetStorage(unsigned& cap, unsigned& connections) const {
 void DatasourcePool::dbgFailNextStorageGrowth() {
     AutoLocker al((QoreThreadLock*)this);
     dbg_fail_storage_growth = true;
+}
+
+QoreHashNode* DatasourcePool::dbgIdleInfo() const {
+    AutoLocker al((QoreThreadLock*)const_cast<DatasourcePool*>(this));
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+    h->setKeyValue("reaper_running", reaper_running, nullptr);
+    h->setKeyValue("idle_closed", dbg_idle_closed, nullptr);
+    h->setKeyValue("reaper_no_program", dbg_reaper_no_program, nullptr);
+    h->setKeyValue("reaper_no_sandbox", dbg_reaper_no_sandbox, nullptr);
+    return h.release();
+}
+
+bool DatasourcePool::dbgIdleWait(int what, int64 arg, int timeout_ms) {
+    AutoLocker al((QoreThreadLock*)this);
+    const int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000;
+    auto ready = [&]() {
+        if (what == 0) {
+            return dbg_idle_closed >= arg;
+        }
+        return what == 1 ? dbg_idle_closing : reaper_stop;
+    };
+    while (!ready()) {
+        int64 rem_us = deadline_us - q_get_monotonic_us();
+        if (rem_us <= 0) {
+            return false;
+        }
+        dbg_idle_cond.wait2((QoreThreadLock*)this, (rem_us + 999) / 1000);
+    }
+    return true;
+}
+
+void DatasourcePool::dbgIdleCtrl(int op, int64 arg) {
+    AutoLocker al((QoreThreadLock*)this);
+    if (op == 0) {
+        dbg_pause_idle_close = static_cast<int>(arg);
+        dbg_idle_cond.broadcast();
+    } else if (op == 1) {
+        dbg_fail_reaper_start = (arg != 0);
+    } else if (op == 2 && last_released_us) {
+        for (unsigned i = 0; i < cmax; ++i) {
+            if (last_released_us[i]) {
+                last_released_us[i] -= arg;
+            }
+        }
+    }
 }
 #endif
 

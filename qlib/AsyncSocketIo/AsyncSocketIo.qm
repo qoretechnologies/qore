@@ -84,7 +84,7 @@ module AsyncSocketIo {
     than CPUs adds context-switch overhead without benefit. The default is auto-detected from
     \c hardware_concurrency() (the number of logical CPUs). Set this environment variable to any
     positive integer to override the default; for example:
-    @code{.py}
+    @code{.sh}
     export QORE_IO_THREADS=4
     @endcode
 

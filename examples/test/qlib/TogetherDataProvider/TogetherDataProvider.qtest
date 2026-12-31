@@ -268,6 +268,14 @@ public class TogetherDataProviderTest inherits QUnit::Test {
         assertEq("Hi", resp.choices[0].message.content);
         assertEq(NT_DATE, resp.created.typeCode());
         assertEq(1700000000, int(resp.created - 1970-01-01Z));
+
+        # TogetherChatCompletionResponseDataType accepts responses with and without usage
+        TogetherDataProvider::TogetherChatCompletionResponseDataType rtype();
+        hash<auto> validated = rtype.acceptsValue(resp);
+        assertEq(6, validated.usage.total_tokens);
+        assertEq(NT_HASH, validated.usage.typeCode());
+        hash<auto> validated_no_usage = rtype.acceptsValue(resp - "usage");
+        assertFalse(validated_no_usage.hasKey("usage"));
         foreach hash<auto> message in (
             {"role": "system", "content": "You classify invoices"},
             {"role": "assistant", "content": "Paid"},

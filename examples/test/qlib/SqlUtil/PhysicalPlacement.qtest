@@ -6,6 +6,8 @@
 %requires PgsqlSqlUtilBase >= 1.13
 %requires QUnit
 %requires json
+%requires ./PgsqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
 %try-module pgsql
 %define NoPgsql
 %endtry
@@ -40,12 +42,26 @@ class PhysicalPlacementTest inherits Test {
         addTestCase("setup and cleanup reply failures require rollback and do not leak", \boundaryFailures());
         set_return_value(main());
     }
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
     private hash<auto> fixture(bool quoted = False) {
 %ifdef NoPgsql
         testSkip("pgsql module unavailable");
 %endif
-        if (!ENV.QORE_PHYSICAL_PLACEMENT_TEST_CONNSTR) { testSkip("live disposable database required"); }
-        PlacementFaultDatasource ds(ENV.QORE_PHYSICAL_PLACEMENT_TEST_CONNSTR); ds.setOption("timezone", "UTC");
+        *string connstr = ENV.QORE_PHYSICAL_PLACEMENT_TEST_CONNSTR ?? ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr) { testSkip("live disposable database required"); }
+        {
+            Datasource probe(connstr);
+            try {
+                probe.open();
+            } catch (hash<ExceptionInfo> ex) {
+                TestRun::failOrSkipConnect("live disposable database required", ex);
+            }
+            probe.close();
+        }
+        PgsqlRunSchema::setup(connstr, "PhysicalPlacement");
+        PlacementFaultDatasource ds(connstr); ds.setOption("timezone", "UTC");
         # Dates bind as timestamptz and the server stores them in plain timestamp columns in the session's zone,
         # which the driver reads back in the declared zone: both must be UTC, whatever the server's zone is.
         # The setting is committed so that the fixture's rollbacks keep it.
@@ -79,8 +95,12 @@ class PhysicalPlacementTest inherits Test {
         return {"ds": ds, "table": t, "trigger_name": trigger_name};
     }
     private cleanup(hash<auto> f) {
+        on_exit {
+            try { f.ds.rollback(); } catch () {}
+            try { f.ds.close(); } catch () {}
+        }
         f.ds.remaining = 0; f.ds.rollback(); f.ds.setAutoCommit(False); f.table.dropCommit();
-        assertFalse(f.table.checkExistence()); f.ds.rollback(); f.ds.close();
+        assertFalse(f.table.checkExistence());
     }
     private string active(hash<auto> f) {
         return f.ds.selectRow("select pg_catalog.current_setting('qore.physical_placement', true) as value").value ?? "";

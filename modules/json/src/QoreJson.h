@@ -43,13 +43,18 @@
 // symbols.  JGF_NONE and JGF_ADD_FORMATTING are declared with that struct, since consumers need
 // them; the limits below are implementation details and stay here.
 
-//! maximum nesting depth of a document that is read, if no other limit is given; the greatest limit in a sandbox
-/** the serializers enforce it in a sandbox only
+//! maximum nesting depth of a document that is read or written, if no other limit is given; the greatest limit in a
+//! sandbox
+/** The parsers and the serializers count the levels alike, so that a document that was written with the default limit
+    can be read with the default limit
 */
 #define JSON_MAX_NESTING_DEPTH 256
 
 //! maximum nesting depth of a document received from a peer; the yaml module has the same limit
 #define JSON_PEER_MAX_NESTING_DEPTH 224
+
+//! maximum nesting depth of the text of a JSON-RPC message: it can stand in a batch, which is one level more
+#define JSONRPC_MAX_NESTING_DEPTH (JSON_MAX_NESTING_DEPTH - 1)
 
 //! iterations between cancellation checks when serializing or parsing containers
 #define JSON_INTERRUPT_CHECK_INTERVAL 100
@@ -87,17 +92,23 @@ DLLLOCAL void json_dbg_interrupt_reverse_pass(int64 check);
     @param xsink for exceptions
     @param where the function or method that parses the text, for an \c INVALID-ENCODING exception
     @param what what the text is, for an \c INVALID-ENCODING exception
+    @param max_depth how many levels deep objects and arrays may be nested; in a sandbox, at most
+    @ref JSON_MAX_NESTING_DEPTH
+    @param has_option if the caller of the function can set \a max_depth with an option, which the text of the exception
+    then names
 */
 DLLLOCAL QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* where = "parse_json()",
-        const char* what = "JSON text", int max_depth = JSON_MAX_NESTING_DEPTH);
+        const char* what = "JSON text", int max_depth = JSON_MAX_NESTING_DEPTH, bool has_option = false);
 
-//! returns the nesting depth that a parser allows: a sandbox does not allow more than @ref JSON_MAX_NESTING_DEPTH
+//! returns the nesting depth that a parser or a serializer allows
+/** A sandbox does not allow more than @ref JSON_MAX_NESTING_DEPTH.
+*/
 DLLLOCAL int json_get_nesting_limit(int max_depth, const QoreSandboxManager* sm);
 
 //! returns the end of the text of an exception for a document that is nested too deeply: how the limit can be raised
 DLLLOCAL const char* json_get_nesting_hint(int limit, const QoreSandboxManager* sm);
 
-//! reads the \c max_depth option of a parser
+//! reads the \c max_depth option of a parser or a serializer
 /** @param options the options
     @param err the code of the exception for a value that is not valid
     @param max_depth set to the value of the option, if present
@@ -112,16 +123,33 @@ DLLLOCAL int json_get_max_depth_option(const QoreHashNode* options, const char* 
 DLLLOCAL int json_get_parse_options(const QoreHashNode* options, const char* err, int& max_depth,
         ExceptionSink* xsink);
 
+//! reads the options of a serializer: \c format, \c encoding and \c max_depth; other keys are refused
+/** @param options the options
+    @param err the code of the exception for an unknown option or a value that is not valid
+    @param format set to @ref JGF_NONE or @ref JGF_ADD_FORMATTING, if present
+    @param enc set to the encoding, if present; if nullptr, the \c encoding option is not supported
+    @param max_depth set to the value of the option, if present
+    @param xsink %Qore-language exceptions are raised here
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int json_get_write_options(const QoreHashNode* options, const char* err, int& format,
+        const QoreEncoding** enc, int& max_depth, ExceptionSink* xsink);
+
 //! serializes a %Qore value to a new JSON string
 /** @param data the value to serialize
     @param format @ref JGF_NONE or @ref JGF_ADD_FORMATTING
     @param enc the encoding of the returned string; if nullptr, UTF-8 is used
     @param xsink %Qore-language exceptions are raised here
+    @param max_depth how many levels deep lists and hashes may be nested; in a sandbox, at most
+    @ref JSON_MAX_NESTING_DEPTH
+    @param has_option if the caller of the function can set \a max_depth with an option, which the text of the exception
+    then names
 
     @return the JSON string corresponding to \a data, or nullptr if an exception was raised; the
     caller owns the reference returned
 
-    @throw JSON-SERIALIZATION-ERROR the value cannot be serialized to JSON (ex: an object)
+    @throw JSON-SERIALIZATION-ERROR the value cannot be serialized to JSON (ex: an object), or it is nested too deeply
     @throw ENCODING-CONVERSION-ERROR an error occurred converting strings to \a enc
 
     @note <a href="https://tools.ietf.org/html/rfc7159">RFC 7159</a> allows only UTF-8, UTF-16 and
@@ -130,7 +158,7 @@ DLLLOCAL int json_get_parse_options(const QoreHashNode* options, const char* err
     @since %Qore 3.0
 */
 DLLLOCAL QoreStringNode* make_json(QoreValue data, int format, const QoreEncoding* enc,
-        ExceptionSink* xsink);
+        ExceptionSink* xsink, int max_depth = JSON_MAX_NESTING_DEPTH, bool has_option = false);
 
 //! appends the JSON serialization of a %Qore value to an existing string
 /** Use this to compose a larger document from separately-serialized values; the \c json module's
@@ -140,14 +168,19 @@ DLLLOCAL QoreStringNode* make_json(QoreValue data, int format, const QoreEncodin
     @param data the value to serialize
     @param indent -1 for no whitespace formatting, otherwise the starting indent level
     @param xsink %Qore-language exceptions are raised here
+    @param depth the number of lists and hashes that the caller has opened around the value
+    @param max_depth how many levels deep lists and hashes may be nested, with those of the caller
+
+    @note If an exception is raised, \a str is as it was before the call
 
     @return 0 for OK, -1 if an exception was raised
 
-    @throw JSON-SERIALIZATION-ERROR the value cannot be serialized to JSON (ex: an object)
+    @throw JSON-SERIALIZATION-ERROR the value cannot be serialized to JSON (ex: an object), or it is nested too deeply
 
     @since %Qore 3.0
 */
-DLLLOCAL int json_serialize_value(QoreString& str, QoreValue data, int indent, ExceptionSink* xsink);
+DLLLOCAL int json_serialize_value(QoreString& str, QoreValue data, int indent, ExceptionSink* xsink, int depth = 0,
+        int max_depth = JSON_MAX_NESTING_DEPTH);
 
 //! appends the JSON serialization of a list to an existing string, optionally skipping elements
 /** @param str the string to append to; its encoding is used for the serialized text
@@ -155,15 +188,17 @@ DLLLOCAL int json_serialize_value(QoreString& str, QoreValue data, int indent, E
     @param indent -1 for no whitespace formatting, otherwise the starting indent level
     @param xsink %Qore-language exceptions are raised here
     @param offset the number of leading list elements to skip
+    @param depth the number of lists and hashes that the caller has opened around the list
+    @param max_depth how many levels deep lists and hashes may be nested, with those of the caller
 
     @return 0 for OK, -1 if an exception was raised
 
-    @throw JSON-SERIALIZATION-ERROR an element cannot be serialized to JSON (ex: an object)
+    @throw JSON-SERIALIZATION-ERROR an element cannot be serialized to JSON (ex: an object), or it is nested too deeply
 
     @since %Qore 3.0
 */
 DLLLOCAL int json_serialize_list(QoreString& str, const QoreListNode* l, int indent,
-        ExceptionSink* xsink, unsigned offset = 0);
+        ExceptionSink* xsink, unsigned offset = 0, int depth = 0, int max_depth = JSON_MAX_NESTING_DEPTH);
 
 
 #endif // _QORE_QOREJSON_H

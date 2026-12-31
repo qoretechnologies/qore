@@ -74,14 +74,20 @@ foreach auto element in (scalar_values) {
 auto survivor = heapRead();
 printf("%s:%y\n", typename(survivor), survivor);
 
-# the element reads of a map of a typed list: of strings with qore_rt_list_get_value() in compiled code, of bools
-# with a borrowed read
+# the element reads of a map of a typed list: a loop keeps the size and the entries of its list only if nothing that it
+# runs can change the list; an operator over the elements of a list of strings or bools is not known to be such an
+# operation, so that the first two maps are iterator loops, and the map that only takes the index of each element reads
+# the elements with qore_rt_list_get_value() in compiled code
 list<string> sub mapStrings(list<string> source) {
     return map $1 + "|", source;
 }
 
 list<bool> sub mapBools(list<bool> source) {
     return map !$1, source;
+}
+
+list<int> sub mapIndexes(list<string> source) {
+    return map $#, source;
 }
 
 list<string> sub temporaryStrings() {
@@ -91,3 +97,4 @@ list<string> sub temporaryStrings() {
 
 printf("%y\n", temporaryStrings());
 printf("%y\n", mapBools((True, False, True)));
+printf("%y\n", mapIndexes(("short", "a string longer than inline storage", "é")));

@@ -122,6 +122,7 @@ on more than 1 line";
     @par String slicing:
     As an alternative way of acquiring substrings, strings can be "sliced" by dereferencing them using the @ref list_element_operator "[] operator" with a range or a list, as in the following examples:\n
     @code{.py}
+%modern
 string str = "hello";
 
 # Retrieves one character as a char value
@@ -146,10 +147,9 @@ printf("string 2c: %y\n", str2c);
 # Creates a substring from different characters in the string
 string str3 = str[4,3..1,0];
 printf("string 3: %y\n", str3);
-
-# -------------------------
-# the output is as follows:
-
+    @endcode \n
+    The output is as follows:
+    @verbatim
 string 1a: "he"
 string 1b: "he"
 string 1c: "he"
@@ -157,7 +157,7 @@ string 2a: "ol"
 string 2b: "ol"
 string 2c: "ol"
 string 3: "olleh"
-    @endcode \n
+    @endverbatim \n
 
     A single integer string index returns a @ref char value or @ref nothing when the index is out of range.  Range and list indexes still return strings.  The @ref no-string-index-char "%no-string-index-char" parse directive preserves the historical single-index behavior, returning \c *string instead of \c *char for compatibility with older code.
     With @ref negative-offsets "%negative-offsets" (implied by @ref modern "%modern"), negative string indexes and explicit negative range endpoints are resolved from the end of the string by character offset.  Legacy code uses @ref no-negative-offsets "%no-negative-offsets" without @ref modern "%modern" to preserve legacy negative range behavior (see @ref modern_option_consistency).
@@ -521,7 +521,7 @@ YYYY-MM-DD[-HH:mm:SS[.n*]][Z|[+-]HH[:mm[:SS]]]@endverbatim
 
     Some further examples (note that the date/time values without a time zone specification here are tagged with the local time zone):
 
-    @code{.py}
+    @code{.sh}
 prompt% qore -X '2005-03-29-18:12:25'
 2005-03-29 18:12:25 Tue +02:00 (CEST)
 prompt% qore -X '0512-01-01T01:49:59.002213Z'
@@ -643,7 +643,7 @@ auto val = q.pop(20000);
     \c INVALID-DATE) in a cancelled thread.
 
     Here are some examples (using qore's -X command-line option to evaluate and expression and print out the result):
-    @code{.py}
+    @code{.sh}
 prompt% qore -X 'P1Y3MT4S'
 <time: 1 year 3 months 4 seconds>
 prompt% qore -X 'PT4M551u'
@@ -669,7 +669,7 @@ prompt% qore -X 'P1W2D'
     extended formats cannot be mixed, and a time without a date (<tt>P00:01:00</tt>, <tt>PT01:00:00</tt>) is an
     error: write it with its date (\c P0000-00-00T00:01:00) or with designators (\c PT1M).\n\n
     Here are some examples of the second format (equivalent to the first examples):
-    @code{.py}
+    @code{.sh}
 prompt% qore -X 'P0001-03-00T00:00:04'
 <time: 1 year 3 months 4 seconds>
 prompt% qore -X 'P0000-00-00T00:04:00.000551'
@@ -722,6 +722,7 @@ b += <abde77>;
     @par Binary slicing:
     Binary objects can be "sliced" by dereferencing them using the @ref list_element_operator "[] operator" with a range or a list, as in the following examples:\n
     @code{.py}
+%modern
 binary bin = <beadface>;
 
 # Creates a binary slice with the first two bytes of the original binary object
@@ -743,9 +744,9 @@ printf("binary 2c: %s\n", bin2c.toHex());
 # Creates a binary slice with different bytes of the original binary object
 binary bin3 = bin[3,2..1,0];
 printf("binary 3: %s\n", bin3.toHex());
-
-# -------------------------
-# the output is as follows:
+    @endcode \n
+    The output is as follows:
+    @verbatim
 binary 1a: bead
 binary 1b: bead
 binary 1c: bead
@@ -753,7 +754,7 @@ binary 2a: cefa
 binary 2b: cefa
 binary 2c: cefa
 binary 3: cefaadbe
-    @endcode \n
+    @endverbatim \n
 
     When making a binary slice with a list of byte offsets and referring to a byte offset that does not exist,
     no bytes are added to the output binary slice; these references are ignored.

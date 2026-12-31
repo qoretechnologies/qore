@@ -36,7 +36,7 @@
 %requires Util >= 3.19
 
 module HttpClientIo {
-    version = "1.55";
+    version = "1.56";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -219,7 +219,7 @@ HttpClientConnectionManager manager();
 
 # Synchronous request - protocol selected automatically
 # I/O is driven by the controller's event loop; request() blocks via Future
-hash<HttpClientResponseInfo> resp = manager.request(
+hash<auto> resp = manager.request(
     "https://example.com", "GET", "/api/resource");
 printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
 
@@ -337,11 +337,22 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
-    @subsection httpclientio_v1_55 Version 1.55
+    @subsection httpclientio_v1_56 Version 1.56
     - a reference to an environment variable in a certificate or key location option stays in the option, and its value
       is used only when the file is read (see @ref util_env_subst_grants "the permission")
     - with a reference in \c ssl_ca_file or \c ssl_ca_path, http_client_ca_trust_options() returns the certificates of
       both options in one trust store
+
+    @subsection httpclientio_v1_55 Version 1.55
+    - sending a QUIC datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
+      \c QUIC-STREAM-CLOSED if the connection is closed; \c QUIC-DATAGRAM-SIZE-ERROR is raised for each datagram that is
+      larger than a packet of the connection can be
+    - a @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" is deleted, and its connections
+      are closed, when its last holder releases it, in the thread that does so; before, an open connection kept its
+      manager until the connection had been idle for the idle timeout
+    - an @ref HttpClientIo::HttpClientConnection "HttpClientConnection" does not keep its manager: code that keeps only
+      the connection must also keep the manager or the stream handle; a connection whose socket was taken over after a
+      \c 101 response stays open
 
     @subsection httpclientio_v1_54 Version 1.54
     - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo
@@ -2978,7 +2989,7 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         @param err the code of the exceptions raised
         @param only_tls if the client needs the certificates only for a TLS connection, as the clients of this module
         do; any other client, such as an @ref Qore::HTTPClient "HTTPClient", reads them when it is created (since
-        %HttpClientIo 1.55)
+        %HttpClientIo 1.56)
 
         @return the options without \c ssl_ca_cert_data, with \c ssl_trust_store given the CA certificates if they
         are options that a client cannot read
@@ -3701,7 +3712,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     #! Returns a request target or URL for a log message or an exception, with sensitive query values masked
     /** The values of the query parameters with sensitive names are masked as with
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
-        @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode); the log masks of a connection manager
+        @ref HttpServer::HttpQueryLogMasking "NameMasked" mode); the log masks of a connection manager
         (see @ref HttpClientIo::HttpClientConnectionManager::addLogMask() "addLogMask()") apply to log messages after
         this; with the @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target" option of the request that
         the thread makes, nothing of the target is given

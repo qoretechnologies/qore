@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 
@@ -146,6 +147,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreValueCoalescingOperatorNode::evalCommon(
         return arg.takeValue(needs_deref);
     }
 
+    QoreStatementTempScope::releaseIndexReceiver(left, right, xsink);
     ValueEvalRefHolder arg(rc, right, xsink);
     if (*xsink)
         return QoreValue();

@@ -91,6 +91,7 @@ QoreOnnxExport::OnnxExporter::exportToFile(lr, "model.onnx");
 
     @par Example: Export and reload with OnnxModel
     @code{.py}
+%requires ml
 # Export
 QoreOnnxExport::OnnxExporter::exportToFile(lr, "/tmp/model.onnx");
 

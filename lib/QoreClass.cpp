@@ -15996,8 +15996,12 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     }
 
     // true once the copy methods have ended: only then does the copy have what its destructor releases.  Until then its
-    // members are those of the source, so that a destructor would release what belongs to the source
+    // members are those of the source, so that a destructor would release what belongs to the source; other code that a
+    // copy method gives the copy to can delete it while the copy methods run, so it is marked before the first one
     bool copy_completed = false;
+    if (copyMethod || scl) {
+        self_priv->beginCopyMethods();
+    }
     try {
         if (copyMethod) {
             if constexpr (Lexical) copy_completed = copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
@@ -16011,6 +16015,9 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         // also after an exception in the release of the arguments: the copy method can have given the copy to other
         // code before
         if (copy_completed) {
+            if (copyMethod || scl) {
+                self_priv->endCopyMethods();
+            }
             self_priv->finishMemberRules(xsink);
         }
     } catch (...) {
@@ -20395,6 +20402,13 @@ bool BuiltinCopyVariantBase::evalCopyImpl(LexicalSemanticPolicy policy, const Qo
         }
     }
 
+    // the copy() of a base class deleted the copy: private data given to it now would never be released
+    if (!self->isValid()) [[unlikely]] {
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::copy() for a copy that has already been deleted",
+            thisclass.getName());
+        return false;
+    }
+
     qore_object_ops(old).evalCopyMethodWithPrivateData(thisclass, this, self, ceh.getRuntimeConfig(), xsink);
     return !*xsink;
 }
@@ -22008,7 +22022,8 @@ QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_priva
     cls_list(old.cls_list),
     cls_context_map(old.cls_context_map ? new cls_context_map_t(*old.cls_context_map) : nullptr),
     member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr),
-    decl_seq(old.decl_seq), is_local(old.is_local), decl_non_public(old.decl_non_public) {
+    decl_seq(old.decl_seq), is_local(old.is_local), is_transient(old.is_transient),
+    decl_non_public(old.decl_non_public) {
     // the new class owner is in the initial position for a member that it declares; a member that it inherits keeps
     // the class that declares it, as its inheritance list and its context map do, or an object of a subclass of the
     // copy, which is a class imported into another Program, would have no storage entry for the code of the declaring

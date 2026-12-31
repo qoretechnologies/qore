@@ -65,7 +65,7 @@ public hashdecl ConnectionOptionInfo inherits DataProvider::BaseOptionInfo {
         @ref Util::EnvReferenceProof::useWith() "EnvReferenceProof::useWith()".  When @ref False, the option has the
         values from the creation of the connection
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.79
     */
     bool keep_env_refs = False;
 
@@ -77,7 +77,7 @@ public hashdecl ConnectionOptionInfo inherits DataProvider::BaseOptionInfo {
 }
 
 #! Returns a connection option that is the given option with the given members changed
-/** Use this function, and not <tt>base + <ConnectionOptionInfo>{...}</tt>, to derive an option from the option of
+/** Use this function, and not <tt>base + &lt;ConnectionOptionInfo&gt;{...}</tt>, to derive an option from the option of
     another connection scheme: a hash cast to @ref ConnectionProvider::ConnectionOptionInfo "ConnectionOptionInfo"
     has every member that has a default value, so adding it to a base option also sets every member that it does
     not give to its default value (ex: \c sensitive to @ref False "False", so a secret option of the base scheme

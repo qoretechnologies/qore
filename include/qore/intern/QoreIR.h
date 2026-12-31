@@ -1170,13 +1170,17 @@ enum class QoreIROpcode : uint16_t {
     */
     HandlerReturn = 438,
 
-    //! Sets the parse options that the top-level code runs with from here on (qore#6293)
-    /** Operands: the options as four 32-bit words, from the lowest (ConstInt).  The lowering of top-level code emits it at
-        the start of the code and before each statement whose options differ from those of the statement before it
-        (other than in options that only the parser reads), when the statements do not all have the same options, as
-        when files with different options are parsed into one Program: the AST interpreter runs each statement with
-        its own options.  The options are those of the thread (its runtime parse options) and of its RuntimeConfig,
-        which the caller of the top-level code saves and restores; see qore_rt_set_code_parse_options().
+    //! Sets the parse options that the code runs with from here on (qore#6293)
+    /** Operands: the options as four 32-bit words, from the lowest (ConstInt), and a fifth (ConstInt 1) in the code of a
+        function, method or closure.  Emitted when the statements of the code do not all have the same options, as when
+        files with different options are parsed into one Program, or with a parse directive between two statements: the
+        AST interpreter runs each statement with its own options.  The lowering emits it before each statement, and
+        where a statement goes on with its own expressions after a block of it (QoreIRLowering::emitCodeParseOptions()).
+
+        In top-level code, the options are those of the thread (its runtime parse options) and of its RuntimeConfig,
+        which the caller of the code saves and restores; see qore_rt_set_code_parse_options().  In a function they are
+        those of the thread, which the runtime's call of the function saves and restores, with the restrictions that the
+        module of the code inherited when it was loaded; see qore_rt_set_function_parse_options().
     */
     SetCodeParseOptions = 439,
 
@@ -1315,7 +1319,10 @@ enum class QoreIROpcode : uint16_t {
     //! the list type. Read it before the first IteratorNext, which may exhaust and delete the iterator.
     IteratorElementType = 454,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (455, 456, ...)
+    //! Drop a variable receiver after the lookup only if its runtime value has no observable lifetime (#9234).
+    ReleaseIndexReceiver = 455,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (456, 457, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1324,8 +1331,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::IteratorElementType);
-static_assert(QORE_IR_MAX_OPCODE == 454, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::ReleaseIndexReceiver);
+static_assert(QORE_IR_MAX_OPCODE == 455, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself
@@ -5694,6 +5701,23 @@ private:
 DLLLOCAL void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func);
 #endif
 
+class QoreIRFunction;
+
+//! Returns true if the code of \a callee can run natively in a call that does not set its parse options
+/** Code runs with the parse options of its source.  The runtime sets them for the calls that it makes
+    (enter_compiled_body_options()); a direct native call, and code of the called body that is compiled into the calling
+    code, leave the ones of the caller in effect.  So both must be known and the same, all of them: a program can read
+    each one (get_parse_options()), and the ones that only select language behavior are read at run time too
+    (QoreParseOptions::NEGATIVE_OFFSETS, for example).  Otherwise the call is made through the runtime.
+
+    Every fact about a function that relies on one of its calls being a direct one asks this too.
+
+    @param caller the code that makes the call
+    @param callee the variant called, not one of another module: its entry sets the options
+    (qore_rt_enter_cross_module_call())
+*/
+DLLLOCAL bool qore_ir_call_keeps_parse_options(const QoreIRFunction& caller, const AbstractQoreFunctionVariant* callee);
+
 class QoreIRFunction {
 public:
     explicit QoreIRFunction(std::string n_name, std::string n_display_name = {})
@@ -5922,6 +5946,13 @@ public:
     //! to the debugger onStep callback.  Only valid/used for in-process JIT
     //! lowering (the program is fixed); AOT does not emit the hook.
     const StatementBlock* source_statement_block = nullptr;
+    //! The parse options that all of the code runs with, if known (\c run_parse_options_known)
+    /** Recorded by the lowering of the body or of the top-level code, so that a background compile does not read the
+        statements; code whose options change inside has none.  See qore_ir_call_keeps_parse_options()
+    */
+    QoreParseOptions run_parse_options;
+    //! True if \c run_parse_options is known
+    bool run_parse_options_known = false;
     //! Address of the owning program's attached-debugger pointer slot
     //! (qore_program_private::getAttachedDebugProgramAddr()), used as the inline
     //! gate for the JIT debug-step hook.  Null in AOT mode / when unavailable.

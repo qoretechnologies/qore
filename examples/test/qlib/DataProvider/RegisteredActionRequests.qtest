@@ -724,7 +724,7 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         *hash<auto> stored;
 
         EventCollector collector();
-        Observable trigger = cast<Observable>(prov);
+        DelayedObservable trigger = cast<DelayedObservable>(prov);
         trigger.registerObserver(collector);
         trigger.observersReady();
         {

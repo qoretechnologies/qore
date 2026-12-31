@@ -93,7 +93,7 @@ public class SGLangChatCompletionResponseDataType inherits HashDataType {
             "usage": {
                 "display_name": "Usage",
                 "desc": "Token usage information for this request.",
-                "type": new SGLangUsageDataType(),
+                "type": (new SGLangUsageDataType()).getOrNothingType(),
             },
         };
     }

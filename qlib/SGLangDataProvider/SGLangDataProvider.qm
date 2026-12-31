@@ -35,7 +35,7 @@
 module SGLangDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for SGLang model servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -235,6 +235,9 @@ module SGLangDataProvider {
     underlying \c SGLangRestConnection.
 
     @section SGLangDataProviderRelnotes Release Notes
+
+    @subsection SGLangDataProviderv1_6 SGLangDataProvider v1.6
+    - made \c usage optional on \c SGLangChatCompletionResponseDataType
 
     @subsection SGLangDataProviderv1_5 SGLangDataProvider v1.5
     - removed the unusable \c input_ids option from the \c generate action (where \c text is required);

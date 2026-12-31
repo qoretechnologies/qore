@@ -59,7 +59,7 @@ public class GmailApiDataProviderBase inherits GoogleDataProvider::GoogleApiData
 
     #! Returns information on supported reference data
     /** @return a hash of supported reference data; keys in the hash returned are supported in calls to
-        @ref getReferenceData()
+        @ref DataProvider::AbstractDataProvider::getReferenceData() "getReferenceData()"
     */
     *hash<string, bool> getSupportedReferenceData() {
         return {
@@ -70,7 +70,7 @@ public class GmailApiDataProviderBase inherits GoogleDataProvider::GoogleApiData
 
     #! Returns information on supported element reference data
     /** @return a hash of supported element reference data; keys in the hash returned are supported in calls to
-        @ref getElementReferenceData()
+        @ref DataProvider::AbstractDataProvider::getElementReferenceData() "getElementReferenceData()"
     */
     *hash<string, bool> getSupportedElementReferenceData() {
         return {

@@ -27,8 +27,9 @@
     whether the calls through the reference took the fast path: the admitted cases must take it in the IR and JIT
     modes, on the IR tier and in compiled programs, and the cases that need the generic call path (arguments that need
     binding: a narrowed container, a subclass object, a soft conversion, NOTHING, a reference; a synchronized variant,
-    a default argument, a generic class, a class of another Program, a body parsed with other parse options than its
-    Program has, a deleted object, a private method, a sandboxed caller of a module's function) must not take it.
+    a default argument, a generic class, a class of another Program, a deleted object, a private method, a sandboxed
+    caller of a module's function) must not take it.  The fast path gives the body its own parse options, so a method
+    parsed with other ones than its Program or the calling code has takes it, too.
 
     A call through a reference to a callee that has no native code yet, which the fast call would compile before the
     callee's body runs (the harness's synchronous compilation: with --exec-mode=jit, and with --exec-mode=tiered and
@@ -103,6 +104,10 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "static method, exception",
             "bound method, exception",
             "static method, typed, one call",
+            "static method, parse options of the Program changed",
+            "bound method, parse options of the Program changed",
+            "static method, body parse options differ",
+            "bound method, body parse options differ",
             "static method, thread entry handler",
             "bound method, thread entry handler",
             "other Program, module function, typed",
@@ -257,16 +262,11 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "direct calls give");
         assertEq(ast, out, "output");
         if (can_report) {
-            # without --enable-debug, which a compiled program sets on its Program but not on its compiled code: a
-            # method whose code has other parse options than its Program takes the generic call path (the rule of the
-            # static method fast entry, qore#5697), and so does every method of a compiled program run with it (the
-            # methods of the Programs that the fixture parses at run time have the options of their Programs)
+            # --enable-debug: a compiled program sets it on its Program but not on its compiled code, so that every
+            # method of the program has other parse options than the Program; the fast path sets those of the body
             assertEq(expectedReport(ast), runProgram(sprintf("cd %s && %s report", shellQuote(dir),
                 shellQuote(program)), "report"), "fast path taken");
-            string generic_methods = (map $1 =~ /thread entry handler/ ? $1
-                : regex_subst($1, "^((static|bound) method, [^:]*): fast$", "$1: generic"),
-                expectedReport(ast).split("\n"), $1 != "").join("\n") + "\n";
-            assertEq(generic_methods, runProgram(sprintf("cd %s && %s --enable-debug report", shellQuote(dir),
+            assertEq(expectedReport(ast), runProgram(sprintf("cd %s && %s --enable-debug report", shellQuote(dir),
                 shellQuote(program)), "report with --enable-debug"), "methods whose code has other parse options");
         }
     }

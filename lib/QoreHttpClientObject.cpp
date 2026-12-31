@@ -12131,7 +12131,7 @@ public:
         ExceptionSink task_xsink;
         //! The sandbox of the thread that started the request; redirect connections can be acquired on another
         //! thread, whose own Program context does not include a sandboxed caller
-        QoreSandboxContext sandbox_context;
+        std::shared_ptr<const QoreSandboxContext> sandbox_context = std::make_shared<const QoreSandboxContext>();
 
         //! Created by initRequest() on the thread that starts the request
         DLLLOCAL RequestState(const con_info& origin, http_sensitive_header_set_t extra_origin_headers = {})
@@ -13697,9 +13697,16 @@ public:
         }
         // set before the operation was returned to the caller and never changed afterwards
         QoreProgram* pgm = request->pgm;
+        // the work of a sandbox's request is that of the sandbox: this can be an async I/O thread, whose C++ steps do
+        // not run in the sandbox's context
+        AsyncIoSandboxContext task_ctx;
+        if (request->sandbox_context->manager || request->sandbox_context->policy_manager
+                || request->sandbox_context->isolation) {
+            task_ctx = request->sandbox_context;
+        }
         // the task holds a reference to the operation until it has run or been discarded
         ref();
-        ctl->dispatchNativeTask(new HttpClientRedirectTask(this, pgm));
+        ctl->dispatchNativeTask(new HttpClientRedirectTask(this, pgm), std::move(task_ctx));
         return 0;
     }
 
@@ -13743,7 +13750,7 @@ public:
                 }
             }
             conn = mgr
-                ? acquireRedirectConnection(mgr, target, pin.get(), request->sandbox_context, &task_xsink)
+                ? acquireRedirectConnection(mgr, target, pin.get(), *request->sandbox_context, &task_xsink)
                 : nullptr;
             if (!conn && !retried && !pin && task_xsink.isException()) {
                 QoreStringValueHelper err(task_xsink.getExceptionErr());

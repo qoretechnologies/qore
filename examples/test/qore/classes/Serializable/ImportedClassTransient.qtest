@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ImportedClassTransientTest
+
+#! a class with serialized and transient members, public and private:internal
+class ImportedTransientData inherits Serializable {
+    public {
+        int kept = 1;
+        transient int left_out = kept + 10;
+    }
+    private:internal {
+        int own_kept = 2;
+        transient int own_left_out = 20;
+    }
+
+    #! sets every member to a value that is not the one of its initializer
+    setAll(int value) {
+        kept = value;
+        left_out = value + 1;
+        own_kept = value + 2;
+        own_left_out = value + 3;
+    }
+
+    #! returns the values of the members in the order of their declaration
+    list<int> getAll() {
+        return (kept, left_out, own_kept, own_left_out);
+    }
+}
+
+#! Tests that the members of an imported class that are declared transient are transient in the importing Program too
+/** Program::importClass() makes a copy of the class for the importing Program: an object of the copy is serialized
+    without the transient members, and their initializers run when it is deserialized, as in the source Program
+*/
+class ImportedClassTransientTest inherits QUnit::Test {
+    private {
+        #! the code of the importing Program: an object of the imported class and one of a class that inherits it
+        const ImportCode = "
+class ChildData inherits ImportedTransientData {
+    public {
+        int child_kept = 3;
+        transient int child_left_out = 30;
+    }
+}
+auto sub get_names() {
+    ImportedTransientData obj();
+    obj.setAll(100);
+    hash<SerializationInfo> info = Serializable::serializeToData(obj);
+    return sort(keys info._index.\"0\"._class_data.ImportedTransientData);
+}
+auto sub round_trip() {
+    ImportedTransientData obj();
+    obj.setAll(100);
+    ImportedTransientData result = Serializable::deserialize(Serializable::serialize(obj));
+    return result.getAll();
+}
+auto sub get_child_names() {
+    ChildData obj();
+    obj.setAll(100);
+    hash<SerializationInfo> info = Serializable::serializeToData(obj);
+    return sort(keys info._index.\"0\"._class_data.ImportedTransientData);
+}
+auto sub child_round_trip() {
+    ChildData obj();
+    obj.setAll(100);
+    obj.child_kept = 200;
+    obj.child_left_out = 201;
+    ChildData result = Serializable::deserialize(Serializable::serialize(obj));
+    return result.getAll() + (result.child_kept, result.child_left_out);
+}
+";
+    }
+
+    constructor() : QUnit::Test("ImportedClassTransientTest", "1.0", \ARGV) {
+        addTestCase("the class in the Program that declares it", \sourceTest());
+        addTestCase("the imported class", \importedTest());
+        addTestCase("a class that inherits the imported class", \inheritedTest());
+        set_return_value(main());
+    }
+
+    sourceTest() {
+        ImportedTransientData obj();
+        obj.setAll(100);
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        assertEq(("kept", "own_kept"), sort(keys info._index."0"._class_data.ImportedTransientData),
+            "only the members that are not transient are serialized");
+        ImportedTransientData result = Serializable::deserialize(Serializable::serialize(obj));
+        assertEq((100, 110, 102, 20), result.getAll(), "the initializers of the transient members are run");
+    }
+
+    importedTest() {
+        Program p = getImportProgram();
+        assertEq(("kept", "own_kept"), p.callFunction("get_names"),
+            "only the members that are not transient are serialized");
+        assertEq((100, 110, 102, 20), p.callFunction("round_trip"),
+            "the initializers of the transient members are run");
+    }
+
+    inheritedTest() {
+        Program p = getImportProgram();
+        assertEq(("kept", "own_kept"), p.callFunction("get_child_names"),
+            "only the members of the imported class that are not transient are serialized");
+        assertEq((100, 110, 102, 20, 200, 30), p.callFunction("child_round_trip"),
+            "the initializers of the transient members of both classes are run");
+    }
+
+    private Program getImportProgram() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importClass("ImportedTransientData");
+        p.parse(ImportCode, "import");
+        return p;
+    }
+}

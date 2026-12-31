@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.11";
+    version = "1.12";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -134,34 +134,33 @@ module McpServerHandler {
     McpServerHandler::McpServerHandler handler();
 
     # register a tool
-    handler.registerTool("echo", "Echo a message", NOTHING, sub (hash<auto> args) {
+    handler.registerTool("echo", "Echo a message", NOTHING, hash<auto> sub (hash<auto> args) {
         return {
-            "content": [ { "type": "text", "text": args.message } ],
+            "content": ( { "type": "text", "text": args.message }, ),
         };
     });
 
     # register a resource
     handler.registerResource("file:///hello.txt", "Hello", "Simple text resource", "text/plain",
-        sub (hash<auto> cx, hash<auto> params) {
-            return { "contents": [ { "uri": params.uri, "text": "Hello from MCP" } ] };
+        string sub (hash<auto> cx, string uri) {
+            return "Hello from MCP";
         });
 
     # register a prompt
     handler.registerPrompt("greeting", "Greeting prompt", (
-        { "name": "name", "description": "Name to greet", "required": True }
-    ), sub (hash<auto> cx, hash<auto> params) {
-        return {
-            "messages": [
-                { "role": "user", "content": [ { "type": "text", "text": "Hello " + params.arguments.name } ] }
-            ]
-        };
+        { "name": "name", "description": "Name to greet", "required": True },
+    ), list<hash<auto>> sub (hash<auto> cx, *hash<auto> args) {
+        return ({
+            "role": "user",
+            "content": { "type": "text", "text": "Hello " + args.name },
+        },);
     });
 
     # start HTTP server
-    HttpServer http({"logger": logger});
+    HttpServer http(<HttpServerOptionInfo>{"logger": logger});
     http.setHandler("mcp", "", MimeTypeJson, handler);
     http.setDefaultHandler("mcp", handler);
-    http.addListener({"service": 8080});
+    http.addListener(8080);
     @endcode
 
     @subsection McpServer_intro_allowed_values Allowed Values
@@ -424,6 +423,11 @@ hash<auto> sub myTool(*hash<auto> args) {
     - a message body under a key that is not one of the body keys above is masked only by keyword
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
+
+    @subsection McpServerHandler_1_12 McpServerHandler v1.12
+    - the instructions of the server (see
+      @ref McpServerHandler::McpServerHandler::setInstructions() "McpServerHandler::setInstructions()") are also returned
+      to clients that open the connection with \c initialize
 
     @subsection McpServerHandler_1_10 McpServerHandler v1.10
     - publishing tool input schemas for nested lists describes each element type once per list level

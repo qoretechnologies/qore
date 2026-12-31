@@ -42,7 +42,7 @@
 %requires(reexport) Logger >= 1.12
 %requires Mime
 %requires HttpUtil
-%requires HttpClientIo >= 1.55
+%requires HttpClientIo >= 1.56
 %requires HttpServerUtil >= 1.16
 %requires RestClient >= 2.12
 %requires RestClientIo >= 1.6

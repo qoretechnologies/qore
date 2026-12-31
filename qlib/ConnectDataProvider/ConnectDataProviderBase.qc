@@ -344,7 +344,7 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
         @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
         "HttpConnection::getAsyncTlsManagerOptions()"
 
-        @since %ConnectDataProvider 1.8
+        @since %ConnectDataProvider 1.9
     */
     static hash<Connect::ConnectClientOptions> getClientOptionsWithFiles(hash<ConnectDataProviderOptions> opts) {
         hash<Connect::ConnectClientOptions> rv = getClientOptions(opts);
@@ -367,7 +367,7 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
 
         @return the locations as they were given; an option that is not set has no value in the list
 
-        @since %ConnectDataProvider 1.8
+        @since %ConnectDataProvider 1.9
     */
     static list<auto> getTlsLocations(hash<ConnectDataProviderOptions> opts) {
         return (opts.ssl.ssl_ca_file, opts.ssl.ssl_ca_path, opts.ssl.ssl_cert_path, opts.ssl.ssl_key_path);

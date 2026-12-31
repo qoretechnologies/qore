@@ -15,8 +15,11 @@
 
 %exec-class HttpServerH2FlushOnRequestReadyTest
 
-#! Larger than Linux loopback TCP send+recv buffers (up to ~36 MB) so the server hits EAGAIN / SOCK_POLLOUT
-const BodySize = 64 * 1024 * 1024;
+#! Must exceed the platform's loopback TCP send+recv buffering so the server hits EAGAIN / SOCK_POLLOUT and has
+#! pending outbound data while paused at REQUEST_READY (so the flush op registers).  Linux loopback buffers up to
+#! ~36 MB, so 64 MB is needed there; macOS keeps a ~0.5 MB loopback buffer, so 8 MB is ample and far faster, as the
+#! whole body is moved through TLS in Qore, frame by frame, on both ends (this test runs in CI only on macOS).
+const BodySize = PlatformOS == "Linux" ? 64 * 1024 * 1024 : 8 * 1024 * 1024;
 
 #! Subclass that delegates abort() directly to Http2PollOperationBase::abort() without calling Socket::close(),
 #! so abort() tests exercise Http2PollOperationPriv::abort()'s own flush-stop path rather than socket closure.

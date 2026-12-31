@@ -46,6 +46,7 @@ printf("Status: %d\n", response.status_code);
 
     @par Streaming Usage (SSE, gRPC, etc.)
     @code{.py}
+%requires json
 HttpClientStreamHandle stream = manager.acquireStream("https://example.com");
 if (stream.supportsStreaming()) {
     string body = make_json({"jsonrpc": "2.0", "method": "message/stream", "id": 1,
@@ -73,6 +74,11 @@ if (stream.supportsStreaming()) {
     @endcode
 */
 public class HttpClientStreamHandle {
+    private:internal {
+        #! The connection manager that made the stream; see setManager()
+        *HttpClientConnectionManager manager;
+    }
+
     private {
         #! The connection this stream is on
         HttpClientConnection conn;
@@ -696,6 +702,20 @@ public class HttpClientStreamHandle {
         tls_required = required;
     }
 
+    #! Sets the connection manager that made the stream; for the code of this module
+    /** The stream holds its manager, whose destructor closes the connections, so that the connection of a stream stays
+        open for it also when every other holder of the manager has released it.
+
+        @param access the token of the module
+        @param manager the connection manager
+
+        @throw PERMISSION-DENIED the caller is not the code of this module
+    */
+    setManager(*object access, HttpClientConnectionManager manager) {
+        HttpClientStreamHandle::checkModuleAccess(access);
+        self.manager = manager;
+    }
+
     #! Checks that the connection has TLS exactly if the URL of the request asks for it
     /** Called right before a request is submitted, whatever connection the manager gave the stream
 
@@ -1095,6 +1115,10 @@ public class HttpClientStreamHandle {
     /** Code that a sandbox restricts and whose %Program does not own the connection manager gets the connection of its
         request only as a view (see getConnectionView()): the pool gives the connection to the manager's other requests,
         which the code must not act on (qore#7570)
+
+        @note The stream handle keeps its connection manager, the connection does not: the connection is closed when the
+        manager is deleted (see @ref HttpClientConnectionManager), unless its socket was taken over (see
+        @ref HttpClientConnection::getSocket())
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager;
         use getConnectionView()
@@ -2109,6 +2133,9 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @throw HTTPCLIENT-TIMEOUT if connection establishment timed out
         @throw HTTPCLIENT-CANCELLED if the stream was cancelled during connection setup
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support datagrams
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection; the request is
+        given up as well
+        @throw QUIC-STREAM-CLOSED if the connection is closed
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
@@ -2913,6 +2940,7 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
 
         A consumer reads the Queue until \c NOTHING and checks each hash for an \c err key, ex:
         @code{.py}
+%requires Mime
 Queue q = stream.startSseStreaming("GET", "/events", {"Accept": MimeTypeSse});
 while (exists (auto item = q.get())) {
     if (item.err) {
@@ -2994,6 +3022,11 @@ while (exists (auto item = q.get())) {
 
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support QUIC datagrams
         (e.g., HTTP/2)
+        @throw QUIC-DATAGRAM-SIZE-ERROR if the datagram is larger than getMaxDatagramSize()
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection (see
+        @ref Qore::Socket::submitQuicDatagram() "Socket::submitQuicDatagram()"); the datagram is not sent, and
+        the sender leaves it out, as a datagram can be lost anyway
+        @throw QUIC-STREAM-CLOSED if the connection is closed
     */
     sendDatagram(binary data) {
         throw "QUIC-DATAGRAM-NOT-SUPPORTED",

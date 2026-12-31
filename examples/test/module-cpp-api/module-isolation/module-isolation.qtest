@@ -131,7 +131,7 @@ class ModuleIsolationTest inherits QUnit::Test {
         if (skip_reason) {
             testSkip(skip_reason);
         }
-        string cmd = (preload ? sprintf("LD_PRELOAD=%s ", quote(preload)) : "")
+        string cmd = (preload ? sprintf("LD_PRELOAD=%s ", quote(preload)) : "env -u LD_PRELOAD ")
             + sprintf("%s %s %s 2>&1", host ? quote(host) : quote(qore_bin) + " -b", quote(worker),
                 (foldl $1 + " " + $2, (map quote($1), mods)));
         int rc;
@@ -237,9 +237,6 @@ class ModuleIsolationTest inherits QUnit::Test {
     testIsolationWithGlibc() {
         if (!linux || linux_no_glibc) {
             testSkip("the C library of this system is not glibc");
-        }
-        if (ENV.LD_PRELOAD) {
-            testSkip("the test runs with LD_PRELOAD, which can interpose the allocation functions");
         }
         *string sanitize_flags = sanitizeFlags();
         if (sanitize_flags) {

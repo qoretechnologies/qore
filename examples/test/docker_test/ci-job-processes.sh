@@ -37,7 +37,9 @@ qore_ci_running_processes() {
         # a process that is exiting, but is not a zombie yet, has ended too: the kernel sets PF_EXITING (0x4) in its
         # flags, the 7th field after the command name, before it releases the process's memory
         read -r _qore_ci_rp_s _qore_ci_rp_ppid _qore_ci_rp_pgrp _qore_ci_rp_sid _qore_ci_rp_tty _qore_ci_rp_tpgid \
-            _qore_ci_rp_flags _qore_ci_rp_rest <<EOF
+            _qore_ci_rp_flags _qore_ci_rp_f8 _qore_ci_rp_f9 _qore_ci_rp_f10 _qore_ci_rp_f11 _qore_ci_rp_f12 \
+            _qore_ci_rp_f13 _qore_ci_rp_f14 _qore_ci_rp_f15 _qore_ci_rp_f16 _qore_ci_rp_f17 _qore_ci_rp_f18 \
+            _qore_ci_rp_f19 _qore_ci_rp_start _qore_ci_rp_rest <<EOF
 ${_qore_ci_rp_state}
 EOF
         case "${_qore_ci_rp_flags}" in
@@ -48,6 +50,37 @@ EOF
                 fi
                 ;;
         esac
+        # a process named timeout whose executable link could not be read is looked at once more before it counts:
+        # a BusyBox timeout watcher that is just ending or racing with exec can expose an unreadable exe briefly
+        if [ -z "${_qore_ci_rp_exe}" ] && [ "${_qore_ci_rp_comm}" = timeout ]; then
+            _qore_ci_rp_exe=$(readlink "${_qore_ci_proc}/${_qore_ci_rp}/exe" 2>/dev/null) || _qore_ci_rp_exe=""
+            if ! _qore_ci_rp_stat=$(cat 2>/dev/null < "${_qore_ci_proc}/${_qore_ci_rp}/stat"); then
+                continue
+            fi
+            _qore_ci_rp_comm=${_qore_ci_rp_stat#*(}
+            _qore_ci_rp_comm=${_qore_ci_rp_comm%)*}
+            _qore_ci_rp_state=${_qore_ci_rp_stat##*) }
+            case "${_qore_ci_rp_state%% *}" in
+                Z|X|x) continue ;;
+            esac
+            read -r _qore_ci_rp_s _qore_ci_rp_ppid _qore_ci_rp_pgrp _qore_ci_rp_sid _qore_ci_rp_tty _qore_ci_rp_tpgid \
+                _qore_ci_rp_flags _qore_ci_rp_f8 _qore_ci_rp_f9 _qore_ci_rp_f10 _qore_ci_rp_f11 _qore_ci_rp_f12 \
+                _qore_ci_rp_f13 _qore_ci_rp_f14 _qore_ci_rp_f15 _qore_ci_rp_f16 _qore_ci_rp_f17 _qore_ci_rp_f18 \
+                _qore_ci_rp_f19 _qore_ci_rp_start2 _qore_ci_rp_rest <<EOF
+${_qore_ci_rp_state}
+EOF
+            if [ -n "${_qore_ci_rp_start}" ] && [ "${_qore_ci_rp_start2}" != "${_qore_ci_rp_start}" ]; then
+                continue
+            fi
+            case "${_qore_ci_rp_flags}" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ $((_qore_ci_rp_flags & 4)) -ne 0 ]; then
+                        continue
+                    fi
+                    ;;
+            esac
+        fi
         case "${_qore_ci_rp_exe}" in
             */busybox)
                 if [ "${_qore_ci_rp_comm}" = timeout ]; then
@@ -80,11 +113,14 @@ EOF
 
 # Retained for compatibility with CI scripts that call it at job start; also snapshots pre-existing processes
 # (pid:starttime on Linux, pid on macOS) into QORE_CI_JOB_PREEXISTING so qore_ci_end_job_processes() spares anything
-# that already existed before the job started without reading /proc/*/environ.
+# that already existed before the job started without reading /proc/*/environ, and records any outer QORE_CI_JOB_MARK
+# so a job script run inside another job never sweeps sibling processes in a shared PID namespace.
 qore_ci_mark_job_processes() {
-    QORE_CI_JOB_MARK="qore-ci-job.$$"
-    export QORE_CI_JOB_MARK
     _qore_ci_proc=${QORE_CI_PROC:-/proc}
+    _qore_ci_self=${QORE_CI_SELF_PID:-$$}
+    _qore_ci_outer_mark=${QORE_CI_JOB_MARK:-}
+    QORE_CI_JOB_MARK="qore-ci-job.${_qore_ci_self}"
+    export QORE_CI_JOB_MARK
     if [ -r "${_qore_ci_proc}/self/stat" ]; then
         QORE_CI_JOB_PREEXISTING=$(awk -v proc="${_qore_ci_proc}" 'BEGIN {
             for (i = 1; i < ARGC; ++i) {
@@ -166,21 +202,30 @@ qore_ci_in_own_pid_namespace() {
 }
 
 # Lists and kills the processes the job started that are still running.
-# - Inside a verifiable private PID namespace (Linux CI container or unshare -p): every process in the namespace other
-#   than PID 1, this shell, its ancestors, and known helpers belongs to the job and is listed by PID and comm, killed,
-#   and fails the job (catching setsid() double-fork orphans without reading /proc/*/environ).
+# - Inside a verifiable private PID namespace (Linux CI container or unshare -p) owned by this job: every process in
+#   the namespace other than PID 1, this shell, its ancestors, pre-existing processes, and known helpers belongs to the
+#   job and is listed by PID and comm, killed, and fails the job (catching setsid() double-fork orphans without reading
+#   /proc/*/environ).
+# - When scoped to the job's own tree and session (QORE_CI_JOB_TREE_ONLY=1, or nested under an ancestor job that already
+#   set QORE_CI_JOB_MARK): inspects ONLY descendants of this job shell and processes in its own session, so a job script
+#   invoked by a test never touches sibling suites running in the same PID namespace.
 # - Outside a private PID namespace (Linux host or macOS): inspects ONLY descendants of this job shell and processes
 #   in its own session, never touches or prints foreign processes, and logs one fixed "CI-LEFTOVER:" notice line that
 #   escaped processes outside the job's tree and session cannot be detected here.
 qore_ci_end_job_processes() {
+    _qore_ci_mark_at_end=${QORE_CI_JOB_MARK:-}
     unset QORE_CI_JOB_MARK
     _qore_ci_preexisting=${QORE_CI_JOB_PREEXISTING:-}
     unset QORE_CI_JOB_PREEXISTING
+    _qore_ci_saved_outer_mark=${_qore_ci_outer_mark:-}
+    unset _qore_ci_outer_mark
     _qore_ci_proc=${QORE_CI_PROC:-/proc}
     _qore_ci_self=${QORE_CI_SELF_PID:-$$}
     if [ ! -r "${_qore_ci_proc}/${_qore_ci_self}/stat" ]; then
         # macOS / non-/proc host: inspect only descendants of this shell and its process group; never ps -E or command=.
-        echo "CI-LEFTOVER: outside a private PID namespace; checking only job tree and group (escaped processes that left both tree and group cannot be detected here${QORE_CI_ESCAPED_TESTS:+; tests: ${QORE_CI_ESCAPED_TESTS}})"
+        if [ "${QORE_CI_JOB_TREE_ONLY:-0}" != 1 ]; then
+            echo "CI-LEFTOVER: outside a private PID namespace; checking only job tree and group (escaped processes that left both tree and group cannot be detected here${QORE_CI_ESCAPED_TESTS:+; tests: ${QORE_CI_ESCAPED_TESTS}})"
+        fi
         _qore_ci_job_left=$(ps -A -o pid= -o ppid= -o pgid= -o stat= -o comm= 2>/dev/null | awk -v root="${_qore_ci_self}" \
                 -v pre="${_qore_ci_preexisting}" '
             BEGIN {
@@ -270,10 +315,34 @@ EOF
         _qore_ci_steps=$((_qore_ci_steps + 1))
     done
 
+    _qore_ci_tree_only=0
+    if [ "${QORE_CI_JOB_TREE_ONLY:-0}" = 1 ]; then
+        _qore_ci_tree_only=1
+    elif [ "${_qore_ci_self}" -ne 1 ]; then
+        _qore_ci_check_mark=${_qore_ci_saved_outer_mark:-${_qore_ci_mark_at_end}}
+        case "${_qore_ci_check_mark}" in
+            qore-ci-job.[0-9]*)
+                _qore_ci_outer_pid=${_qore_ci_check_mark#qore-ci-job.}
+                case "${_qore_ci_outer_pid}" in
+                    ''|*[!0-9]*) ;;
+                    *)
+                        if [ "${_qore_ci_outer_pid}" != "${_qore_ci_self}" ]; then
+                            case " ${_qore_ci_job_own} " in
+                                *" ${_qore_ci_outer_pid} "*) _qore_ci_tree_only=1 ;;
+                            esac
+                        fi
+                        ;;
+                esac
+                ;;
+        esac
+    fi
+
     _qore_ci_own_ns=0
     if qore_ci_in_own_pid_namespace "${_qore_ci_job_own}"; then
-        _qore_ci_own_ns=1
-    else
+        if [ "${_qore_ci_tree_only}" != 1 ]; then
+            _qore_ci_own_ns=1
+        fi
+    elif [ "${QORE_CI_JOB_TREE_ONLY:-0}" != 1 ]; then
         echo "CI-LEFTOVER: outside a private PID namespace; checking only job tree and session (escaped processes that left both tree and session cannot be detected here${QORE_CI_ESCAPED_TESTS:+; tests: ${QORE_CI_ESCAPED_TESTS}})"
     fi
 

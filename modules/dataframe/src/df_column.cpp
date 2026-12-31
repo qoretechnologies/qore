@@ -538,7 +538,7 @@ void appendScalarValueKey(std::string& key, QoreValue v, qore_type_t t) {
             break;
         case NT_STRING: {
             // a string is compared in UTF-8, the encoding of the string cells, so that equal strings in different
-            // encodings make the same key; a UTF-8 string (a short string too) is appended with no copy
+            // encodings make the same key. UTF-8 bytes go directly into the key without a conversion buffer.
             key += 's';
             QoreStringDataHelper str(v);
             if (str.getEncoding() == QCS_UTF8) {

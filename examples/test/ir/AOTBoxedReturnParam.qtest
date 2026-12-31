@@ -239,14 +239,24 @@ mkdir(provider_dir);
 mkdir(composition_disabled_dir);
 mkdir(enabled_dir);
 mkdir(disabled_dir);
+string other_provider_dir = root + "/other-provider";
+string other_dir = root + "/other";
+mkdir(other_provider_dir);
+mkdir(other_dir);
 
 string provider_path = root + "/provider.qr";
 string consumer_path = root + "/consumer.qr";
 string combined_path = root + "/combined.qr";
 File provider_file();
 provider_file.open2(provider_path, O_WRONLY | O_CREAT | O_TRUNC);
-provider_file.write("%modern\n\n" + providerCode());
+# a call of code with other parse options is no direct call and is not folded, so the provider has the consumer's
+provider_file.write("%modern\n%no-strict-parse-errors\n\n" + providerCode());
 provider_file.close();
+string other_provider_path = root + "/other-provider.qr";
+File other_provider_file();
+other_provider_file.open2(other_provider_path, O_WRONLY | O_CREAT | O_TRUNC);
+other_provider_file.write("%modern\n\n" + providerCode());
+other_provider_file.close();
 File consumer_file();
 consumer_file.open2(consumer_path, O_WRONLY | O_CREAT | O_TRUNC);
 # the unassigned values are deliberate: their run-time handling is tested
@@ -412,7 +422,46 @@ if (!is_file(enabled_exe) || !is_file(disabled_exe)) {
         enabled_link, disabled_link);
     test_exit(2);
 }
-foreach string path in ((enabled_exe, disabled_exe)) {
+
+# a provider with other parse options: its functions are called through the runtime, with the same results, while the
+# calls of the consumer's own code are folded as before
+string other_provider_compile = backquote(sprintf(
+    "LD_LIBRARY_PATH=%s %s -O3 -c --output-dir=%s %s 2>&1",
+    libqore_dir, qcc_bin, other_provider_dir, other_provider_path));
+string other_provider_qo = other_provider_dir + "/other-provider.qo";
+string other_compile = backquote(sprintf(
+    "LD_LIBRARY_PATH=%s QORE_IR_OPT_STATS=1 %s -O3 -c -L %s --output-dir=%s %s 2>&1",
+    libqore_dir, qcc_bin, other_provider_dir, other_dir, consumer_path));
+string other_qo = other_dir + "/consumer.qo";
+if (!is_file(other_provider_qo) || !is_file(other_qo)) {
+    printf("compile with other parse options failed:\n%s%s", other_provider_compile, other_compile);
+    test_exit(2);
+}
+foreach string function in (("localCalls", "temporaryCall", "chainedCall", "wrapperCalls")) {
+    if (other_compile.regex(sprintf(
+            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*boxed-return-calls=[1-9]", function))) {
+        printf("boxed return-parameter fold of a call of code with other parse options in %s:\n%s",
+            function, other_compile);
+        test_exit(2);
+    }
+}
+foreach string function in (("staticCall", "selfCall")) {
+    if (!other_compile.regex(sprintf(
+            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*boxed-return-calls=[1-9]", function))) {
+        printf("missing boxed return-parameter fold for %s with a provider with other parse options:\n%s",
+            function, other_compile);
+        test_exit(2);
+    }
+}
+string other_exe = root + "/other-aot";
+string other_link = backquote(sprintf(
+    "LD_LIBRARY_PATH=%s %s -O3 -o %s %s %s 2>&1",
+    libqore_dir, qcc_bin, other_exe, other_provider_qo, other_qo));
+if (!is_file(other_exe)) {
+    printf("link with other parse options failed:\n%s", other_link);
+    test_exit(2);
+}
+foreach string path in ((enabled_exe, disabled_exe, other_exe)) {
     string actual = run_executable(sprintf(
         "LD_LIBRARY_PATH=%s %s", libqore_dir, path));
     if (actual != expected) {

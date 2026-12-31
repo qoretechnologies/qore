@@ -344,7 +344,7 @@ map op2.queueData($1), data2.iterator();
     #! Writes records with no fields that were buffered when the buffer had no columns
     /** A hash of lists with no columns cannot give the number of its records, so flushImpl() is not called for such
         records.  This base class method creates them with
-        @ref AbstractDataProvider::createRecordsBulk(list<auto>, *hash<auto>) "AbstractDataProvider::createRecordsBulk()"
+        @ref dataprovider_create_records_bulk_list "AbstractDataProvider::createRecordsBulk()"
         given a list of empty hashes, which creates each of them as
         @ref AbstractDataProvider::createRecord() "AbstractDataProvider::createRecord()" does; reimplement it in a
         subclass that performs another operation (see @ref dataprovider_bulk_empty_records)

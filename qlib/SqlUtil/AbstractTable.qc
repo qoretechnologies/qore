@@ -9957,7 +9957,7 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     #! Returns the name of the schema of the table that a name of the table can be given with, if any
-    /** The default implementation returns @ref nothing: a name with a schema is then not the table's own name (see
+    /** The default implementation returns @ref nothing "nothing": a name with a schema is then not the table's own name (see
         isOwnTableName())
 
         @return the name of the schema of the table, or @ref nothing if the driver does not support a schema in a
@@ -10017,7 +10017,7 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     #! Returns the name of the schema in which the connection finds a table whose name is given without a schema, if any
-    /** The default implementation returns @ref nothing: a name without a schema is then this table's name whatever its
+    /** The default implementation returns @ref nothing "nothing": a name without a schema is then this table's name whatever its
         schema (see isForeignConstraintTarget())
 
         @return the name of the default schema of the connection, or @ref nothing if it is not known

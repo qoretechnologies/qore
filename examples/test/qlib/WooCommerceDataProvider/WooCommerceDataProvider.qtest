@@ -608,10 +608,10 @@ public class WooCommerceDataProviderTest inherits QUnit::Test {
     #! Verify every event provider can produce fake example data without a live API
     eventFakeExampleDataTests() {
         checkJson();
-        # Use a mock-disconnected REST client; the base provider falls back to fake data
-        # when the live request fails, so this test runs without credentials.
+        # Use a mock-disconnected REST client against an unreachable loopback port (no DNS lookup);
+        # the base provider falls back to fake data when the live request fails, so this test runs without credentials.
         WooCommerceRestClient::WooCommerceRestClientIo mockClient(
-            {"store_url": "https://invalid.example.invalid",
+            {"store_url": "http://127.0.0.1:1",
              "consumer_key": "ck_test",
              "consumer_secret": "cs_test"});
         WooCommerceDataProvider::WooCommerceDataProvider prov(mockClient);

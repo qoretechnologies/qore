@@ -599,8 +599,11 @@ public:
     //! handler takes the request, with 0 at once
     QoreIRInstruction* createHandlerAbandonReturn(int rc, const QoreProgramLocation* loc = nullptr);
 
-    //! Sets the parse options that the top-level code runs with from here on (QoreIROpcode::SetCodeParseOptions)
-    QoreIRInstruction* createSetCodeParseOptions(const QoreParseOptions& po, const QoreProgramLocation* loc = nullptr);
+    //! Sets the parse options that the code runs with from here on (QoreIROpcode::SetCodeParseOptions)
+    /** @param function true for the code of a function, method or closure, false for top-level code
+    */
+    QoreIRInstruction* createSetCodeParseOptions(const QoreParseOptions& po, bool function,
+        const QoreProgramLocation* loc = nullptr);
 
     //! Releases \a input, the input of a fused pipeline's map stage, once the stage has given \a kept, unless it is
     //! \a kept itself at run time (a value that an optimization or the expression made the input): a ReleaseOwnedTemp

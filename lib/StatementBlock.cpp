@@ -1020,6 +1020,15 @@ void StatementBlock::chooseExitBlockStackChecks(statement_list_t::iterator start
     }
 }
 
+thread_local constinit ParseBodyOptionsHelper* ParseBodyOptionsHelper::current = nullptr;
+
+void ParseBodyOptionsHelper::check(const AbstractStatement& stmt) {
+    if (current && current->ref && !current->vary
+            && !(stmt.pwo.parse_options == current->ref->pwo.parse_options)) {
+        current->vary = true;
+    }
+}
+
 int StatementBlock::parseInitIntern(QoreParseContext& parse_context, statement_list_t::iterator start) {
     QORE_TRACE("StatementBlock::parseInitIntern");
     // a handler's body starts with no target of a break or a continue (OnBlockExitStatement), as the top block of a
@@ -1107,6 +1116,7 @@ int StatementBlock::parseInit(UserVariantBase* uvb, const QoreClass* class_ctx) 
 
     // initialize code block
     QoreParseContext parse_context(class_ctx);
+    ParseBodyOptionsHelper body_options(this, parse_options_vary);
     int err = parseInitImpl(parse_context);
     if (parseCheckReturn(uvb) && !err) {
         err = -1;
@@ -1147,6 +1157,7 @@ int StatementBlock::parseInitMethod(const QoreTypeInfo* typeInfo, UserVariantBas
     if (mvb && mvb->isConstMethod()) {
         parse_context.setFlags(PF_CONST_METHOD);
     }
+    ParseBodyOptionsHelper body_options(this, parse_options_vary);
     int err = parseInitImpl(parse_context);
     if (parseCheckReturn(uvb) && !err) {
         err = -1;
@@ -1211,6 +1222,7 @@ int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVaria
 
     // initialize code block
     QoreParseContext parse_context(qore_class_private::getSelfId(cls));
+    ParseBodyOptionsHelper body_options(this, parse_options_vary);
     if (parseInitImpl(parse_context) && !err) {
         err = -1;
     }
@@ -1231,6 +1243,7 @@ int StatementBlock::parseInitClosure(UserVariantBase* uvb, UserClosureFunction* 
     if (cf->isConstMethodContext()) {
         parse_context.setFlags(PF_CONST_METHOD);
     }
+    ParseBodyOptionsHelper body_options(this, parse_options_vary);
     int err = parseInitImpl(parse_context);
     if (parseCheckReturn(uvb) && !err) {
         err = -1;
@@ -1262,7 +1275,13 @@ int TopLevelStatementBlock::parseInit() {
 
     QoreParseContext parse_context;
     parse_context.setFlags(PF_TOP_LEVEL);
-    int err = parseInitIntern(parse_context, hwm);
+    int err;
+    {
+        // the code runs with the options of its first statement (toplevelCodeParseOptions())
+        ParseBodyOptionsHelper body_options(statement_list.empty() ? nullptr : *statement_list.begin(),
+            parse_options_vary);
+        err = parseInitIntern(parse_context, hwm);
+    }
     if (decl_err && !err) {
         err = -1;
     }

@@ -1456,8 +1456,8 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
-    //! A constructor or a copy method failed. Even if it published self, deletion must skip the whole destructor chain
-    //! (#9100): a copy has the members of its source until its copy methods have ended
+    //! A constructor failed, or the copy methods run or did not end. Even if self was published, deletion must skip the
+    //! whole destructor chain (#9100): a copy has the members of its source until its copy methods have ended
     std::atomic<bool> construction_failed{false};
     //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
@@ -3375,6 +3375,20 @@ public:
         // in force for the object then too (qore#9701)
         finishMemberRulesAfterFailure(xsink);
         obj->deref(xsink);
+    }
+
+    //! Marks a copy whose copy methods are about to run: its deletion skips the destructors, as in obliterate()
+    /** No other code has the copy yet, so that nobody can see it without the mark before endCopyMethods() */
+    DLLLOCAL void beginCopyMethods() {
+        construction_failed.store(true, std::memory_order_relaxed);
+    }
+
+    //! The copy methods ended well: the copy has what its destructors release
+    /** A deletion in another thread at the same time runs the destructors or not, depending on what it reads (once, in
+        doDeleteIntern())
+    */
+    DLLLOCAL void endCopyMethods() {
+        construction_failed.store(false, std::memory_order_release);
     }
 
     DLLLOCAL void doPrivateException(const char* mem, ExceptionSink* xsink) const {

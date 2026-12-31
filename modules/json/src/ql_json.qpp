@@ -410,12 +410,15 @@ static QoreHashNode* jwt_extract_claims(const QoreHashNode* payload, ExceptionSi
 }
 
 
+// the values of a JSON-RPC message stand in its object, and the message has JSONRPC_MAX_NESTING_DEPTH levels at most:
+// so it can also stand in a batch, and one answer that is too deep does not cost the others
+
 // writes the version key with the version serialized as a JSON string, and the method key; the version was written
 // with sprintf() inside quotes, so that a double quote in it ended the string and the rest was written as JSON
 static int write_jsonrpc_version(QoreString& str, const std::string& version, ExceptionSink* xsink) {
     str.sprintf("{\"%s\":", version[0] == '1' ? "version" : "jsonrpc");
     SimpleRefHolder<QoreStringNode> vstr(new QoreStringNode(version.data(), version.size(), QCS_UTF8));
-    if (json_serialize_value(str, *vstr, -1, xsink)) {
+    if (json_serialize_value(str, *vstr, -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
         return -1;
     }
     str.concat(",\"method\":");
@@ -434,13 +437,13 @@ QoreStringNode* make_jsonrpc_request_args(const std::string& version, const Qore
     } else if (write_jsonrpc_version(**str, version, xsink)) {
         return 0;
     }
-    if (json_serialize_value(**str, p0, -1, xsink)) {
+    if (json_serialize_value(**str, p0, -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
         return 0;
     }
 
     if (!id.isNullOrNothing()) {
         str->concat(",\"id\":");
-        if (json_serialize_value(**str, id, -1, xsink)) {
+        if (json_serialize_value(**str, id, -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return 0;
         }
     }
@@ -449,7 +452,7 @@ QoreStringNode* make_jsonrpc_request_args(const std::string& version, const Qore
         // params key should come last
         str->concat(",\"params\":");
         if (!p1.isNullOrNothing()) {
-            if (json_serialize_value(**str, p1, -1, xsink)) {
+            if (json_serialize_value(**str, p1, -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
                 return 0;
             }
         } else {
@@ -472,13 +475,13 @@ QoreStringNode* make_jsonrpc_request(const std::string& version, const QoreListN
     } else if (write_jsonrpc_version(**str, version, xsink)) {
         return 0;
     }
-    if (json_serialize_value(**str, p0, -1, xsink)) {
+    if (json_serialize_value(**str, p0, -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
         return 0;
     }
 
     if (!id.isNullOrNothing()) {
         str->concat(",\"id\":");
-        if (json_serialize_value(**str, id, -1, xsink)) {
+        if (json_serialize_value(**str, id, -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return 0;
         }
     }
@@ -488,7 +491,7 @@ QoreStringNode* make_jsonrpc_request(const std::string& version, const QoreListN
         // params key should come last
         str->concat(",\"params\":");
         if (has_args) {
-            if (json_serialize_list(**str, args, 0, xsink, offset + 1)) {
+            if (json_serialize_list(**str, args, 0, xsink, offset + 1, 1, JSONRPC_MAX_NESTING_DEPTH)) {
                 return 0;
             }
         } else {
@@ -513,7 +516,7 @@ static QoreStringNode* make_jsonrpc_request(const QoreStringNode* method_name, c
     if (version && !version->empty()) {
         str->sprintf("{%s\"%s\":", fmt ? "\n  " : "", version_name);
         SimpleRefHolder<QoreStringNode> vstr(new QoreStringNode(*version));
-        if (json_serialize_value(**str, *vstr, fmt ? 2 : -1, xsink)) {
+        if (json_serialize_value(**str, *vstr, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return nullptr;
         }
         str->concat(fmt ? ",\n  " : ",");
@@ -522,13 +525,13 @@ static QoreStringNode* make_jsonrpc_request(const QoreStringNode* method_name, c
     }
 
     str->concat("\"method\":");
-    if (json_serialize_value(**str, method_name, fmt ? 2 : -1, xsink)) {
+    if (json_serialize_value(**str, method_name, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
         return nullptr;
     }
 
     if (!id.isNullOrNothing()) {
         str->sprintf(",%s\"id\":", fmt ? "\n  " : "");
-        if (json_serialize_value(**str, id, fmt ? 2 : -1, xsink)) {
+        if (json_serialize_value(**str, id, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return nullptr;
         }
     }
@@ -538,7 +541,7 @@ static QoreStringNode* make_jsonrpc_request(const QoreStringNode* method_name, c
     if (!request_msg.isNullOrNothing() || !version || *version != "2.0") {
         // params key should come last
         str->sprintf(",%s\"params\":", fmt ? "\n  " : "");
-        if (json_serialize_value(**str, request_msg, fmt ? 2 : -1, xsink)) {
+        if (json_serialize_value(**str, request_msg, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return nullptr;
         }
     }
@@ -559,7 +562,7 @@ static QoreStringNode* make_jsonrpc_response(ExceptionSink* xsink, const char* v
     if (version && !version->empty()) {
         str->sprintf("{%s\"%s\":", fmt ? "\n  " : "", version_name);
         SimpleRefHolder<QoreStringNode> vstr(new QoreStringNode(*version));
-        if (json_serialize_value(**str, *vstr, fmt ? 2 : -1, xsink)) {
+        if (json_serialize_value(**str, *vstr, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return nullptr;
         }
         str->concat(fmt ? ",\n  " : ",");
@@ -569,7 +572,7 @@ static QoreStringNode* make_jsonrpc_response(ExceptionSink* xsink, const char* v
 
     if (!id.isNullOrNothing()) {
         str->concat("\"id\":");
-        if (json_serialize_value(**str, id, fmt ? 2 : -1, xsink)) {
+        if (json_serialize_value(**str, id, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return nullptr;
         }
         str->concat(fmt ? ",\n  " : ",");
@@ -577,7 +580,7 @@ static QoreStringNode* make_jsonrpc_response(ExceptionSink* xsink, const char* v
 
     // result/error key should come last
     str->sprintf("\"%s\":", type);
-    if (json_serialize_value(**str, msg, fmt ? 2 : -1, xsink)) {
+    if (json_serialize_value(**str, msg, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
         return nullptr;
     }
 
@@ -608,7 +611,7 @@ static QoreStringNode* make_jsonrpc11_error(int64 code, const QoreStringNode* er
     // get optional "id" value
     if (!id.isNullOrNothing()) {
         str->concat(fmt ? "\"id\": " : "\"id\":");
-        if (json_serialize_value(**str, id, fmt ? 2 : -1, xsink)) {
+        if (json_serialize_value(**str, id, fmt ? 2 : -1, xsink, 1, JSONRPC_MAX_NESTING_DEPTH)) {
             return nullptr;
         }
         str->concat(fmt ? ",\n  " : ",");
@@ -622,14 +625,14 @@ static QoreStringNode* make_jsonrpc11_error(int64 code, const QoreStringNode* er
     }
     // the message is serialized as a JSON string: only double quotes and backslashes were escaped, so a control
     // character such as a line break was written as it is, which is not valid in a JSON string
-    if (json_serialize_value(**str, error, fmt ? 4 : -1, xsink)) {
+    if (json_serialize_value(**str, error, fmt ? 4 : -1, xsink, 2, JSONRPC_MAX_NESTING_DEPTH)) {
         return nullptr;
     }
 
     // get optional "error" value
     if (!error_msg.isNullOrNothing()) {
         str->sprintf(",%s\"error\":", fmt ? "\n   " : "");
-        if (json_serialize_value(**str, error_msg, fmt ? 4 : -1, xsink)) {
+        if (json_serialize_value(**str, error_msg, fmt ? 4 : -1, xsink, 2, JSONRPC_MAX_NESTING_DEPTH)) {
             return nullptr;
         }
     }
@@ -683,7 +686,8 @@ namespace Qore::Json;
 
     @return the JSON string corresponding to the arguments passed
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or the value is nested more
+    than 256 levels deep
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if an error occurs converting input strings to the target encoding
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 
@@ -695,7 +699,41 @@ namespace Qore::Json;
 */
 string make_json(auto data, *int format, *string encoding) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    const QoreEncoding* qe = encoding ? QEM.findCreate(encoding) : QCS_UTF8;
-   return make_json(data, format & JGF_ADD_FORMATTING ? JGF_ADD_FORMATTING : JGF_NONE, qe, xsink);
+   return make_json(data, format & JGF_ADD_FORMATTING ? JGF_ADD_FORMATTING : JGF_NONE, qe, xsink,
+        JSON_MAX_NESTING_DEPTH, true);
+}
+
+//! Serializes qore data into a JSON string with options
+/** @par Example:
+    @code string json = make_json(data, {"format": JGF_ADD_FORMATTING, "max_depth": 300}); @endcode
+
+    @param data the data to serialize to a JSON string
+    @param options the options; other keys are refused:
+    - \c format: (int, default @ref JGF_NONE) formatting flags; see @ref json_generation_constants
+    - \c encoding: (string, default \c "UTF-8") the encoding of the string returned
+    - \c max_depth: (int, default 256) how many levels deep lists and hashes may be nested; in a sandbox, at most 256
+      levels are allowed, and a greater value has the same effect as 256.  Text with more levels than the limit of its
+      reader cannot be read: parse_json() has an option with the same name
+
+    @return the JSON string corresponding to the arguments passed
+
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), the value is nested too deeply,
+    or an option is unknown or has an invalid value
+    @throw ENCODING-CONVERSION-ERROR this exception could be thrown if an error occurs converting input strings to the target encoding
+    @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
+
+    @see @ref jsonserializationguide
+
+    @since json 3.0
+*/
+string make_json(auto data, hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    int format = JGF_NONE;
+    const QoreEncoding* enc = QCS_UTF8;
+    int max_depth = JSON_MAX_NESTING_DEPTH;
+    if (json_get_write_options(options, "JSON-SERIALIZATION-ERROR", format, &enc, max_depth, xsink)) {
+        return QoreValue();
+    }
+    return make_json(data, format, enc, xsink, max_depth, true);
 }
 
 //! Serializes qore data into a JSON string, without any line breaks
@@ -705,7 +743,8 @@ string make_json(auto data, *int format, *string encoding) [flags=RET_VALUE_ONLY
 
     @return the JSON string corresponding to the arguments passed, without any line breaks
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or the value is nested more
+    than 256 levels deep
 
     @deprecated use make_json(); camel-case function names were deprecated in json 1.5
 
@@ -723,7 +762,8 @@ string makeJSONString(auto data, *string encoding) [flags=RET_VALUE_ONLY,DEPRECA
 
     @return the JSON string corresponding to the arguments passed, formatted with line breaks for easier readability
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or the value is nested more
+    than 256 levels deep
 
     @deprecated use make_json(); camel-case function names were deprecated in json 1.5
 
@@ -772,7 +812,7 @@ string makeFormattedJSONString(auto data, *string encoding) [flags=RET_VALUE_ONL
     - json 3.0 the nesting depth is limited to 256 levels in every Program; it was limited in a sandbox only
  */
 auto parse_json(string json_str) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return parse_json(json_str, xsink);
+    return parse_json(json_str, xsink, "parse_json()", "JSON text", JSON_MAX_NESTING_DEPTH, true);
 }
 
 //! Parses a JSON string with the given options and returns the corresponding %Qore data structure
@@ -806,7 +846,7 @@ auto parse_json(string json_str, hash<auto> options) [flags=RET_VALUE_ONLY,NAMED
     if (json_get_parse_options(options, "JSON-PARSE-ERROR", max_depth, xsink)) {
         return QoreValue();
     }
-    return parse_json(json_str, xsink, "parse_json()", "JSON text", max_depth);
+    return parse_json(json_str, xsink, "parse_json()", "JSON text", max_depth, true);
 }
 
 //! Returns the options of @ref parse_json() for a document received from a peer, such as the body of a request
@@ -863,7 +903,8 @@ namespace Qore::Json;
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC request
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a request_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @par Example:
     @code string json = make_jsonrpc_request("omq.system.help", "1.0", id, msg); @endcode
@@ -900,7 +941,8 @@ string make_jsonrpc_request(string method_name, auto version, auto id, auto requ
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC request
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a request_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated use make_jsonrpc_request(); camel-case function names were deprecated in json 1.5
 
@@ -932,7 +974,8 @@ string makeJSONRPCRequestString(string method_name, auto version, auto id, auto 
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC request, formatted with line breaks for easier readability
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a request_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated use make_jsonrpc_request(); camel-case function names were deprecated in json 1.5
 
@@ -963,7 +1006,8 @@ string makeFormattedJSONRPCRequestString(string method_name, auto version, auto 
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC response, without any line breaks
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a response_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @par Example:
     @code string json = make_jsonrpc_response("1.0", id, msg); @endcode
@@ -998,7 +1042,8 @@ string make_jsonrpc_response(auto version, auto id, auto response_msg, *int form
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC response, without any line breaks
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a response_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated use make_jsonrpc_response(); camel-case function names were deprecated in json 1.5
 
@@ -1028,7 +1073,8 @@ string makeJSONRPCResponseString(auto version, auto id, auto response_msg) [flag
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC response, formatted with line breaks for easier readability
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a response_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated use make_jsonrpc_response(); camel-case function names were deprecated in json 1.5
 
@@ -1059,7 +1105,8 @@ string makeFormattedJSONRPCResponseString(auto version, auto id, auto response_m
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC error response, without any line breaks
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @par Example:
     @code string json = make_jsonrpc_error("1.0", id, error); @endcode
@@ -1094,7 +1141,8 @@ string make_jsonrpc_error(auto version, auto id, auto error_msg, *int format) [f
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC error response, without any line breaks
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated use make_jsonrpc_error(); camel-case function names were deprecated in json 1.5
 
@@ -1124,7 +1172,8 @@ string makeJSONRPCErrorString(auto version, auto id, auto error_msg) [flags=RET_
 
     @return a JSON string in UTF-8 encoding representing the JSON-RPC error response, formatted with line breaks for easier readability
 
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
+    than 254 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated use make_jsonrpc_error(); camel-case function names were deprecated in json 1.5
 
@@ -1157,7 +1206,8 @@ string makeFormattedJSONRPCErrorString(auto version, auto id, auto error_msg) [f
     @return a JSON string in UTF-8 encoding representing the JSON-RPC 1.1 error response, without any line breaks
 
     @throw MAKE-JSONRPC11-ERROR-STRING-ERROR the error code is not between 100-999 or empty error message string
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
+    than 253 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @par Example:
     @code string json = make_jsonrpc11_error(200, msg, id, error); @endcode
@@ -1183,7 +1233,8 @@ string make_jsonrpc11_error(softint code, string error, auto id, auto error_msg,
     @return a JSON string in UTF-8 encoding representing the JSON-RPC 1.1 error response, without any line breaks
 
     @throw MAKE-JSONRPC11-ERROR-STRING-ERROR the error code is not between 100-999 or empty error message string
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
+    than 253 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated do not use; camel-case function names were deprecated in json 1.5, and support for the non-published JSON-RPC 1.1 protocol was dropped in json 1.7
 
@@ -1204,7 +1255,8 @@ string makeJSONRPC11ErrorString(softint code, string error, auto id, auto error_
     @return a JSON string in UTF-8 encoding representing the JSON-RPC 1.1 error response, formatted with line breaks for easier readability
 
     @throw MAKE-JSONRPC11-ERROR-STRING-ERROR the error code is not between 100-999 or empty error message string
-    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
+    @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
+    than 253 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
     @deprecated do not use; camel-case function names were deprecated in json 1.5, and support for the non-published JSON-RPC 1.1 protocol was dropped in json 1.7
 

@@ -75,6 +75,9 @@
 #include <memory>
 #include <poll.h>
 #include <arpa/inet.h>
+#if defined(DEBUG) && defined(__linux__)
+#include <linux/sock_diag.h>
+#endif
 
 #include <algorithm>
 #include <cassert>
@@ -567,7 +570,6 @@ static bool quic_test_pending_input();
 static bool quic_test_undelivered(std::vector<int>& fds);
 static bool quic_test_undelivered_locked(std::vector<int>& fds);
 static bool quic_test_wait_delivered(int timeout_ms);
-static std::string quic_test_describe_undelivered();
 
 //! Set by the first advance of the QUIC test clock: datagrams are counted from then on (see quic_test_undelivered())
 static std::atomic<bool> quic_test_clock_used{false};
@@ -744,7 +746,7 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
             if (!quic_test_wait_delivered(30000)) {
                 xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not "
                     "read within 30 seconds (%s); the QUIC test clock was not advanced",
-                    quic_test_describe_undelivered().c_str());
+                    qore_quic_test_describe_undelivered().c_str());
                 return -1;
             }
         }
@@ -1125,8 +1127,29 @@ static bool quic_test_undelivered(std::vector<int>& fds) {
     return quic_test_undelivered_locked(fds);
 }
 
-//! Describes the addresses that datagrams were sent to and not read from: "address:port (fd N): sent S, read R"
-static std::string quic_test_describe_undelivered() {
+//! Reads the kernel drop counter of a UDP socket via SO_MEMINFO (Linux); returns false when unavailable.
+/** "drops" counts from the socket's creation, while sent and read are counted only since the QUIC test clock was
+    first advanced.
+*/
+static bool quic_test_socket_drops(int fd, uint32_t& drops) {
+#if defined(__linux__) && defined(SO_MEMINFO)
+    uint32_t meminfo[SK_MEMINFO_VARS] = {};
+    socklen_t mlen = sizeof(meminfo);
+    if (!getsockopt(fd, SOL_SOCKET, SO_MEMINFO, meminfo, &mlen)
+            && mlen >= static_cast<socklen_t>((SK_MEMINFO_DROPS + 1) * sizeof(uint32_t))) {
+        drops = meminfo[SK_MEMINFO_DROPS];
+        return true;
+    }
+    return false;
+#else
+    (void)fd;
+    (void)drops;
+    return false;
+#endif
+}
+
+//! Describes the addresses that datagrams were sent to and not read from, including each socket's drop count
+std::string qore_quic_test_describe_undelivered() {
     std::lock_guard<std::mutex> g(quic_test_fds_m);
     std::string desc;
     std::vector<int> fds;
@@ -1162,10 +1185,18 @@ static std::string quic_test_describe_undelivered() {
         bool connected = !getpeername(fd, reinterpret_cast<struct sockaddr*>(&peer), &peer_len);
         struct pollfd pfd = {fd, POLLIN, 0};
         bool pending = ::poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
-        QoreStringMaker item("%s:%d (fd %d, %s, %s): sent %lld, read %lld", addr, port, fd,
-            connected ? "connected" : "not connected", pending ? "a datagram waits to be read" : "nothing to read",
-            static_cast<long long>(i->second.sent), static_cast<long long>(i->second.received));
-        desc += item.c_str();
+        uint32_t drops = 0;
+        if (quic_test_socket_drops(fd, drops)) {
+            QoreStringMaker item("%s:%d (fd %d, %s, %s): sent %lld, read %lld, drops %u", addr, port, fd,
+                connected ? "connected" : "not connected", pending ? "a datagram waits to be read" : "nothing to read",
+                static_cast<long long>(i->second.sent), static_cast<long long>(i->second.received), drops);
+            desc += item.c_str();
+        } else {
+            QoreStringMaker item("%s:%d (fd %d, %s, %s): sent %lld, read %lld, drops unavailable", addr, port, fd,
+                connected ? "connected" : "not connected", pending ? "a datagram waits to be read" : "nothing to read",
+                static_cast<long long>(i->second.sent), static_cast<long long>(i->second.received));
+            desc += item.c_str();
+        }
     }
     return desc.empty() ? std::string("no address") : desc;
 }
@@ -3398,6 +3429,7 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
     int iterations = 0;
     const size_t burst = std::min(QUIC_MAX_WRITE_BURST_BYTES, ngtcp2_conn_get_send_quantum2(conn_));
     const size_t max_packet = ngtcp2_conn_get_path_max_tx_udp_payload_size2(conn_);
+    restoreLargeDatagramsLocked();
 
     for (;;) {
         // the streams whose streamed response broke its declared length are reset before more is written
@@ -3545,7 +3577,11 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
         accountBodyWriteLocked(stream_id, ndatalen, vec, sveccnt);
 
         if (nwrite == 0) {
-            // No stream data to write — try sending queued datagrams (RFC 9221)
+            // No stream data to write — try sending queued datagrams (RFC 9221).  ngtcp2 also returns 0 for a datagram
+            // that does not fit into a packet, so those are taken out first; otherwise the first of them would stop all
+            // others.  A 0 below then means that nothing can be sent now (congestion, pacing or the amplification
+            // limit), and the datagram waits
+            setLargeDatagramsAsideLocked();
             if (!pending_datagrams_.empty()) {
                 auto& [dgram_id, dgram_data] = pending_datagrams_.front();
                 ngtcp2_vec datav;
@@ -3562,11 +3598,11 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
                         break;
                     }
                     // Non-fatal datagram write error — skip this datagram
-                    pending_datagrams_.pop_front();
+                    popPendingDatagramLocked();
                     continue;
                 }
                 if (accepted) {
-                    pending_datagrams_.pop_front();
+                    popPendingDatagramLocked();
                 }
                 if (dg_nwrite > 0) {
                     addWrittenPacketLocked(packets, static_cast<size_t>(dg_nwrite), ps.path);
@@ -7133,6 +7169,17 @@ void QuicSession::markClosed() {
 }
 
 void QuicSession::endDatagrams() {
+    // nothing more is sent on a closed connection, but the session stays while a handler uses it.  submitDatagram()
+    // checks for the close with mtx_ held, so no datagram is added after this
+    {
+        decltype(pending_datagrams_) unsent;
+        decltype(large_datagrams_) unsent_large;
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        unsent.swap(pending_datagrams_);
+        unsent_large.swap(large_datagrams_);
+        pending_datagram_bytes_ = 0;
+    }
+
     // Wake handler threads blocked in Queue::get() on registered datagram queues
     // by pushing a NOTHING sentinel to each.  Consistent with the ChannelAction
     // / SseAction close semantics: sentinel = end-of-stream.  The registrations end with it, so that each gets one
@@ -7608,6 +7655,9 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
     set("streaming_body_data", streaming_body_data_.size());
     set("stream_input_streams", stream_input_streams_.size());
     set("bound_bodies", bound_bodies_.size());
+    set("pending_datagrams", pending_datagrams_.size() + large_datagrams_.size());
+    set("large_datagrams", large_datagrams_.size());
+    set("pending_datagram_bytes", pending_datagram_bytes_);
     {
         std::lock_guard<std::mutex> lg(datagram_mutex_);
         set("datagram_queues", datagram_queues_.size());
@@ -11146,11 +11196,12 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
             (int64)stream_id);
         return -1;
     }
+    // nothing more is sent on a closed connection: a datagram would stay until the session ends
+    if (closed_.load(std::memory_order_acquire) || isClosed()) {
+        return sendOnClosedConnection(stream_id, xsink);
+    }
     // nothing more is sent on a tunnel that this side cancelled, as for its data (sendStreamData())
     if (isCancelledServerTunnelLocked(stream_id)) {
-        if (closed_.load(std::memory_order_acquire) || isClosed()) {
-            return sendOnClosedConnection(stream_id, xsink);
-        }
         xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send a datagram on stream " QLLD ": the stream is closed",
             (int64)stream_id);
         return -1;
@@ -11169,13 +11220,26 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
     uint64_t quarter_stream_id = static_cast<uint64_t>(stream_id) / 4;
     size_t qsid_len = varIntLen(quarter_stream_id);
 
-    // Check size
+    // Check size: a datagram is not fragmented, so one that is larger than a packet can be is never sent
     size_t total_len = qsid_len + len;
-    if (total_len > remote_params->max_datagram_frame_size) {
+    size_t max_len = getMaxDatagramSizeLocked(*remote_params);
+    if (total_len > max_len) {
         xsink->raiseException("QUIC-DATAGRAM-SIZE-ERROR",
-            "datagram payload (%zu bytes + %zu header = %zu total) exceeds remote "
-            "max_datagram_frame_size (%" PRIu64 ")",
-            len, qsid_len, total_len, remote_params->max_datagram_frame_size);
+            "datagram payload (%zu bytes + %zu header = %zu total) exceeds the maximum of %zu bytes for a packet of "
+            "this connection and the remote max_datagram_frame_size (%" PRIu64 ")",
+            len, qsid_len, total_len, max_len, remote_params->max_datagram_frame_size);
+        return -1;
+    }
+
+    // datagrams have no flow control: those that cannot be sent yet are limited
+    size_t pending = pending_datagrams_.size() + large_datagrams_.size();
+    if (pending >= QUIC_MAX_PENDING_DATAGRAMS
+            || pending_datagram_bytes_ + total_len > QUIC_MAX_PENDING_DATAGRAM_BYTES) {
+        xsink->raiseException("QUIC-DATAGRAM-BUFFER-FULL",
+            "cannot send a datagram of %zu bytes on stream " QLLD ": %zu datagrams with %zu bytes wait to be sent on "
+            "the connection (the limits are %zu datagrams and %zu bytes); the datagram was not sent",
+            total_len, (int64)stream_id, pending, pending_datagram_bytes_,
+            QUIC_MAX_PENDING_DATAGRAMS, QUIC_MAX_PENDING_DATAGRAM_BYTES);
         return -1;
     }
 
@@ -11191,6 +11255,7 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
     uint64_t dgram_id = next_dgram_id.fetch_add(1, std::memory_order_relaxed);
 
     pending_datagrams_.emplace_back(dgram_id, std::move(framed));
+    pending_datagram_bytes_ += total_len;
     pending_write_.store(true, std::memory_order_release);
 
     return 0;
@@ -11225,6 +11290,51 @@ BinaryNode* QuicSession::takeDatagram(int64_t stream_id, ExceptionSink* xsink) {
     return new BinaryNode(buf, data.size());
 }
 
+size_t QuicSession::getMaxDatagramSizeLocked(const ngtcp2_transport_params& remote_params) const {
+    // no packet of the connection is larger; path MTU discovery probes only some sizes, so it can end below this
+    size_t max_udp = static_cast<size_t>(std::min<uint64_t>(ngtcp2_conn_get_max_tx_udp_payload_size2(conn_),
+        remote_params.max_udp_payload_size));
+    size_t max_in_packet = max_udp > QUIC_DATAGRAM_PACKET_OVERHEAD ? max_udp - QUIC_DATAGRAM_PACKET_OVERHEAD : 0;
+    // the peer's limit is for the frame with its type and length
+    uint64_t max_frame = remote_params.max_datagram_frame_size;
+    size_t max_in_frame = 0;
+    if (max_frame > 1) {
+        size_t header = 1 + varIntLen(max_frame);
+        max_in_frame = max_frame > header ? static_cast<size_t>(max_frame - header) : 0;
+    }
+    return std::min(max_in_packet, max_in_frame);
+}
+
+bool QuicSession::datagramFitsPathLocked(size_t size) const {
+    size_t max_udp = ngtcp2_conn_get_path_max_tx_udp_payload_size2(conn_);
+    // the largest header of a 1-RTT packet, the frame's type and length, and the AEAD tag; ngtcp2 can use a shorter
+    // packet number, but not for each packet
+    size_t overhead = 1 + ngtcp2_conn_get_dcid2(conn_)->datalen + 4 + 1 + varIntLen(size) + 16;
+    return size + overhead <= max_udp;
+}
+
+void QuicSession::setLargeDatagramsAsideLocked() {
+    while (!pending_datagrams_.empty() && !datagramFitsPathLocked(pending_datagrams_.front().second.size())) {
+        large_datagrams_.push_back(std::move(pending_datagrams_.front()));
+        pending_datagrams_.pop_front();
+        if (large_datagrams_.size() > QUIC_MAX_LARGE_DATAGRAMS) {
+            assert(pending_datagram_bytes_ >= large_datagrams_.front().second.size());
+            pending_datagram_bytes_ -= large_datagrams_.front().second.size();
+            large_datagrams_.pop_front();
+        }
+    }
+}
+
+void QuicSession::restoreLargeDatagramsLocked() {
+    // from the last one, so that the first one that waited is the first one again
+    for (size_t i = large_datagrams_.size(); i; --i) {
+        if (datagramFitsPathLocked(large_datagrams_[i - 1].second.size())) {
+            pending_datagrams_.push_front(std::move(large_datagrams_[i - 1]));
+            large_datagrams_.erase(large_datagrams_.begin() + (i - 1));
+        }
+    }
+}
+
 size_t QuicSession::getMaxDatagramPayloadSize(int64_t stream_id) const {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
@@ -11240,15 +11350,7 @@ size_t QuicSession::getMaxDatagramPayloadSize(int64_t stream_id) const {
     // Subtract quarter-stream-ID encoding overhead
     uint64_t quarter_stream_id = static_cast<uint64_t>(stream_id) / 4;
     size_t qsid_len = varIntLen(quarter_stream_id);
-
-    // Also consider the path MTU limit
-    size_t max_udp = ngtcp2_conn_get_max_tx_udp_payload_size(conn_);
-    // QUIC packet overhead: ~40 bytes (header + encryption), conservative estimate
-    size_t max_datagram_in_packet = max_udp > 60 ? max_udp - 60 : 0;
-
-    size_t max_frame = remote_params->max_datagram_frame_size;
-    size_t effective_max = std::min(max_frame, max_datagram_in_packet);
-
+    size_t effective_max = getMaxDatagramSizeLocked(*remote_params);
     return effective_max > qsid_len ? effective_max - qsid_len : 0;
 }
 

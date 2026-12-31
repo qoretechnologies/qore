@@ -32,13 +32,13 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires FileLocationHandler >= 3.10
-%requires HttpClientIo >= 1.55
+%requires HttpClientIo >= 1.56
 %requires Util >= 3.19
 
 module FtpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.6";
     desc = "user module providing a data provider API for FTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -72,7 +72,7 @@ module FtpClientDataProvider {
             "short_desc": "Get a file from an FTP server",
             "desc": "Retrieve a file from an FTP server",
             "action_code": DPAT_API,
-            "output_type": FtpClientGetFileResponseDataType,
+            "output_type": FtpClientPathDataType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FtpClientGetFileRequestDataType::Fields{"path", "location"}, {
                     "preselected": True,
@@ -150,9 +150,16 @@ module FtpClientDataProvider {
 
     @section ftpclientdataprovider_relnotes Release Notes
 
-    @subsection ftpclientdataprovider_v2_5 FtpClientDataProvider v2.5
+    @subsection ftpclientdataprovider_v2_6 FtpClientDataProvider v2.6
     - the \c ssl_ca_file constructor option can be a reference to an environment variable without any other text; code
       that gets no environment variables is refused with an \c ENV-SUBSTITUTION-ERROR exception
+
+    @subsection ftpclientdataprovider_v2_5 FtpClientDataProvider v2.5
+    - fixed the registered \c output_type of the \c get-file action (\c /get-file-location) to
+      @ref FtpClientDataProvider::FtpClientPathDataType "FtpClientPathDataType" to match
+      @ref FtpClientDataProvider::FtpClientGetFileLocationDataProvider "FtpClientGetFileLocationDataProvider", and
+      added \c get-file-location and \c create-file-location to @ref FtpClientDataProvider::FtpClientDataProvider
+      "FtpClientDataProvider"'s child map so both action paths resolve
 
     @subsection ftpclientdataprovider_v2_4 FtpClientDataProvider v2.4
     - the constructor options \c ssl_ca_file, \c ssl_ca_cert_data and \c ssl_verify_cert give the CA certificates that

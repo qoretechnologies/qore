@@ -54,8 +54,10 @@ extern "C" {
 #include <map>
 #include <set>
 #include <deque>
+#include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "qore/intern/SyncParseOptions.h"
@@ -317,6 +319,11 @@ public:
         return reg_seq;
     }
 
+    //! returns the TID of the thread that registered the module (see QoreModuleManager::addModule())
+    DLLLOCAL int getRegistrationTid() const {
+        return reg_tid;
+    }
+
     //! returns true if code that is not trusted loaded the module from outside the directories of library code
     /** Such a module is given only to code that is not trusted and has the same sandbox (see tenantOwner()); see
         QoreModuleManager::checkShadowingLoad()
@@ -499,6 +506,8 @@ protected:
     // the sequence number of the module's registration (QoreModuleManager::addModule()): a module registered
     // before the header of a module closed was not loaded by the code after the header (qore#6351)
     uint64_t reg_seq = 0;
+    // the TID of the thread that registered the module; see QoreModuleManager::isNameTaken()
+    int reg_tid = 0;
     // true once the module's load has been recorded on it (see QoreModuleManager::addModule())
     bool load_recorded = false;
     // true if code that is not trusted chose the module; see isTenantChosen()
@@ -788,6 +797,73 @@ struct QoreModuleFoundIn {
     //! path by the same spelling (\a process_path), when it is the directory of library code in which the name is
     //! found first: the module found is then the library module of the name, which every other user gets
     bool tenant_path = false;
+};
+
+//! Releases the exceptions that a module load drops after the locks of the load
+/** Values are released after the locks, as their release can run code.
+
+    The caller of a load, which locks the module manager mutex, declares an object of this class before it takes the
+    mutex and the other locks of the load; the load gives the exceptions of what it can do without (an optional module,
+    a child module, a binary module that is replaced by another file) to drop(), and they are released when the object
+    is destroyed.  The mutex stays held in between.
+
+    The objects of a thread are nested: the code of a module that is being loaded can load modules itself, and each
+    load releases what it dropped when it returns to its caller; the locks of an outer load can be held then.  The
+    child modules of a module loaded in a nested load are loaded, and their errors dropped, by the outermost load.
+*/
+class QoreModuleLoadDroppedExceptions {
+public:
+    DLLLOCAL QoreModuleLoadDroppedExceptions() noexcept;
+
+    //! Releases the exceptions in the order in which they were dropped; the mutex must not be held
+    DLLLOCAL ~QoreModuleLoadDroppedExceptions();
+
+    //! Empties the sink; its exceptions are released by the innermost object of this class in the current thread
+    /** Exceptions with plain values only (text and numbers), as the loader itself raises them, are released at once.
+
+        @param xsink the sink to empty; unchanged if this function throws
+        @param report if true, the exceptions are also reported before they are released, as a sink that is destroyed
+        does it
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL static void drop(ExceptionSink& xsink, bool report = false);
+
+private:
+    struct Dropped {
+        ExceptionSink xsink;
+        bool report;
+
+        DLLLOCAL Dropped(bool report) : report(report) {
+        }
+    };
+
+    // one sink for each call of drop(): the exceptions of each are released on their own, with their own limits
+    std::list<Dropped> dropped;
+    // the working sink of the release, made with the first entry, so that the destructor does not allocate it
+    std::optional<ExceptionSink> work;
+    QoreModuleLoadDroppedExceptions* prev;
+
+    QoreModuleLoadDroppedExceptions(const QoreModuleLoadDroppedExceptions&) = delete;
+    QoreModuleLoadDroppedExceptions& operator=(const QoreModuleLoadDroppedExceptions&) = delete;
+};
+
+//! Drops the exceptions left in a local sink of a module load, for example when a C++ exception is thrown
+/** They are reported and released as those of a sink that is destroyed, after the locks of the load (see
+    QoreModuleLoadDroppedExceptions).  Declare it after the sink, so that it is destroyed first.
+*/
+class QoreModuleLoadSinkGuard {
+public:
+    DLLLOCAL QoreModuleLoadSinkGuard(ExceptionSink& xsink) : xsink(xsink) {
+    }
+
+    DLLLOCAL ~QoreModuleLoadSinkGuard();
+
+private:
+    ExceptionSink& xsink;
+
+    QoreModuleLoadSinkGuard(const QoreModuleLoadSinkGuard&) = delete;
+    QoreModuleLoadSinkGuard& operator=(const QoreModuleLoadSinkGuard&) = delete;
 };
 
 class QoreModuleManager {
@@ -1723,6 +1799,7 @@ protected:
     DLLLOCAL void setTrustedModuleDirs();
 
     DLLLOCAL QoreAbstractModule* loadModuleIntern(const char* name, QoreProgram* pgm, ExceptionSink& xsink) {
+        QoreModuleLoadDroppedExceptions dropped;
         AutoLocker sl(mutex); // make sure checking and loading are atomic
 
         return loadModuleIntern(xsink, xsink, name, pgm);
@@ -1745,7 +1822,26 @@ protected:
             QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version,
             const char* src, QoreProgram* mpgm, unsigned load_opt,
             int warning_mask, qore_binary_module_desc_t mod_desc_func,
-            QoreProgram* path_pgm, bool* not_found);
+            QoreProgram* path_pgm, bool* not_found, bool& name_taken);
+
+    //! Waits until no other thread loads the module; the mutex must be held and is released while waiting
+    /** The caller looks the module up afterwards: nothing that it read before the call is valid.
+
+        @param name the name of the module
+        @param ctx_pgm the Program whose code gets the error, if any
+        @param xsink the error of the load in the other thread, a circular dependency or a cancellation of the wait
+
+        @return 0 if no load of the module is in progress, 1 if this thread is loading it already, -1 if an exception
+        was raised
+    */
+    DLLLOCAL int waitForModuleLoad(const char* name, QoreProgram* ctx_pgm, ExceptionSink& xsink);
+
+    //! Returns true if another thread has reserved the module's name, or loaded the module, since this load began
+    /** For a load that found the module neither registered nor in progress, and that has released the mutex since,
+        before it reserves the name; the mutex must be held and must stay held until the name is reserved.  The load
+        starts again then.  A module that this thread registered in between (a circular request) does not count.
+    */
+    DLLLOCAL bool isNameTaken(const char* name);
 
     //! Loads a binary module from the given path
     /** An AOT module compiled when a module requested with %try-module was unavailable is stale if the module
@@ -1759,13 +1855,13 @@ protected:
         @param found_path the path where the module was found when the loader loads another file for it: the module
         of the build of this library for a link into another build of its source tree (qore#7030); whether the
         module is library code is decided by this path (see isTrustedModulePath())
+        @param name_taken set to true if another thread took the module's name while the optional modules were looked
+        for (see isNameTaken()): nothing was loaded and no exception was raised, and the caller starts the load again
     */
     DLLLOCAL QoreAbstractModule* loadBinaryModuleFromPath(ExceptionSink& xsink, const char* path,
-            const char* feature = nullptr, bool reexport = false, QoreProgram* mpgm = nullptr,
-            QoreProgram* path_pgm = nullptr, unsigned load_opt = QMLO_NONE,
-            qore_binary_module_desc_t mod_desc = nullptr, bool source_available = false,
-            ExceptionSink* wsink = nullptr, int warning_mask = 0, const char* found_path = nullptr,
-            const QoreModuleFoundIn* found_in = nullptr);
+            const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm, unsigned load_opt,
+            qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink, int warning_mask,
+            const char* found_path, const QoreModuleFoundIn* found_in, bool& name_taken);
 
     //! Loads a binary module from a file; see loadBinaryModuleFromPath()
     /** @param variant_missing the modules that cannot be loaded when the file is an optional-module variant of the
@@ -1777,7 +1873,7 @@ protected:
             const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm, unsigned load_opt,
             qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink, int warning_mask,
             const char* found_path, const QoreModuleFoundIn* found_in, const std::set<std::string>* variant_missing,
-            std::string* failed_dep);
+            std::string* failed_dep, bool& name_taken);
 
     //! Returns the path of the optional-module variant of a binary module compiled without the given modules
     /** \c <module>.without-<name>[-<name>...].qmod beside the module, with the names sorted (qore#7005)

@@ -52,6 +52,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             },
             "Edifact": {
                 "read": "file",
+                "read-orders": "file",
                 "schema": "options",
                 "schema-summary": "options",
             },

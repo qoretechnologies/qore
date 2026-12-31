@@ -40,7 +40,7 @@
 
 #include <jsoncons_ext/cbor/cbor.hpp>
 
-// Maximum CBOR nesting depth (sandbox only) - same as JSON
+// Maximum CBOR nesting depth by default and in a sandbox - same as JSON
 #define CBOR_MAX_NESTING_DEPTH JSON_MAX_NESTING_DEPTH
 
 // Interrupt check interval (iterations between checks) - same as JSON
@@ -693,11 +693,24 @@ private:
     }
 };
 
+// checks a CBOR array, map, or tag-4 decimal fraction that has "depth" containers around it;
+// returns 0 for OK, -1 if an exception was raised
+static int cbor_check_write_depth(int depth, int limit, QoreSandboxManager* sm, ExceptionSink* xsink) {
+    if (depth < limit) {
+        return 0;
+    }
+    xsink->raiseException("CBOR-SERIALIZATION-ERROR",
+        "maximum nesting depth (%d) exceeded during serialization; %s",
+        limit, json_get_nesting_hint(limit, sm));
+    return -1;
+}
+
 // forward declaration
 static int do_cbor_value(
     basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
     QoreValue v,
     int depth,
+    int limit,
     QoreSandboxManager* sm,
     ExceptionSink* xsink);
 
@@ -705,6 +718,7 @@ static int do_cbor_list(
     basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
     const QoreListNode* l,
     int depth,
+    int limit,
     QoreSandboxManager* sm,
     ExceptionSink* xsink) {
     // each nested list or hash uses stack space
@@ -721,7 +735,7 @@ static int do_cbor_list(
                 return -1;
             }
         }
-        if (do_cbor_value(encoder, l->retrieveEntry(i), depth + 1, sm, xsink)) {
+        if (do_cbor_value(encoder, l->retrieveEntry(i), depth + 1, limit, sm, xsink)) {
             return -1;
         }
     }
@@ -734,6 +748,7 @@ static int do_cbor_hash(
     basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
     const QoreHashNode* h,
     int depth,
+    int limit,
     QoreSandboxManager* sm,
     ExceptionSink* xsink) {
     // each nested list or hash uses stack space
@@ -753,7 +768,7 @@ static int do_cbor_hash(
         }
         const char* key = hi.getKey();
         encoder.key(jsoncons::string_view(key));
-        if (do_cbor_value(encoder, hi.get(), depth + 1, sm, xsink)) {
+        if (do_cbor_value(encoder, hi.get(), depth + 1, limit, sm, xsink)) {
             return -1;
         }
     }
@@ -766,6 +781,7 @@ static int do_cbor_value(
     basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
     QoreValue v,
     int depth,
+    int limit,
     QoreSandboxManager* sm,
     ExceptionSink* xsink) {
     if (v.isNullOrNothing()) {
@@ -776,23 +792,17 @@ static int do_cbor_value(
     qore_type_t vtype = v.getType();
 
     if (vtype == NT_LIST) {
-        if (sm && depth >= CBOR_MAX_NESTING_DEPTH) {
-            xsink->raiseException("CBOR-SERIALIZATION-ERROR",
-                "maximum nesting depth (%d) exceeded during serialization",
-                CBOR_MAX_NESTING_DEPTH);
+        if (cbor_check_write_depth(depth, limit, sm, xsink)) {
             return -1;
         }
-        return do_cbor_list(encoder, v.get<const QoreListNode>(), depth, sm, xsink);
+        return do_cbor_list(encoder, v.get<const QoreListNode>(), depth, limit, sm, xsink);
     }
 
     if (vtype == NT_HASH) {
-        if (sm && depth >= CBOR_MAX_NESTING_DEPTH) {
-            xsink->raiseException("CBOR-SERIALIZATION-ERROR",
-                "maximum nesting depth (%d) exceeded during serialization",
-                CBOR_MAX_NESTING_DEPTH);
+        if (cbor_check_write_depth(depth, limit, sm, xsink)) {
             return -1;
         }
-        return do_cbor_hash(encoder, v.get<const QoreHashNode>(), depth, sm, xsink);
+        return do_cbor_hash(encoder, v.get<const QoreHashNode>(), depth, limit, sm, xsink);
     }
 
     if (vtype == NT_STRING) {
@@ -827,6 +837,11 @@ static int do_cbor_value(
         if (!n->ordinary()) {
             encoder.null_value();
         } else {
+            // CBOR tag 4 (decimal fraction) wraps a 2-element array [exponent, mantissa], which consumes one
+            // container level in parse_cbor(), so count it against the nesting limit too
+            if (cbor_check_write_depth(depth, limit, sm, xsink)) {
+                return -1;
+            }
             // Use bigdec semantic tag for arbitrary precision
             QoreString numstr;
             if (n->getDecimalString(numstr, 0, -1, xsink)) {
@@ -941,6 +956,44 @@ static int do_cbor_value(
     xsink->raiseException("CBOR-SERIALIZATION-ERROR",
         "don't know how to serialize type '%s'", v.getFullTypeName());
     return -1;
+}
+
+static QoreValue make_cbor_impl(QoreValue data, const QoreHashNode* options, ExceptionSink* xsink) {
+    int max_depth = CBOR_MAX_NESTING_DEPTH;
+    if (options && json_get_parse_options(options, "CBOR-SERIALIZATION-ERROR", max_depth, xsink)) {
+        return QoreValue();
+    }
+
+    // nesting and interrupt limits of the governing sandbox; not a policy check
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
+    int limit = json_get_nesting_limit(max_depth, smh.get());
+
+    cbor_options enc_opts;
+    enc_opts.max_nesting_depth(limit);
+
+    std::vector<uint8_t> buf;
+    bytes_sink<std::vector<uint8_t>> sink(buf);
+    basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>> encoder(std::move(sink), enc_opts);
+
+    // the encoder throws an exception for errors such as exceeding its maximum nesting depth
+    try {
+        if (do_cbor_value(encoder, data, 0, limit, smh.get(), xsink)) {
+            return QoreValue();
+        }
+        encoder.flush();
+    } catch (const jsoncons::ser_error& e) {
+        xsink->raiseException("CBOR-SERIALIZATION-ERROR", "CBOR serialization error: %s", e.what());
+        return QoreValue();
+    } catch (const std::exception& e) {
+        xsink->raiseException("CBOR-SERIALIZATION-ERROR", "CBOR serialization error: %s", e.what());
+        return QoreValue();
+    }
+
+    SimpleRefHolder<BinaryNode> bn(new BinaryNode());
+    if (!buf.empty()) {
+        bn->append(buf.data(), buf.size());
+    }
+    return bn.release();
 }
 
 // Stack entry for building Qore value trees from CBOR
@@ -1521,13 +1574,15 @@ hashdecl CborParseStats {
 
     @return the CBOR binary value corresponding to the arguments passed
 
-    @throw CBOR-SERIALIZATION-ERROR cannot serialize value passed (ex: object), or maximum nesting depth exceeded
+    @throw CBOR-SERIALIZATION-ERROR cannot serialize value passed (ex: object), or the value is nested more than
+    256 levels deep
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 
     @note
     - Absolute dates are serialized with CBOR tag 0 (ISO 8601 datetime string)
     - Relative dates are serialized as ISO 8601 duration strings without a tag
-    - Arbitrary-precision numbers (\c number type) are serialized with CBOR tag 4 (decimal fraction)
+    - Arbitrary-precision numbers (\c number type) are serialized with CBOR tag 4 (decimal fraction, which is a
+      2-element CBOR array and counts as one nesting level)
     - Binary values are serialized as CBOR byte strings
     - NaN and Inf float/number values are serialized as CBOR null
     - Qore \c NOTHING and \c NULL are serialized as CBOR null
@@ -1537,31 +1592,31 @@ hashdecl CborParseStats {
     @since json 1.11
 */
 binary make_cbor(auto data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    std::vector<uint8_t> buf;
-    bytes_sink<std::vector<uint8_t>> sink(buf);
-    basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>> encoder(std::move(sink));
+    return make_cbor_impl(data, nullptr, xsink);
+}
 
-    // nesting and interrupt limits of the governing sandbox; not a policy check
-    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    // the encoder throws an exception for errors such as exceeding its maximum nesting depth
-    try {
-        if (do_cbor_value(encoder, data, 0, smh.get(), xsink)) {
-            return QoreValue();
-        }
-        encoder.flush();
-    } catch (const jsoncons::ser_error& e) {
-        xsink->raiseException("CBOR-SERIALIZATION-ERROR", "CBOR serialization error: %s", e.what());
-        return QoreValue();
-    } catch (const std::exception& e) {
-        xsink->raiseException("CBOR-SERIALIZATION-ERROR", "CBOR serialization error: %s", e.what());
-        return QoreValue();
-    }
+//! Serializes qore data into a CBOR (Concise Binary Object Representation) binary value with options
+/** @par Example:
+    @code binary cbor = make_cbor(data, {"max_depth": 300}); @endcode
 
-    SimpleRefHolder<BinaryNode> bn(new BinaryNode());
-    if (!buf.empty()) {
-        bn->append(buf.data(), buf.size());
-    }
-    return bn.release();
+    @param data the data to serialize to a CBOR binary value
+    @param options the options; other keys are refused:
+    - \c max_depth: (int, default 256) how many levels deep CBOR arrays, maps, and tag-4 decimal fractions may be
+      nested; in a sandbox, at most 256 levels are allowed, and a greater value has the same effect as 256.  Data with
+      more levels than the limit of its reader cannot be read: parse_cbor() has an option with the same name
+
+    @return the CBOR binary value corresponding to the arguments passed
+
+    @throw CBOR-SERIALIZATION-ERROR cannot serialize value passed (ex: object), the value is nested too deeply, or an
+    option is unknown or has an invalid value
+    @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
+
+    @see parse_cbor()
+
+    @since json 3.0
+*/
+binary make_cbor(auto data, hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return make_cbor_impl(data, options, xsink);
 }
 
 //! Parses a CBOR binary value and returns the corresponding Qore data structure

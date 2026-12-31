@@ -459,11 +459,6 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         adoptOrphans(getPathOrphans(type_path));
     }
 
-    #! Sets the path of a type that is set on an entry of the cache, as registerType() does (qore#8950)
-    /** @return @ref True if the path was set, so that a failure clears it
-
-        @throw TYPE-ARG-ERROR the type has another path: it is registered at another path
-    */
     #! Checks a type, and the information stored with it, that the process-wide cache would store, before the cache
     #! runs any of the type's code (its path, name and fields; qore#6947)
     /** The check walks the value as its publication does, and marks nothing: a value that the caller may not publish
@@ -479,6 +474,11 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         }
     }
 
+    #! Sets the path of a type that is set on an entry of the cache, as registerType() does (qore#8950)
+    /** @return @ref True if the path was set, so that a failure clears it
+
+        @throw TYPE-ARG-ERROR the type has another path: it is registered at another path
+    */
     private:internal bool setTypePath(AbstractDataProviderType type, string path) {
         if ((*string p = type.getPath()).val()) {
             if (p != path) {
@@ -550,6 +550,9 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         lock afterwards, checked again, with no code running until it is indexed; an entry that the code of the type
         or another thread detached from the cache gets the type alone
 
+        @param entry cache entry that receives the new type
+        @param type type to assign to the entry
+        @param locked whether to protect the resulting entry from updates and deletion
         @param entered set to @ref True first, so that the caller can tell a call that the cache refused because it
         is being destroyed
     */

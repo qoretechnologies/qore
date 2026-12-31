@@ -682,6 +682,39 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
         assertEq(3, events[1].usage.input_tokens);
         assertEq(4, events[1].usage.output_tokens);
         assertEq(7, events[1].usage.total_tokens);
+
+        # When the provider omits usage, non-streaming chat() and complete() emit NOTHING
+        # for usage and raw_usage (not zeroed token counts)
+        list<hash<LlmTelemetryEvent>> no_usage_events = ();
+        LlmBackend llm_no_usage(<LlmBackendConfig>{
+            "mode": "callback",
+            "model": "default-model",
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "event_callback": sub (hash<LlmTelemetryEvent> event) {
+                    push no_usage_events, event;
+                },
+            },
+            "api_callback": hash<auto> sub (string m, string p, hash<auto> b) {
+                return {
+                    "id": "resp-no-usage",
+                    "model": "provider-model",
+                    "choices": ({"message": {"content": "ok"},
+                        "finish_reason": "stop"},),
+                };
+            },
+        });
+        llm_no_usage.chat((<ChatMessage>{"role": "user", "content": "hello"},));
+        assertEq(2, no_usage_events.size());
+        assertEq("end", no_usage_events[1].type);
+        assertNothing(no_usage_events[1].usage);
+        assertNothing(no_usage_events[1].raw_usage);
+
+        no_usage_events = ();
+        llm_no_usage.complete("sys", "hello");
+        assertEq(2, no_usage_events.size());
+        assertEq("end", no_usage_events[1].type);
+        assertNothing(no_usage_events[1].usage);
+        assertNothing(no_usage_events[1].raw_usage);
     }
 
     telemetryObserverFailureIsolationTest() {

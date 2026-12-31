@@ -21,8 +21,8 @@
 
     AOTUnreachableClosureLocals.qr must print the same in every execution mode and compiled with qcc.
 
-    A variable that the head of a context statement declares has no scope instructions either, but is used: qcc refuses
-    a program in which it has no slot, or compiles it to a program that prints what the interpreter prints.
+    A variable that the head of a context statement declares and a closure uses has a slot as well: qcc compiles the
+    program, and it prints what the interpreter prints.  See also ContextHeadLocals.qtest.
 */
 class AOTUnreachableClosureLocalsTest inherits QUnit::Test {
     private {
@@ -107,7 +107,7 @@ t(2);
         }
     }
 
-    #! a program with a variable of the head of a context statement is refused or prints what the interpreter prints
+    #! a compiled program with a variable of the head of a context statement prints what the interpreter prints
     private checkContextHead() {
         if (!qcc_bin) {
             testSkip("qcc not found");
@@ -129,10 +129,7 @@ t(2);
                 string label = sprintf("%s: -O%d", i.key, opt);
                 string out = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,
                     shellQuote(program), shellQuote(source)));
-                if (!is_file(program)) {
-                    assertRegex("internal AOT error: .* the AOT slot map walk did not assign", out, label);
-                    continue;
-                }
+                assertTrue(is_file(program), label + ": compiled: " + out);
                 hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
                 assertEq(0, r.rc, label + ": exit code: " + r.out);
                 assertEq(ast.stdout, r.stdout, label);

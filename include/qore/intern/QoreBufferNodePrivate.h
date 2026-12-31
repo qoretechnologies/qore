@@ -81,13 +81,19 @@ public:
     //! Creates a deep copy of the buffer with preserved or widened element nullability.
     /** This can widen a non-nullable buffer<T> to buffer<*T> by adding an all-valid validity bitmap.
         @param n_nullable_elements true if the copied buffer should have nullable elements
-        @param xsink optional exception sink for cooperative cancellation
-        @return a new buffer with the requested nullability and copied values
+        @param xsink optional exception sink for cooperative cancellation; without one the copy is not stopped by a
+        cancellation request, and external device storage that has no host storage yet is shared with the copy (see
+        copyDeviceStorageImpl())
+        @return a new buffer with the requested nullability and copied values; nullptr only with an exception raised
+        in \a xsink
+
+        @throw std::bad_alloc if the memory of the copy cannot be allocated, as for the copy of a list or a hash; \a b
+        is not changed
      */
     DLLLOCAL static QoreBufferNode* copyImpl(QoreBufferNode* b, bool n_nullable_elements, ExceptionSink* xsink = nullptr);
 
     DLLLOCAL QoreBufferNode* copy(bool n_nullable_elements, ExceptionSink* xsink = nullptr) const {
-        return copyImpl(b, n_nullable_elements, nullptr);
+        return copyImpl(b, n_nullable_elements, xsink);
     }
 
     //! Returns true if this buffer can be mutated without breaking ordinary value-copy semantics.
@@ -100,6 +106,14 @@ public:
     DLLLOCAL bool isUniqueForMutation() const {
         return isUniqueForMutationImpl(b);
     }
+
+    //! Creates a buffer over the external device storage of \a b, for a copy without an exception sink
+    /** The device storage is not written to: a buffer gets host storage of its own before an element of it is changed,
+        with an exception sink for the errors of the copy to the host.
+
+        @return a new buffer (a view of a new buffer if \a b is a view), or nullptr if \a b has no device storage
+    */
+    DLLLOCAL static QoreBufferNode* copyDeviceStorageImpl(QoreBufferNode* b, bool n_nullable_elements);
 
 #ifdef DEBUG
     //! Returns the number of live QoreObject owners registered on this buffer's storage root (tests, qore#9574,
@@ -326,6 +340,14 @@ public:
     DLLLOCAL static int takeDecimalImpl(QoreBufferNode* b, const QoreBufferNode* source, const size_t* indices,
             size_t count, const char* cancel_context, ExceptionSink* xsink);
 
+    //! Sets every element of \a b, which has storage of its own, to the element of \a element; cannot fail
+    DLLLOCAL static void fillElementsImpl(QoreBufferNode* b, const QoreBufferNode& element);
+
+    DLLLOCAL void fillElements(const QoreBufferNode& element) {
+        return fillElementsImpl(b, element);
+    }
+
+    //! Replaces the storage of a buffer<string>; the buffer is unchanged if the call fails or is stopped
     DLLLOCAL static int assignStringStorageImpl(QoreBufferNode* b, const std::vector<std::string>& values, const std::vector<uint8_t>& nulls, ExceptionSink* xsink);
 
     DLLLOCAL int assignStringStorage(const std::vector<std::string>& values, const std::vector<uint8_t>& nulls, ExceptionSink* xsink) {
