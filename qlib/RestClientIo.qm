@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.43";
+    version = "1.44";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,12 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_44 Version 1.44
+    - a renewal of the login that is refused because the sandbox of the code that made the request was interrupted or
+      had reached a limit ends: the request that it was made for gets its refused response (or the error, if
+      \c raisesRenewalError() returns @ref True), and another request that waits for it, or the next one, renews the
+      login; such requests waited until their time limit before
 
     @subsection restclientio_v1_43 Version 1.43
     - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
@@ -5955,8 +5961,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         final renewLoginFor(object access, RestClientIoRenewalWait wait) {
             RestClientIoRenewalAccess::check(access);
-            if (async_renewal_waits.add(wait)) {
-                RestClientIoRenewalAccess::submit(self, async_renewal_waits, wait);
+            # made before the request is added: no exception can leave a renewal that nobody ends
+            RestClientIoRenewalEnd end(async_renewal_waits, wait);
+            if (end.add()) {
+                RestClientIoRenewalAccess::submit(self, async_renewal_waits, wait, end);
             }
         }
 
@@ -12650,34 +12658,65 @@ class RestClientIoRenewalAccess {
     }
 
     #! Submits the renewal to the pool; the task keeps the client
-    static submit(RestClientIo client, RestClientIoRenewalWaits waits, RestClientIoRenewalWait wait) {
-        hash<ExceptionInfo> canceled = <ExceptionInfo>{
-            "err": "HTTPCLIENT-CANCELLED",
-            "desc": "the renewal of the login was canceled",
-        };
+    static submit(RestClientIo client, RestClientIoRenewalWaits waits, RestClientIoRenewalWait wait,
+            RestClientIoRenewalEnd end) {
         try {
             Qore::AsyncIoController::submitTask(task: sub () {
-                hash<ExceptionInfo> error = canceled;
-                # the requests always go on, also if the thread is stopped or the client is deleted
-                on_exit defer_thread_cancel(sub () {
-                    waits.end(wait, error);
-                    wait.finish();
-                });
                 try {
                     client.runRenewalFor(token, waits, wait);
                 } catch (hash<ExceptionInfo> ex) {
-                    error = ex;
+                    end.setError(ex);
                 }
-            }, cancel_callback: sub () {
-                waits.end(wait, canceled);
-                wait.finish();
             });
         } catch (hash<ExceptionInfo> ex) {
-            defer_thread_cancel(sub () {
-                waits.end(wait, ex);
-                wait.finish();
-            });
+            end.setError(ex);
         }
+    }
+}
+
+#! Ends a renewal when the task that makes it is released (qore#10156)
+/** The requests that wait always go on: also if the thread of the task is stopped, if the client is deleted, if the
+    task is canceled, or if it is refused because the sandbox of the code that started the request was interrupted
+    meanwhile; a refused task runs neither its code nor a cancel callback
+*/
+class RestClientIoRenewalEnd {
+    private:internal {
+        RestClientIoRenewalWaits waits;
+        RestClientIoRenewalWait wait;
+        #! True if there is a renewal to end
+        bool started = False;
+        #! The error for the requests that were not told the result by the renewal itself
+        hash<ExceptionInfo> error = <ExceptionInfo>{
+            "err": "HTTPCLIENT-CANCELLED",
+            "desc": "the renewal of the login was canceled",
+        };
+    }
+
+    constructor(RestClientIoRenewalWaits waits, RestClientIoRenewalWait wait) {
+        self.waits = waits;
+        self.wait = wait;
+    }
+
+    destructor() {
+        if (!started) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            waits.end(wait, error);
+            wait.finish();
+        });
+    }
+
+    #! Adds the request to those that wait
+    /** @return @ref True if the caller has to start a renewal, which this object then ends
+    */
+    bool add() {
+        started = waits.add(wait);
+        return started;
+    }
+
+    setError(hash<ExceptionInfo> ex) {
+        error = ex;
     }
 }
 
