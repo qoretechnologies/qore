@@ -17,7 +17,8 @@
 /** Until copy() has ended, the members of the copy are those of the original, so that its destructor released what
     belongs to the original.  The probes (failed-copy/probes.q) copy objects whose copy() raises in the class, in a base
     class or in a derived class, or cannot start for lack of stack, and note the destructors that run: none for the copy,
-    also when other code got the copy before the exception; the original can still be used.  A copy() that succeeds, and
+    also when other code got the copy before the exception, or when it deletes the copy before copy() has ended; the
+    original can still be used.  A copy() that succeeds, and
     one whose parameter raises an exception when it is released, have the destructor called as before.  They run in each
     execution mode, twice in each process, and as qcc-compiled executables (-O0, -O3).
 */
@@ -54,6 +55,12 @@ class FailedCopyTest inherits QUnit::Test {
             "the original: ~PlainCleanup g,~ArgCleanup g,~Resource g,close g",
             "before the copy() of the second base class: RAISER-ERROR open -",
             "the original: ~Other,~ArgCleanup h,~Resource h,close h",
+            "deleted in copy(): returned open -",
+            "the original: ~DeletedCopy i,~Resource i,close i",
+            "deleted by another thread in copy(): returned open -",
+            "the original: ~DeletedByThread j,~Resource j,close j",
+            "deleted before the builtin copy(): OBJECT-ALREADY-DELETED open size 1 -",
+            "the original: ~DeletedBeforeBuiltin k,~DeletedCopy k,~Resource k,close k",
         );
     }
 

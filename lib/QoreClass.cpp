@@ -15996,8 +15996,12 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     }
 
     // true once the copy methods have ended: only then does the copy have what its destructor releases.  Until then its
-    // members are those of the source, so that a destructor would release what belongs to the source
+    // members are those of the source, so that a destructor would release what belongs to the source; other code that a
+    // copy method gives the copy to can delete it while the copy methods run, so it is marked before the first one
     bool copy_completed = false;
+    if (copyMethod || scl) {
+        self_priv->beginCopyMethods();
+    }
     try {
         if (copyMethod) {
             if constexpr (Lexical) copy_completed = copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
@@ -16011,6 +16015,9 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         // also after an exception in the release of the arguments: the copy method can have given the copy to other
         // code before
         if (copy_completed) {
+            if (copyMethod || scl) {
+                self_priv->endCopyMethods();
+            }
             self_priv->finishMemberRules(xsink);
         }
     } catch (...) {
@@ -20393,6 +20400,13 @@ bool BuiltinCopyVariantBase::evalCopyImpl(LexicalSemanticPolicy policy, const Qo
         if (*xsink) {
             return false;
         }
+    }
+
+    // the copy() of a base class deleted the copy: private data given to it now would never be released
+    if (!self->isValid()) [[unlikely]] {
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::copy() for a copy that has already been deleted",
+            thisclass.getName());
+        return false;
     }
 
     qore_object_ops(old).evalCopyMethodWithPrivateData(thisclass, this, self, ceh.getRuntimeConfig(), xsink);

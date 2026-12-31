@@ -1169,6 +1169,8 @@ object complete and eligible for normal destruction.
 
 A copy is released in the same way until all `copy()` methods have ended (`qore_class_private::execCopyImpl()`): its
 members are those of the source until then, so its destructors would release what belongs to the source.
+The copy is marked (`beginCopyMethods()`) before the first `copy()` method, as that method can give it to other code that
+deletes it while the methods run, and the mark is taken away when the last one has ended (`endCopyMethods()`).
 `evalCopy()` returns whether the method ran to its end, as `evalConstructor()` does, so an exception in the release of
 its parameter leaves the copy complete.
 
