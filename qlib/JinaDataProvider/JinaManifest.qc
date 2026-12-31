@@ -111,8 +111,8 @@ public class JinaManifest {
                 "groups": ("Classification",),
                 "operation_id": "classify_v1_classify_post",
                 "fields": {
-                    "model": <RestSchemaFieldOverlayInfo>{"ref_data": "classification-models", "supports_custom_values": True, "allowed_values": ClassificationModels, "required_groups": ("classifier",)},
-                    "labels": <RestSchemaFieldOverlayInfo>{"example_value": ("billing", "delivery"), "preselected": True},
+                    "model": <RestSchemaFieldOverlayInfo>{"ref_data": "classification-models", "supports_custom_values": True, "allowed_values": ClassificationModels, "required_groups": ("classifier",), "exclusive_with": ("classifier_id",)},
+                    "labels": <RestSchemaFieldOverlayInfo>{"example_value": ("billing", "delivery"), "preselected": True, "exclusive_with": ("classifier_id",)},
                     "classifier_id": <RestSchemaFieldOverlayInfo>{"ref_data": "classifiers", "supports_custom_values": True, "required_groups": ("classifier",), "exclusive_with": ("model", "labels")},
                 },
             },
@@ -127,9 +127,9 @@ public class JinaManifest {
                 "groups": ("Classification",),
                 "operation_id": "train_v1_train_post",
                 "fields": {
-                    "model": <RestSchemaFieldOverlayInfo>{"ref_data": "training-models", "supports_custom_values": True, "allowed_values": TrainingModels, "required_groups": ("classifier",)},
+                    "model": <RestSchemaFieldOverlayInfo>{"ref_data": "training-models", "supports_custom_values": True, "allowed_values": TrainingModels, "required_groups": ("classifier",), "exclusive_with": ("classifier_id",)},
                     "classifier_id": <RestSchemaFieldOverlayInfo>{"ref_data": "classifiers", "supports_custom_values": True, "required_groups": ("classifier",), "exclusive_with": ("model", "access")},
-                    "access": <RestSchemaFieldOverlayInfo>{"allowed_values": ({"value": "private", "display_name": "Private"}, {"value": "public", "display_name": "Public"}), "preselected": True, "desc": "Visibility of the new classifier. Choose `private` for business training data; Jina defaults to `public` when omitted."},
+                    "access": <RestSchemaFieldOverlayInfo>{"allowed_values": ({"value": "private", "display_name": "Private"}, {"value": "public", "display_name": "Public"}), "preselected": True, "exclusive_with": ("classifier_id",), "desc": "Visibility of the new classifier. Choose `private` for business training data; Jina defaults to `public` when omitted."},
                 },
             },
             <RestSchemaActionInfo>{

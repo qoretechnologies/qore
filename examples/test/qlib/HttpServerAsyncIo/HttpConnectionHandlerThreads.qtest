@@ -60,11 +60,9 @@ const LateAnswerSize = 3000000;
 const MaxStreams = 100;
 
 #! the size of a request body that the server collects before the request waits
-/** A smaller body can be complete when the server takes the request; it is not collected then, but stays with its
-    stream.  On HTTP/3, a client can send two stream windows (256 KiB each) before the server reads the body, as data
-    that arrives before the server takes the request is credited at once.  On HTTP/2, the server reads no more of the
-    connection from the headers until it takes the body.  Less than HttpServer::DeferredRequestBodySize, so that the
-    whole body is collected
+/** A body that is complete when the server takes the request is not collected, but can stay with its stream.  The rows
+    therefore send it with startWithCollectedBody().  Less than HttpServer::DeferredRequestBodySize, so that the whole
+    body is collected
 */
 const CollectedBodySize = 1000000;
 
@@ -259,7 +257,7 @@ class GateTarget inherits HttpAsyncTarget {
         Queue deregistered();
         #! gets an entry for each request whose collected body was discarded
         Queue aborted();
-        #! gets an entry when the body of a request for /late/collect is going to be collected before its dispatch
+        #! gets an entry when the body of a request is going to be collected before its dispatch
         Queue collected();
         #! the socket and the session of the last request
         *Socket conn_sock;
@@ -320,7 +318,7 @@ class GateTarget inherits HttpAsyncTarget {
     bool canDeferRequestBody(hash<HttpConnectionInfo> info) {
         # the handler of an upload runs while the body arrives
         bool rv = info.hdr.path !~ /^\/late\/upload/ && d.canDeferRequestBody(info);
-        if (rv && info.hdr.path == "/late/collect") {
+        if (rv) {
             collected.push(True);
         }
         return rv;
@@ -956,6 +954,14 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         return s;
     }
 
+    #! Starts a request and sends its body when the server is going to collect it before the dispatch
+    private HttpClientIo::HttpClientStreamHandle startWithCollectedBody(string path) {
+        HttpClientIo::HttpClientStreamHandle s = start("POST", path, NOTHING, NOTHING, True);
+        gate.collected.get(HangGuard);
+        s.sendData(strmul("x", CollectedBodySize), True);
+        return s;
+    }
+
     #! Starts requests on the next gates; returns the streams by path
     private hash<string, HttpClientIo::HttpClientStreamHandle> startGated(int n,
             *HttpClientIo::HttpClientConnectionManager m, string method = "GET", *data body, string prefix = "/gate/") {
@@ -1375,8 +1381,12 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
 
     private resetBodyTest() {
         hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
-        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(3, NOTHING, "POST",
-            strmul("x", CollectedBodySize));
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting;
+        for (int i = 0; i < 3; ++i) {
+            string path = "/gate/" + ++seq;
+            waiting{path} = startWithCollectedBody(path);
+        }
+        expect("wait", 3);
         assertGe(3 * CollectedBodySize, ctrl.getBodyBytes(), "the bodies are collected");
         # from here on, only the end of its stream ends a request, and the target is told after its body is discarded:
         # a request can leave before that, as several threads can learn of the end at a time
@@ -2187,7 +2197,7 @@ sub start(object producer, *code at_end) {
             # the body has looked for the request that waits, which it does not have yet
             usleep(100ms);
         });
-        streams.push(start("POST", "/gate/none", NOTHING, NOTHING, False, strmul("x", CollectedBodySize)));
+        streams.push(startWithCollectedBody("/gate/none"));
         expect("leave");
         checkPlaces(Limit, 0, "the request has left the others");
         assertEq(0, ctrl.getBodyBytes(), "the body does not count");
@@ -2293,8 +2303,7 @@ sub start(object producer, *code at_end) {
         # the second one has a body that was collected: it is never given to a session
         list<string> paths = ("/gate/a", "/gate/b", "/gate/throw", "/gate/c");
         foreach string path in (paths) {
-            others += start(path == "/gate/b" ? "POST" : "GET", path, NOTHING, NOTHING, False,
-                path == "/gate/b" ? strmul("x", CollectedBodySize) : NOTHING);
+            others += path == "/gate/b" ? startWithCollectedBody(path) : start("GET", path);
             expect("wait");
         }
         gate.getGate("/session").push(True);

@@ -88,6 +88,7 @@ object sub make_probe() {
         addTestCase("code that no sandbox governs is not restricted", \trustedTest());
         addTestCase("code that the default sandbox governs is restricted", \restrictedTest());
         addTestCase("code that a sandbox allowing uncontrolled APIs governs is not restricted", \allowTest());
+        addTestCase("a sandbox for trusted code restricts nothing when binds are allowed too", \documentedTest());
         addTestCase("nested Programs: the Program that runs the code decides", \nestedTest());
         addTestCase("a composition is restricted if any member refuses uncontrolled APIs", \compositionTest());
         addTestCase("a policy barrier and a capability", \barrierTest());
@@ -142,6 +143,20 @@ object sub make_probe() {
     allowTest() {
         # an allow-everything sandbox that a host attaches for interrupts and limits: its code is trusted
         assertEq({"sandboxed": True, "restricted": False, "allowed": True}, getProgram(True).callFunction("query"));
+    }
+
+    #! The example of the documentation of SandboxManager::setUncontrolledApiPolicy()
+    documentedTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        # the policy for binds is separate, and a restricted class refuses the uncontrolled APIs that don't enforce it
+        assertTrue(sm.networkRestricts(), "binds are denied");
+        sm.setNetworkBindDefaultPolicy(True);
+        assertFalse(sm.networkRestricts(), "network");
+        assertFalse(sm.filesystemRestricts(), "file system");
+        assertFalse(sm.restricts(), "the example's sandbox");
     }
 
     nestedTest() {

@@ -251,6 +251,12 @@ class ModuleIsolationTest inherits QUnit::Test {
             assertTrue(exists hosts{host}, sprintf("%s is built", host));
         }
         hash<string, hash<auto>> res = run(("isomoda", "isomodb"));
+        if (TestInterpreter::links_jemalloc(qore_bin)) {
+            assertFalse(res.isomoda.expected, "system jemalloc interposes malloc");
+            assertFalse(res.isomodb.isolated, "no deep binding with system jemalloc");
+            assertEq(11, res.isomodb.version);
+            return;
+        }
         assertTrue(res.isomoda.expected, "isolation_expected()");
         assertTrue(res.isomodb.isolated, "isomodb is isolated");
         assertEq(22, res.isomodb.version);
@@ -408,8 +414,11 @@ class ModuleIsolationTest inherits QUnit::Test {
         return guard_copy;
     }
 
-    #! Skips the case if modules are not isolated in this process
+    #! Checks the premise for a separate host, which does not link the interpreter's optional allocator
     private requireIsolation() {
+        if (linux && !linux_no_glibc && !ENV.LD_PRELOAD && TestInterpreter::links_jemalloc(qore_bin)) {
+            return;
+        }
         if (!isolation(run(("isomoda", "isomodb")))) {
             testSkip("modules are not isolated in this process");
         }

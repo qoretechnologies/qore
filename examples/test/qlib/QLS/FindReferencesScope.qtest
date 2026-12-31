@@ -1,0 +1,1484 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires json
+%requires astparser
+%requires QLS
+
+%exec-class FindReferencesScopeTest
+
+public class FindReferencesScopeTest inherits QUnit::Test {
+    private {
+        int reqId = 0;
+    }
+
+    constructor() : Test("QLS FindReferencesScope", "1.0") {
+        addTestCase("issue example with std modules indexed (refs, codelens, rename)", \testIssueExampleWithStdModules());
+        addTestCase("local variable same name and single-callable scope", \testLocalVariableScope());
+        addTestCase("shadowing in nested block", \testNestedBlockShadowing());
+        addTestCase("hash keys vs computed keys vs typed hash literals", \testHashKeysAndTypedHash());
+        addTestCase("our and thread_local inside blocks and list forms", \testOurAndThreadLocalInBlock());
+        addTestCase("private:internal member across split module vs external caller", \testPrivateInternalSplitModule());
+        addTestCase("bidirectional %include and unrelated script isolation", \testBidirectionalIncludeAndIsolation());
+        addTestCase("member on typed, subclass, unrelated, and untyped receivers + rename warning", \testMembersReceiversAndRenameWarning());
+        addTestCase("zero-result fallback does not pollute results", \testZeroResultFallback());
+        addTestCase("open file changing updates references and cancels mid-search", \testOpenFileChangesAndCancellation());
+        addTestCase("qualified class/hashdecl names and strict/spaced type modifiers", \testQualifiedDeclsAndTypeModifiers());
+        addTestCase("scoped identifiers: qualified calls, out-of-line methods, and local isolation", \testScopedIdentifiers());
+        addTestCase("directed inheritance family excludes sibling subclasses", \testDirectedInheritanceExcludesSiblings());
+        addTestCase("relative ../ include/requires and %try-reexport-module", \testRelativeLoadDirectivesAndTryReexport());
+        addTestCase("nested hash literal inside hashdecl cast does not match outer field", \testNestedHashLiteralInCast());
+        addTestCase("list assignment destructuring vs declarations and foreach iterable binding", \testListAssignmentAndForeachBinding());
+        addTestCase("top-level block local variable stays single-file", \testTopLevelBlockLocalScope());
+        addTestCase("bare inherited member in subclass and out-of-line method vs top-level call", \testInheritedBareMemberAndOutOfLine());
+        addTestCase("callHierarchy/incomingCalls uses scoped references", \testCallHierarchyIncomingCallsScoped());
+        addTestCase("file-scope locals vs closures, named subs, and our globals", \testClosureAndNamedSubScopeBarrier());
+        addTestCase("cross-namespace top-level declarations, rename safety, and our isolation", \testCrossNamespaceDeclarationsAndOurScope());
+        addTestCase("direct Document::findReferencesCrossDoc resolves local class family", \testDirectDocumentFindReferencesCrossDoc());
+        addTestCase("transitive %include chains and split-module dependents of %requires", \testTransitiveIncludeAndSplitModuleDependents());
+        addTestCase("receiver type shadowing and closure/list-assignment typed receivers", \testReceiverTypeShadowingAndClosures());
+        addTestCase("cross-namespace bare calls A::work vs B::work (blocker 1)", \testCrossNamespaceBareCalls());
+        addTestCase("scoped qualifier segment A::Foo vs B::Foo::m() (blocker 2)", \testScopedQualifierSegmentNamespace());
+        addTestCase("same-short-name classes A::Foo::v vs B::Foo::v in one and two files (blocker 3)", \testSameShortNameClassesInOneAndTwoFiles());
+        addTestCase("root function ::work shadowed by namespace B::work", \testRootFunctionShadowedByNamespace());
+        addTestCase("Other::A::work vs Outer::A::work without suffix false match", \testNoSuffixMatchAcrossNamespaces());
+        addTestCase("untyped receiver origin refused on rename with clear message", \testUntypedReceiverOriginRefusedOnRename());
+        addTestCase("ambiguous bare name: findReferences shows, rename warns and refuses ambiguous origin", \testAmbiguousNameRenameSafety());
+        addTestCase("cached load-graph and class-graph reflect live open-doc edits", \testCachedGraphsLiveOverlay());
+        addTestCase("root-qualified ::Ns::fn() and cross-file ::fn() resolution", \testRootQualifiedCalls());
+        addTestCase("cross-file ambiguous prepareRename refusal and ClassGraph stale edge clearing", \testCrossFileAmbiguousPrepareRenameAndClassGraphStaleEdges());
+        addTestCase("cross-module inherited method shadows top-level sub of same name", \testCrossModuleInheritedMethodOverTopLevelSub());
+
+        set_return_value(main());
+    }
+
+    private hash<auto> makeReq(string method, *hash<auto> params) {
+        return {
+            "jsonrpc": "2.0",
+            "id": ++reqId,
+            "method": method,
+            "params": params,
+        };
+    }
+
+    private *hash<auto> callReq(QLS::QLSServer server, string method, *hash<auto> params) {
+        softlist<auto> resps = server.handleRequest(make_json(makeReq(method, params)));
+        if (!resps || !resps[0]) {
+            return NOTHING;
+        }
+        return parse_json(resps[0]);
+    }
+
+    private notify(QLS::QLSServer server, string method, *hash<auto> params) {
+        hash<auto!> msg = {"jsonrpc": "2.0", "method": method};
+        if (exists params) {
+            msg.params = params;
+        }
+        server.handleRequest(make_json(msg));
+    }
+
+    private QLS::QLSServer startServer(*string rootPath, bool indexStd = False) {
+        QLS::QLSServer server();
+        hash<auto!> initParams = {
+            "processId": getpid(),
+            "capabilities": {},
+            "rootUri": rootPath ? QLS::Document::getFileUri(rootPath) : NOTHING,
+            "initializationOptions": {
+                "indexStdModules": indexStd,
+            },
+        };
+        callReq(server, "initialize", initParams);
+        notify(server, "initialized");
+        server.takeQueuedMessages();
+        return server;
+    }
+
+    private string openDoc(QLS::QLSServer server, string path, string text, int version = 1) {
+        string uri = QLS::Document::getFileUri(path);
+        notify(server, "textDocument/didOpen", {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "qore",
+                "version": version,
+                "text": text,
+            },
+        });
+        return uri;
+    }
+
+    private changeDoc(QLS::QLSServer server, string uri, string text, int version) {
+        notify(server, "textDocument/didChange", {
+            "textDocument": {
+                "uri": uri,
+                "version": version,
+            },
+            "contentChanges": ({"text": text},),
+        });
+    }
+
+    private list<auto> getRefs(QLS::QLSServer server, string uri, int line, int col, bool includeDecl) {
+        *hash<auto> resp = callReq(server, "textDocument/references", {
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": col},
+            "context": {"includeDeclaration": includeDecl},
+        });
+        assertTrue(exists resp && !exists resp.error, sprintf("references error: %y", resp.error));
+        return resp.result ?? ();
+    }
+
+    private *hash<auto> doRename(QLS::QLSServer server, string uri, int line, int col, string newName) {
+        *hash<auto> resp = callReq(server, "textDocument/rename", {
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": col},
+            "newName": newName,
+        });
+        assertTrue(exists resp && !exists resp.error, sprintf("rename error: %y", resp.error));
+        return resp.result;
+    }
+
+    private static writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    testIssueExampleWithStdModules() {
+        TmpDir tmp("qls-9443-issue");
+        string wsDir = tmp.path + "/ws";
+        mkdir(wsDir);
+        string scriptPath = wsDir + "/script.q";
+        string scriptSrc = "%modern\n"
+            + "int sub total() { return 1; }\n"
+            + "int x = total();\n";
+        writeFile(scriptPath, scriptSrc);
+        # Unrelated script in the same workspace also defining/calling total()
+        writeFile(wsDir + "/other.q",
+            "%modern\n"
+            + "int sub total() { return 2; }\n"
+            + "int y = total();\n");
+
+        QLS::QLSServer server = startServer(wsDir, True);
+        # Trigger lazy loading of the standard module index (same as a real IDE session)
+        callReq(server, "typeHierarchy/subtypes", {"item": {"name": "__load_std_modules__"}});
+        hash<QLS::IndexInfo> idxInfo = server.getIndexInfo();
+        assertTrue(idxInfo.stdModulesLoaded && idxInfo.stdModuleFiles > 0,
+            sprintf("expected std modules to be indexed, got %y", idxInfo));
+        string uri = openDoc(server, scriptPath, scriptSrc);
+
+        # Cursor on "total" in "int sub total()" (line 1, col 8)
+        list<auto> refsWithDecl = getRefs(server, uri, 1, 8, True);
+        assertEq(2, refsWithDecl.size(), sprintf("exact 2 refs (decl + call), got: %y", refsWithDecl));
+        assertEq(uri, refsWithDecl[0].uri);
+        assertEq(uri, refsWithDecl[1].uri);
+
+        list<auto> refsNoDecl = getRefs(server, uri, 1, 8, False);
+        assertEq(1, refsNoDecl.size(), sprintf("exact 1 ref without decl, got: %y", refsNoDecl));
+        assertEq(2, refsNoDecl[0].range.start.line);
+
+        # CodeLens must report "1 reference" (not inflated by std modules or other.q)
+        *hash<auto> clResp = callReq(server, "textDocument/codeLens", {"textDocument": {"uri": uri}});
+        assertTrue(exists clResp && clResp.result.size() > 0, "should have codeLens");
+        *hash<auto> totalLens;
+        foreach hash<auto> l in (clResp.result) {
+            if (l.range.start.line == 1) {
+                totalLens = l;
+                break;
+            }
+        }
+        assertTrue(exists totalLens, "should have lens on sub total()");
+        *hash<auto> resolved = callReq(server, "codeLens/resolve", totalLens);
+        assertEq("1 reference", resolved.result.command.title);
+
+        # Rename must touch only script.q (2 edits)
+        *hash<auto> edit = doRename(server, uri, 1, 8, "sum_all");
+        assertEq((uri,), keys edit.changes);
+        assertEq(2, edit.changes{uri}.size());
+    }
+
+    testLocalVariableScope() {
+        TmpDir tmp("qls-9443-local");
+        string p = tmp.path + "/locals.q";
+        string src = "%modern\n"
+            + "int sub total() { return 1; }\n"
+            + "int sub f1() {\n"
+            + "    int total = 10;\n"
+            + "    return total + 1;\n"
+            + "}\n"
+            + "int sub f2() {\n"
+            + "    int total = 20;\n"
+            + "    return total + 2;\n"
+            + "}\n"
+            + "int z = total();\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Function total() at line 1 col 8: decl (line 1) + call (line 10); excludes f1/f2 locals
+        list<auto> fnRefs = getRefs(server, uri, 1, 8, True);
+        assertEq((1, 10), (map $1.range.start.line, fnRefs));
+
+        # Local total in f1() at line 3 col 8: only lines 3 and 4
+        list<auto> f1Refs = getRefs(server, uri, 3, 8, True);
+        assertEq((3, 4), (map $1.range.start.line, f1Refs));
+
+        # Local total in f2() at line 7 col 8: only lines 7 and 8
+        list<auto> f2Refs = getRefs(server, uri, 7, 8, True);
+        assertEq((7, 8), (map $1.range.start.line, f2Refs));
+    }
+
+    testNestedBlockShadowing() {
+        TmpDir tmp("qls-9443-shadow");
+        string p = tmp.path + "/shadow.q";
+        string src = "%modern\n"
+            + "sub test() {\n"
+            + "    int x = 1;\n"
+            + "    int a = x;\n"
+            + "    {\n"
+            + "        int x = 2;\n"
+            + "        int b = x;\n"
+            + "    }\n"
+            + "    int c = x;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Outer x (line 2 col 8): lines 2, 3, 8
+        list<auto> outerRefs = getRefs(server, uri, 2, 8, True);
+        assertEq((2, 3, 8), (map $1.range.start.line, outerRefs));
+
+        # Inner x (line 5 col 12): lines 5, 6
+        list<auto> innerRefs = getRefs(server, uri, 5, 12, True);
+        assertEq((5, 6), (map $1.range.start.line, innerRefs));
+    }
+
+    testHashKeysAndTypedHash() {
+        TmpDir tmp("qls-9443-hash");
+        string p = tmp.path + "/hashkeys.q";
+        string src = "%modern\n"
+            + "hashdecl MyH { int total; }\n"
+            + "hashdecl OtherH { int total; }\n"
+            + "int sub total() { return 1; }\n"
+            + "sub run() {\n"
+            + "    hash<auto> h1 = {total: 1};\n"
+            + "    hash<auto> h2 = {(total()): 2};\n"
+            + "    hash<MyH> m1 = <MyH>{total: 3};\n"
+            + "    hash<MyH> m2 = hash<MyH>{total: 4};\n"
+            + "    hash<OtherH> o1 = <OtherH>{total: 5};\n"
+            + "    int v = m1.total + o1.total;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Function total() at line 3 col 8: decl (line 3) + computed key call (line 6); excludes plain/typed keys & members
+        list<auto> fnRefs = getRefs(server, uri, 3, 8, True);
+        assertEq((3, 6), (map $1.range.start.line, fnRefs));
+
+        # Hashdecl MyH::total at line 1 col 19: decl (line 1), <MyH>{total: 3} (line 7),
+        # hash<MyH>{total: 4} (line 8), m1.total (line 10). Excludes plain {total: 1}, OtherH::total, o1.total!
+        list<auto> myhRefs = getRefs(server, uri, 1, 19, True);
+        assertEq((1, 7, 8, 10), (map $1.range.start.line, myhRefs));
+
+        # Starting from typed hash literal key <MyH>{total: 3} (line 7 col 25) finds same 4 refs
+        list<auto> fromCastKey = getRefs(server, uri, 7, 25, True);
+        assertEq((1, 7, 8, 10), (map $1.range.start.line, fromCastKey));
+
+        # Plain literal hash key {total: 1} at line 5 col 21: empty
+        list<auto> keyRefs = getRefs(server, uri, 5, 21, True);
+        assertEq(0, keyRefs.size());
+    }
+
+    testOurAndThreadLocalInBlock() {
+        TmpDir tmp("qls-9443-our");
+        string p = tmp.path + "/globals.q";
+        string src = "%modern\n"
+            + "sub init_g() {\n"
+            + "    if (True) {\n"
+            + "        our int shared_v = 1;\n"
+            + "        thread_local int tl_v = 2;\n"
+            + "        our (int ga, int gb) = (3, 4);\n"
+            + "    }\n"
+            + "    int r = shared_v + tl_v + ga;\n"
+            + "}\n"
+            + "int sub read_g() {\n"
+            + "    return shared_v + tl_v + ga;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # our int shared_v at line 3 col 16: lines 3, 7, 10
+        assertEq((3, 7, 10), (map $1.range.start.line, getRefs(server, uri, 3, 16, True)));
+        # thread_local int tl_v at line 4 col 25: lines 4, 7, 10
+        assertEq((4, 7, 10), (map $1.range.start.line, getRefs(server, uri, 4, 25, True)));
+        # our (int ga, int gb) ga at line 5 col 17: lines 5, 7, 10
+        assertEq((5, 7, 10), (map $1.range.start.line, getRefs(server, uri, 5, 17, True)));
+    }
+
+    testPrivateInternalSplitModule() {
+        TmpDir tmp("qls-9443-privint");
+        string modDir = tmp.path + "/MyMod";
+        mkdir(modDir);
+        string qmPath = modDir + "/MyMod.qm";
+        string qcPath = modDir + "/MyModPart.qc";
+        string callerPath = tmp.path + "/client.q";
+
+        string qmSrc = "module MyMod { version = \"1.0\"; }\n"
+            + "%include MyModPart.qc\n"
+            + "public class MyMod::Svc {\n"
+            + "    private:internal { int secret_val = 1; }\n"
+            + "    int read1() { return self.secret_val; }\n"
+            + "}\n";
+        string qcSrc = "int MyMod::Svc::read2() {\n"
+            + "    return secret_val;\n"
+            + "}\n";
+        string callerSrc = "%modern\n"
+            + "%requires MyMod\n"
+            + "class Client { public { int secret_val = 9; } int r() { return secret_val; } }\n"
+            + "MyMod::Svc s();\n"
+            + "auto x = s.secret_val;\n";
+        writeFile(qmPath, qmSrc);
+        writeFile(qcPath, qcSrc);
+        writeFile(callerPath, callerSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string qmUri = openDoc(server, qmPath, qmSrc);
+        string qcUri = QLS::Document::getFileUri(qcPath);
+        string callerUri = QLS::Document::getFileUri(callerPath);
+
+        # Cursor on private:internal member secret_val in MyMod.qm (line 3 col 27)
+        list<auto> refs = getRefs(server, qmUri, 3, 27, True);
+        hash<string, int> byUri = {};
+        foreach hash<auto> r in (refs) {
+            byUri{r.uri} = (byUri{r.uri} ?? 0) + 1;
+        }
+        assertEq(2, byUri{qmUri}, sprintf("expected 2 refs in MyMod.qm, got %y", byUri));
+        assertEq(1, byUri{qcUri}, sprintf("expected 1 ref in split-module MyModPart.qc, got %y", byUri));
+        assertFalse(exists byUri{callerUri}, sprintf("private:internal must not include client.q, got %y", byUri));
+    }
+
+    testBidirectionalIncludeAndIsolation() {
+        TmpDir tmp("qls-9443-inc");
+        string mainPath = tmp.path + "/main.q";
+        string incPath = tmp.path + "/inc.q";
+        string otherPath = tmp.path + "/other.q";
+
+        string mainSrc = "%modern\n"
+            + "%include inc.q\n"
+            + "int sub from_main() { return from_inc(); }\n";
+        string incSrc = "int sub from_inc() { return from_main(); }\n";
+        string otherSrc = "%modern\n"
+            + "int sub from_main() { return 0; }\n"
+            + "int sub from_inc() { return 0; }\n";
+        writeFile(mainPath, mainSrc);
+        writeFile(incPath, incSrc);
+        writeFile(otherPath, otherSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string mainUri = openDoc(server, mainPath, mainSrc);
+        string incUri = openDoc(server, incPath, incSrc);
+        string otherUri = QLS::Document::getFileUri(otherPath);
+
+        # Function declared in main.q called in %include'd inc.q (bidirectional %include)
+        list<auto> mainRefs = getRefs(server, mainUri, 2, 8, True);
+        assertEq(2, mainRefs.size(), sprintf("from_main should have 2 refs across main+inc, got %y", mainRefs));
+        assertFalse((map $1.uri, mainRefs).contains(otherUri), "unrelated other.q must be excluded");
+
+        # Function declared in inc.q called in includer main.q
+        list<auto> incRefs = getRefs(server, incUri, 0, 8, True);
+        assertEq(2, incRefs.size(), sprintf("from_inc should have 2 refs across inc+main, got %y", incRefs));
+        assertFalse((map $1.uri, incRefs).contains(otherUri), "unrelated other.q must be excluded");
+    }
+
+    testMembersReceiversAndRenameWarning() {
+        TmpDir tmp("qls-9443-members");
+        string defsPath = tmp.path + "/defs.ql";
+        string usePath = tmp.path + "/use.q";
+
+        string defsSrc = "%modern\n"
+            + "class Base {\n"
+            + "    public { int score = 0; }\n"
+            + "    int getBase() { return self.score + score; }\n"
+            + "}\n"
+            + "class Sub inherits Base {\n"
+            + "    int getSub() { return score; }\n"
+            + "}\n"
+            + "class Unrelated {\n"
+            + "    public { int score = 9; }\n"
+            + "    int getOther() { return self.score + score; }\n"
+            + "}\n";
+        string useSrc = "%modern\n"
+            + "sub check(Base b, Sub s, Unrelated u, auto dyn, object obj, hash<auto> h) {\n"
+            + "    int x1 = b.score;\n"
+            + "    int x2 = s.score;\n"
+            + "    int x3 = u.score;\n"
+            + "    int x4 = dyn.score;\n"
+            + "    int x5 = obj.score;\n"
+            + "    int x6 = h.score;\n"
+            + "    int x7 = cast<Base>(dyn).score;\n"
+            + "    int x8 = (new Base()).score;\n"
+            + "}\n";
+        writeFile(defsPath, defsSrc);
+        writeFile(usePath, useSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string defsUri = openDoc(server, defsPath, defsSrc);
+        string useUri = openDoc(server, usePath, useSrc);
+
+        # Cursor on Base::score declaration at line 2 col 17
+        # Expected in defs.ql: decl (line 2), self.score (line 3), bare score (line 3), Sub bare score (line 6) => 4
+        # Expected in use.q: b.score (line 2), s.score (line 3), cast<Base>(dyn).score (line 8), (new Base()).score (line 9) => 4
+        # Excluded: Unrelated::score (defs line 9, 10), u.score (use line 4)
+        # Left out as untyped: dyn.score (line 5), obj.score (line 6), h.score (line 7) => 3 skipped!
+        list<auto> refs = getRefs(server, defsUri, 2, 17, True);
+        list<int> defsLines = sort(map $1.range.start.line, refs, $1.uri == defsUri);
+        list<int> useLines = sort(map $1.range.start.line, refs, $1.uri == useUri);
+        assertEq((2, 3, 3, 6), defsLines, sprintf("defs.ql member refs mismatch: %y", defsLines));
+        assertEq((2, 3, 8, 9), useLines, sprintf("use.q typed receiver refs mismatch: %y", useLines));
+
+        # Starting from typed receiver b.score in use.q (line 2 col 15) finds the same 8 typed/class refs
+        list<auto> fromRecv = getRefs(server, useUri, 2, 15, True);
+        assertEq((2, 3, 3, 6), sort(map $1.range.start.line, fromRecv, $1.uri == defsUri));
+        assertEq((2, 3, 8, 9), sort(map $1.range.start.line, fromRecv, $1.uri == useUri));
+
+        # Rename Base::score -> points: must edit only the 8 typed/class occurrences AND emit warning naming 3 skipped in use.q
+        server.takeQueuedMessages();
+        *hash<auto> edit = doRename(server, defsUri, 2, 17, "points");
+        assertEq(4, edit.changes{defsUri}.size());
+        assertEq(4, edit.changes{useUri}.size());
+
+        list<string> queued = server.takeQueuedMessages();
+        *hash<auto> warnMsg;
+        foreach string raw in (queued) {
+            hash<auto> parsed = parse_json(raw);
+            if (parsed.method == "window/showMessage") {
+                warnMsg = parsed;
+                break;
+            }
+        }
+        assertTrue(exists warnMsg, sprintf("rename must emit window/showMessage warning for untyped receivers; queued=%y", queued));
+        assertEq(QLS::MessageType.Warning, warnMsg.params.type);
+        assertTrue(warnMsg.params.message.find("3 occurrence(s)") >= 0,
+            sprintf("warning must name skipped count 3: %y", warnMsg.params.message));
+        assertTrue(warnMsg.params.message.find("use.q") >= 0,
+            sprintf("warning must name affected file use.q: %y", warnMsg.params.message));
+    }
+
+    testZeroResultFallback() {
+        TmpDir tmp("qls-9443-zero");
+        string p = tmp.path + "/unused.q";
+        string src = "%modern\n"
+            + "int sub never_called() { return 0; }\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # includeDeclaration=False on unused function must return empty list (not fall back to anything)
+        list<auto> refs = getRefs(server, uri, 1, 8, False);
+        assertEq(0, refs.size());
+    }
+
+    testOpenFileChangesAndCancellation() {
+        TmpDir tmp("qls-9443-change");
+        string p = tmp.path + "/live.q";
+        string src1 = "%modern\n"
+            + "int sub target_fn() { return 1; }\n"
+            + "int a = target_fn();\n";
+        writeFile(p, src1);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src1, 1);
+
+        assertEq(2, getRefs(server, uri, 1, 8, True).size());
+
+        # Edit open file to add another call and verify references update immediately
+        string src2 = src1 + "int b = target_fn();\n";
+        changeDoc(server, uri, src2, 2);
+        assertEq(3, getRefs(server, uri, 1, 8, True).size());
+
+        # Edit open file to remove both calls -> 0 non-decl refs
+        string src3 = "%modern\nint sub target_fn() { return 1; }\n";
+        changeDoc(server, uri, src3, 3);
+        assertEq(0, getRefs(server, uri, 1, 8, False).size());
+
+        # Explicit mid-request cancellation via cancelRequest returns RequestCancelled error
+        int cancelId = ++reqId;
+        server.registerRequest(cancelId);
+        assertTrue(server.cancelRequest(cancelId));
+        hash<auto> cancelReq = {
+            "jsonrpc": "2.0",
+            "id": cancelId,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": 1, "character": 8},
+                "context": {"includeDeclaration": True},
+            },
+        };
+        softlist<auto> cancelResps = server.handleRequest(make_json(cancelReq));
+        hash<auto> cancelParsed = parse_json(cancelResps[0]);
+        assertTrue(exists cancelParsed.error, "cancelled request should return error");
+        assertEq(-32800, cancelParsed.error.code, "should return LSP RequestCancelled (-32800)");
+    }
+
+    testQualifiedDeclsAndTypeModifiers() {
+        TmpDir tmp("qls-9443-qual-decl");
+        string p = tmp.path + "/qual.q";
+        string src = "%modern\n"
+            + "namespace Ns {}\n"
+            + "class Ns::Widget {\n"
+            + "    public { int val = 1; }\n"
+            + "    int get() { return self.val + val; }\n"
+            + "}\n"
+            + "hashdecl Ns::Rec { int val; }\n"
+            + "sub use_types(Ns::Widget! w, object< Ns::Widget > ow, hash< Ns::Rec > r, hash<Ns::Rec>! r2) {\n"
+            + "    int a = w.val;\n"
+            + "    int b = ow.val;\n"
+            + "    int c = r.val;\n"
+            + "    int d = r2.val;\n"
+            + "    hash<Ns::Rec> lit = hash<Ns::Rec>{val: 2};\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Cursor on Ns::Widget::val declaration (line 3 col 17)
+        # Expected: decl (line 3), self.val (line 4), bare val (line 4), w.val (line 8), ow.val (line 9) => 5
+        # Must NOT match Rec.val (lines 6, 10, 11, 12)
+        list<auto> wRefs = getRefs(server, uri, 3, 17, True);
+        assertEq((3, 4, 4, 8, 9), sort(map $1.range.start.line, wRefs));
+
+        # Cursor on Ns::Rec::val declaration (line 6 col 23)
+        # Expected: decl (line 6), r.val (line 10), r2.val (line 11), hash<Ns::Rec>{"val": 2} (line 12) => 4
+        # Must NOT match Widget.val
+        list<auto> rRefs = getRefs(server, uri, 6, 23, True);
+        assertEq((6, 10, 11, 12), sort(map $1.range.start.line, rRefs));
+    }
+
+    testScopedIdentifiers() {
+        TmpDir tmp("qls-9443-scoped");
+        string p = tmp.path + "/scoped.q";
+        string src = "%modern\n"
+            + "namespace Ns {\n"
+            + "    our int shared_v = 1;\n"
+            + "    int sub helper() { return 1; }\n"
+            + "}\n"
+            + "class Box {\n"
+            + "    static int make() { return 1; }\n"
+            + "    int run();\n"
+            + "}\n"
+            + "int Box::run() { return 2; }\n"
+            + "sub caller(Box b) {\n"
+            + "    int shared_v = 99;\n"
+            + "    int x1 = shared_v;\n"
+            + "    int x2 = Ns::shared_v;\n"
+            + "    int x3 = Ns::helper();\n"
+            + "    int x4 = Box::make();\n"
+            + "    int x5 = b.run();\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Local shared_v (line 11 col 8): must match ONLY lines 11 and 12, NOT Ns::shared_v (line 13) or line 2
+        list<auto> locRefs = getRefs(server, uri, 11, 8, True);
+        assertEq((11, 12), sort(map $1.range.start.line, locRefs));
+
+        # Qualified Ns::shared_v (line 13 col 17): must NOT bind to local shared_v; finds lines 2 and 13
+        list<auto> globRefs = getRefs(server, uri, 13, 17, True);
+        assertEq((2, 13), sort(map $1.range.start.line, globRefs));
+
+        # Ns::helper declaration (line 3 col 12): must find both decl (line 3) and Ns::helper() call (line 14)
+        list<auto> fnRefs = getRefs(server, uri, 3, 12, True);
+        assertEq((3, 14), sort(map $1.range.start.line, fnRefs));
+
+        # Box::make declaration (line 6 col 15): must find decl (line 6) and Box::make() call (line 15)
+        list<auto> stRefs = getRefs(server, uri, 6, 15, True);
+        assertEq((6, 15), sort(map $1.range.start.line, stRefs));
+
+        # Out-of-line Box::run declaration (line 9 col 9): must find line 7, line 9, and b.run() on line 16
+        list<auto> oolRefs = getRefs(server, uri, 9, 9, True);
+        assertEq((7, 9, 16), sort(map $1.range.start.line, oolRefs));
+
+        # Qualifier Box in Box::make() (line 15 col 13): must find class Box (line 5), Box::run (line 9),
+        # parameter Box (line 10), and Box::make (line 15)
+        list<auto> clsRefs = getRefs(server, uri, 15, 13, True);
+        assertEq((5, 9, 10, 15), sort(map $1.range.start.line, clsRefs));
+    }
+
+    testDirectedInheritanceExcludesSiblings() {
+        TmpDir tmp("qls-9443-siblings");
+        string p = tmp.path + "/hier.ql";
+        string src = "%modern\n"
+            + "class Base {\n"
+            + "    int ping() { return 0; }\n"
+            + "}\n"
+            + "class SubA inherits Base {\n"
+            + "    int ping() { return 1; }\n"
+            + "}\n"
+            + "class SubB inherits Base {\n"
+            + "    int ping() { return 2; }\n"
+            + "}\n"
+            + "sub call_all(Base b, SubA a, SubB s) {\n"
+            + "    b.ping();\n"
+            + "    a.ping();\n"
+            + "    s.ping();\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Starting on SubA::ping (line 5 col 8): must include Base (lines 2, 11) and SubA (lines 5, 12),
+        # NEVER sibling SubB (lines 8, 13)
+        list<auto> aRefs = getRefs(server, uri, 5, 8, True);
+        assertEq((2, 5, 11, 12), sort(map $1.range.start.line, aRefs));
+
+        # Starting on Base::ping (line 2 col 8): includes Base + both descendants SubA and SubB
+        list<auto> bRefs = getRefs(server, uri, 2, 8, True);
+        assertEq((2, 5, 8, 11, 12, 13), sort(map $1.range.start.line, bRefs));
+    }
+
+    testRelativeLoadDirectivesAndTryReexport() {
+        TmpDir tmp("qls-9443-rel-load");
+        mkdir(tmp.path + "/lib");
+        mkdir(tmp.path + "/app");
+        mkdir(tmp.path + "/mods");
+        string libPath = tmp.path + "/lib/util.q";
+        string modPath = tmp.path + "/mods/RelMod.qm";
+        string appIncPath = tmp.path + "/app/inc_user.q";
+        string appModPath = tmp.path + "/app/mod_user.q";
+
+        string libSrc = "%modern\nint sub rel_inc_fn() { return 1; }\n";
+        string modSrc = "%modern\nmodule RelMod { version = \"1.0\"; }\n"
+            + "public namespace RelMod { public int sub rel_mod_fn() { return 2; } }\n";
+        string appIncSrc = "%modern\n%include ../lib/util.q\nint x = rel_inc_fn();\n";
+        string appModSrc = "%modern\n%try-reexport-module ($ex) ../mods/RelMod.qm\n"
+            + "%endtry\nint y = RelMod::rel_mod_fn();\n";
+
+        writeFile(libPath, libSrc);
+        writeFile(modPath, modSrc);
+        writeFile(appIncPath, appIncSrc);
+        writeFile(appModPath, appModSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string libUri = openDoc(server, libPath, libSrc);
+        string modUri = openDoc(server, modPath, modSrc);
+
+        # Relative %include ../lib/util.ql resolves to libUri after path normalization
+        list<auto> incRefs = getRefs(server, libUri, 1, 8, True);
+        assertEq(2, incRefs.size(), sprintf("expected decl + ../lib include ref; got %y", incRefs));
+
+        # %try-reexport-module ($ex) ../mods/RelMod.qm resolves to modUri after path normalization
+        list<auto> modRefs = getRefs(server, modUri, 2, 41, True);
+        assertEq(2, modRefs.size(), sprintf("expected decl + %%try-reexport-module ref; got %y", modRefs));
+    }
+
+    testNestedHashLiteralInCast() {
+        TmpDir tmp("qls-9443-nested-cast");
+        string p = tmp.path + "/cast.q";
+        string src = "%modern\n"
+            + "hashdecl Outer { int key; hash<auto> nested; }\n"
+            + "sub mk() {\n"
+            + "    auto h = cast<hash<Outer>>({key: 1, nested: {key: 2}});\n"
+            + "    auto h2 = hash<Outer>{key: 3, nested: {key: 4}};\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Cursor on Outer::key declaration (line 1 col 21):
+        # Must match decl (line 1), outer "key" on line 3, and outer "key" on line 4 => 3 total.
+        # Must NOT match inner nested {"key": 2} or {"key": 4}!
+        list<auto> refs = getRefs(server, uri, 1, 21, True);
+        assertEq(3, refs.size(), sprintf("nested hash keys must not match Outer::key; got %y", refs));
+        assertEq((1, 3, 4), sort(map $1.range.start.line, refs));
+    }
+
+    testListAssignmentAndForeachBinding() {
+        TmpDir tmp("qls-9443-list-foreach");
+        string p = tmp.path + "/assign.q";
+        string src = "%modern\n"
+            + "sub f() {\n"
+            + "    int a = 1;\n"
+            + "    int b = 2;\n"
+            + "    (a, b) = (3, 4);\n"
+            + "    int c = a + b;\n"
+            + "    (int a, b) = (5, 6);\n"
+            + "    int d = a + b;\n"
+            + "}\n"
+            + "sub g() {\n"
+            + "    list<int> items = (1, 2);\n"
+            + "    foreach int items in (items) {\n"
+            + "        int z = items;\n"
+            + "    }\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Outer `int a = 1` (line 2 col 8): used in destructuring `(a, b) = (3, 4)` (line 4) and `c = a + b` (line 5),
+        # then shadowed by `(int a, b) = (5, 6)` (line 6) so line 7 uses the new `a`.
+        list<auto> aOuterRefs = getRefs(server, uri, 2, 8, True);
+        assertEq((2, 4, 5), sort(map $1.range.start.line, aOuterRefs));
+
+        # Outer `int b = 2` (line 3 col 8): NEVER redeclared in `(a, b)` or `(int a, b)`, so matches lines 3, 4, 5, 6, 7!
+        list<auto> bRefs = getRefs(server, uri, 3, 8, True);
+        assertEq((3, 4, 5, 6, 7), sort(map $1.range.start.line, bRefs));
+
+        # New `int a` in `(int a, b) = (5, 6)` (line 6 col 9): matches lines 6 and 7
+        list<auto> aInnerRefs = getRefs(server, uri, 6, 9, True);
+        assertEq((6, 7), sort(map $1.range.start.line, aInnerRefs));
+
+        # `foreach int items in (items)`: outer `items` (line 10 col 14) matches decl (line 10) AND iterable `(items)` (line 11)
+        list<auto> outerItems = getRefs(server, uri, 10, 14, True);
+        assertEq((10, 11), sort(map $1.range.start.line, outerItems));
+
+        # Loop var `items` (line 11 col 16) matches loop var decl (line 11) AND body use (line 12), NOT outer line 10
+        list<auto> loopItems = getRefs(server, uri, 11, 16, True);
+        assertEq((11, 12), sort(map $1.range.start.line, loopItems));
+    }
+
+    testTopLevelBlockLocalScope() {
+        TmpDir tmp("qls-9443-block-local");
+        string incPath = tmp.path + "/inc.ql";
+        string mainPath = tmp.path + "/main.q";
+        string incSrc = "%modern\n"
+            + "if (True) {\n"
+            + "    int blk = 1;\n"
+            + "    int y = blk;\n"
+            + "}\n";
+        string mainSrc = "%modern\n"
+            + "%include inc.ql\n"
+            + "int blk = 2;\n"
+            + "int z = blk;\n";
+        writeFile(incPath, incSrc);
+        writeFile(mainPath, mainSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string incUri = openDoc(server, incPath, incSrc);
+        openDoc(server, mainPath, mainSrc);
+
+        # Block-local `blk` inside top-level `if` in inc.ql (line 2 col 8) must stay strictly in inc.ql!
+        list<auto> refs = getRefs(server, incUri, 2, 8, True);
+        assertEq(2, refs.size(), sprintf("block-local var must not leak across %%include; got %y", refs));
+        assertEq((incUri, incUri), (map $1.uri, refs));
+        assertEq((2, 3), sort(map $1.range.start.line, refs));
+    }
+
+    testInheritedBareMemberAndOutOfLine() {
+        TmpDir tmp("qls-9443-inherited-bare");
+        string basePath = tmp.path + "/base.ql";
+        string subPath = tmp.path + "/sub.ql";
+        string baseSrc = "%modern\n"
+            + "int sub top_util() { return 10; }\n"
+            + "class Base {\n"
+            + "    int base_m() { return 1; }\n"
+            + "}\n";
+        string subSrc = "%modern\n"
+            + "class Sub inherits Base {\n"
+            + "    int run() {\n"
+            + "        int a = base_m();\n"
+            + "        int b = top_util();\n"
+            + "        return a + b;\n"
+            + "    }\n"
+            + "    int ool();\n"
+            + "}\n"
+            + "int Sub::ool() {\n"
+            + "    return base_m();\n"
+            + "}\n"
+            + "sub ext(Base b, Sub s) {\n"
+            + "    b.base_m();\n"
+            + "    s.base_m();\n"
+            + "}\n";
+        writeFile(basePath, baseSrc);
+        writeFile(subPath, subSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string baseUri = openDoc(server, basePath, baseSrc);
+        string subUri = openDoc(server, subPath, subSrc);
+
+        # Starting from bare inherited call `base_m()` inside Sub::run (sub.ql line 3 col 16):
+        # Must find Base::base_m decl (base.ql line 3), Sub::run call (line 3), Sub::ool call (line 10),
+        # b.base_m() (line 13), s.base_m() (line 14) => 5 total!
+        list<auto> fromSub = getRefs(server, subUri, 3, 16, True);
+        assertEq((3,), sort(map $1.range.start.line, fromSub, $1.uri == baseUri));
+        assertEq((3, 10, 13, 14), sort(map $1.range.start.line, fromSub, $1.uri == subUri));
+
+        # Starting from bare inherited call `base_m()` inside out-of-line Sub::ool (sub.ql line 10 col 11):
+        list<auto> fromOol = getRefs(server, subUri, 10, 11, True);
+        assertEq((3,), sort(map $1.range.start.line, fromOol, $1.uri == baseUri));
+        assertEq((3, 10, 13, 14), sort(map $1.range.start.line, fromOol, $1.uri == subUri));
+
+        # Starting from top-level call `top_util()` inside Sub::run (sub.ql line 4 col 16):
+        # Must NOT be misclassified as a member; finds decl (base.ql line 1) and call (sub.ql line 4)
+        list<auto> fromTop = getRefs(server, subUri, 4, 16, True);
+        assertEq((1,), sort(map $1.range.start.line, fromTop, $1.uri == baseUri));
+        assertEq((4,), sort(map $1.range.start.line, fromTop, $1.uri == subUri));
+    }
+
+    testCallHierarchyIncomingCallsScoped() {
+        TmpDir tmp("qls-9443-callhier");
+        string p = tmp.path + "/calls.q";
+        string src = "%modern\n"
+            + "class Alpha {\n"
+            + "    int work() { return 1; }\n"
+            + "}\n"
+            + "class Beta {\n"
+            + "    int work() { return 2; }\n"
+            + "}\n"
+            + "sub call_alpha(Alpha a) { a.work(); }\n"
+            + "sub call_beta(Beta b) { b.work(); }\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Prepare call hierarchy on Alpha::work (line 2 col 8)
+        hash<auto> prepReq = {
+            "jsonrpc": "2.0",
+            "id": ++reqId,
+            "method": "textDocument/prepareCallHierarchy",
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": 2, "character": 8},
+            },
+        };
+        softlist<auto> prepResps = server.handleRequest(make_json(prepReq));
+        list<auto> items = parse_json(prepResps[0]).result;
+        assertEq(1, items.size());
+
+        hash<auto> incReq = {
+            "jsonrpc": "2.0",
+            "id": ++reqId,
+            "method": "callHierarchy/incomingCalls",
+            "params": {"item": items[0]},
+        };
+        softlist<auto> incResps = server.handleRequest(make_json(incReq));
+        list<auto> callers = parse_json(incResps[0]).result;
+        # Must report ONLY call_alpha, NOT call_beta!
+        assertEq(1, callers.size(), sprintf("expected only call_alpha; got %y", callers));
+        assertEq("call_alpha", callers[0].from.name);
+    }
+
+    testClosureAndNamedSubScopeBarrier() {
+        TmpDir tmp("qls-9443-closure-barrier");
+        string p = tmp.path + "/barrier.q";
+        string src = "%modern\n"
+            + "int x = 1;\n"
+            + "int y = x;\n"
+            + "code c = sub() { return x; };\n"
+            + "int sub total() { return 1; }\n"
+            + "int total = total();\n"
+            + "sub helper() {\n"
+            + "    int z = total();\n"
+            + "}\n"
+            + "namespace Ns {\n"
+            + "    our int g = 10;\n"
+            + "    int sub read_g() { return g; }\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Scenario A: cursor on `x` inside top-level closure (line 3 col 24) must find decl (1), y=x (2), closure x (3)
+        list<auto> closureX = getRefs(server, uri, 3, 24, True);
+        assertEq((1, 2, 3), sort(map $1.range.start.line, closureX),
+            sprintf("top-level closure must resolve outer file-scope local; got %y", closureX));
+
+        # Scenario B: cursor on `int sub total()` (line 4 col 8) must find decl (4), top-level call (5), AND helper call (7)
+        list<auto> fnTotal = getRefs(server, uri, 4, 8, True);
+        assertEq((4, 5, 7), sort(map $1.range.start.line, fnTotal),
+            sprintf("file-scope local total must not mask function total() inside named sub; got %y", fnTotal));
+
+        # Top-level local `int total` (line 5 col 4) must NOT match `total()` inside named sub `helper()` (line 7)
+        list<auto> locTotal = getRefs(server, uri, 5, 4, True);
+        assertEq((5,), sort(map $1.range.start.line, locTotal),
+            sprintf("file-scope local must not leak into named sub; got %y", locTotal));
+
+        # Bare `g` inside `Ns::read_g()` (line 11 col 30) resolves to `our int g` in `Ns` (lines 10, 11)
+        list<auto> nsG = getRefs(server, uri, 11, 30, True);
+        assertEq((10, 11), sort(map $1.range.start.line, nsG));
+    }
+
+    testCrossNamespaceDeclarationsAndOurScope() {
+        TmpDir tmp("qls-9443-cross-ns");
+        string p = tmp.path + "/ns.q";
+        string src = "%modern\n"
+            + "namespace A {\n"
+            + "    int sub work() { return 1; }\n"
+            + "    our int gv = 1;\n"
+            + "}\n"
+            + "namespace B {\n"
+            + "    int sub work() { return 2; }\n"
+            + "    our int gv = 2;\n"
+            + "}\n"
+            + "namespace B {\n"
+            + "    int sub get_b_gv() { return gv; }\n"
+            + "}\n"
+            + "int r1 = A::work();\n"
+            + "int r2 = B::work();\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Refs on A::work (line 2 col 12): must match ONLY A::work decl (line 2) and A::work() (line 12), NOT B::work (line 6)!
+        list<auto> aWork = getRefs(server, uri, 2, 12, True);
+        assertEq((2, 12), sort(map $1.range.start.line, aWork),
+            sprintf("A::work must not match B::work declaration; got %y", aWork));
+
+        # Rename A::work -> run must touch ONLY lines 2 and 12 (never corrupt B::work on line 6)
+        *hash<auto> edit = doRename(server, uri, 2, 12, "run");
+        assertEq((2, 12), sort(map $1.range.start.line, edit.changes{uri}));
+
+        # Refs on A::gv (line 3 col 12): must NOT leak into second `namespace B` (line 10)!
+        list<auto> aGv = getRefs(server, uri, 3, 12, True);
+        assertEq((3,), sort(map $1.range.start.line, aGv),
+            sprintf("A::gv must not leak across namespace close into B; got %y", aGv));
+
+        # Refs on B::gv (line 7 col 12): matches B::gv decl (line 7) and bare gv in second `namespace B` (line 10)
+        list<auto> bGv = getRefs(server, uri, 7, 12, True);
+        assertEq((7, 10), sort(map $1.range.start.line, bGv),
+            sprintf("B::gv should match bare use in reopened namespace B; got %y", bGv));
+    }
+
+    testDirectDocumentFindReferencesCrossDoc() {
+        string src = "%modern\n"
+            + "class Base { int ping() { return 1; } }\n"
+            + "class Sub inherits Base { int f() { return ping(); } }\n"
+            + "sub call_sub(Sub s) { s.ping(); }\n";
+        QLS::Document doc("file:///tmp/direct_cross_doc.q", src, "qore", 1);
+
+        # Calling Document::findReferencesCrossDoc directly (without QLSServer relatedTypes) must still resolve
+        # Sub inheritance and promote bare inherited `ping()` inside Sub!
+        *list<auto> fromBase = doc.findReferencesCrossDoc({"line": 1, "character": 17}, True, {});
+        assertEq((1, 2, 3), sort(map $1.range.start.line, fromBase),
+            sprintf("direct Document::findReferencesCrossDoc on Base::ping missed Sub; got %y", fromBase));
+
+        *list<auto> fromBareSub = doc.findReferencesCrossDoc({"line": 2, "character": 43}, True, {});
+        assertEq((1, 2, 3), sort(map $1.range.start.line, fromBareSub),
+            sprintf("direct Document::findReferencesCrossDoc on bare Sub::ping failed; got %y", fromBareSub));
+    }
+
+    testTransitiveIncludeAndSplitModuleDependents() {
+        TmpDir tmp("qls-9443-trans-dep");
+        mkdir(tmp.path + "/ModA");
+        mkdir(tmp.path + "/ModB");
+        mkdir(tmp.path + "/app");
+
+        string modAPath = tmp.path + "/ModA/ModA.qm";
+        string modBPath = tmp.path + "/ModB/ModB.qm";
+        string modBSubPath = tmp.path + "/ModB/ModBSub.qc";
+        string appMainPath = tmp.path + "/app/main.q";
+        string appPart1Path = tmp.path + "/app/part1.q";
+        string appPart2Path = tmp.path + "/app/part2.q";
+
+        string modASrc = "%modern\nmodule ModA { version = \"1.0\"; }\n"
+            + "public namespace ModA { public int sub core_fn() { return 1; } }\n";
+        string modBSrc = "%modern\n%requires ModA\nmodule ModB { version = \"1.0\"; }\n";
+        string modBSubSrc = "%modern\npublic namespace ModB { public int sub use_core() { return ModA::core_fn(); } }\n";
+        string appMainSrc = "%modern\n%requires ModA\n%include part1.q\n";
+        string appPart1Src = "%modern\n%include part2.q\n";
+        string appPart2Src = "%modern\nint r = ModA::core_fn();\n";
+
+        writeFile(modAPath, modASrc);
+        writeFile(modBPath, modBSrc);
+        writeFile(modBSubPath, modBSubSrc);
+        writeFile(appMainPath, appMainSrc);
+        writeFile(appPart1Path, appPart1Src);
+        writeFile(appPart2Path, appPart2Src);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string modAUri = openDoc(server, modAPath, modASrc);
+        string modBSubUri = QLS::Document::getFileUri(modBSubPath);
+        string appPart2Uri = QLS::Document::getFileUri(appPart2Path);
+
+        # Cursor on ModA::core_fn (line 2 col 39): must reach BOTH split-module sibling ModBSub.qc
+        # AND 2-hop %include consumer app/part2.q!
+        list<auto> refs = getRefs(server, modAUri, 2, 39, True);
+        list<string> uris = sort(map $1.uri, refs);
+        assertEq(sort((modAUri, modBSubUri, appPart2Uri)), uris,
+            sprintf("must reach split-module dependent and 2-hop %%include consumer; got %y", uris));
+    }
+
+    testReceiverTypeShadowingAndClosures() {
+        TmpDir tmp("qls-9443-recv-shadow");
+        string p = tmp.path + "/recv.q";
+        string src = "%modern\n"
+            + "class Alpha { public { int val = 1; } }\n"
+            + "class Holder {\n"
+            + "    private { Alpha item; }\n"
+            + "    int f(auto item) { return item.val; }\n"
+            + "}\n"
+            + "sub test(Alpha x) {\n"
+            + "    code c = sub() { int v = x.val; };\n"
+            + "    {\n"
+            + "        auto x = {};\n"
+            + "        auto v2 = x.val;\n"
+            + "    }\n"
+            + "    (Alpha a, Alpha b) = (x, x);\n"
+            + "    int v3 = a.val + b.val;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Cursor on Alpha::val (line 1 col 27):
+        # Must match decl (1), closure x.val (7), a.val (13), b.val (13) => 4 total.
+        # Must NOT match shadowed `auto item` (4) or shadowed `auto x` (10)!
+        list<auto> refs = getRefs(server, uri, 1, 27, True);
+        assertEq((1, 7, 13, 13), sort(map $1.range.start.line, refs),
+            sprintf("shadowed auto receivers must not match Alpha::val, closure/list-assign must match; got %y", refs));
+
+        # Starting from closure `x.val` (line 7 col 31) must resolve owner Alpha and find all 4!
+        list<auto> fromClosure = getRefs(server, uri, 7, 31, True);
+        assertEq((1, 7, 13, 13), sort(map $1.range.start.line, fromClosure));
+    }
+
+    testCrossNamespaceBareCalls() {
+        TmpDir tmp("qls-9443-blocker1");
+        string p = tmp.path + "/ab_work.q";
+        string src = "%modern\n"
+            + "namespace A {\n"
+            + "    public sub work() {}\n"
+            + "    sub runA() { work(); }\n"
+            + "}\n"
+            + "namespace B {\n"
+            + "    public sub work() {}\n"
+            + "    sub runB() { work(); }\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # A::work decl (line 2 col 15): MUST match ONLY lines 2 and 3, NEVER line 6 or line 7!
+        list<auto> aRefs = getRefs(server, uri, 2, 15, True);
+        assertEq((2, 3), sort(map $1.range.start.line, aRefs),
+            sprintf("A::work must not include B::runB()'s bare work(); got %y", aRefs));
+
+        *hash<auto> aEdit = doRename(server, uri, 2, 15, "workA");
+        assertEq((2, 3), sort(map $1.range.start.line, aEdit.changes{uri}),
+            sprintf("rename of A::work must touch ONLY lines 2 and 3; got %y", aEdit));
+
+        # Starting from bare call in A::runA (line 3 col 17): resolves to A::work (lines 2, 3)
+        list<auto> aFromCall = getRefs(server, uri, 3, 17, True);
+        assertEq((2, 3), sort(map $1.range.start.line, aFromCall));
+
+        # B::work decl (line 6 col 15) and bare call in B::runB (line 7 col 17): ONLY lines 6 and 7
+        list<auto> bRefs = getRefs(server, uri, 6, 15, True);
+        assertEq((6, 7), sort(map $1.range.start.line, bRefs));
+        list<auto> bFromCall = getRefs(server, uri, 7, 17, True);
+        assertEq((6, 7), sort(map $1.range.start.line, bFromCall));
+    }
+
+    testScopedQualifierSegmentNamespace() {
+        TmpDir tmp("qls-9443-blocker2");
+        string p = tmp.path + "/ab_foo.q";
+        string src = "%modern\n"
+            + "namespace A {\n"
+            + "    public class Foo { public { int v; } }\n"
+            + "}\n"
+            + "namespace B {\n"
+            + "    public class Foo {\n"
+            + "        public { int v; }\n"
+            + "        static int m() { return 1; }\n"
+            + "    }\n"
+            + "    int sub useBFoo() { return B::Foo::m(); }\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # A::Foo decl (line 2 col 17): MUST match ONLY line 2, NEVER B::Foo::m() on line 9!
+        list<auto> aFooRefs = getRefs(server, uri, 2, 17, True);
+        assertEq((2,), sort(map $1.range.start.line, aFooRefs),
+            sprintf("A::Foo must not match B::Foo::m(); got %y", aFooRefs));
+
+        *hash<auto> aFooEdit = doRename(server, uri, 2, 17, "Foo2");
+        assertEq((2,), sort(map $1.range.start.line, aFooEdit.changes{uri}),
+            sprintf("rename of A::Foo must not corrupt B::Foo::m(); got %y", aFooEdit));
+
+        # B::Foo decl (line 5 col 17): matches line 5 and B::Foo::m() on line 9
+        list<auto> bFooRefs = getRefs(server, uri, 5, 17, True);
+        assertEq((5, 9), sort(map $1.range.start.line, bFooRefs));
+
+        # Starting from qualifier segment `Foo` inside B::Foo::m() (line 9 col 34): matches lines 5 and 9 ONLY
+        list<auto> fromSeg = getRefs(server, uri, 9, 34, True);
+        assertEq((5, 9), sort(map $1.range.start.line, fromSeg));
+    }
+
+    testSameShortNameClassesInOneAndTwoFiles() {
+        # Part 1: Same file A::Foo::v vs B::Foo::v (exact blocker 3 snippet)
+        {
+            TmpDir tmp("qls-9443-blocker3-one");
+            string p = tmp.path + "/same_file.q";
+            string src = "%modern\n"
+                + "namespace A {\n"
+                + "    public class Foo { public { int v; } int getA() { return self.v + v; } }\n"
+                + "}\n"
+                + "namespace B {\n"
+                + "    public class Foo { public { int v; } int getB() { return self.v + v; } }\n"
+                + "}\n";
+            writeFile(p, src);
+            QLS::QLSServer server = startServer(tmp.path);
+            string uri = openDoc(server, p, src);
+
+            # A::Foo::v (line 2 col 36): ONLY line 2 (decl, self.v, bare v), NEVER line 5!
+            list<auto> aRefs = getRefs(server, uri, 2, 36, True);
+            assertEq((2, 2, 2), sort(map $1.range.start.line, aRefs),
+                sprintf("A::Foo::v must not match B::Foo::v; got %y", aRefs));
+
+            *hash<auto> aEdit = doRename(server, uri, 2, 36, "vA");
+            assertEq((2, 2, 2), sort(map $1.range.start.line, aEdit.changes{uri}));
+        }
+
+        # Part 2: Two separate files + consumers + inheritance in each namespace
+        {
+            TmpDir tmp("qls-9443-blocker3-two");
+            string fileA = tmp.path + "/fileA.qc";
+            string fileB = tmp.path + "/fileB.qc";
+            string useFile = tmp.path + "/use.q";
+            string srcA = "%modern\n"
+                + "namespace A {\n"
+                + "    public class Foo { public { int v = 1; } int getA() { return self.v + v; } }\n"
+                + "    public class Sub inherits Foo { int subA() { return v; } }\n"
+                + "}\n";
+            string srcB = "%modern\n"
+                + "namespace B {\n"
+                + "    public class Foo { public { int v = 2; } int getB() { return self.v + v; } }\n"
+                + "    public class Sub inherits Foo { int subB() { return v; } }\n"
+                + "}\n";
+            string srcUse = "%modern\n"
+                + "namespace A { sub ua(Foo f, Sub s) { int x = f.v + s.v; } }\n"
+                + "namespace B { sub ub(Foo f, Sub s) { int x = f.v + s.v; } }\n"
+                + "sub uboth(A::Foo a, B::Foo b) { int x = a.v + b.v; }\n";
+            writeFile(fileA, srcA);
+            writeFile(fileB, srcB);
+            writeFile(useFile, srcUse);
+
+            QLS::QLSServer server = startServer(tmp.path);
+            string uriA = openDoc(server, fileA, srcA);
+            string uriB = QLS::Document::getFileUri(fileB);
+            string uriUse = openDoc(server, useFile, srcUse);
+
+            # A::Foo::v (fileA line 2 col 36):
+            # fileA: decl (2), self.v (2), bare v (2), Sub bare v (3) => 4
+            # use.q: ua f.v (1), ua s.v (1), uboth a.v (3) => 3
+            # fileB: 0! ub (line 2) and b.v (line 3): 0!
+            list<auto> aRefs = getRefs(server, uriA, 2, 36, True);
+            assertEq((2, 2, 2, 3), sort(map $1.range.start.line, aRefs, $1.uri == uriA),
+                sprintf("fileA refs mismatch: %y", aRefs));
+            assertEq((), (select aRefs, $1.uri == uriB),
+                sprintf("A::Foo::v must NEVER touch fileB (B::Foo::v); got %y", aRefs));
+            assertEq((1, 1, 3), sort(map $1.range.start.line, aRefs, $1.uri == uriUse),
+                sprintf("use.q refs for A::Foo::v mismatch: %y", aRefs));
+
+            # Rename A::Foo::v -> vA must leave fileB untouched and touch only A-namespace uses in use.q
+            *hash<auto> edit = doRename(server, uriA, 2, 36, "vA");
+            assertFalse(exists edit.changes{uriB}, "rename of A::Foo::v must not modify fileB.qc");
+            assertEq(4, edit.changes{uriA}.size());
+            assertEq(3, edit.changes{uriUse}.size());
+
+            # Starting from use.q inside namespace B on `f.v` (line 2 col 47): must resolve to B::Foo::v ONLY!
+            list<auto> fromB = getRefs(server, uriUse, 2, 47, True);
+            assertEq((), (select fromB, $1.uri == uriA),
+                sprintf("B::Foo::v starting from use.q must not touch fileA; got %y", fromB));
+            assertEq((2, 2, 2, 3), sort(map $1.range.start.line, fromB, $1.uri == uriB));
+            assertEq((2, 2, 3), sort(map $1.range.start.line, fromB, $1.uri == uriUse));
+        }
+    }
+
+    testRootFunctionShadowedByNamespace() {
+        TmpDir tmp("qls-9443-root-shadow");
+        string p = tmp.path + "/shadow.q";
+        string src = "%modern\n"
+            + "sub work() {}\n"
+            + "sub runRoot() { work(); }\n"
+            + "namespace B {\n"
+            + "    sub work() {}\n"
+            + "    sub runB() { work(); ::work(); }\n"
+            + "}\n"
+            + "namespace C {\n"
+            + "    sub runC() { work(); }\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Root ::work (line 1 col 4): matches root decl (1), runRoot bare (2), runB ::work() (5 col 27), runC bare (8)
+        # MUST NOT match B::work decl (4) or runB bare work() (5 col 17)!
+        list<auto> rootRefs = getRefs(server, uri, 1, 4, True);
+        assertEq((1, 2, 5, 8), sort(map $1.range.start.line, rootRefs),
+            sprintf("root ::work must skip shadowed B::work and include ::work(); got %y", rootRefs));
+        list<int> line5Cols = sort(map $1.range.start.character, rootRefs, $1.range.start.line == 5);
+        assertEq((27,), line5Cols, "on line 5, only ::work() (col 27) should match root ::work");
+
+        *hash<auto> rootEdit = doRename(server, uri, 1, 4, "root_work");
+        assertEq((1, 2, 5, 8), sort(map $1.range.start.line, rootEdit.changes{uri}));
+
+        # B::work (line 4 col 8): matches ONLY B::work decl (4) and runB bare work() (5 col 17)
+        list<auto> bRefs = getRefs(server, uri, 4, 8, True);
+        assertEq((4, 5), sort(map $1.range.start.line, bRefs));
+        list<int> bLine5Cols = sort(map $1.range.start.character, bRefs, $1.range.start.line == 5);
+        assertEq((17,), bLine5Cols, "on line 5, only bare work() (col 17) should match B::work");
+    }
+
+    testNoSuffixMatchAcrossNamespaces() {
+        TmpDir tmp("qls-9443-no-suffix");
+        string p = tmp.path + "/suffix.q";
+        string src = "%modern\n"
+            + "namespace Outer {\n"
+            + "    public namespace A { public sub work() {} }\n"
+            + "    sub runOuter() { A::work(); }\n"
+            + "}\n"
+            + "namespace Other {\n"
+            + "    public namespace A { public sub work() {} }\n"
+            + "    sub runOther() { A::work(); }\n"
+            + "}\n"
+            + "namespace Third {\n"
+            + "    sub runThird() { A::work(); }\n"
+            + "}\n"
+            + "sub atRoot() { Outer::A::work(); Other::A::work(); }\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Outer::A::work (line 2 col 36): matches decl (2), Outer::runOuter A::work() (3), atRoot Outer::A::work() (12)
+        # MUST NOT match Other::A::work (6), Other::runOther A::work() (7), Third::runThird A::work() (10), or Other::A::work() (12)!
+        list<auto> outerRefs = getRefs(server, uri, 2, 36, True);
+        assertEq((2, 3, 12), sort(map $1.range.start.line, outerRefs),
+            sprintf("Outer::A::work must not suffix-match Other/Third A::work(); got %y", outerRefs));
+
+        *hash<auto> outerEdit = doRename(server, uri, 2, 36, "outer_work");
+        assertEq((2, 3, 12), sort(map $1.range.start.line, outerEdit.changes{uri}));
+
+        # Other::A::work (line 6 col 36): matches ONLY lines 6, 7, and 12 (Other::A::work())
+        list<auto> otherRefs = getRefs(server, uri, 6, 36, True);
+        assertEq((6, 7, 12), sort(map $1.range.start.line, otherRefs));
+    }
+
+    testUntypedReceiverOriginRefusedOnRename() {
+        TmpDir tmp("qls-9443-untyped-origin");
+        string p = tmp.path + "/untyped.q";
+        string src = "%modern\n"
+            + "class Alpha { public { int foo = 1; } }\n"
+            + "class Beta { public { int foo = 2; } }\n"
+            + "sub run(auto u) { int x = u.foo; }\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # prepareRename on u.foo (line 3 col 28): returns null (non-renameable)
+        *hash<auto> prepResp = callReq(server, "textDocument/prepareRename", {
+            "textDocument": {"uri": uri},
+            "position": {"line": 3, "character": 28},
+        });
+        assertTrue(exists prepResp && !exists prepResp.error);
+        assertEq(NOTHING, prepResp.result, "prepareRename must reject untyped receiver origin");
+
+        # textDocument/rename on u.foo (line 3 col 28): MUST be refused with clear error text!
+        *hash<auto> renResp = callReq(server, "textDocument/rename", {
+            "textDocument": {"uri": uri},
+            "position": {"line": 3, "character": 28},
+            "newName": "bar",
+        });
+        assertTrue(exists renResp && exists renResp.error,
+            sprintf("rename starting at untyped receiver must return error; got %y", renResp));
+        assertEq(QLS::ErrorCodes.InvalidParams, renResp.error.code);
+        assertTrue(renResp.error.message =~ /receiver/i && renResp.error.message =~ /untyped|unknown/i,
+            sprintf("error message must clearly explain untyped receiver: %y", renResp.error.message));
+
+        # findReferences on u.foo may still succeed without error
+        list<auto> refs = getRefs(server, uri, 3, 28, True);
+        assertTrue(refs.size() >= 1);
+    }
+
+    testAmbiguousNameRenameSafety() {
+        TmpDir tmp("qls-9443-ambiguous");
+        string p = tmp.path + "/ambig.q";
+        string src = "%modern\n"
+            + "namespace A { public sub work() {} sub runA() { work(); } }\n"
+            + "namespace B { public sub work() {} sub runB() { work(); } }\n"
+            + "sub runRoot() { work(); }\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # findReferences on A::work (line 1 col 25) may show ambiguous bare work() at root (line 3),
+        # while NEVER showing B::work or B::runB() (line 2)
+        list<auto> refs = getRefs(server, uri, 1, 25, True);
+        assertEq((1, 1, 3), sort(map $1.range.start.line, refs),
+            sprintf("findReferences on A::work should include A decl/call + ambiguous root call, never B; got %y", refs));
+
+        # rename on A::work (line 1 col 25): MUST leave ambiguous root work() (line 3) UNCHANGED and emit a warning!
+        server.takeQueuedMessages();
+        *hash<auto> edit = doRename(server, uri, 1, 25, "workA");
+        assertEq((1, 1), sort(map $1.range.start.line, edit.changes{uri}),
+            sprintf("rename of A::work must skip ambiguous root work(); got %y", edit));
+
+        list<string> queued = server.takeQueuedMessages();
+        *hash<auto> warnMsg;
+        foreach string raw in (queued) {
+            hash<auto> parsed = parse_json(raw);
+            if (parsed.method == "window/showMessage") {
+                warnMsg = parsed;
+                break;
+            }
+        }
+        assertTrue(exists warnMsg, sprintf("rename must emit warning for skipped ambiguous site; queued=%y", queued));
+        assertEq(QLS::MessageType.Warning, warnMsg.params.type);
+        assertTrue(warnMsg.params.message =~ /1 ambiguous occurrence/i,
+            sprintf("warning must name ambiguous skipped count: %y", warnMsg.params.message));
+
+        # rename starting ON ambiguous bare work() at root (line 3 col 16): MUST be refused with clear error!
+        *hash<auto> ambigRen = callReq(server, "textDocument/rename", {
+            "textDocument": {"uri": uri},
+            "position": {"line": 3, "character": 16},
+            "newName": "workX",
+        });
+        assertTrue(exists ambigRen && exists ambigRen.error,
+            sprintf("rename starting at ambiguous bare call must be refused; got %y", ambigRen));
+        assertTrue(ambigRen.error.message =~ /ambiguous/i,
+            sprintf("error must explain ambiguity: %y", ambigRen.error.message));
+    }
+
+    testCachedGraphsLiveOverlay() {
+        TmpDir tmp("qls-9443-cache-overlay");
+        string modPath = tmp.path + "/LiveMod.qm";
+        string appPath = tmp.path + "/app.q";
+        string modSrc = "%modern\nmodule LiveMod { version = \"1.0\"; }\n"
+            + "public namespace LiveMod {\n"
+            + "    public class Base { public { int count = 1; } }\n"
+            + "    public sub live_fn() {}\n"
+            + "}\n";
+        string appSrc1 = "%modern\nint x = 1;\n";
+        string appSrc2 = "%modern\n%requires LiveMod\n"
+            + "class Child inherits LiveMod::Base { int f() { return count; } }\n"
+            + "sub main() { LiveMod::live_fn(); }\n";
+        writeFile(modPath, modSrc);
+        writeFile(appPath, appSrc1);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string modUri = openDoc(server, modPath, modSrc);
+        string appUri = openDoc(server, appPath, appSrc1);
+
+        # Warm the cached load-graph and class-graph before app.q requires LiveMod
+        list<auto> fnBefore = getRefs(server, modUri, 4, 15, True);
+        assertEq((modUri,), sort(map $1.uri, fnBefore));
+        list<auto> memBefore = getRefs(server, modUri, 3, 37, True);
+        assertEq((modUri,), sort(map $1.uri, memBefore));
+
+        # Live-edit app.q to add `%requires LiveMod`, a subclass `Child`, and a call to `LiveMod::live_fn()`
+        changeDoc(server, appUri, appSrc2, 2);
+
+        # Both cached load-graph and cached class-graph overlays MUST immediately reflect the live edit!
+        list<auto> fnAfter = getRefs(server, modUri, 4, 15, True);
+        assertEq(sort((modUri, appUri)), sort(map $1.uri, fnAfter),
+            sprintf("live %%requires edit must invalidate/overlay cached load-graph; got %y", fnAfter));
+
+        list<auto> memAfter = getRefs(server, modUri, 3, 37, True);
+        assertEq(sort((modUri, appUri)), sort(map $1.uri, memAfter),
+            sprintf("live subclass edit must invalidate/overlay cached class-graph; got %y", memAfter));
+    }
+
+    testRootQualifiedCalls() {
+        TmpDir tmp("qls-9443-root-qual");
+        string modPath = tmp.path + "/RootMod.qm";
+        string appPath = tmp.path + "/app.q";
+        string modSrc = "%modern\nmodule RootMod { version = \"1.0\"; }\n"
+            + "public sub root_fn() {}\n"
+            + "public namespace B { public sub work() {} }\n";
+        string appSrc = "%modern\n%requires RootMod\n"
+            + "namespace Local {\n"
+            + "    sub root_fn() {}\n"
+            + "    sub run() { ::root_fn(); ::B::work(); B::work(); }\n"
+            + "}\n";
+        writeFile(modPath, modSrc);
+        writeFile(appPath, appSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string modUri = QLS::Document::getFileUri(modPath);
+        string appUri = openDoc(server, appPath, appSrc);
+
+        # Starting on ::B::work() in app.q (line 4 col 33): MUST find B::work decl in RootMod.qm + both calls in app.q!
+        list<auto> bRefs = getRefs(server, appUri, 4, 34, True);
+        assertEq(sort((modUri, appUri, appUri)), sort(map $1.uri, bRefs),
+            sprintf("::B::work() must resolve to namespace B::work, not fake class B; got %y", bRefs));
+
+        # Starting on cross-file ::root_fn() in app.q (line 4 col 18): MUST seed RootMod.qm and find decl + ::root_fn(), NOT Local::root_fn!
+        list<auto> rRefs = getRefs(server, appUri, 4, 18, True);
+        assertEq(sort((modUri, appUri)), sort(map $1.uri, rRefs),
+            sprintf("cross-file ::root_fn() must resolve to RootMod::root_fn and exclude Local::root_fn; got %y", rRefs));
+    }
+
+    testCrossFileAmbiguousPrepareRenameAndClassGraphStaleEdges() {
+        TmpDir tmp("qls-9443-xfile-ambig");
+        string fileA = tmp.path + "/a.qc";
+        string fileB = tmp.path + "/b.qc";
+        string childPath = tmp.path + "/child.qc";
+        string appPath = tmp.path + "/app.q";
+
+        string srcA = "%modern\nnamespace A { public class Base { public { int v; } } public sub work() {} }\n";
+        string srcB = "%modern\nnamespace B { public sub work() {} }\n";
+        string srcChild = "%modern\nclass Child inherits Base { int f() { return v; } }\n";
+        string srcApp = "%modern\nsub main() { work(); }\n";
+        writeFile(fileA, srcA);
+        writeFile(fileB, srcB);
+        writeFile(childPath, srcChild);
+        writeFile(appPath, srcApp);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string appUri = openDoc(server, appPath, srcApp);
+        string uriA = QLS::Document::getFileUri(fileA);
+        string uriChild = QLS::Document::getFileUri(childPath);
+
+        # Cross-file ambiguous bare work() in app.q (line 1 col 13): prepareRename MUST return NOTHING!
+        *hash<auto> prepResp = callReq(server, "textDocument/prepareRename", {
+            "textDocument": {"uri": appUri},
+            "position": {"line": 1, "character": 13},
+        });
+        assertTrue(exists prepResp && !exists prepResp.error);
+        assertEq(NOTHING, prepResp.result, "prepareRename must reject cross-file ambiguous bare name");
+
+        # Warm workspaceClassGraph: Child currently inherits A::Base (unique Base)
+        string openAUri = openDoc(server, fileA, srcA);
+        list<auto> beforeRefs = getRefs(server, openAUri, 1, 47, True);
+        assertEq(sort((uriA, uriChild)), sort(map $1.uri, beforeRefs),
+            sprintf("before shadowing, Child inherits A::Base::v; got %y", beforeRefs));
+
+        # Now live-edit app.q to declare root `class Base { public { int v; } }` shadowing A::Base for Child!
+        # Stale Child -> A::Base edge MUST be cleared in ClassGraph!
+        changeDoc(server, appUri, "%modern\nclass Base { public { int v; } }\nsub main() { work(); }\n", 2);
+        list<auto> afterRefs = getRefs(server, openAUri, 1, 47, True);
+        assertEq((uriA,), sort(map $1.uri, afterRefs),
+            sprintf("after root Base shadows A::Base for Child, stale Child->A::Base edge must be cleared; got %y", afterRefs));
+    }
+
+    testCrossModuleInheritedMethodOverTopLevelSub() {
+        TmpDir tmp("qls-9443-inh-over-sub");
+        string modPath = tmp.path + "/ModBase.qm";
+        string appPath = tmp.path + "/app.q";
+        string modSrc = "%modern\nmodule ModBase { version = \"1.0\"; }\n"
+            + "public class Base { public int helper() { return 1; } }\n";
+        string appSrc = "%modern\n%requires ModBase\n"
+            + "sub helper() {}\n"
+            + "class Child inherits Base { int run() { return helper(); } }\n";
+        writeFile(modPath, modSrc);
+        writeFile(appPath, appSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string modUri = QLS::Document::getFileUri(modPath);
+        string appUri = openDoc(server, appPath, appSrc);
+
+        # Cursor on bare helper() inside Child::run() (line 3 col 47): MUST resolve to Base::helper() in ModBase.qm,
+        # NOT top-level sub helper() on line 2!
+        list<auto> refs = getRefs(server, appUri, 3, 47, True);
+        assertEq(sort((modUri, appUri)), sort(map $1.uri, refs),
+            sprintf("inherited Base::helper() must win over top-level sub helper(); got %y", refs));
+        assertEq((3,), (map $1.range.start.line, refs, $1.uri == appUri),
+            "must not include top-level sub helper() on line 2");
+    }
+}

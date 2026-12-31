@@ -34,6 +34,11 @@ hashdecl DataProviderSandboxDecision {
 
     #! The modules of the hierarchy that have deferred apps whose declarations are not known yet, if no module refuses
     *list<string> pending;
+
+    #! If the state changed during each of the DataProviderSandboxState::MaxCheckRounds times it was read
+    /** Such a decision refuses a sandboxed caller, and is not cached
+    */
+    bool undecided = False;
 }
 
 #! Refuses sandboxed callers an object of a module that registers an app with uncontrolled external I/O
@@ -55,7 +60,7 @@ hashdecl DataProviderSandboxDecision {
     uncontrolled I/O, or with deferred apps, changes; the common path compares a generation, with no lock.  The
     declarations of a deferred app (DataProviderActionCatalog::registerPendingApp()) are known only once it is
     initialized, so a sandboxed caller first initializes the deferred apps of the hierarchy's modules, and is refused
-    if one of them still cannot be decided.
+    if one of them still cannot be decided.  A decision that reads this state while it changes is made again.
 
     @par Example:
     @code{.py}
@@ -121,7 +126,8 @@ public final class DataProviderSandboxCheck {
         as for DataProviderActionCatalog::checkSandboxAccess()
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and a module of the hierarchy registers an app with
-        external I/O that is not sandbox-aware, or has a deferred app whose declarations cannot be known
+        external I/O that is not sandbox-aware, or has a deferred app whose declarations cannot be known, or the apps of
+        the modules change each time that the check reads their state
     */
     check(string what, string name, list<Class> classes, *bool sandboxed) {
         hash<DataProviderSandboxDecision> d = decision;
@@ -135,32 +141,94 @@ public final class DataProviderSandboxCheck {
             # skipped, and the check must not then decide from no modules (qore#8934)
             d = decide(hierarchy_modules);
         }
-        if (!d.refused && !d.pending) {
+        if (!d.refused && !d.pending && !d.undecided) {
             return;
         }
         if (!(sandboxed ?? SandboxManager::isRestricted())) {
             return;
         }
-        if (d.pending) {
-            # the declarations of a deferred app are known once it is initialized; for a sandboxed reader, the
-            # initialization that trusted code registered runs on the catalog worker
-            DataProviderActionCatalog::initLoadedApps(keys DataProviderSandboxState::getPendingApps(d.pending));
-            d = decide(modules ?? DataProviderSandboxState::getHierarchyModules(classes));
-            if (d.pending && !d.refused) {
-                throw "APP-SANDBOX-ACCESS-DENIED", sprintf("%s %y belongs to module(s) %y, whose deferred "
-                    "application(s) %y could not be initialized, so whether sandboxed code may use it cannot be "
-                    "decided", what, name, d.pending, sort(keys DataProviderSandboxState::getPendingApps(d.pending)));
-            }
-            if (!d.refused) {
+        list<string> hierarchy = modules ?? DataProviderSandboxState::getHierarchyModules(classes);
+        # the deferred apps that this check initialized
+        hash<string, bool> initialized = {};
+        for (int i = 0; i < DataProviderSandboxState::MaxCheckRounds && !d.undecided; ++i) {
+            if (d.refused) {
+                # returns only if the module's last such app was removed since the decision: another state decides then
+                DataProviderActionCatalog::checkModuleSandboxAccess(what, name, d.refused, True);
+            } else if (!d.pending) {
                 return;
+            } else {
+                # the apps can have changed since the decision: without any, the state is read again
+                hash<string, bool> pending_apps = DataProviderSandboxState::getPendingApps(d.pending);
+                hash<string, bool> new_apps = pending_apps - (keys initialized);
+                if (pending_apps && !new_apps) {
+                    throw "APP-SANDBOX-ACCESS-DENIED", sprintf("%s %y belongs to module(s) %y, whose deferred "
+                        "application(s) %y could not be initialized, so whether sandboxed code may use it cannot be "
+                        "decided", what, name, d.pending, sort(keys pending_apps));
+                }
+                # the declarations of a deferred app are known once it is initialized; for a sandboxed reader, the
+                # initialization that trusted code registered runs on the catalog worker.  Another app of the modules
+                # can become pending meanwhile: it is initialized in the next round
+                DataProviderActionCatalog::initLoadedApps(keys new_apps);
+                initialized += new_apps;
             }
+            d = decide(hierarchy);
         }
-        DataProviderActionCatalog::checkModuleSandboxAccess(what, name, d.refused, True);
+        throw "APP-SANDBOX-ACCESS-DENIED", sprintf("%s %y: the applications of its module(s) %y change each time that "
+            "they are checked, so whether sandboxed code may use it cannot be decided", what, name, hierarchy);
     }
 
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that a decision calls after each read of the state; a debug build only
+    /** For tests that change the state between two reads.  The hook is process-wide, so only trusted code with process
+        control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called without a lock after a state was read, on the thread of the check, or @ref nothing
+        to remove it; its arguments are the name of the module and \c "uncontrolled" or \c "pending", or the name of
+        the app and \c "app" for the check of an action (see DataProviderActionCatalog::checkActionSandboxAccess())
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
+    */
+    static dbgSetReadHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the read hook of sandbox checks", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the read hook of sandbox checks from a context with restricted "
+                "process control";
+        }
+        DataProviderSandboxState::dbg_read_hook = hook;
+    }
+    #! @endcond
+%endif
+
     #! Decides from the current state and the modules of the hierarchy, caches the decision and returns it
+    /** The state is read without a lock, and a module, or the modules of a hierarchy, can pass from one state that
+        refuses to another one while it is read: the reads would then find neither of the two.  No order of the reads
+        excludes this for all changes: registerApp() records the uncontrolled app before the app stops being pending,
+        and a caller that registers a pending app before it removes an uncontrolled one goes the other way.  Therefore
+        the decision is made again if the generation changed while the state was read.  Such a passage takes two
+        changes, each of which raises the generation after it and before the next one (see DataProviderSandboxState), so
+        a decision with the same generation before and after its reads has not read a part of each.
+
+        A change that raises the generation after the last read makes the next call decide again, as the generation of
+        the decision is the one from before the reads
+    */
     private:internal hash<DataProviderSandboxDecision> decide(list<string> hierarchy_modules) {
-        # the generation is read before the state: a change made meanwhile makes the next call decide again
+        for (int i = 0; i < DataProviderSandboxState::MaxCheckRounds; ++i) {
+            hash<DataProviderSandboxDecision> d = readState(hierarchy_modules);
+            if (d.generation == DataProviderSandboxState::generation) {
+                cache(sub () { decision = d; });
+                return d;
+            }
+        }
+        return <DataProviderSandboxDecision>{"undecided": True};
+    }
+
+    #! Reads the state of the modules once; the generation is read before it
+    private:internal hash<DataProviderSandboxDecision> readState(list<string> hierarchy_modules) {
         hash<DataProviderSandboxDecision> d({"generation": DataProviderSandboxState::generation});
         list<string> pending = ();
         foreach string module_name in (hierarchy_modules) {
@@ -168,14 +236,23 @@ public final class DataProviderSandboxCheck {
                 d.refused = module_name;
                 break;
             }
+%ifdef QoreDebug
+            if (DataProviderSandboxState::dbg_read_hook) {
+                DataProviderSandboxState::dbg_read_hook(module_name, "uncontrolled");
+            }
+%endif
             if (DataProviderSandboxState::pending_modules{module_name}) {
                 pending += module_name;
             }
+%ifdef QoreDebug
+            if (DataProviderSandboxState::dbg_read_hook) {
+                DataProviderSandboxState::dbg_read_hook(module_name, "pending");
+            }
+%endif
         }
         if (!d.refused && pending) {
             d.pending = pending;
         }
-        cache(sub () { decision = d; });
         return d;
     }
 

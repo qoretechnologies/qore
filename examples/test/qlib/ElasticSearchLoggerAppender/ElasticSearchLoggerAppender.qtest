@@ -1884,7 +1884,7 @@ sub copied(object a) { a.copy(); }", "restricted");
 
         # the copy sends nothing when it is destroyed after the exception
         logger.info("waiting");
-        assertThrows("ELASTICSEARCH-APPENDER-ERROR", "cannot copy", sub () { p.callFunction("copied", appender); });
+        assertThrows("SHARED-OBJECT-ERROR", sub () { p.callFunction("copied", appender); });
         assertEq(0, fake.bulk_requests.size(), "the copy sent nothing");
         appender.flush();
         assertEq(("waiting",), (map $1.message, getDocuments(fake)), "the line is sent once");

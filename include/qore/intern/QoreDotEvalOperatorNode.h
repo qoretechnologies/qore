@@ -65,7 +65,7 @@ public:
 
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreHashCallRefHelper() {
         if (owned) [[unlikely]] {
-            const_cast<AbstractQoreNode*>(ref)->deref(xsink);
+            owned->deref(xsink);
         }
     }
 
@@ -79,8 +79,11 @@ public:
 
 private:
     const AbstractQoreNode* ref = nullptr;
+    //! \a ref if this object holds a reference to it
+    /** A pointer of its own, not a flag, so that the compiler sees that what is released is not a null pointer
+    */
+    AbstractQoreNode* owned = nullptr;
     ExceptionSink* xsink;
-    bool owned = false;
 
     //! finds the member while weak references designate containers, which can include this hash
     DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void findDesignated(const AbstractQoreNode* op,

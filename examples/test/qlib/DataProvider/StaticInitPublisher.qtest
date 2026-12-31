@@ -204,52 +204,57 @@ public class StaticInitPublisherTest inherits QUnit::Test {
         checkFree();
     }
 
-    #! A cancelled thread waits for the lock of the initializers; the cancellation is delivered after the wait
+    #! A cancelled thread waiting for an active static-initializer run ends at once with THREAD-CANCELLED,
+    #! without losing the cancellation or disturbing the running initializer (qore#10061)
     cancelledTest() {
         DataProvider::checkStaticInit();
         Queue running();
         Queue go();
         bool ended = False;
+        int init_runs = 0;
         DataProvider::registerStaticInitializer(sub () {
             # so that the other thread finds an initializer that has not run
             DataProvider::registerStaticInitializer(sub () {});
             running.push(True);
             go.get(Limit);
+            ++init_runs;
             ended = True;
         });
         hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+        on_error cancel(runner);
         running.get(Limit);
         Queue ready();
         Queue cancelled();
-        bool ended_before = False;
+        bool ended_before = True;
         bool still_cancelled = False;
         hash<auto> waiter = start(auto sub () {
             ready.push(True);
             defer_thread_cancel(sub () {
                 cancelled.get(Limit);
-                # this thread comes to the lock with the cancellation pending; the other one can go on only now
-                go.push(True);
             });
             string rv = "done";
             try {
                 DataProvider::checkStaticInit();
             } catch (hash<ExceptionInfo> ex) {
-                rv = ex.err + ": " + ex.desc;
+                rv = ex.err;
             }
             ended_before = ended;
             still_cancelled = thread_cancelled();
             clear_thread_cancel();
             return rv;
         });
+        on_error cancel(waiter);
         ready.get(Limit);
         cancel_thread(waiter.tid);
         cancelled.push(True);
         string result = getResult(waiter);
-        assertRegex("^(done|THREAD-CANCELLED: )", result, "the cancelled thread");
-        assertEq(-1, result.find("mutex lock"), "the wait for the lock did not end by the cancellation");
-        assertTrue(ended_before, "the other thread's initializer ended first");
+        assertEq("THREAD-CANCELLED", result, "the cancelled thread ended at once with THREAD-CANCELLED");
+        assertFalse(ended_before, "the cancelled thread ended before the initializer did");
         assertTrue(still_cancelled, "the cancellation is not lost");
-        assertEq("done", getResult(runner), "the thread that runs the initializers");
+        go.push(True);
+        assertEq("done", getResult(runner), "the thread that runs the initializers ended undisturbed");
+        assertEq(1, init_runs, "the initializer ran exactly once");
+        DataProvider::checkStaticInit();
         checkFree();
     }
 

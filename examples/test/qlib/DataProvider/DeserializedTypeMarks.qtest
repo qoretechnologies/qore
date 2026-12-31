@@ -1,0 +1,102 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%exec-class DeserializedTypeMarksTest
+
+#! A type that returns the transient members of its base class
+class ProbeType inherits QoreDataType {
+    constructor() : QoreDataType(Reflection::StringType) {
+    }
+
+    hash<auto> getMarks() {
+        return {
+            "shared_object": shared_object,
+            "frozen": frozen,
+            "pattern_cache": pattern_cache,
+        };
+    }
+}
+
+#! Verifies that a type that is read from serialized data is a new type, as one that the same code creates
+class DeserializedTypeMarksTest inherits QUnit::Test {
+    private {
+        #! the code of a sandboxed Program
+        const TenantCode = "
+%modern
+%requires DataProvider
+
+string sub change_path(DataProvider::AbstractDataProviderType t) {
+    try {
+        t.setPath('changed');
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : Test("DeserializedTypeMarks", "1.0", \ARGV) {
+        addTestCase("the marks of a type that is read are its own", \marksTest());
+        addTestCase("a type that is read is guarded as a new one", \changeTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns a type read from its own data, with values for the transient members added to them
+    private ProbeType restore() {
+        # the type and the values are written together, so that they have one index
+        hash<SerializationInfo> info = Serializable::serializeToData({
+            "type": new ProbeType(),
+            "members": {
+                "shared_object": False,
+                "frozen": True,
+                "pattern_cache": {"src": "marker"},
+            },
+        });
+        hash<auto> data = info._index{info._data._index}._members;
+        list<string> names = select keys info._index{data.type._index}._class_data, $1 =~ /::QoreDataType$/;
+        assertEq(1, names.size(), "the data of the class are found");
+        info._index{data.type._index}._class_data{names[0]} += info._index{data.members._index}._members;
+        if (m_options.verbose > 2) {
+            printf("%N\n", info);
+        }
+        # the values are in the data of the class under the names of the members
+        hash<auto> written = info._index{data.type._index}._class_data{names[0]};
+        assertEq((False, True), (written.shared_object, written.frozen), "the flags are in the data");
+        hash<SerializationInfo> value = info;
+        value._data = written.pattern_cache;
+        assertEq({"src": "marker"}, Serializable::deserialize(value), "the cache is in the data");
+        return cast<ProbeType>(Serializable::deserialize(info).type);
+    }
+
+    marksTest() {
+        ProbeType t = restore();
+        # the value that the constructor gives in the same code
+        assertEq(new ProbeType().getMarks().shared_object, t.getMarks().shared_object, "shared_object");
+        assertTrue(t.getMarks().shared_object, "the type can be shared, as trusted code reads it");
+        assertEq(False, t.getMarks().frozen, "frozen");
+        assertNothing(t.getMarks().pattern_cache, "pattern_cache");
+        assertEq("abc", t.acceptsValue("abc"));
+    }
+
+    changeTest() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantCode, "tenant");
+        foreach AbstractDataProviderType t in ((new QoreDataType(Reflection::StringType), restore())) {
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("change_path", t));
+            assertNothing(t.getPath(), "the type is as before");
+        }
+    }
+}

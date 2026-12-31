@@ -11010,7 +11010,7 @@ public class DpqlTest inherits QUnit::Test {
         assertTrue(swept >= 30 * values.size(), sprintf("swept %d cases (operators skipped: %y)", swept, skipped));
         # an operator that is skipped for its control operands has other arguments or a name of its own; a new one
         # that does not round-trip with an int or a string is a defect that this list must not hide
-        assertEq(("between", "hash_map", "hash_wildcard", "list_wildcard", "ternary"), sort(skipped), "operators whose control operands do not round-trip");
+        assertEq(("between", "hash_map", "hash_wildcard", "list_wildcard"), sort(skipped), "operators whose control operands do not round-trip");
 
         # exact text: the negative number and the empty list are written where the tokenizer reads them as values
         hash<string, string> expected = {

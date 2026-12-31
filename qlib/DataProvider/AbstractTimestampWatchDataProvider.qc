@@ -113,7 +113,8 @@ public enum WatchUndatedRecords : string {
 
     Without @ref AbstractWatchDataProviderBase::setCheckpointPersistence() "checkpoint persistence"
     the cursor lives only in memory, and a restart resumes from the provider's start date, or from
-    the restart time when no start date was given.
+    the restart time when no start date was given.  When a connection's credentials are replaced
+    with those of another account, its records since that timestamp are reported.
 
     @since DataProvider 3.6
 */

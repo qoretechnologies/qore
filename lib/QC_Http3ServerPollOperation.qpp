@@ -171,6 +171,7 @@ Http3ServerPollOperationPriv::Http3ServerPollOperationPriv(QoreObject* self,
     QORE_KEYED_HASH_SITE("http3-server-6", peer_closed_streams);
     QORE_KEYED_HASH_SITE("http3-server-7", released_queue_keys);
     QORE_KEYED_HASH_SITE("http3-server-8", released_tunnel_keys);
+    QORE_KEYED_HASH_SITE("http3-server-9", sent_responses);
 }
 
 void Http3ServerPollOperationPriv::setMaxRequestBodySize(int64_t size) {
@@ -736,7 +737,10 @@ QoreHashNode* Http3ServerPollOperationPriv::handleDraining(ExceptionSink* xsink)
             }
             // One more continuePoll() to flush the GOAWAY frame
             ExceptionSink flush_xsink;
-            read_op->continuePoll(&flush_xsink);
+            {
+                // the step's result, which references the socket, is not needed: the operation ends here
+                ReferenceHolder<QoreHashNode> flush_info(read_op->continuePoll(&flush_xsink), &flush_xsink);
+            }
             if (flush_xsink) {
                 flush_xsink.clear();
             }
@@ -1230,6 +1234,10 @@ void Http3ServerPollOperationPriv::deliverSessionLifecycleEvents(Http3QueueRefLi
     for (auto& r : send_results) {
         std::string skey = std::to_string(r.session_id) + ":" + std::to_string(r.stream_id);
         if (response_send_watches.erase(skey)) {
+            // recorded, as the operation can end before the result has been delivered
+            if (r.sent) {
+                sent_responses.insert(skey);
+            }
             response_send_results.emplace_back(skey, r.sent);
         }
     }
@@ -2216,9 +2224,12 @@ bool Http3ServerPollOperation::watchResponseSend(int session_id, int stream_id, 
 */
 nothing Http3ServerPollOperation::onStreamSendResult(string stream_key, bool sent) {
     ValueHolder cb(takeResponseSendCallback(self, priv, stream_key->c_str(), xsink), xsink);
+    // without a callback, notifyStreamListenersClosed() has taken it and reads the record of the response itself
     if (*xsink || (cb->getType() != NT_RUNTIME_CLOSURE && cb->getType() != NT_FUNCREF)) {
         return QoreValue();
     }
+    // the result is delivered here: its record is not needed any more
+    priv->takeResponseSent(stream_key->c_str());
     ReferenceHolder<QoreListNode> cb_args(new QoreListNode(autoTypeInfo), xsink);
     cb_args->push(sent, xsink);
     ValueHolder rv(cb->get<ResolvedCallReferenceNode>()->invoke(*cb_args, xsink), xsink);
@@ -2559,7 +2570,8 @@ bool Http3ServerPollOperation::needsStreamCloseNotification() [flags=RET_VALUE_O
     @since %Qore 3.0
 */
 nothing Http3ServerPollOperation::notifyStreamListenersClosed() {
-    // the responses still watched were not sent, or their transmission can no longer be reported
+    // the responses still watched were not sent, or their transmission can no longer be reported, except for those that
+    // have been sent and whose result no worker has delivered yet
     {
         ExceptionSink cb_xsink;
         ReferenceHolder<QoreHashNode> callbacks(takeAllResponseSendCallbacks(self, priv, &cb_xsink), &cb_xsink);
@@ -2572,7 +2584,7 @@ nothing Http3ServerPollOperation::notifyStreamListenersClosed() {
                 }
                 ExceptionSink call_xsink;
                 ReferenceHolder<QoreListNode> cb_args(new QoreListNode(autoTypeInfo), &call_xsink);
-                cb_args->push(false, &call_xsink);
+                cb_args->push(priv->takeResponseSent(hi.getKey()), &call_xsink);
                 ValueHolder rv(val.get<ResolvedCallReferenceNode>()->invoke(*cb_args, &call_xsink),
                     &call_xsink);
                 // the callbacks handle their own errors; the remaining callbacks must still be called

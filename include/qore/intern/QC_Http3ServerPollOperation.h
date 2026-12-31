@@ -403,6 +403,14 @@ public:
         response_send_watches.erase(stream_key);
     }
 
+    //! Returns true if the watched response on the stream has been sent, and forgets the stream
+    /** @param stream_key composite key "session_id:stream_id"
+    */
+    DLLLOCAL bool takeResponseSent(const std::string& stream_key) {
+        AutoLocker al(op_lock);
+        return sent_responses.erase(stream_key);
+    }
+
     //! Returns and clears the transmission results of watched responses
     /** Called by the I/O controller after continuePoll(); for each result, it dispatches onStreamSendResult() to
         the worker pool.
@@ -824,6 +832,11 @@ private:
 
     //! Transmission results of watched responses awaiting dispatch by the controller.  Protected by @c op_lock.
     std::vector<std::pair<std::string, bool>> response_send_results;
+
+    //! Stream keys of the watched responses that have been sent and whose callbacks have not been taken yet
+    /** The operation can end before a worker delivers the result; see takeResponseSent().  Protected by @c op_lock.
+    */
+    qore_keyed_string_set sent_responses;
 
     //! Stream keys whose Qore-side listener wants a close notification
     /** Populated by @ref registerStreamCloseNotify() from

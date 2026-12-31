@@ -36,7 +36,7 @@
 
 #include "QoreLoggerLevel.h"
 
-class QoreLoggerEvent : public AbstractPrivateData {
+class QoreLoggerEvent : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
     /** Takes the lock of the field that changes (values_m), which no thread holds for long, and not m0, which can be
@@ -139,7 +139,7 @@ public:
     DLLLOCAL QoreStringNode* getCategoryName() const;
 
     using AbstractPrivateData::deref;
-    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             if (lvl) {
                 lvl->deref(xsink);
@@ -156,6 +156,9 @@ public:
                 if (throwableInfo) {
                     throwableInfo->deref(xsink);
                 }
+            }
+            if (owns_logger) {
+                logger->deref(xsink);
             }
             if (locationInfo) {
                 locationInfo->deref(xsink);
@@ -177,6 +180,11 @@ public:
     /** The members are released with the object, but the private data can be referenced longer
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
+
+    //! Does the same for an object that is deleted without its destructor (its constructor failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
 
     //! Returns the event timestamp as an @ref absolute_dates "absolute date/time value"
     DLLLOCAL DateTimeNode* getTimeStamp() const;
@@ -216,8 +224,10 @@ protected:
     //! Fully Qualified Class Name of the calling category class.
     SimpleRefHolder<QoreStringNode> fqcn;
 
-    //! Logger reference
+    //! The logger, which the object's logger internal member holds while the object exists
     QoreObject* const logger = nullptr;
+    //! true once the object is deleted: the private data holds a reference to the logger; see destructor()
+    bool owns_logger = false;
 
     //! The category (logger) name.
     SimpleRefHolder<QoreStringNode> categoryName;

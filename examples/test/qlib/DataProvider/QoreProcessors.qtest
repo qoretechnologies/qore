@@ -700,10 +700,16 @@ class QoreProcessorsTest inherits QUnit::Test {
         *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash("Qore");
         hash<DataProviderActionInfo> filter_action = actions."filter-records";
 
-        # call the dynamic options method
+        # call the dynamic options method with no options
         *hash<string, hash<ActionOptionInfo>> dynamic_opts =
             filter_prov.tryGetActionOptionsForPipelineProcessorWithOptions(filter_action);
         assertEq(True, exists dynamic_opts);
+
+        # constructor options and static action options declare mutual exclusion in both directions
+        assertEq(("dpql_where",), QoreFilterRecordsProcessor::ConstructorOptions.where_cond.exclusive_with);
+        assertEq(("where_cond",), QoreFilterRecordsProcessor::ConstructorOptions.dpql_where.exclusive_with);
+        assertEq(("dpql_where",), filter_action.options.where_cond.exclusive_with);
+        assertEq(("where_cond",), filter_action.options.dpql_where.exclusive_with);
 
         # the where_cond option should be present with correct attributes
         assertEq(True, dynamic_opts.hasKey("where_cond"));
@@ -711,7 +717,62 @@ class QoreProcessorsTest inherits QUnit::Test {
         assertEq(False, dynamic_opts.where_cond.supports_custom_values);
         assertEq(True, dynamic_opts.where_cond.server_expression_handling);
         assertEq(True, dynamic_opts.where_cond.preselected);
+        assertEq(("dpql_where",), dynamic_opts.where_cond.exclusive_with);
+        assertEq(("where_cond",), dynamic_opts.dpql_where.exclusive_with);
         assertEq("constructor", dynamic_opts.where_cond.loc);
+
+        # with where_cond given: still preselected and mutually exclusive in both directions
+        *hash<string, hash<ActionOptionInfo>> dynamic_with_where =
+            filter_prov.tryGetActionOptionsForPipelineProcessorWithOptions(filter_action,
+                {"where_cond": "@status == \"active\""});
+        assertEq(True, dynamic_with_where.where_cond.preselected);
+        assertEq(("dpql_where",), dynamic_with_where.where_cond.exclusive_with);
+        assertEq(("where_cond",), dynamic_with_where.dpql_where.exclusive_with);
+
+        # with dpql_where given: where_cond must NOT be preselected, and mutual exclusion holds in both directions
+        *hash<string, hash<ActionOptionInfo>> dynamic_with_dpql =
+            filter_prov.tryGetActionOptionsForPipelineProcessorWithOptions(filter_action,
+                {"dpql_where": "@status == \"active\""});
+        assertEq(False, dynamic_with_dpql.where_cond.preselected);
+        assertEq(("dpql_where",), dynamic_with_dpql.where_cond.exclusive_with);
+        assertEq(("where_cond",), dynamic_with_dpql.dpql_where.exclusive_with);
+
+        # with dpql_where NOTHING: where_cond stays preselected
+        *hash<string, hash<ActionOptionInfo>> dynamic_with_nothing_dpql =
+            filter_prov.tryGetActionOptionsForPipelineProcessorWithOptions(filter_action,
+                {"dpql_where": NOTHING});
+        assertEq(True, dynamic_with_nothing_dpql.where_cond.preselected);
+        assertEq(("dpql_where",), dynamic_with_nothing_dpql.where_cond.exclusive_with);
+
+        # with dpql_where empty string: present, so where_cond is NOT preselected (matches constructor exists check)
+        *hash<string, hash<ActionOptionInfo>> dynamic_with_empty_dpql =
+            filter_prov.tryGetActionOptionsForPipelineProcessorWithOptions(filter_action,
+                {"dpql_where": ""});
+        assertEq(False, dynamic_with_empty_dpql.where_cond.preselected);
+        assertEq(("dpql_where",), dynamic_with_empty_dpql.where_cond.exclusive_with);
+
+        # projected action without dpql_where: where_cond must not point at absent dpql_where, and stale dpql_where
+        # sample must not clear where_cond.preselected
+        hash<DataProviderActionInfo> projected_action = filter_action;
+        remove projected_action.options.dpql_where;
+        *hash<string, hash<ActionOptionInfo>> proj_no_opts =
+            filter_prov.tryGetActionOptionsForPipelineProcessorWithOptions(projected_action);
+        assertEq(True, proj_no_opts.where_cond.preselected);
+        assertNothing(proj_no_opts.where_cond.exclusive_with);
+        *hash<string, hash<ActionOptionInfo>> proj_stale_sample =
+            filter_prov.tryGetActionOptionsForPipelineProcessorWithOptions(projected_action,
+                {"dpql_where": "@status == \"active\""});
+        assertEq(True, proj_stale_sample.where_cond.preselected);
+        assertNothing(proj_stale_sample.where_cond.exclusive_with);
+
+        # constructor still refuses both options together with the same message
+        assertThrows("CONSTRUCTOR-ERROR", "provide either `where_cond` or `dpql_where`, not both",
+            sub () {
+                new QoreFilterRecordsProcessor({
+                    "where_cond": "@status == \"active\"",
+                    "dpql_where": "@status == \"active\"",
+                });
+            });
 
         # also test the dispatch through tryGetActionOptionsWithOptions
         *hash<string, hash<ActionOptionInfo>> dispatched_opts =
@@ -719,6 +780,8 @@ class QoreProcessorsTest inherits QUnit::Test {
         assertEq(True, exists dispatched_opts);
         assertEq(True, dispatched_opts.hasKey("where_cond"));
         assertEq(True, dispatched_opts.where_cond.supports_expressions);
+        assertEq(("dpql_where",), dispatched_opts.where_cond.exclusive_with);
+        assertEq(("where_cond",), dispatched_opts.dpql_where.exclusive_with);
     }
 
     # --- Pass-Through Output Data Type Tests ---
@@ -1095,7 +1158,8 @@ class QoreProcessorsTest inherits QUnit::Test {
         # an option without supports_expressions converts to a connection option, as with other data provider
         # option members that connection options do not have, while the data provider subtypes of a connection
         # load
-        hash<auto> opt = QoreFilterRecordsProcessor::ConstructorOptions.where_cond - "type" + {"type": "string"};
+        hash<auto> opt = QoreFilterRecordsProcessor::ConstructorOptions.where_cond - ("type", "exclusive_with")
+            + {"type": "string"};
         assertEq("Filter expression", cast<hash<ConnectionOptionInfo>>(opt).display_name);
 
         # DPQL template references and escapes reach the parser unchanged

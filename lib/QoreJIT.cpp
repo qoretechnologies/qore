@@ -5679,7 +5679,7 @@ void QoreJIT::dbgExitIfAbandonedCompileHeld() noexcept {
     // process that ends with exit() without qore_cleanup(), whose shutdown() lets a held compile go (issue #6296)
     qore_stderr_printf("QORE-DEBUG: exit() with an abandoned compile held at debug hold point \"%s\": call "
         "qore_cleanup() before the process exits\n", point);
-    fflush(nullptr);
+    qore_flush_streams_at_exit();
     _exit(QORE_JIT_DBG_HELD_AT_EXIT_STATUS);
 }
 #endif

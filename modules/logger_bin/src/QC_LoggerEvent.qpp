@@ -85,14 +85,16 @@ LoggerEvent::constructor(object logger, LoggerLevel[QoreLoggerLevel] level, stri
     assert(v->getType() == NT_STRING);
 
     QoreStringNodeValueHelper category(*v);
+    // set before the private data: the event takes the logger over from this member when the object is deleted; without
+    // a check of the member's type, as the logger can be any object with a name, such as a RestrictedLogger
+    self->setValue("logger", logger->objectRefSelf(), xsink);
+    if (*xsink) {
+        return;
+    }
     QoreLoggerEvent* ev = new QoreLoggerEvent(logger, *category, obj_level, *level, message, msg_args, 0,
         location_info, nullptr, thread_id, time_stamp ? time_stamp : *ts, throwable);
     self->setPrivate(CID_LOGGEREVENT, ev);
-    if (ev->bind(self, xsink)) {
-        return;
-    }
-
-    self->setValue("logger", logger->objectRefSelf(), nullptr);
+    ev->bind(self, xsink);
 }
 
 //! Instantiates a LoggingEvent from the supplied parameters.

@@ -1,0 +1,759 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Request field "path" for SwaggerDataProvider, RestSchemaDataProvider (Swagger 2.0 and OpenAPI 3.0),
+# and OpenApi3DataProvider: shared discovery, single-segment percent-encoding, dot-segment and empty-segment
+# refusal, path + path_vars precedence, and cached request types.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires RestClient
+%requires Swagger
+%requires SwaggerDataProvider
+%requires OpenApi3
+%requires OpenApi3DataProvider
+%requires RestSchemaDataProvider
+
+%exec-class RestSchemaRequestPathParamsTest
+
+class RequestLog {
+    private {
+        list<hash<auto>> requests = ();
+        Mutex m();
+    }
+
+    add(hash<auto> cx) {
+        m.lock();
+        on_exit m.unlock();
+        push requests, {
+            "path": "/" + cx.hdr.path,
+            "raw_path": cx.raw_path,
+            "query": cx.hdr.path.find("?") >= 0 ? cx.hdr.path.substr(cx.hdr.path.find("?") + 1) : NOTHING,
+        };
+    }
+
+    hash<auto> last() {
+        m.lock();
+        on_exit m.unlock();
+        return requests.last();
+    }
+
+    int size() {
+        m.lock();
+        on_exit m.unlock();
+        return requests.size();
+    }
+}
+
+class EchoRestClass inherits AbstractRestClass {
+    private {
+        string name;
+        RequestLog log;
+        *code sub_class;
+        code body;
+    }
+
+    constructor(string name, RequestLog log, code body, *code sub_class) {
+        self.name = name;
+        self.log = log;
+        self.body = body;
+        self.sub_class = sub_class;
+    }
+
+    string name() {
+        return name;
+    }
+
+    *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> ah) {
+        return sub_class ? sub_class(name) : NOTHING;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        log.add(cx);
+        return RestHandler::makeResponse(200, body());
+    }
+}
+
+class TestApiHandler inherits RestHandler {
+    constructor(RequestLog log) {
+        addClass(new EchoRestClass("orders", log, auto sub () {
+            return ({"id": 1}, {"id": 2});
+        }, AbstractRestClass sub (string val) {
+            return new EchoRestClass(val, log, auto sub () { return {"id": val.toInt()}; });
+        }));
+        foreach string seg in ("items", "files", "flags", "nums", "days", "tags", "pair", "dots", "labels", "points",
+                "matrix", "jsonpath", "datelist") {
+            addClass(new EchoRestClass(seg, log, auto sub () { return {}; },
+                AbstractRestClass sub (string val) {
+                    return new EchoRestClass(val, log, auto sub () { return {"value": val}; },
+                        AbstractRestClass sub (string val2) {
+                            return new EchoRestClass(val2, log, auto sub () {
+                                return {"a": val, "b": val2};
+                            });
+                        });
+                }));
+        }
+    }
+}
+
+class RestSchemaRequestPathParamsTest inherits QUnit::Test {
+    private {
+        HttpServer http;
+        RequestLog log();
+        string url;
+
+        const SwaggerApi = {
+            "swagger": "2.0",
+            "info": {"title": "path-test", "version": "1.0"},
+            "produces": ("application/json",),
+            "paths": {
+                "/orders": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "orders",
+                                "schema": {
+                                    "type": "array",
+                                    "items": {"type": "object", "properties": {"id": {"type": "integer"}}},
+                                },
+                            },
+                        },
+                    },
+                },
+                "/orders/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "type": "integer",
+                                "description": "Order identifier"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "order",
+                                "schema": {"type": "object", "properties": {"id": {"type": "integer"}}},
+                            },
+                        },
+                    },
+                },
+                "/items/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "type": "string",
+                                "description": "Item key"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "item",
+                                "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+                "/files/{name}.json": {
+                    "parameters": (
+                        {"name": "name", "in": "path", "required": True, "type": "string",
+                            "description": "File stem"},
+                    ),
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "file",
+                                "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+                "/flags/{flag}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "flag", "in": "path", "required": True, "type": "boolean"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "flag",
+                                "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+                "/nums/{val}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "val", "in": "path", "required": True, "type": "number"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "num",
+                                "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+                "/days/{day}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "day", "in": "path", "required": True, "type": "string", "format": "date"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "day",
+                                "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+                "/tags/{ids}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "ids", "in": "path", "required": True, "type": "array",
+                                "items": {"type": "string"}, "collectionFormat": "pipes"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "tags",
+                                "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+                "/pair/{a}/{b}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "a", "in": "path", "required": True, "type": "string"},
+                            {"name": "b", "in": "path", "required": True, "type": "string"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "pair",
+                                "schema": {"type": "object",
+                                    "properties": {"a": {"type": "string"}, "b": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+                "/dots/{a}{b}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "a", "in": "path", "required": True, "type": "string"},
+                            {"name": "b", "in": "path", "required": True, "type": "string"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "dots",
+                                "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        const OpenApi3ValueResp = {
+            "200": {
+                "description": "ok",
+                "content": {
+                    "application/json": {
+                        "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                    },
+                },
+            },
+        };
+
+        const OpenApi3Api = {
+            "openapi": "3.0.3",
+            "info": {"title": "path-test-oa3", "version": "1.0"},
+            "paths": {
+                "/orders": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "orders",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "array",
+                                            "items": {"type": "object", "properties": {"id": {"type": "integer"}}},
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/orders/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "schema": {"type": "integer"},
+                                "description": "Order identifier"},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "order",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"id": {"type": "integer"}}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/items/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "schema": {"type": "string"},
+                                "description": "Item key"},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/files/{name}.json": {
+                    "parameters": (
+                        {"name": "name", "in": "path", "required": True, "schema": {"type": "string"},
+                            "description": "File stem"},
+                    ),
+                    "get": {
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/flags/{flag}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "flag", "in": "path", "required": True, "schema": {"type": "boolean"}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/nums/{val}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "val", "in": "path", "required": True, "schema": {"type": "number"}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/days/{day}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "day", "in": "path", "required": True,
+                                "schema": {"type": "string", "format": "date"}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/tags/{ids}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "ids", "in": "path", "required": True,
+                                "schema": {"type": "array", "items": {"type": "string"}}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/labels/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "style": "label",
+                                "schema": {"type": "string"}},
+                            {"name": "x", "in": "query", "required": False, "schema": {"type": "string"}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/matrix/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "style": "matrix",
+                                "schema": {"type": "string"}},
+                            {"name": "x", "in": "query", "required": False, "schema": {"type": "string"}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/jsonpath/{filter}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "filter", "in": "path", "required": True,
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"a": {"type": "integer"}}},
+                                    },
+                                }},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/datelist/{days}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "days", "in": "path", "required": True,
+                                "schema": {"type": "array", "items": {"type": "string", "format": "date"}}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/points/{pt}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "pt", "in": "path", "required": True,
+                                "schema": {"type": "object", "properties": {
+                                    "x": {"type": "integer"}, "y": {"type": "integer"},
+                                }}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+                "/pair/{a}/{b}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "a", "in": "path", "required": True, "schema": {"type": "string"}},
+                            {"name": "b", "in": "path", "required": True, "schema": {"type": "string"}},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "pair",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object",
+                                            "properties": {"a": {"type": "string"}, "b": {"type": "string"}}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/dots/{a}{b}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "a", "in": "path", "required": True, "schema": {"type": "string"}},
+                            {"name": "b", "in": "path", "required": True, "schema": {"type": "string"}},
+                        ),
+                        "responses": OpenApi3ValueResp,
+                    },
+                },
+            },
+        };
+    }
+
+    constructor() : Test("RestSchemaRequestPathParams", "1.0", \ARGV) {
+        addTestCase("request type and cached type isolation", \requestTypeAndCacheTest());
+        addTestCase("scalar, reserved, unicode, number, boolean, date, array values", \valueSerializationTest());
+        addTestCase("path and path_vars interaction and precedence", \pathAndPathVarsTest());
+        addTestCase("dot segments, empty string, missing, wrong type, unknown, closed errors", \errorCasesTest());
+        addTestCase("OpenAPI 3 styles through RestSchemaDataProvider", \restSchemaOpenApi3StyleTest());
+
+        http = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_error http.stop();
+        http.setDefaultHandler("api", new TestApiHandler(log));
+        url = sprintf("http://127.0.0.1:%d", http.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+
+        set_return_value(main());
+    }
+
+    destructor() {
+        http.stop();
+    }
+
+    private list<hash<auto>> getProviders() {
+        string sw_yaml = make_yaml(SwaggerApi);
+        string oa3_yaml = make_yaml(OpenApi3Api);
+        return (
+            {"label": "SwaggerDataProvider", "prov": new SwaggerDataProvider({"schema": sw_yaml, "url": url}),
+                "swagger": True},
+            {"label": "RestSchemaDataProvider(Swagger)",
+                "prov": new RestSchemaDataProvider({"schema": sw_yaml, "url": url}), "swagger": True},
+            {"label": "RestSchemaDataProvider(OpenApi3)",
+                "prov": new RestSchemaDataProvider({"schema": oa3_yaml, "url": url}), "swagger": False},
+            {"label": "OpenApi3DataProvider", "prov": new OpenApi3DataProvider({"schema": oa3_yaml, "url": url}),
+                "swagger": False},
+        );
+    }
+
+    private string getProviderUriPath(AbstractDataProvider dp) {
+        if (dp instanceof SwaggerRequestDataProvider) {
+            return cast<SwaggerRequestDataProvider>(dp).uri_path;
+        }
+        if (dp instanceof RestSchemaRequestDataProvider) {
+            return cast<RestSchemaRequestDataProvider>(dp).uri_path;
+        }
+        return cast<OpenApi3RequestDataProvider>(dp).uri_path;
+    }
+
+    private disableProviderTypeCheck(AbstractDataProvider dp) {
+        if (dp instanceof SwaggerRequestDataProvider) {
+            cast<SwaggerRequestDataProvider>(dp).disableRequestTypeCheck();
+            return;
+        }
+        if (dp instanceof RestSchemaRequestDataProvider) {
+            cast<RestSchemaRequestDataProvider>(dp).disableRequestTypeCheck();
+            return;
+        }
+        cast<OpenApi3RequestDataProvider>(dp).disableRequestTypeCheck();
+    }
+
+    requestTypeAndCacheTest() {
+        foreach hash<auto> entry in (getProviders()) {
+            AbstractDataProvider prov = entry.prov;
+            string label = entry.label;
+
+            # wildcard and template both expose "path" with required "id" field and schema type/description
+            foreach string subpath in ("orders/*/GET", "orders/{id}/GET") {
+                AbstractDataProvider dp = prov.getChildProviderPath(subpath);
+                AbstractDataProviderType rt1 = dp.getRequestType();
+                *AbstractDataField path_field = rt1.getField("path");
+                assertTrue(exists path_field, label + ": " + subpath + " has path field");
+                assertFalse(path_field.isMandatory(), label + ": " + subpath + " path field optional");
+                *AbstractDataField id_field = path_field.getType().getField("id");
+                assertTrue(exists id_field, label + ": " + subpath + " has id");
+                assertTrue(id_field.isMandatory(), label + ": " + subpath + " id mandatory");
+                assertEq("int", id_field.getType().getBaseTypeName(), label + ": " + subpath + " id type");
+                assertEq("Order identifier", id_field.getDescription(), label + ": " + subpath + " id desc");
+                assertEq(("id",), keys path_field.getType().getFields(), label + ": " + subpath + " keys");
+                assertEq("/orders/{id}", getProviderUriPath(dp), label + ": " + subpath + " uri_path");
+
+                # cached type returned on second call still has path field
+                AbstractDataProviderType rt2 = dp.getRequestType();
+                assertTrue(exists rt2.getField("path"), label + ": " + subpath + " cached type has path");
+                assertEq(("id",), keys rt2.getField("path").getType().getFields(),
+                    label + ": " + subpath + " cached type keys");
+
+                # copy() rebuilds request type with the same open path params
+                AbstractDataProvider dp_copy = dp.copy();
+                assertTrue(exists dp_copy.getRequestType().getField("path"),
+                    label + ": " + subpath + " copy has path");
+            }
+
+            # concrete value in path leaves nothing open and does not pollute wildcard's cached type
+            AbstractDataProvider closed = prov.getChildProviderPath("orders/2/GET");
+            assertFalse(exists closed.getRequestType().getField("path"), label + ": concrete path has no path field");
+            assertEq("/orders/2", getProviderUriPath(closed), label + ": concrete uri_path");
+            assertTrue(exists prov.getChildProviderPath("orders/*/GET").getRequestType().getField("path"),
+                label + ": wildcard still has path after concrete");
+
+            # partial template with path-item-level parameter
+            AbstractDataProvider file_dp = prov.getChildProviderPath("files/{name}.json/GET");
+            *AbstractDataField name_field = file_dp.getRequestType().getField("path").getType().getField("name");
+            assertTrue(exists name_field, label + ": partial template has name");
+            assertTrue(name_field.isMandatory(), label + ": partial template name mandatory");
+            assertEq("string", name_field.getType().getBaseTypeName(), label + ": partial template name type");
+            assertEq("File stem", name_field.getDescription(), label + ": partial template name desc");
+
+            # operation without path parameters is unchanged
+            assertFalse(exists prov.getChildProviderPath("orders/GET").getRequestType().getField("path"),
+                label + ": no-param op has no path field");
+        }
+    }
+
+    valueSerializationTest() {
+        list<hash<auto>> string_cases = (
+            {"label": "slash", "raw": "a/b", "enc": "a%2Fb"},
+            {"label": "space", "raw": "a b", "enc": "a%20b"},
+            {"label": "percent", "raw": "100%20done", "enc": "100%2520done"},
+            {"label": "unicode", "raw": "café", "enc": "caf%C3%A9"},
+            {"label": "question", "raw": "a?x=1", "enc": "a%3Fx%3D1"},
+            {"label": "hash", "raw": "a#frag", "enc": "a%23frag"},
+            {"label": "combined", "raw": "a b/c?d#e%f", "enc": "a%20b%2Fc%3Fd%23e%25f"},
+        );
+
+        foreach hash<auto> entry in (getProviders()) {
+            AbstractDataProvider prov = entry.prov;
+            string label = entry.label;
+
+            # integer via wildcard and template
+            foreach string subpath in ("orders/*/GET", "orders/{id}/GET") {
+                hash<auto> resp = prov.getChildProviderPath(subpath).doRequest({"path": {"id": 2}});
+                assertEq("/orders/2", log.last().raw_path, label + ": " + subpath);
+                assertEq({"id": 2}, resp.body, label + ": " + subpath + " body");
+            }
+
+            # concrete path value
+            hash<auto> resp = prov.getChildProviderPath("orders/1/GET").doRequest();
+            assertEq("/orders/1", log.last().raw_path, label + ": concrete");
+            assertEq({"id": 1}, resp.body, label + ": concrete body");
+
+            # special string values (slash, space, %, non-ASCII, ?, #) — must be ONE segment with no query/fragment
+            AbstractDataProvider item_dp = prov.getChildProviderPath("items/*/GET");
+            foreach hash<auto> sc in (string_cases) {
+                resp = item_dp.doRequest({"path": {"id": sc.raw}});
+                assertEq("/items/" + sc.enc, log.last().raw_path, label + ": " + sc.label + " raw_path");
+                assertNothing(log.last().query, label + ": " + sc.label + " no query");
+                assertEq(sc.raw, resp.body.value, label + ": " + sc.label + " decoded");
+            }
+
+            # partial template with reserved characters
+            resp = prov.getChildProviderPath("files/{name}.json/GET").doRequest({"path": {"name": "a b/c?d#e"}});
+            assertEq("/files/a%20b%2Fc%3Fd%23e.json", log.last().raw_path, label + ": partial raw_path");
+            assertEq("a b/c?d#e.json", resp.body.value, label + ": partial decoded");
+
+            # number
+            resp = prov.getChildProviderPath("nums/*/GET").doRequest({"path": {"val": 3.5}});
+            assertEq("/nums/3.5", log.last().raw_path, label + ": number");
+
+            # boolean (must serialize as "true"/"false", never "1"/"0")
+            AbstractDataProvider flag_dp = prov.getChildProviderPath("flags/*/GET");
+            flag_dp.doRequest({"path": {"flag": True}});
+            assertEq("/flags/true", log.last().raw_path, label + ": bool true");
+            flag_dp.doRequest({"path": {"flag": False}});
+            assertEq("/flags/false", log.last().raw_path, label + ": bool false");
+
+            # date (both real Qore date and raw string preserved across coercion)
+            AbstractDataProvider day_dp = prov.getChildProviderPath("days/*/GET");
+            day_dp.doRequest({"path": {"day": date("2026-03-04")}});
+            assertEq("/days/2026-03-04", log.last().raw_path, label + ": date value");
+            day_dp.doRequest({"path": {"day": "2026-03-05"}});
+            assertEq("/days/2026-03-05", log.last().raw_path, label + ": date string");
+
+            # array (pipes for Swagger, simple comma for OpenAPI 3)
+            AbstractDataProvider tags_dp = prov.getChildProviderPath("tags/*/GET");
+            tags_dp.doRequest({"path": {"ids": ("a/b", "c d")}});
+            string expected_tags = entry.swagger ? "/tags/a%2Fb%7Cc%20d" : "/tags/a%2Fb,c%20d";
+            assertEq(expected_tags, log.last().raw_path, label + ": array");
+        }
+    }
+
+    pathAndPathVarsTest() {
+        foreach hash<auto> entry in (getProviders()) {
+            AbstractDataProvider prov = entry.prov;
+            string label = entry.label;
+
+            # path_vars alone still works
+            AbstractDataProvider order_dp = prov.getChildProviderPath("orders/*/GET");
+            hash<auto> resp = order_dp.doRequest(NOTHING, {"path_vars": {"id": 1}});
+            assertEq("/orders/1", log.last().raw_path, label + ": path_vars alone");
+            assertEq(1, resp.body.id, label + ": path_vars alone body");
+
+            # both path and path_vars at once: path takes precedence (matching OpenAPI 3)
+            resp = order_dp.doRequest({"path": {"id": 2}}, {"path_vars": {"id": 1}});
+            assertEq("/orders/2", log.last().raw_path, label + ": path overrides path_vars");
+            assertEq(2, resp.body.id, label + ": path overrides path_vars body");
+
+            # value "{b}" in req.path is percent-encoded and NOT re-substituted by options.path_vars
+            AbstractDataProvider pair_dp = prov.getChildProviderPath("pair/*/*/GET");
+            resp = pair_dp.doRequest({"path": {"a": "{b}", "b": "real"}}, {"path_vars": {"b": "injected"}});
+            assertEq("/pair/%7Bb%7D/real", log.last().raw_path, label + ": no double substitution");
+            assertEq({"{b}": True}, {resp.body.a: True}, label + ": a stays literal {b}");
+            assertEq("real", resp.body.b, label + ": b from req.path");
+        }
+    }
+
+    errorCasesTest() {
+        foreach hash<auto> entry in (getProviders()) {
+            AbstractDataProvider prov = entry.prov;
+            string label = entry.label;
+            int before = log.size();
+
+            AbstractDataProvider order_dp = prov.getChildProviderPath("orders/*/GET");
+            AbstractDataProvider item_dp = prov.getChildProviderPath("items/*/GET");
+            AbstractDataProvider dots_dp = prov.getChildProviderPath("dots/{a}{b}/GET");
+
+            # missing value
+            assertThrows("INVALID-REQUEST", "missing a value for path parameter \"id\"",
+                \order_dp.doRequest(), NOTHING, label + ": missing value");
+
+            # wrong type
+            assertThrows("TYPE-VALUE-ERROR", \order_dp.doRequest(), {"path": {"id": "not-an-int"}},
+                label + ": wrong type");
+
+            # unknown path param
+            assertThrows("TYPE-VALUE-ERROR", "unsupported fields in value: \\[\"other\"\\]",
+                \order_dp.doRequest(), {"path": {"id": 1, "other": 2}}, label + ": unknown param");
+
+            # closed path param with disableRequestTypeCheck()
+            AbstractDataProvider closed_dp = prov.getChildProviderPath("orders/2/GET");
+            disableProviderTypeCheck(closed_dp);
+            assertThrows("INVALID-REQUEST", "\"id\" is not a path parameter that the URI path leaves open",
+                \closed_dp.doRequest(), {"path": {"id": 1}}, label + ": closed param");
+
+            # "." and ".." alone MUST NOT change path (both req.path and options.path_vars)
+            foreach string dot in ((".", "..")) {
+                assertThrows("INVALID-REQUEST", "dot segment",
+                    \item_dp.doRequest(), {"path": {"id": dot}}, label + ": req.path dot " + dot);
+                assertThrows("INVALID-REQUEST", "dot segment",
+                    \item_dp.doRequest(), (NOTHING, {"path_vars": {"id": dot}}),
+                    label + ": path_vars dot " + dot);
+            }
+
+            # multi-param segment combining to ".." MUST NOT change path
+            assertThrows("INVALID-REQUEST", "dot segment",
+                \dots_dp.doRequest(), {"path": {"a": ".", "b": "."}}, label + ": combined dot segment");
+
+            # empty string refused consistently in all providers (both req.path and options.path_vars)
+            assertThrows("INVALID-REQUEST", "empty path segment",
+                \item_dp.doRequest(), {"path": {"id": ""}}, label + ": req.path empty string");
+            assertThrows("INVALID-REQUEST", "empty path segment",
+                \item_dp.doRequest(), (NOTHING, {"path_vars": {"id": ""}}), label + ": path_vars empty string");
+
+            # empty array refused consistently
+            assertThrows("INVALID-REQUEST", "empty path segment",
+                \prov.getChildProviderPath("tags/*/GET").doRequest(), {"path": {"ids": ()}},
+                label + ": empty array");
+
+            # zero requests reached the server
+            assertEq(before, log.size(), label + ": zero HTTP sends on errors");
+        }
+    }
+
+    restSchemaOpenApi3StyleTest() {
+        RestSchemaDataProvider prov({"schema": make_yaml(OpenApi3Api), "url": url});
+
+        # OpenAPI 3 label, matrix, content, object, and date-list styles work identically via the "path" field of
+        # RestSchemaDataProvider
+        prov.getChildProviderPath("labels/*/GET").doRequest({"path": {"id": "a/b"}});
+        assertEq("/labels/.a%2Fb", log.last().raw_path, "RestSchema(OpenApi3) label style");
+
+        prov.getChildProviderPath("matrix/*/GET").doRequest({"path": {"id": "a;b/c"}});
+        assertEq("/matrix/;id=a%3Bb%2Fc", log.last().raw_path, "RestSchema(OpenApi3) matrix style with text");
+
+        prov.getChildProviderPath("jsonpath/*/GET").doRequest({"path": {"filter": {"a": 1}}});
+        assertEq("/jsonpath/%7B%22a%22%3A1%7D", log.last().raw_path, "RestSchema(OpenApi3) content style");
+
+        prov.getChildProviderPath("datelist/*/GET").doRequest({"path": {"days": (date("2026-03-04"), "2026-03-05")}});
+        assertEq("/datelist/2026-03-04,2026-03-05", log.last().raw_path, "RestSchema(OpenApi3) list of dates");
+
+        prov.getChildProviderPath("points/*/GET").doRequest({"path": {"pt": {"x": 1, "y": 2}}});
+        assertEq("/points/x,1,y,2", log.last().raw_path, "RestSchema(OpenApi3) simple object style");
+
+        # label and matrix styles with path_vars still pass valid serialized values directly
+        prov.getChildProviderPath("labels/*/GET").doRequest(NOTHING, {"path_vars": {"id": ".a"}});
+        assertEq("/labels/.a", log.last().raw_path, "RestSchema(OpenApi3) label path_vars");
+        prov.getChildProviderPath("matrix/*/GET").doRequest(NOTHING, {"path_vars": {"id": ";id=a"}});
+        assertEq("/matrix/;id=a", log.last().raw_path, "RestSchema(OpenApi3) matrix path_vars");
+
+        # label and matrix path_vars with "?" or "#" must NOT inject a query argument or fragment (even when query
+        # parameter "x" is declared on the operation) across both OpenAPI 3 providers
+        OpenApi3DataProvider oa3_prov({"schema": make_yaml(OpenApi3Api), "url": url});
+        int before = log.size();
+        foreach hash<auto> entry in ((
+            {"label": "RestSchema(OpenApi3)", "prov": prov},
+            {"label": "OpenApi3DataProvider", "prov": oa3_prov},
+        )) {
+            foreach hash<auto> bad in ((
+                {"path": "labels/*/GET", "val": ".a?x=1", "desc": "label query injection"},
+                {"path": "labels/*/GET", "val": ".a#frag", "desc": "label fragment injection"},
+                {"path": "matrix/*/GET", "val": ";id=a?x=1", "desc": "matrix query injection"},
+                {"path": "matrix/*/GET", "val": ";id=a#frag", "desc": "matrix fragment injection"},
+            )) {
+                assertThrows("INVALID-REQUEST", "query or fragment delimiter",
+                    \entry.prov.getChildProviderPath(bad.path).doRequest(),
+                    (NOTHING, {"path_vars": {"id": bad.val}}),
+                    entry.label + ": " + bad.desc);
+            }
+        }
+        assertEq(before, log.size(), "zero HTTP sends on label/matrix query/fragment delimiter in path_vars");
+    }
+}

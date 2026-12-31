@@ -322,6 +322,7 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::defe
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deregisterShutdownHandler data-provider-shutdown-handlers
 gate - qlib/DataProvider/DataProvider.qc DataProvider::envModulesLive
 helper - qlib/DataProvider/DataProvider.qc DataProvider::freezePublishedObjects
+getter shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::getCallerTypeView data-provider-type-cache
 getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactory data-provider-factories
 getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactoryEx data-provider-factories
 reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObject
@@ -339,6 +340,7 @@ entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::loa
 reader - qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironmentWithReport
 entry frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::loadTypesFromEnvironment data-provider-types  # stores no object itself: loads the modules of the environment, whose registerType() publishes
 entry shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-type-cache  # stores no object: a lock
+entry shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::markBuiltinTypes data-provider-type-cache  # stores no object: a mark
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
 gate - qlib/DataProvider/DataProvider.qc DataProvider::noteRegistrationOwner
@@ -357,6 +359,7 @@ entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::set
 entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::setModuleHostHooks data-provider-host-hooks
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::setOptions data-provider-options
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::setTemplateCallbacks data-provider-template-callbacks
+entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::setTenantTypeCache data-provider-tenant-type-cache
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::shutdown data-provider-shutdown-handlers
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryGetFactoryInfoAsData
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadProviderForConnectionFromEnv
@@ -370,6 +373,7 @@ unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataPr
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::callOwnerHook
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkActionDestination
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkActionSandboxAccess
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleContext
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleSandboxAccess
@@ -387,6 +391,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationHooks publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationOwnerHook publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetTrustedDeferredHostStart trusted-deferred-host-start
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerJobHooks worker-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerStartHook worker-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerStopHook worker-test-hooks
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deliverCatalogChanges
@@ -415,6 +420,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDiscoveryInventoryFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getInitializationFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::copyInitializationFailures
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getHostThreadsStarted
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyInitsQueued
 getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyValue lazy-values
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyWorkers
@@ -497,6 +503,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOptionsFailure
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOutputTypeFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForHostJobWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForLazyInitsQueued
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForOutputTypeWaits
@@ -506,6 +513,7 @@ gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::isOtherSubmitter
 gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::submit
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
+entry never-handed-out+code qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::dbgSetReadHook sandbox-check-read-hook
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkDeferredInitOf
@@ -547,6 +555,7 @@ getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataPro
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfoImpl data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::listRegisteredTypeEntries data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lockAll data-provider-type-cache  # stores no object: a lock
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupBuiltinTypeFromPath data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromId data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromIdEx data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromPath data-provider-type-cache
@@ -555,6 +564,7 @@ getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataPro
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromIdEx data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromPath data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromPathEx data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::markBuiltin data-provider-type-cache  # stores no object: a mark
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerOrReplaceType data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerType data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeType data-provider-type-cache  # stores no object: a removal

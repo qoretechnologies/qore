@@ -188,7 +188,9 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("a reader whose retry is queued gets the interrupt of its sandbox", \queuedInterruptRetryTest());
         addTestCase("a reader whose retry no worker can make gets an error for an action registered again meanwhile",
             \reregisteredRetryTest());
-        addTestCase("a reader whose retry would close a cycle of waits gets SHARED-INIT-CYCLE", \cycleRetryTest());
+        addTestCase("a retry while a worker waits for the reader's thread", \cycleRetryTest());
+        addTestCase("a reader whose retry would close a cycle of waits gets SHARED-INIT-CYCLE",
+            \cycleRunningRetryTest());
         addTestCase("a reader that is loading a module gets the retained failure of an output type when its retry is "
             "due, and is refused for one never attempted", \moduleLoadRetryTest());
         addTestCase("a reader that holds the lock of a schema object gets the retained failure of an output type when "
@@ -2110,8 +2112,8 @@ printf(\"blocked: %s\\n\", blocked.get(60s));
 %endif
     }
 
-    # a reader whose retry would wait for a worker that waits for the reader's thread gets SHARED-INIT-CYCLE, not the
-    # retained failure, which it gets only when no worker can attempt the retry (qore#9692)
+    # a reader whose retry is due while a worker waits for the reader's thread: a thread started for the retry attempts
+    # it, and the reader gets the error of this attempt (qore#9692, qore#10132)
     cycleRetryTest() {
 %ifdef QoreDebug
         hash<auto> r = runChild("cycle-retry", "
@@ -2195,14 +2197,112 @@ int wtid = worker_tid.get();
 printf(\"worker waits: %y\\n\", DataProviderActionCatalog::waitForInitWait(wtid, lazy_app, 60s));
 advance();
 go.dec();
-printf(\"in the cycle: %s\\n\", in_cycle.get(60s));
+printf(\"in the cycle: %s, calls: %d\\n\", in_cycle.get(60s), calls);
 init_done.waitForZero();
 printf(\"blocked: %s\\n\", blocked.get(60s));
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
             "worker waits: True",
-            "in the cycle: SHARED-INIT-CYCLE null", "blocked: no error"), r.output);
+            "in the cycle: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 2",
+            "blocked: no error"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # a reader that needs the retry that a worker attempts, while the worker waits for the reader's thread, gets
+    # SHARED-INIT-CYCLE, not the retained failure, which it gets only when no worker can attempt the retry (qore#9692);
+    # the refusal is not retained, and the next reader gets the output type
+    cycleRunningRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("cycle-running-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+string lazy_app = \"RetryCycle_\" + get_random_string(8);
+int calls = 0;
+*list<auto> retained;
+Queue worker_tid();
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        if (++calls == 1) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        # the retry, on the worker
+        worker_tid.push(gettid());
+        DataProviderActionCatalog::getActions(lazy_app, False);
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+# one worker, which waits for the initialization of an application that the reader's thread runs
+DataProviderActionCatalog::setMaxLazyWorkers(1);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": lazy_app, \"display_name\": lazy_app,
+    \"short_desc\": lazy_app, \"desc\": lazy_app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+Queue started();
+Counter go(1);
+on_exit if (go.getCount()) {
+    go.dec();
+}
+Queue in_cycle();
+DataProviderActionCatalog::registerLazyAppActions(lazy_app, sub () {
+    started.push(True);
+    go.waitForZero();
+    in_cycle.push(reader.callFunction(\"read\", app));
+    # the worker still waits for this thread, so its success has not cleared anything
+    retained = map $1.error, DataProviderActionCatalog::getInitializationFailures(), $1.app == app;
+    register_action(lazy_app, \"lazy\");
+});
+DataProviderActionCatalog::registerAction(action);
+printf(\"before the retry: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+# a trusted thread initializes the application
+Counter init_done(1);
+background sub () {
+    on_exit init_done.dec();
+    DataProviderActionCatalog::getActions(lazy_app, False);
+}();
+started.get();
+# the retry is due: the worker attempts it, and waits for that initialization
+advance();
+Queue blocked();
+background blocked.push(reader.callFunction(\"read\", app));
+int wtid = worker_tid.get();
+printf(\"worker waits: %y\\n\", DataProviderActionCatalog::waitForInitWait(wtid, lazy_app, 60s));
+go.dec();
+printf(\"in the cycle: %s\\n\", in_cycle.get(60s));
+init_done.waitForZero();
+printf(\"blocked: %s\\n\", blocked.get(60s));
+printf(\"retained after the refusal: %y\\n\", retained);
+printf(\"the next reader: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"DATA-PROVIDER-INITIALIZATION-FAILED\", calls: 1",
+            "worker waits: True",
+            "in the cycle: SHARED-INIT-CYCLE null", "blocked: no error",
+            "retained after the refusal: [\"RETRY-TYPE\"]", "the next reader: no error, calls: 2"), r.output);
 %else
         testSkip("the test needs the catalog's retry clock, which only debug builds have");
 %endif

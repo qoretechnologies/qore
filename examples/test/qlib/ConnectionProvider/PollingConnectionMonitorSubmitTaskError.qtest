@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the poll timer that the async I/O controller runs on its callback threads and the timed wait of stop() for the monitor's thread pool tasks
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires ConnectionProvider
+
+%exec-class PollingConnectionMonitorSubmitTaskErrorTest
+
+#! Poll operation of a ping that succeeds at once; never started here, as the ping task is refused
+class SubmitErrorInstantOk inherits AbstractPollOperation {
+    private {
+        bool done = False;
+    }
+
+    string getGoal() {
+        return "ping";
+    }
+
+    string getState() {
+        return done ? "done" : "init";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        return NOTHING;
+    }
+}
+
+#! A connection that supports the polling API
+class SubmitErrorConnection inherits AbstractConnection {
+    constructor(string name) : AbstractConnection({"name": name, "desc": "test", "url": "submiterr://host.invalid",
+            "opts": {}}, {"monitor": True}) {
+    }
+
+    string getType() {
+        return "submiterr";
+    }
+
+    bool supportsPollingApi() {
+        return True;
+    }
+
+    AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        return new SubmitErrorInstantOk();
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return <ConnectionSchemeInfo>{
+            "display_name": "Submit Error Test",
+            "short_desc": "Test connection",
+            "desc": "Test connection",
+            "cls": Class::forName("SubmitErrorConnection"),
+            "schemes": {"submiterr": True},
+        };
+    }
+
+    private:internal int getConnectionDomainsImpl() {
+        return 0;
+    }
+}
+
+#! A controller whose thread pool refuses every task, as a stopped pool does (ASYNC-IO-ERROR), without running the
+#! task's cancel callback
+class RefusingController inherits AsyncSocketIo::AsyncSocketIoController {
+    public {
+        Queue refused();
+    }
+
+    submitTask(code<nothing()> task, *code<nothing()> cancel) {
+        refused.push(True);
+        throw "ASYNC-IO-ERROR", "cannot submit task: the test refuses it";
+    }
+}
+
+#! Captures the errors that the async I/O controller logs
+class CapturingLogger inherits LoggerInterfaceBase {
+    public {
+        Queue errors();
+    }
+
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        if (level >= LoggerLevel::ERROR) {
+            errors.push(vsprintf(message, format_args));
+        }
+    }
+
+    bool isEnabledFor(int level) {
+        return True;
+    }
+}
+
+#! Tests that a PollingConnectionMonitor whose ping task is refused with an error other than ASYNC-IO-SHUTDOWN-ERROR
+#! does not count the task: stop() does not wait for a task that never runs
+public class PollingConnectionMonitorSubmitTaskErrorTest inherits QUnit::Test {
+    public {
+        #! the monitors whose stop did not complete; kept so that their destruction does not wait without a limit
+        static list<PollingConnectionMonitor> Pending;
+    }
+
+    constructor() : QUnit::Test("PollingConnectionMonitorSubmitTaskError", "1.0", \ARGV) {
+        addTestCase("a refused ping task is not counted", \refusedTaskTest());
+        int rv = main();
+        if (Pending) {
+            exit(rv);
+        }
+        set_return_value(rv);
+    }
+
+    refusedTaskTest() {
+        CapturingLogger logger();
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger(NOTHING);
+
+        RefusingController ctl();
+        on_exit ctl.stopClear();
+        PollingConnectionMonitor mon(ctl);
+        # the first poll's timer fires at once, and its code submits the ping task, which is refused
+        mon.add(new SubmitErrorConnection("submit-error"));
+        assertTrue(ctl.refused.get(10s), "the ping task was refused");
+        # the code of the timer rethrows the refusal, which the controller logs
+        string msg = logger.errors.get(10s);
+        assertRegex("ASYNC-IO-ERROR", msg, "the refusal is rethrown");
+
+        hash<PollingConnectionMonitorStopInfo> info = mon.stop(5s);
+        if (!info.complete) {
+            Pending += mon;
+        }
+        assertTrue(info.complete, "stop() completed: " + sprintf("%y", info));
+        assertEq(0, info.outstanding, "no ping task is counted");
+    }
+}

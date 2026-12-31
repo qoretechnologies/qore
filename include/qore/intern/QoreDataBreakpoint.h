@@ -111,12 +111,13 @@ public:
         Qore::DataBreakpointTarget); a local variable is looked up in the frame of the current thread, counted as for
         get_local_vars(); a path that reaches a member of an object anchors the watch at the member of that object
 
+        @param owner the number of the attachment of the debugger that adds the watch (see clear())
         @param check if not null, the watch is checked and not added: set to its Qore::DataBreakpointInfo hash (with
         \c id 0), and 0 is returned
 
         @return the ID of the watch, or 0 if an exception was raised (\c DATA-BREAKPOINT-ERROR)
     */
-    DLLLOCAL unsigned add(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink,
+    DLLLOCAL unsigned add(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink, uint64_t owner,
             QoreHashNode** check = nullptr);
 
     //! removes a watch; returns 0 for OK, -1 if the watch does not exist (exception raised)
@@ -130,8 +131,11 @@ public:
     //! returns the watches of the Program (a list of Qore::DataBreakpointInfo hashes)
     DLLLOCAL QoreListNode* getList(ExceptionSink* xsink) const;
 
-    //! removes every watch: when the Program leaves its debugger or is deleted
-    DLLLOCAL void clear();
+    //! removes the watches of a debugger that leaves the Program or is replaced, or every watch
+    /** @param owner the number of the attachment of the debugger to the Program; 0 for every watch, when the Program is
+        deleted
+    */
+    DLLLOCAL void clear(uint64_t owner = 0);
 
     //! compares the watches that the thread checks at a debugger event
     /** Called in the thread of \a tlpd for its Program, with no lock held: the watches of the global variables and

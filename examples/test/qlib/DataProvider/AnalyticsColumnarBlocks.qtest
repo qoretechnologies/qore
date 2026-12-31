@@ -33,6 +33,29 @@
 
 %exec-class AnalyticsColumnarBlocksTest
 
+namespace AnalyticsOverride {
+class QoreRunningStatsProcessor inherits DataProvider::QoreRunningStatsProcessor {
+    public {
+        int calls = 0;
+        list<string> order;
+    }
+    constructor(hash<auto> opts) : DataProvider::QoreRunningStatsProcessor(opts) {}
+
+    private *hash<auto> processFieldValue(string field, auto raw) {
+        ++calls;
+        return AbstractAnalyticsProcessor::processFieldValue(field, raw);
+    }
+
+    hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
+        push order, field;
+        if (order.lsize() == 3) {
+            throw "WINDOW-TEST", "stop at the first field of the second window";
+        }
+        return DataProvider::QoreRunningStatsProcessor::analyzeWindow(field, values, total_count);
+    }
+}
+}
+
 public class AnalyticsColumnarBlocksTest inherits QUnit::Test {
     public {
         #! the block shapes read by column
@@ -54,7 +77,192 @@ public class AnalyticsColumnarBlocksTest inherits QUnit::Test {
         addTestCase("a nested field path (row fallback)", \nestedFieldTest());
         addTestCase("an empty block", \emptyBlockTest());
         addTestCase("record-level processor over small blocks", \recordLevelTest());
+        addTestCase("dense random blocks and carry", \denseWindowsTest());
+        addTestCase("dense special values and gaps", \denseSpecialTest());
+        addTestCase("failure in the middle of a dense window", \histogramFailureTest());
+        addTestCase("overrides and state after an exception", \subclassTest());
         set_return_value(main());
+    }
+
+    #! Compare the unchanged HashOfLists loop with the same input in a native block. Serialization writes
+    #! every bit of a float, including signed zeros and NaNs, and preserves field and event order.
+    private compareBlocks(AbstractAnalyticsProcessor scalar, AbstractAnalyticsProcessor shaped,
+            list<hash<auto>> blocks, DataProviderShape shape, string label) {
+        foreach hash<auto> block in (blocks) {
+            auto input = shape == DataProviderShape::DataFrameBlock ? new DataFrame::DataFrame(block) : block;
+            auto lists = AbstractDataProcessor::convertShape(input, shape, DataProviderShape::HashOfLists)[0];
+            string context_label = sprintf("%s block %d", label, $#);
+            auto expected;
+            try {
+                expected = AbstractDataProcessor::convertHashListResultShape(
+                    scalar.processRecordsShape(lists, DataProviderShape::HashOfLists), shape);
+            } catch (hash<ExceptionInfo> ex) {
+                # Ordering a NaN raises. The shaped path must stop at the same value.
+                if (ex.err != "NAN-COMPARE-ERROR") {
+                    rethrow;
+                }
+                assertThrows(ex.err, \shaped.processRecordsShape(), (input, shape));
+                continue;
+            }
+            auto actual = shaped.processRecordsShape(input, shape);
+            assertEq(Serializable::serialize(toRows(expected, shape)), Serializable::serialize(toRows(actual, shape)),
+                context_label);
+            # A checkpoint between blocks must preserve counts and carry, including after a dense window.
+            if ($# == 2 && blocks.lsize() > 3) {
+                shaped = Serializable::deserialize(Serializable::serialize(shaped));
+            }
+        }
+        auto tail;
+        try {
+            tail = scalar.flushRecords();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "NAN-COMPARE-ERROR") {
+                rethrow;
+            }
+            assertThrows(ex.err, \shaped.flushRecords());
+            return;
+        }
+        assertEq(Serializable::serialize(tail ?? ()), Serializable::serialize(shaped.flushRecords() ?? ()),
+            label + " flush");
+    }
+
+    private compareAll(list<hash<auto>> blocks, int window, bool with_row = False) {
+        hash<auto> opts = {"fields": ("b", "a"), "window_size": window};
+        hash<auto> quantile = opts + {"bin_method": "quantile"};
+        foreach DataProviderShape shape in ((DataProviderShape::BufferColumns, DataProviderShape::DataFrameBlock)) {
+            foreach auto pair in ((
+                (new QoreRunningStatsProcessor(opts), new QoreRunningStatsProcessor(opts)),
+                (new QoreHistogramProcessor(opts), new QoreHistogramProcessor(opts)),
+                (new QoreHistogramProcessor(quantile), new QoreHistogramProcessor(quantile)),
+                (new QorePercentileProcessor(opts), new QorePercentileProcessor(opts)),
+                (new QoreTrendAnalysisProcessor(opts), new QoreTrendAnalysisProcessor(opts)),
+                (new QoreSeasonalityDetectionProcessor(opts), new QoreSeasonalityDetectionProcessor(opts))
+            )) {
+                if (with_row) {
+                    # A failed run crossed a full window and left a tail. Reuse must match a fresh processor.
+                    hash<auto> failed = {"a": buffer<float64>::filled(window + 3, 5.0),
+                        "b": buffer<float64>::filled(window + 3, 2.0)};
+                    pair[1].processRecordsShape(shape == DataProviderShape::DataFrameBlock
+                        ? new DataFrame::DataFrame(failed) : failed, shape);
+                    pair[1].discardPending();
+                    foreach AbstractAnalyticsProcessor proc in (pair) {
+                        proc.processRecord({"a": 0.25, "b": -1.0});
+                    }
+                }
+                compareBlocks(pair[0], pair[1], blocks, shape, sprintf("%s %d %s", pair[0].getName(), window,
+                    AbstractDataProcessor::shapeName(shape)));
+            }
+        }
+    }
+
+    denseWindowsTest() {
+        # Repeatable random block boundaries and values, including repeated quantile edges.
+        int seed = 9458;
+        list<hash<auto>> blocks;
+        for (int block = 0; block < 9; ++block) {
+            seed = (seed * 1664525 + 1013904223) % 4294967296;
+            int n = block == 0 ? 0 : seed % 173 + 1;
+            list<float> a = ();
+            list<int> b = ();
+            for (int i = 0; i < n; ++i) {
+                seed = (seed * 1664525 + 1013904223) % 4294967296;
+                push a, (seed - 2147483648) / 37.0;
+                push b, (seed % 5) - 2;
+            }
+            push blocks, {"a": new buffer<float64>(a), "b": new buffer<int64>(b)};
+        }
+        compareAll(blocks, 32, True);
+        compareAll(blocks, 101);
+        # Exercise a complete 1,000-row window without carry, then a short tail.
+        list<float> values;
+        list<int> integers;
+        for (int i = 0; i < 1007; ++i) {
+            seed = (seed * 1664525 + 1013904223) % 4294967296;
+            push values, (seed - 2147483648) / 37.0;
+            push integers, 9007199254740993 + seed;
+        }
+        compareAll(({"a": new buffer<float64>(values), "b": new buffer<int64>(integers)},), 1000);
+        compareAll(blocks, 1000);
+    }
+
+    denseSpecialTest() {
+        # Two complete nonzero constant windows, including an integer rounded on conversion.
+        int rounded = 9007199254740993;
+        compareAll(({"a": buffer<float64>::filled(200, 3.25),
+            "b": buffer<int64>::filled(200, rounded)},), 100);
+        list<float> zeros;
+        list<int> large;
+        for (int i = 0; i < 128; ++i) {
+            push zeros, i % 2 ? 0.0 : -0.0;
+            push large, (9007199254740993, 9223372036854775807, -9223372036854775807 - 1, 1)[i % 4];
+        }
+        list<float> cancellation;
+        for (int i = 0; i < 128; ++i) {
+            push cancellation, (1.0e16, 1.0, -1.0e16, 0.5)[i % 4];
+        }
+        compareAll(({"a": new buffer<float64>(cancellation), "b": new buffer<int64>(large)},), 32);
+        list<float> extremes = zeros;
+        extremes[0] = 1.0e308;
+        extremes[1] = 1.0e308;
+        list<float> special = zeros;
+        special[0] = @nan@;
+        special[2] = @inf@;
+        special[4] = -@inf@;
+        buffer<*float64> gaps = new buffer<*float64>(zeros);
+        gaps[3] = NOTHING;
+        gaps[55] = NULL;
+        compareAll((
+            {"a": new buffer<float64>(zeros), "b": new buffer<int64>(large)},
+            {"a": gaps, "b": new buffer<float64>(zeros)},
+            {"a": new buffer<float64>(zeros), "b": new buffer<int64>(large)}
+        ), 64);
+        compareAll((
+            {"a": new buffer<float64>(extremes), "b": new buffer<float64>(zeros)},
+            {"a": new buffer<float64>(zeros), "b": new buffer<float64>(special)}
+        ), 64);
+    }
+
+    #! A finite, nonzero range can round to a zero bin width. The middle field fails while the
+    #! first has finished its window and the last still needs one value. Check the next row and tail.
+    histogramFailureTest() {
+        float tiny = 1.0e-300 * 1.0e-23;
+        if (!tiny) {
+            testSkip("this platform flushes subnormal values to zero");
+        }
+        foreach int carry in ((0, 7, 31)) {
+            hash<auto> opts = {"fields": ("first", "middle", "last"), "window_size": 32};
+            QoreHistogramProcessor scalar(opts);
+            QoreHistogramProcessor shaped(opts);
+            for (int i = 0; i < carry; ++i) {
+                hash<auto> row = {"first": 0.0, "middle": 0.0, "last": 0.0};
+                scalar.processRecord(row);
+                shaped.processRecord(row);
+            }
+            buffer<float64> middle = buffer<float64>::filled(64, 0.0);
+            middle[31 - carry] = tiny;
+            hash<auto> data = {"first": buffer<float64>::filled(64, 2.0), "middle": middle,
+                "last": buffer<float64>::filled(64, 3.0)};
+            auto lists = AbstractDataProcessor::convertShape(data, DataProviderShape::BufferColumns,
+                DataProviderShape::HashOfLists)[0];
+            assertThrows("DIVISION-BY-ZERO", \scalar.processRecordsShape(), (lists, DataProviderShape::HashOfLists));
+            assertThrows("DIVISION-BY-ZERO", \shaped.processRecordsShape(), (data, DataProviderShape::BufferColumns));
+            hash<auto> next_row = {"first": 1.0, "middle": 1.0, "last": 1.0};
+            assertEq(scalar.processRecord(next_row), shaped.processRecord(next_row));
+            assertEq(scalar.flushRecords(), shaped.flushRecords());
+        }
+    }
+
+    subclassTest() {
+        AnalyticsOverride::QoreRunningStatsProcessor proc({"fields": ("b", "a"), "window_size": 32});
+        hash<auto> data = {"a": buffer<float64>::filled(128, 1.0), "b": buffer<float64>::filled(128, 2.0)};
+        assertThrows("WINDOW-TEST", \proc.processRecordsShape(), (data, DataProviderShape::BufferColumns));
+        assertEq(127, proc.calls);
+        assertEq(("b", "a", "b"), proc.order);
+        # b failed with its second window full. a has only seen the preceding 31 values.
+        list<auto> rest = proc.flushRecords();
+        assertEq(("b", "a"), map $1.field, rest);
+        assertEq((32, 31), map $1.count, rest);
+        assertEq((64.0, 31.0), map $1.sum, rest);
     }
 
     #! the reported case: window 3 over [1,2] then [3,4] gives one event (1, 2, 3) and the carry (4)

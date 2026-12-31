@@ -954,6 +954,11 @@ class GraphQLDataProviderTest inherits QUnit::Test {
         assertEq('@"unit\.price" == 1', DataProviderGraphQLSchema::filterFieldToDpql("unit.price", {"eq": 1}));
         assertEq(True, AbstractDataProvider::evalGenericExpression({"unit.price": 1},
             DataProvider::parseDpqlExpression(DataProviderGraphQLSchema::filterFieldToDpql("unit.price", {"eq": 1}))));
+        # string values use the shared DPQL escaper (control escapes \n, \r, \t as well as \ and ")
+        assertEq('"a\nb\rc\td\"e\\f"', DataProviderGraphQLSchema::renderDpqlValue("a\nb\rc\td\"e\\f"));
+        assertEq("a\nb\rc\td\"e\\f",
+            DataProvider::parseDpqlExpression(
+                DataProviderGraphQLSchema::filterFieldToDpql("x\ny", {"eq": "a\nb\rc\td\"e\\f"})).args[1]);
 
         # field-name round-tripping: an arg whose GraphQL name was sanitized maps back to the
         # provider's native field name when creating a record

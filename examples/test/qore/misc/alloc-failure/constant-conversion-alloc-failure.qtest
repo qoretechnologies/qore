@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in children with explicit modes and qcc
+
+# The load of a compiled module raises MEMORY-ALLOCATION-ERROR if memory is missing for the value of a constant or
+# for the default value of a hashdecl member (qore#10028), and with enough memory the value has its declared type.
+# The compiler converts the values before it writes them, so this test does not cover the checks that are a safeguard
+# for a value that arrives without its type (clearKeptValueError() in lib/QoreAOTBinary.cpp).  Values of namespace
+# and class constants that qcc stored in the module or that a call makes, a constant that refers to another one, and
+# a default value of a hashdecl member.  The allocations fail with dbg_fail_allocation() (debug builds; the test is
+# skipped in a release build).  The program that loads the modules runs in every execution mode, with and without
+# --enable-debug
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%exec-class ConstantConversionAllocFailureTest
+
+class ConstantConversionAllocFailureTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string prefix = "ulimit -c 0; LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        string worker = get_script_dir() + "/constant-conversion-alloc-failure-child.q";
+        TmpDir tmp("constant-conversion-alloc-failure-");
+
+        #! The number of values
+        const Size = 3000;
+
+        #! The declaration in each module; LIST is a list of strings, and CALL a call that returns one
+        const Modules = {
+            "Literal": "public const list<softint> Value10028 = LIST;",
+            "NestedLiteral": "public const hash<string, list<softint>> Value10028 = {\"a\": LIST};",
+            "Call": "public const list<softint> Value10028 = CALL;",
+            "Reference": "public const Base10028 = LIST;\npublic const hash<auto> Value10028 = {\"a\": Base10028, "
+                "\"b\": 1};",
+            "UntypedReference": "public const list<softint> Base10028 = LIST;\n"
+                "public const Value10028 = {\"a\": Base10028};",
+            "UntypedCall": "public list<softint> sub f10028() { list<softint> l = CALL; return l; }\n"
+                "public const Value10028 = {\"a\": f10028()};",
+            "ClassLiteral": "public class C10028 { public { const list<softint> Value = LIST; } }",
+            "ClassCall": "public class C10028 { public { const list<softint> Value = CALL; } }",
+            "ClassReference": "public class C10028 { public { const Base = LIST; "
+                "const hash<string, list<softint>> Value = {\"a\": Base}; } }",
+            "HashDeclMember": "public hashdecl H10028 { list<softint> value = LIST; }",
+        };
+
+        #! The type and the type of the elements of each value
+        const Types = {
+            "Literal": ("list<softint>", "integer"),
+            "NestedLiteral": ("hash<string, list<softint>>", "integer"),
+            "Call": ("list<softint>", "integer"),
+            "Reference": ("hash<auto>", "string"),
+            "UntypedReference": ("hash<string, list<softint>>", "integer"),
+            "UntypedCall": ("hash<string, list<softint>>", "integer"),
+            "ClassLiteral": ("list<softint>", "integer"),
+            "ClassCall": ("list<softint>", "integer"),
+            "ClassReference": ("hash<string, list<softint>>", "integer"),
+            "HashDeclMember": ("list<softint>", "integer"),
+        };
+    }
+
+    constructor() : QUnit::Test("ConstantConversionAllocFailure", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("a value of a compiled module that cannot be converted: " + mode,
+                sub () { checkMode(execution_mode); });
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            map makeModule($1.key, $1.value), Modules.pairIterator();
+        }
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes allocations fail only in a debug build");
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> run(string command) {
+        hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(command, False);
+        assertEq(0, result.rc, command + "\n" + result.out);
+        return result;
+    }
+
+    private makeModule(string name, string declaration) {
+        string list_text = "(" + (foldl $1 + ", " + $2, (map sprintf("\"%d\"", $1), xrange(0, Size))) + ")";
+        string call_text = sprintf("split(\",\", strmul(\"1,\", %d) + \"1\")", Size - 1);
+        string path = tmp.path + "/" + name;
+        File f();
+        f.open2(path + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern\nmodule %s {\n    version = \"1.0\";\n    desc = \"d\";\n    author = \"a\";\n"
+            "    url = \"u\";\n    license = \"MIT\";\n}\n", name)
+            + replace(replace(declaration, "LIST", list_text), "CALL", call_text) + "\n");
+        f.close();
+        hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(prefix
+            + quote(TestInterpreter::require_qcc_compiler()) + " -m -O1 -o " + quote(path + ".qmod") + " "
+            + quote(path + ".qm"), False);
+        if (result.rc) {
+            throw "COMPILE-ERROR", result.out;
+        }
+        # with the source beside it, a compiled module whose load fails is replaced by its source
+        unlink(path + ".qm");
+    }
+
+    private checkMode(string mode) {
+        string expected = foldl $1 + $2, (map sprintf("%s: %s, %d %s values, every allocation fails cleanly\n",
+            $1, Types{$1}[0], Size, Types{$1}[1]), keys Modules);
+        string names = foldl $1 + " " + $2, keys Modules;
+        foreach bool debug in (False, True) {
+            hash<ExecModeHarness::ModeRunResult> result = run(prefix + quote(qore_bin)
+                + (debug ? " -b --enable-debug " : " -b ") + "--exec-mode=" + mode + " " + quote(worker) + " "
+                + quote(tmp.path) + " " + names);
+            if (result.mode) {
+                ExecModeHarness::check_native(result);
+            }
+            # a debug build also logs the errors of the load on stderr
+            assertEq(expected, result.stdout, sprintf("%s debug=%y", mode, debug));
+        }
+    }
+}

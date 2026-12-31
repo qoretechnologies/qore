@@ -1,0 +1,20 @@
+# Public methods of DataProviderTypeCache that DataProviderTypeReadView does NOT override itself, each with a reason
+# (see test_tenant_type_view_overrides.py).  Format: <method> <category> <reason>.  Categories:
+#   delegates   the method is not overridden but calls an overridden method, so it answers from the visible types
+#   not-a-read  the method is not a type read (a constructor/destructor/copy special method)
+# A method the view overrides must NOT appear here (the checker fails on a stale allowance), and every entry must be
+# a public method of the base (the checker fails on a name that is not).  qore#10127.
+
+# single-type reads by path: delegate to getTypeImpl(), which the view overrides (live, O(1), builtin_only forward)
+getType                    delegates getTypeImpl() is overridden; getType() calls getTypeImpl(path, False)
+getTypeEx                  delegates getTypeImpl() is overridden; getTypeEx() calls getTypeImpl(path, True)
+
+# the throwing "...Ex" forms call the nullable non-Ex form, which the view overrides (visible-tree answer, then throw)
+lookupTypeFromPathEx       delegates lookupTypeFromPath() is overridden; the Ex form calls it then throws if absent
+lookupTypeEntryFromPathEx  delegates lookupTypeEntryFromPath() is overridden; the Ex form calls it then throws
+lookupTypeFromIdEx         delegates lookupTypeFromId() is overridden; the Ex form calls it then throws if absent
+lookupTypeEntryFromIdEx    delegates lookupTypeEntryFromId() is overridden; the Ex form calls it then throws
+
+# special methods, not type reads
+copy                       not-a-read copy special method; the forwarding members (proc, tenant) are copied with the object, the inherited base copy adjusts only the unused base members, and the copy still forwards
+destructor                 not-a-read destructor special method; holds no resource of its own to release

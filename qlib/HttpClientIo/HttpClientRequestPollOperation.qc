@@ -610,6 +610,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 throw "HTTPCLIENT-STATE-ERROR", sprintf("operation %y was already started", opts.goal);
             }
             starter = HttpClientOwnerIdentity::getStarter(maker, self);
+            if (starter) {
+                starter.decideOrigin(mgr, url);
+            }
             promise = new Promise();
             f = promise.getFuture();
         }

@@ -25,6 +25,8 @@
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
 #! describes a data type based on a hash
+/** @note The %Qore type is an untyped soft list in the same cases as in @ref DataProvider::ListDataType "ListDataType"
+*/
 public class SoftListDataType inherits ListDataType {
     #! creates the object
     constructor(hash<QoreTypeInfo> info, Type element_type = AutoType) : ListDataType(info, element_type) {
@@ -37,7 +39,7 @@ public class SoftListDataType inherits ListDataType {
     #! creates the object
     constructor(AbstractDataProviderType element_type, bool or_nothing = False, *hash<auto> options, *hash<auto> tags,
             *list<auto> default_value, *hash<NameDescInfo> attr)
-            : ListDataType(sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()),
+            : ListDataType(attr.name ?? sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()),
             SoftListDataType::getQoreType(element_type, or_nothing), element_type,
             or_nothing, options, tags, default_value, attr) {
     }
@@ -45,7 +47,7 @@ public class SoftListDataType inherits ListDataType {
     #! creates the object
     constructor(Type element_type, bool or_nothing = False, *hash<auto> options, *hash<auto> tags,
             *list<auto> default_value, *hash<NameDescInfo> attr)
-            : ListDataType(sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()),
+            : ListDataType(attr.name ?? sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()),
             SoftListDataType::getQoreType(element_type, or_nothing), Priv::get_data_type(element_type),
             or_nothing, options, tags, default_value, attr) {
     }
@@ -200,7 +202,8 @@ public class SoftListDataType inherits ListDataType {
 
     #! Returns the underlying %Qore type for this type
     private Type getQoreType(Type element_type, bool or_nothing) {
-        return new Type(sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()));
+        return Priv::get_list_type(sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()),
+            element_type, or_nothing ? SoftAutoListOrNothingType : SoftAutoListType);
     }
 
     #! Returns the underlying %Qore type for this type

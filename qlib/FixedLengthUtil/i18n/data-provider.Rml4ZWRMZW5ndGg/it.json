@@ -51,18 +51,6 @@
           "source": "The fixed-length record specification hash",
           "message": "L'hash di specifica del record a lunghezza fissa"
         },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input stream",
-          "message": "Flusso di input"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
-          "source": "An input stream object for fixed-length data",
-          "message": "Un oggetto flusso di input per i dati a lunghezza fissa"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.desc": {
-          "source": "The input stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "Il flusso di input per i dati a lunghezza fissa; si esclude a vicenda con \"path\""
-        },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",
           "message": "Formato data"
@@ -206,18 +194,6 @@
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.desc": {
           "source": "The fixed-length record specification hash",
           "message": "L'hash di specifica del record a lunghezza fissa"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output stream",
-          "message": "Flusso di output"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
-          "source": "An output stream object for the fixed-length data",
-          "message": "Un oggetto flusso di output per i dati a lunghezza fissa"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.desc": {
-          "source": "an output stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "un flusso di output per i dati a lunghezza fissa; si esclude a vicenda con \"path\""
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",

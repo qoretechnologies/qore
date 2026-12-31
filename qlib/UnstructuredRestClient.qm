@@ -38,7 +38,7 @@
 %requires Logger >= 1.12
 
 module UnstructuredRestClient {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -198,6 +198,9 @@ printf("%y\n", result.extracted_data[0].data);
     variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
+
+    @subsection UnstructuredRestClientv1_11 UnstructuredRestClient v1.11
+    - deserialized connections: a transient member keeps its default when the serialized data have a value for it
 
     @subsection UnstructuredRestClientv1_9 UnstructuredRestClient v1.9
     - diagnostic URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
@@ -1909,9 +1912,10 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         setTransformProof();
     }
 
-    #! Assigns the members of the class after deserialization: the deserializing code is the connection's creator
+    #! Sets the members of the class after deserialization: the deserializing code is the connection's creator
+    /** Nothing is taken from \a members: the only member that the class declares is transient
+    */
     private:internal deserializeMembers(hash<auto> members) {
-        self += members;
         setTransformProof();
     }
 

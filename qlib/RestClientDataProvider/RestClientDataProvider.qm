@@ -30,10 +30,10 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.7
-%requires(reexport) RestClient >= 2.30
-%requires(reexport) RestClientIo >= 1.15
+%requires(reexport) RestClient >= 2.57
+%requires(reexport) RestClientIo >= 1.43
 %requires FileLocationHandler
 %requires RestSchemaValidator >= 2.14
 %requires Swagger >= 2.9
@@ -50,7 +50,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -317,6 +317,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_16 RestClientDataProvider v2.16
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
 
     @subsection restclientdataprovider_v2_15 RestClientDataProvider v2.15
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via

@@ -1,0 +1,244 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PollingMonitorStopFixture.qm defines a polling connection monitor with a long ping repeat interval, and a probe
+# of the application that the tasks of a thread pool run for, for PollingConnectionMonitorSandboxedStop.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ConnectionProvider >= 3.1
+%requires PollingMonitorPoolSubmitter
+
+module PollingMonitorStopFixture {
+    version = "1.0";
+    desc = "polling connection monitor fixture";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Poll operation of a ping that succeeds at once
+class StopFixtureInstantOk inherits AbstractPollOperation {
+    private {
+        bool done = False;
+    }
+
+    string getGoal() {
+        return "ping";
+    }
+
+    string getState() {
+        return done ? "done" : "init";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        return NOTHING;
+    }
+}
+
+#! A connection that supports the polling API and that pings successfully
+public class StopFixtureConnection inherits AbstractConnection {
+    constructor(string name) : AbstractConnection({"name": name, "desc": "test", "url": "stoptest://host.invalid",
+            "opts": {}}, {"monitor": True}) {
+    }
+
+    string getType() {
+        return "stoptest";
+    }
+
+    bool supportsPollingApi() {
+        return True;
+    }
+
+    AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        return new StopFixtureInstantOk();
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return <ConnectionSchemeInfo>{
+            "display_name": "Stop Test",
+            "short_desc": "Test connection for qore#9225",
+            "desc": "Test connection for qore#9225",
+            "cls": Class::forName("StopFixtureConnection"),
+            "schemes": {"stoptest": True},
+        };
+    }
+
+    private:internal int getConnectionDomainsImpl() {
+        return 0;
+    }
+}
+
+#! A monitor with a ping repeat interval of one hour, which tells when it has scheduled a ping
+/** Code that is sandboxed cannot change the ping repeat interval of a monitor, which it can only create from a class
+    that trusted code declares, as this one is; the test waits for the scheduling of the next ping, so that the stop
+    always has a pending poll to cancel (no sleeps, no polling)
+*/
+public class StopFixtureMonitor inherits PollingConnectionMonitor {
+    private {
+        Queue scheduled();
+        *int last_timer;
+    }
+
+    #! @param repeat the ping repeat interval; one hour by default
+    constructor(*date repeat) : PollingConnectionMonitor() {
+        ping_timeout = 5s;
+        ping_repeat = repeat ?? 1h;
+    }
+
+    #! waits until the first ping has scheduled the next one, one ping repeat away
+    waitForNextPing() {
+        # at most the first poll (delay 0) and the next one
+        for (int i = 0; i < 3; ++i) {
+            date delay = scheduled.get(10s);
+            if (delay.durationMicroseconds() > ping_repeat.durationMicroseconds() / 2) {
+                return;
+            }
+        }
+        throw "NO-NEXT-PING", "no poll was scheduled one ping repeat away";
+    }
+
+    #! returns the ID of the timer of the poll that was scheduled last, which stop() cancels if it is pending
+    *int getLastTimer() {
+        return last_timer;
+    }
+
+    private scheduleNextPing(string name, date delay) {
+        PollingConnectionMonitor::scheduleNextPing(name, delay);
+        last_timer = cache{name} ? cache{name}.timer_id : NOTHING;
+        scheduled.push(delay);
+    }
+}
+
+#! Submits tasks that add a timer to a thread pool, from the code of a timer or directly (qore#9225)
+/** The timer that a task adds belongs to the application that the task runs for: the code of the caller's
+    application can cancel it only if the task runs for it.  The task is submitted through the code of another module,
+    as the ping task of a PollingConnectionMonitor is (through AsyncSocketIo::AsyncSocketIoController::submitTask()):
+    module code that another module calls in the code of a timer records no application of its own, so the task has
+    only the application of the timer's code to run for
+*/
+public class CallbackPoolProbe {
+    private {
+        ThreadPool pool;
+        Queue results();
+        #! Capability raised by this module itself to test module-initiated elevation (qore#9225)
+        *code module_elevated_timer;
+    }
+
+    #! @param pool the pool that runs the tasks
+    constructor(ThreadPool pool) {
+        self.pool = pool;
+        if (!SandboxManager::isGoverned()) {
+            module_elevated_timer = SandboxManager::createSystemPolicyCall(hash<auto> sub () {
+                return {"tid": gettid(), "timer_id": AsyncIoController::addTimerDelay(1h, sub () {})};
+            });
+        }
+    }
+
+    #! Submits the task from the code of a timer that this call adds, and returns the task's result
+    /** @param path a file that the task opens, if given
+        @param raise if @ref True, the task raises an exception after it has given its result
+    */
+    hash<auto> submitFromTimer(*string path, bool raise = False) {
+        AsyncIoController::addTimerDelay(0, sub () { submitTask(path, raise); });
+        return getResult();
+    }
+
+    #! Calls the code in the code of a timer that this call adds, and returns what the code returns
+    /** @param cb code that submits a task of this object and returns its result, such as the code of another
+        application that calls submitDirect()
+    */
+    hash<auto> submitFromTimerVia(code cb) {
+        # a queue of its own: the code waits for the task's result on the other queue in the timer's code
+        Queue via_results();
+        AsyncIoController::addTimerDelay(0, sub () {
+            try {
+                via_results.push(cb());
+            } catch (hash<ExceptionInfo> ex) {
+                via_results.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+        return getResult(via_results);
+    }
+
+    #! Runs module-initiated elevation directly inside a tenant's timer callback (where the module call recorded
+    #! the workspace's application in runtime_po_state)
+    hash<auto> submitFromTimerModuleElevated() {
+        Queue via_results();
+        AsyncIoController::addTimerDelay(0, sub () {
+            try {
+                via_results.push(module_elevated_timer());
+            } catch (hash<ExceptionInfo> ex) {
+                via_results.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+        return getResult(via_results);
+    }
+
+    #! Returns a module timer callback that runs module-initiated elevation directly (for when the workspace adds the
+    #! timer itself, so only aio_callback_app_set records the workspace with no module-call app in runtime_po_state)
+    code getModuleElevatedTimerCb(Queue q) {
+        return sub () {
+            try {
+                q.push(module_elevated_timer());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        };
+    }
+
+    #! Submits the task directly, and returns its result
+    /** @param path a file that the task opens, if given
+    */
+    hash<auto> submitDirect(*string path) {
+        submitTask(path, False);
+        return getResult();
+    }
+
+    #! Cancels the timer, as the caller
+    bool cancelTimer(int timer_id) {
+        return AsyncIoController::cancelTimer(timer_id);
+    }
+
+    private hash<auto> getResult(*Queue queue) {
+        auto rv = (queue ?? results).get(10s);
+        if (rv.typeCode() == NT_STRING) {
+            throw "PROBE-ERROR", rv;
+        }
+        return rv;
+    }
+
+    #! The task gives its thread ID, the outcome of the file's opening and the ID of the timer that it adds
+    private submitTask(*string path, bool raise) {
+        try {
+            PollingMonitorPoolSubmitter::submit(pool, sub () {
+                hash<auto> rv = {};
+                rv.tid = gettid();
+                if (path) {
+                    try {
+                        ReadOnlyFile f(path);
+                        rv.file = "opened";
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv.file_err = ex.err;
+                    }
+                }
+                rv.timer_id = AsyncIoController::addTimerDelay(1h, sub () {});
+                results.push(rv);
+                if (raise) {
+                    throw "PROBE-TASK-ERROR", "the task raises an exception after its result";
+                }
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+}

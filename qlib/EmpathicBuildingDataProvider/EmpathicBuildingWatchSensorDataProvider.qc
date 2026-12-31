@@ -67,6 +67,9 @@ public class EmpathicBuildingWatchSensorDataProvider inherits EmpathicBuildingDa
 
         #! Last event data for change detection
         hash<auto> last_event;
+
+        #! Generation of the account for which @ref last_event was recorded (owned by the polling thread)
+        int last_event_generation = 0;
     }
 
     #! Create the object from the REST connection
@@ -114,8 +117,18 @@ public class EmpathicBuildingWatchSensorDataProvider inherits EmpathicBuildingDa
         return WSO_UNORDERED;
     }
 
+    #! Opts in to in-place connection client replacement; @ref last_event is kept unless the account changes
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
     private pollOnce() {
-        hash<auto> event = getEvent();
+        hash<auto> snap = snapshotRestClient();
+        if (snap.gen != last_event_generation) {
+            remove last_event;
+            last_event_generation = snap.gen;
+        }
+        hash<auto> event = getEvent(snap.rest);
         if (event != last_event) {
             notifyObservers(EVENT_EB_SENSOR, event);
             last_event = event;
@@ -150,9 +163,9 @@ public class EmpathicBuildingWatchSensorDataProvider inherits EmpathicBuildingDa
     }
 
     #! Returns event data
-    private hash<auto> getEvent() {
+    private hash<auto> getEvent(*RestClientIo::RestClientIo client) {
         hash<auto> event = doRestCommand("GET", "v1/organizations/" + org.id + "/locations/" + loc.id
-            + "/sensors/" + sensor.id, NOTHING).body;
+            + "/sensors/" + sensor.id, NOTHING, client).body;
         return EmpathicBuildingSensorDataProvider::getSensorData(event);
     }
 

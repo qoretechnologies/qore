@@ -886,7 +886,7 @@ class CdsRestDataProviderTest inherits QUnit::Test {
             hash<DataProviderExpressionInfo> exp = ODataExpressions{ODATA_OP_NULL}.exp;
             assertEq(DET_Operator, exp.type);
             assertEq("null", exp.name);
-            assertEq("null", exp.symbol);
+            assertEq("is_null", exp.symbol);
             assertTrue(exp.groups[0] == "Comparison");
             assertEq(1, exp.args.size());
             assertEq(1, exp.arg_info.size());

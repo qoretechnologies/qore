@@ -4329,6 +4329,59 @@ class SourceOrderEngine {
         return artifactCurrent(context_path, context_info, target, bootstrap_stamp);
     }
 
+    #! Binds a metadata refresh to the sources and contracts the planner saw.
+    # The batch receipt covers all sources. A concurrent edit can also change
+    # the graph outside the selected set, even if its digest file has not moved.
+    string refreshState(hash<SourceOrderComponents> components,
+            hash<SourceOrderContext> context_info, list<int> selected, bool verify) {
+        list<string> sources = ();
+        for (int i = 0; i < context_info.inputs.size(); ++i) {
+            string content = memberContentDigest(context_info, i);
+            if (verify && fileDigest(context_info.inputs[i]) != content) {
+                return "";
+            }
+            push sources, content;
+        }
+        list<string> tokens = ();
+        foreach int component in (selected) {
+            foreach int member in (components.members[component]) {
+                if (!is_file(context_info.outputs[member] + ".stamp")) {
+                    return "";
+                }
+            }
+            push tokens, componentGeneration(components, context_info, component).token;
+        }
+        # qcc checks the contents against its receipt. Detect a replacement
+        # after that check too, including a replacement with a restored mtime.
+        foreach string path in (groupExternalInputs(context_info)) {
+            hash<StatInfo> info = hstat(path);
+            push tokens, make_json((path, info.dev, info.inode, info.size,
+                get_duration_microseconds(info.ctime - 1970-01-01Z)));
+        }
+        return digest("sha256", make_json((sources, sort(tokens)))).toHex();
+    }
+
+    #! A refresh may cross the bootstrap marker only. Check every other
+    # currency condition against the original stamps, including external inputs.
+    bool refreshedPeers(hash<SourceOrderContext> context_info, string context_path,
+            hash<SourceOrderComponents> components, list<int> selected, string bootstrap) {
+        *hash<string, bool> covered;
+        date marker = hstat(bootstrap).mtime;
+        foreach int component in (selected) {
+            if (!generationCurrentImpl(context_info, context_path, components,
+                    component, NOTHING, \covered, True, contextGenerationTime(context_path))) {
+                return False;
+            }
+            foreach int member in (components.members[component]) {
+                string stamp = context_info.outputs[member] + ".stamp";
+                if (hstat(stamp).mtime < marker) {
+                    printf("%s\n", stamp);
+                }
+            }
+        }
+        return True;
+    }
+
     #! Records the members and provider inputs of the completed currency pass.
     /** Ordering edges do not include every baked body. If a body provider is
         outside this context the ordinary verifier remains the authority. */
@@ -4935,6 +4988,14 @@ int sub main() {
                     list<int> stale = engine.staleGenerations(context_info,
                         context_path, components, batch_bootstrap_stamp,
                         component_command == "stale");
+                    if (stale && component_command == "source-stale" && ENV.QORE_QCC_REFRESH_STATE) {
+                        try {
+                            atomicWriteIfChanged(ENV.QORE_QCC_REFRESH_STATE,
+                                engine.refreshState(components, context_info, stale, False));
+                        } catch (hash<ExceptionInfo> ignored) {
+                            # An incomplete tree still has the ordinary build path.
+                        }
+                    }
                     if (!stale && component_command == "source-stale" && ENV.QORE_QCC_PLAN_ROWS) {
                         try {
                             engine.writeCurrentRows(ENV.QORE_QCC_PLAN_ROWS, components, context_info);
@@ -5051,6 +5112,13 @@ int sub main() {
                 }
                 return 0;
             }
+            if (ENV.QORE_QCC_REFRESH_PLAN && engine.refreshState(components,
+                    context_info, selected, True) != ReadOnlyFile::readTextFile(
+                        ENV.QORE_QCC_REFRESH_PLAN + ".refresh")) {
+                stderr.printf("%s: a source, contract, dependency or success stamp changed during "
+                    "metadata refresh, build again\n", get_script_name());
+                return 75;
+            }
             foreach int resolved in (selected) {
                 string result = engine.publishGeneration(context_info,
                     context_path, components, resolved, NOTHING);
@@ -5060,6 +5128,10 @@ int sub main() {
                         result);
                     return result == "moved" ? 75 : 1;
                 }
+            }
+            if (ENV.QORE_QCC_REFRESH_PLAN && !engine.refreshedPeers(context_info,
+                    context_path, components, selected, batch_bootstrap_stamp)) {
+                return 76;
             }
             return 0;
         }

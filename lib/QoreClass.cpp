@@ -4947,27 +4947,49 @@ private:
     bool resume_module_own_access = false;
 };
 
-void QoreMemberInitProgramDeleter::operator()(QoreImplicitConstructorProgramHelper* h) const {
-    delete h;
+static_assert(sizeof(QoreImplicitConstructorProgramHelper) <= QoreMemberInitProgramHolder::StorageSize,
+    "QoreMemberInitProgramHolder::StorageSize is too small for QoreImplicitConstructorProgramHelper");
+static_assert(alignof(QoreImplicitConstructorProgramHelper) <= QoreMemberInitProgramHolder::StorageAlign,
+    "QoreMemberInitProgramHolder::StorageAlign is too small for QoreImplicitConstructorProgramHelper");
+
+void QoreMemberInitProgramHolder::destroy() {
+    assert(active);
+    active = false;
+    reinterpret_cast<QoreImplicitConstructorProgramHelper*>(storage)->~QoreImplicitConstructorProgramHelper();
+}
+
+int qore_enter_program_for_member_init_checked(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+        ExceptionSink* xsink) {
+    assert(pgm);
+    assert(xsink);
+    h.reset();
+    RuntimeConfig& rc = rc_get_tls_ref();
+    new (h.storage) QoreImplicitConstructorProgramHelper(pgm, rc, xsink);
+    h.active = true;
+    return *xsink ? -1 : 0;
 }
 
 int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm, ExceptionSink* xsink) {
     assert(pgm);
     assert(xsink);
+    h.reset();
     RuntimeConfig& rc = rc_get_tls_ref();
     if (runtime_get_program_with_current_options(rc) == pgm) {
         return 0;
     }
-    h.reset(new QoreImplicitConstructorProgramHelper(pgm, rc, xsink));
+    new (h.storage) QoreImplicitConstructorProgramHelper(pgm, rc, xsink);
+    h.active = true;
     return *xsink ? -1 : 0;
 }
 
 int qore_class_private::enterProgramForMemberInit(QoreMemberInitProgramHolder& h, ExceptionSink* xsink) const {
+    h.reset();
     RuntimeConfig& rc = rc_get_tls_ref();
     if (QoreImplicitConstructorProgramHelper::inProgram(*cls, rc)) {
         return 0;
     }
-    h.reset(new QoreImplicitConstructorProgramHelper(*cls, rc, xsink));
+    new (h.storage) QoreImplicitConstructorProgramHelper(*cls, rc, xsink);
+    h.active = true;
     return *xsink ? -1 : 0;
 }
 
@@ -20951,12 +20973,29 @@ void CopyMethodFunction::evalCopyImpl(LexicalSemanticPolicy policy, const QoreCl
     else COPYMV_const(variant)->evalCopy(thisclass, self, old, ceh, scl, xsink);
 }
 
+#ifdef DEBUG
+//! the name of the builtin class whose destructor is refused next in the thread, or empty
+static constinit thread_local char dbg_refused_destructor[64] = {};
+
+void qore_dbg_refuse_destructor(const char* cname) {
+    snprintf(dbg_refused_destructor, sizeof dbg_refused_destructor, "%s", cname);
+}
+#endif
+
 void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreObject* self, RuntimeConfig& rc,
         ExceptionSink* xsink) const {
     assert(vlist.singular());
 
     const AbstractQoreFunctionVariant* variant = first();
     qore_call_t ct = variant->getCallType();
+#ifdef DEBUG
+    // as a refusal of the call below, which no test can make otherwise
+    if (dbg_refused_destructor[0] && ct == CT_BUILTIN && !strcmp(dbg_refused_destructor, thisclass.getName())) {
+        dbg_refused_destructor[0] = '\0';
+        xsink->raiseException("DBG-DESTRUCTOR-REFUSED", "the call of the destructor is refused");
+        return;
+    }
+#endif
 
     // setup call, save runtime position
     //printd(5, "DestructorMethodFunction::evalDestructor() %s::%s() o: %p, v: %d, ct: %d\n", getClassName(),

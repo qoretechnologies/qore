@@ -2208,7 +2208,9 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         has taken the reset, unless the calling thread runs a \c continuePoll() for the controller.
 
         A cancellation of the calling thread does not stop this method: it is often called when an exception, such as
-        \c THREAD-CANCELLED, ends the use of the stream, and the peer must get the reset then as well (qore#9738)
+        \c THREAD-CANCELLED, ends the use of the stream, and the peer must get the reset then as well (qore#9738).
+        Outside a step, the call waits until the I/O thread has taken the reset of an HTTP/2 or HTTP/3 stream, also
+        past the time limit of code that a sandbox governs; this does not depend on the server
     */
     cancel() {
         defer_thread_cancel(sub () {

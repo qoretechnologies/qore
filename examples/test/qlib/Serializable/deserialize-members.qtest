@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires FsUtil
+%requires Util
+
+%exec-class DeserializeMembersTest
+
+#! The classes in qlib that have a method for serialized members, with the transient members that the method can set
+/** A \c deserializeMembers() method decides alone which members a class takes from serialized data.  It must not take a
+    transient member, which the serializer never writes: neither one of its own nor an inherited one.  This test lists
+    the classes and fails when one is added or removed, or when a class gets or loses a transient member: then the
+    method needs a look, before \c deserialize-members.txt is changed.
+
+    A member that is \c private:internal in a base class is not listed, as the method of a derived class cannot set it;
+    it appears in the list if its access changes.  The library ignores transient members in the data of a class
+    without a \c deserializeMembers() method.
+
+    The test only looks at the declarations; it serializes nothing.  It covers only the modules in \c qlib.
+
+    Run the test with \c QORE_DESERIALIZE_MEMBERS_UPDATE=1 to rewrite the list from the classes.
+
+    The sources are read from \c qlib, or from the directory that is given as the last argument; the modules are loaded
+    from the module path.
+*/
+public class DeserializeMembersTest inherits QUnit::Test {
+    public {
+        #! the list
+        const ListFile = "deserialize-members.txt";
+
+        #! the header of the list
+        const ListHeader = "# The classes in qlib with a deserializeMembers() or serializeMembers() method, which
+# of them they have, and the transient members of their hierarchy that are not private:internal in a base class, one
+# class per line; checked by deserialize-members.qtest.
+# Each deserializeMembers() method was checked: it keeps no value for one of these members from the data of its class.
+# The library ignores them in the data of a class without such a method.
+";
+    }
+
+    constructor() : QUnit::Test("DeserializeMembers", "1.0") {
+        addTestCase("the classes and their transient members are the listed ones", \listTest());
+        set_return_value(main());
+    }
+
+    #! Returns the number of these methods that each module declares in its sources
+    static hash<string, int> getModules(string dir) {
+        hash<string, int> rv = {};
+        foreach string path in (glob(dir + "/*.qm") + glob(dir + "/*/*.qm") + glob(dir + "/*/*.qc")) {
+            int count = (select ReadOnlyFile::readTextFile(path).split("\n"),
+                $1 =~ /^\s*((private|public)(:\w+)?\s+)?([\w<>*:,]+\s+)*(de)?serializeMembers\([^)]/).size();
+            if (count) {
+                string name = path.substr(dir.size() + 1);
+                name =~ s/(\/.*|\.qm)$//;
+                rv{name} = (rv{name} ?? 0) + count;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the classes of the namespace and of all namespaces in it
+    static list<Class> getClasses(Namespace ns) {
+        list<Class> rv = ns.getClasses();
+        map rv += DeserializeMembersTest::getClasses($1), ns.getNamespaces();
+        return rv;
+    }
+
+    listTest() {
+        string dir = (ARGV && ARGV.last() !~ /^-/) ? ARGV.last() : get_script_dir() + "/../../../../qlib";
+        hash<string, int> modules = DeserializeMembersTest::getModules(dir);
+        map load_module($1), keys modules;
+
+        hash<string, string> lines = {};
+        int count = 0;
+        foreach Class cls in (DeserializeMembersTest::getClasses(Namespace::forName("::"))) {
+            # Serializable itself declares both methods, to document them
+            if (cls.getPathName() =~ /^(::)?Qore::Serializable$/) {
+                continue;
+            }
+            list<string> methods = select (map $1.getName(), cls.getNormalMethods()),
+                $1 == "deserializeMembers" || $1 == "serializeMembers";
+            if (!methods) {
+                continue;
+            }
+            count += methods.size();
+            hash<string, bool> names = {};
+            foreach Class c in (cls.getClassHierarchy()) {
+                map names{$1.getName()} = True, c.getMembers(), $1.isTransient()
+                    && (c.getPathName() == cls.getPathName() || $1.getAccessModifierString() != "private:internal");
+            }
+            lines{cls.getPathName()} = (foldl $1 + " " + $2, (cls.getPathName(),
+                "(" + (foldl $1 + ", " + $2, sort(methods)) + "):") + sort(keys names));
+        }
+        list<string> current = sort(lines.values());
+        # each method in the sources was found, so no class is missing
+        assertEq((foldl $1 + $2, modules.values()), count, "a loaded class for each method in the sources");
+
+        string path = get_script_dir() + "/" + ListFile;
+        if (ENV.QORE_DESERIALIZE_MEMBERS_UPDATE) {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(ListHeader + (foldl $1 + $2, (map $1 + "\n", current)));
+            testSkip("the list was rewritten: " + path);
+        }
+        list<string> listed = select ReadOnlyFile::readTextFile(path).split("\n"), $1 && $1 !~ /^#/;
+        assertEq(listed, current, "check the deserializeMembers() method of each class that is new or has another "
+            "transient member, then change " + ListFile);
+    }
+}

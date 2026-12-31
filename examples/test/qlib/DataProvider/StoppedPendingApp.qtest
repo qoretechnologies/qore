@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires ./LazyAppActionsHooks.qm
+
+%exec-class StoppedPendingAppTest
+
+#! The module of a deferred app whose initialization was stopped stays undecided until the app is initialized
+public class StoppedPendingAppTest inherits QUnit::Test {
+    private {
+        #! the module that the apps belong to: it has a class, and registers nothing itself
+        const ModuleName = "LazyAppActionsHooks";
+
+        #! the bound of every wait
+        const WaitLimit = 60s;
+    }
+
+    constructor() : Test("deferred app whose initialization was stopped", "1.0") {
+        addTestCase("a stopped initialization", \stoppedTest(), False);
+        addTestCase("a stopped initialization of an app that was removed meanwhile", \stoppedTest(), True);
+        set_return_value(main());
+    }
+
+    stoppedTest(bool removed) {
+        hash<DataProviderAppInfo> app = <DataProviderAppInfo>{
+            "name": "QoreTestStopped" + (removed ? "Removed" : "Pending"),
+            "display_name": "Deferred app",
+            "short_desc": "deferred app",
+            "desc": "deferred app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "test",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+            "external_io": True,
+        };
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            if (++runs == 1) {
+                if (removed) {
+                    DataProviderActionCatalog::deregisterDynamicApp(app.name);
+                }
+                int tid = gettid();
+                background sub () { cancel_thread(tid); }();
+                # ends when the thread is cancelled
+                (new Queue()).get(WaitLimit);
+            }
+            DataProviderActionCatalog::registerApp(app);
+        }, get_module_hash(){ModuleName}.filename);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+
+        # the stop is raised to the reader whose thread runs the initialization
+        Queue result();
+        background sub () {
+            try {
+                DataProviderActionCatalog::getApp(app.name);
+                result.push("no error");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                result.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", result.get(WaitLimit));
+        assertEq(1, runs, "premise: the initialization was stopped");
+
+        # what the app declares is not known: the check initializes it before it decides
+        DataProviderSandboxCheck check();
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", ModuleName, sub () {
+            check.check("object", "test", (Class::forName("Hooks"),), True);
+        });
+        assertEq(2, runs, "the initialization ran again");
+        assertEq(app.name, DataProviderActionCatalog::getAppEx(app.name).name, "the app is registered");
+        # nothing is left of it after its removal
+        DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        check.check("object", "test", (Class::forName("Hooks"),), True);
+        assertEq(2, runs);
+    }
+}

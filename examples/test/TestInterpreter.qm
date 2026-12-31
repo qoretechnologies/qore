@@ -262,6 +262,20 @@ public namespace TestInterpreter {
             "is configured (QORE_BINARY) or found in the PATH", QORE_ARGV[0]);
     }
 
+    #! Whether an ELF file links system jemalloc directly (qore#10110)
+    /** Check the executable independently of the loader's actual decision to isolate a module. */
+    public bool sub links_jemalloc(string path) {
+        if (PlatformOS != "Linux") {
+            return False;
+        }
+        int rc;
+        string out = backquote(sprintf("LC_ALL=C readelf -d '%s'", replace(path, "'", "'\\''")), \rc);
+        if (rc) {
+            throw "TEST-ERROR", "cannot read the dynamic dependencies of " + path;
+        }
+        return out =~ /\(NEEDED\).*\[libjemalloc\.so[.0-9]*\]/;
+    }
+
     #! returns a path that names the same file from any directory
     /** A relative path with a directory (\c build/qcc, as run_tests.sh finds the build directory when QORE_BINARY is
         not set) is made absolute, so that a test that runs a command in another directory (<tt>cd \<dir\> && ...</tt>)

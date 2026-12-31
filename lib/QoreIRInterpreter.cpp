@@ -1197,7 +1197,6 @@ void QoreIRInterpreter::dumpLastSilentFail(const char* tag) {
         static_cast<int>(tls_last_silent_fail_opcode),
         loc ? (loc->getFile() ? loc->getFile() : "<unknown>") : "<no-loc>",
         loc ? loc->start_line : 0);
-    fflush(stderr);
 }
 
 // Thread-local call frame pool — eliminates per-call heap allocation by
@@ -12108,7 +12107,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         static_cast<unsigned>(inv->opcode),
                         loc ? loc->getFileValue() : "?",
                         loc ? loc->start_line : 0);
-                fflush(stderr);
             }
             return raiseIRAstFallback(xsink, "invoke", func, block, ip, inv, op, inv->expr);
         }
@@ -13460,7 +13458,6 @@ static QORE_INTERN_NOINLINE bool qore_ir_return_after_unhandled_exception(const 
     if (ir_trace_exceptions_env.get()) {
         qore_stderr_printf("[ir-exception] func='%s' return-unhandled xsink=%d\n", func.name.c_str(),
             xsink && *xsink ? 1 : 0);
-        fflush(stderr);
     }
     unwind_for_exception();
     cleanup_local_caches(false);
@@ -15109,6 +15106,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             pool.pop();
         }
     } frame_guard{frame, tl_frame_pool};
+    // Per-frame flag set only after an exit-block stack check passes in this IR frame (#10397)
+    bool exit_block_stack_checked = false;
 
     IRValueSlots values{frame.values};
     auto& cleanup = frame.cleanup;
@@ -18289,7 +18288,6 @@ dispatch_folded_step_host:
                             inst->loc ? inst->loc->getFile() : "",
                             inst->loc ? inst->loc->start_line : 0,
                             static_cast<void*>(inv->exception_target));
-                        fflush(stderr);
                     }
                     if (debug_active) {
                         const AbstractStatement* exc_stmt = qore_ir_exception_statement(dbg_state, pgm, inst);
@@ -18304,7 +18302,6 @@ dispatch_folded_step_host:
                             qore_stderr_printf("[ir-exception] func='%s' after-dbgException xsink=%d ex-target=%p\n",
                                 func.name.c_str(), xsink && *xsink ? 1 : 0,
                                 static_cast<void*>(inv->exception_target));
-                            fflush(stderr);
                         }
                         // dbgException may dismiss the exception. AST execution aborts the
                         // statement that raised and then continues at statement cleanup; it
@@ -18323,7 +18320,6 @@ dispatch_folded_step_host:
                         qore_stderr_printf("[ir-exception] func='%s' branch-exception xsink=%d target=%p\n",
                             func.name.c_str(), xsink && *xsink ? 1 : 0,
                             static_cast<void*>(inv->exception_target));
-                        fflush(stderr);
                     }
                     cleanupToTempScope(exceptionBranchTempScope(inv), true, false, true);
                     prev_block = block;
@@ -18377,7 +18373,6 @@ dbg_dismissed_exit:
                         inst->loc ? inst->loc->getFile() : "",
                         inst->loc ? inst->loc->start_line : 0,
                         xsink && *xsink ? 1 : 0);
-                    fflush(stderr);
                 }
                 // Execute on_error/on_exit handlers for scopes entered within the try body
                 // that were not exited due to an invoke exception jumping directly here.
@@ -18513,7 +18508,6 @@ dbg_dismissed_exit:
                 if (ir_trace_exceptions_env.get()) {
                     qore_stderr_printf("[ir-exception] func='%s' catch.exception caught=%p xsink=%d\n",
                         func.name.c_str(), static_cast<void*>(caught), xsink && *xsink ? 1 : 0);
-                    fflush(stderr);
                 }
                 QoreException* saved = catch_swap_exception(caught);
                 catch_exception_stack.push_back({caught, saved, scope_stack.size()});
@@ -23216,14 +23210,17 @@ load_local_done:
                     return exitAfterUnwind();
                 }
                 // the handler is registered: if the stack left is not enough for it, it runs because of the exception
-                // raised here
-                if (obe_inst->checks_stack && qore_exit_block_check_stack(xsink)) {
-                    if (branchToExceptionTarget(inst)) {
-                        break;
+                // raised here; check at most once per IR frame once a check passes (#10397)
+                if (obe_inst->checks_stack && !exit_block_stack_checked) {
+                    if (qore_exit_block_check_stack(xsink)) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
                     }
-                    unwindForException();
-                    cleanupLocalCaches();
-                    return exitAfterUnwind();
+                    exit_block_stack_checked = true;
                 }
                 ++ip;
                 break;
@@ -23364,7 +23361,6 @@ load_local_done:
                             qore_stderr_printf("[ir-debug] func='%s' line=%d stmt=%p dbg_rc=%d xsink=%d\n",
                                 func.name.c_str(), dbg_stmt->loc->start_line + dbg_stmt->loc->offset,
                                 static_cast<const void*>(dbg_stmt), dbg_rc, *xsink ? 1 : 0);
-                            fflush(stderr);
                         }
                         if (*xsink) {
                             // an exception raised by the debugger is raised by the statement, as with CheckException;
@@ -24047,7 +24043,6 @@ load_local_done:
                     qore_stderr_printf("[IR-GUARD-CHECK] func='%s' ip=%zu guard_op=%d value_slot=%u val_type='%s' val_is_nothing=%d\n",
                             func.name.c_str(), ip, (int)inst->opcode, source_slot,
                             value.getTypeName(), (int)value.isNothing());
-                    fflush(stderr);
                 }
 
                 // Record type profile for this guard point
@@ -27569,7 +27564,6 @@ load_local_done:
                             loc ? (loc->getFile() ? loc->getFile() : "<unknown>") : "<no-loc>",
                             loc ? loc->start_line : 0,
                             inner ? typeid(*inner).name() : "<null>");
-                        fflush(stderr);
                     }
                     res = raiseIRAstFallback(xsink, "expr", &func, block, ip, inst, inst->opcode,
                         expr_inst->expr);
@@ -27954,7 +27948,6 @@ load_local_done:
                 if (ir_trace_exceptions_env.get()) {
                     qore_stderr_printf("[ir-exception] func='%s' return xsink-after-dbg-exit=%d\n",
                         func.name.c_str(), xsink && *xsink ? 1 : 0);
-                    fflush(stderr);
                 }
                 cleanupValues(values, cleanup, xsink, false, cleanup_log);
                 cleanupLocalCaches(false);
@@ -27979,7 +27972,6 @@ load_local_done:
                 if (ir_trace_exceptions_env.get()) {
                     qore_stderr_printf("[ir-exception] func='%s' return-nothing xsink-after-dbg-exit=%d\n",
                         func.name.c_str(), xsink && *xsink ? 1 : 0);
-                    fflush(stderr);
                 }
                 cleanupValues(values, cleanup, xsink, false, cleanup_log);
                 cleanupLocalCaches(false);

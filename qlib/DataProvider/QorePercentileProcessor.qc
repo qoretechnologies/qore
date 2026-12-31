@@ -107,11 +107,38 @@ public class QorePercentileProcessor inherits AbstractAnalyticsProcessor {
     #! Analyzes a complete window of values
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
         int n = values.lsize();
+        float sum = 0.0;
+        foreach float v in (values) {
+            sum += v;
+        }
+        float mean = sum / n;
+        float sum_sq = 0.0;
+        float sum_cube = 0.0;
+        float sum_fourth = 0.0;
+        if (n > 2) {
+            foreach float v in (values) {
+                float diff = v - mean;
+                float d2 = diff * diff;
+                sum_sq += d2;
+                sum_cube += d2 * diff;
+                sum_fourth += d2 * d2;
+            }
+        }
+        return percentileEvent(field, sort(values), sum_sq, sum_cube, sum_fourth);
+    }
 
-        # sort values for percentile computation
-        list<float> sorted = sort(values);
+    private hash<auto> analyzeDenseWindow(string field, buffer<float64> values) {
+        float mean = values.sum() / values.lsize();
+        buffer<float64> centered = values - mean;
+        buffer<float64> squares = centered * centered;
+        list<float> unsorted = values.toList();
+        return percentileEvent(field, sort(unsorted), squares.sum(), (squares * centered).sum(),
+            (squares * squares).sum());
+    }
 
-        # compute percentiles via linear interpolation
+    private:internal hash<auto> percentileEvent(string field, list<float> sorted, float sum_sq,
+            float sum_cube, float sum_fourth) {
+        int n = sorted.lsize();
         hash<auto> pcts;
         foreach float p in (pct_values) {
             # use integer key if percentile is an integer value, otherwise use float string
@@ -128,27 +155,10 @@ public class QorePercentileProcessor inherits AbstractAnalyticsProcessor {
         float min_val = sorted[0];
         float max_val = sorted[n - 1];
 
-        # mean
-        float sum = 0.0;
-        foreach float v in (values) {
-            sum += v;
-        }
-        float mean = sum / n;
-
         # skewness and kurtosis
         float skewness = 0.0;
         float kurtosis = 0.0;
         if (n > 2) {
-            float sum_sq = 0.0;
-            float sum_cube = 0.0;
-            float sum_fourth = 0.0;
-            foreach float v in (values) {
-                float diff = v - mean;
-                float d2 = diff * diff;
-                sum_sq += d2;
-                sum_cube += d2 * diff;
-                sum_fourth += d2 * d2;
-            }
             float variance = sum_sq / (n - 1);
             float stddev = sqrt(variance);
             if (stddev > 0.0) {

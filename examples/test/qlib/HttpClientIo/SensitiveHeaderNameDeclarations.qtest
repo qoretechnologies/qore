@@ -83,6 +83,13 @@ public class SensitiveHeaderNameDeclarationsTest inherits QUnit::Test {
             RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": 1}, mgr);
         });
         assertNothing(mgr.getSensitiveHeaders());
+        # a value without content is no name, whatever its type; the token goes into the Authorization header
+        foreach auto name in ("", 0) {
+            RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": name}, mgr);
+            assertEq((), c.getSensitiveHeaders(), name.type());
+            RestClient rc({"url": Url, "token": "fake-token", "token_api_key_header": name}, True);
+            assertEq((), rc.getSensitiveHeaders(), name.type() + ": RestClient");
+        }
 
         RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": GoodName}, mgr);
         assertEq((GoodName.lwr(),), c.getSensitiveHeaders());

@@ -40,7 +40,7 @@ module QLS {
     # EMBEDDED_LOGIC: the Program that the module creates to find the module path (find_std_modules()); never a
     # Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.0.4";
+    version = "1.0.5";
     desc = "Qore Language Server (LSP) implementation";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -345,6 +345,14 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
 */
 /** @page qlsrelnotes Release Notes
 
+
+    @section qls_v1_0_5 v1.0.5
+    - scoped and filtered @c textDocument/references, @c codeLens/resolve, @c textDocument/rename, and
+      @c callHierarchy/incomingCalls so they search only files in the target symbol's load scope, resolve
+      names and class identities with full namespace qualification, exclude shadowed locals, hash keys,
+      named-argument labels, and unrelated typed receivers, refuse @c textDocument/rename on untyped or
+      ambiguous origins, and warn when untyped or ambiguous occurrences are skipped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9443">issue 9443</a>)
 
     @section qls_v1_0_4 v1.0.4
     - the internal cleanup that takes a lock also completes in a thread that is canceled

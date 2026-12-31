@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class StmtPrepareRawTest
+
+#! SQLStatement::prepareRaw() gives the driver the SQL text without parsing it for specifications
+/** The mock dbitest driver reports what is bound to each "%v" marker that it found in the text, and needs no external
+    database
+*/
+public class StmtPrepareRawTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+        const Sql = "select 'a %v' from t where id = %v";
+    }
+
+    constructor() : Test("StmtPrepareRawTest", "1.0", \ARGV) {
+        addTestCase("the text is not parsed", \rawTest());
+        addTestCase("a statement that is prepared again", \againTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> stats(Datasource ds) {
+        return ds.getOption("bound-stats");
+    }
+
+    rawTest() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepareRaw(Sql);
+        stmt.exec();
+        assertEq(1, stats(ds).execs);
+        assertEq(0, stats(ds).values.size(), "prepareRaw(): no value is expected");
+        # the same text with prepare()
+        stmt.prepare(Sql);
+        stmt.exec(1, 2);
+        assertEq(("1", "2"), stats(ds).values, "prepare(): both markers are found");
+        stmt.prepareRaw(Sql);
+        stmt.exec();
+        assertEq(0, stats(ds).values.size(), "prepareRaw() after prepare()");
+    }
+
+    #! The core prepares a statement again after rows were read, and after its transaction ended or close()
+    againTest() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepareRaw(Sql);
+        assertGt(0, stmt.fetchRows(-1).size());
+        int prepares = stats(ds).prepares;
+        stmt.exec();
+        assertEq(++prepares, stats(ds).prepares, "prepared again after the rows were read");
+        assertEq(0, stats(ds).values.size(), "not parsed then");
+        ds.commit();
+        stmt.exec();
+        assertEq(++prepares, stats(ds).prepares, "prepared again after a commit");
+        assertEq(0, stats(ds).values.size(), "not parsed then, either");
+        stmt.close();
+        stmt.exec();
+        assertEq(++prepares, stats(ds).prepares, "prepared again after close()");
+        assertEq(0, stats(ds).values.size(), "not parsed after close()");
+    }
+}

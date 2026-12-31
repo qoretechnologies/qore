@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - quick exit of forked children: exit(), SIGTERM, exec() and AOT-linked executables
+# test-platform: macos - quick exit of forked children: exit(), SIGTERM, exec(), locks held at fork(), AOT executables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
 
@@ -58,6 +58,8 @@ class ForkExitTest inherits QUnit::Test {
         addTestCase("a child of a child", \testGrandchild());
         addTestCase("children that exit while threads of the parent use the lock of the exit handlers",
             \testExitLock());
+        addTestCase("children that end while threads of the parent register process-end callbacks",
+            \testCallbackLock());
         addTestCase("a child that exits while a thread of the parent uses a stream", \testHeldStream());
         addTestCase("a program started with exec() runs its exit-time code", \testExec());
         addTestCase("a request in the parent has no effect", \testParentRequest());
@@ -94,6 +96,11 @@ class ForkExitTest inherits QUnit::Test {
         checkLockCase("exit-lock", 40, skip);
         # the main program of each child ends
         checkLockCase("end-lock", 40, skip);
+    }
+
+    testCallbackLock() {
+        # the public functions of the library take the lock, so that a library without debugging is tested too
+        checkLockCase("callback-lock", 40);
     }
 
     testHeldStream() {

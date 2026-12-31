@@ -29,6 +29,7 @@
 */
 
 #include "qore_logger.h"
+#include <qore/QoreSandboxManager.h>
 
 #include "QC_LoggerAppenderFile.h"
 
@@ -102,6 +103,49 @@ LoggerAppenderFile::constructor(LoggerLayout layout, string filename, *string en
     if (!*xsink && encoding) {
         self->setMemberValue("encoding", QC_LOGGERAPPENDERFILE, encoding->stringRefSelf(), xsink);
     }
+}
+
+//! Creates a copy of the appender: an appender of its own, which is closed at first
+/** The copy has the name, the filters, the layout and the queue of the original; the objects themselves are not
+    copied, but the copy has a filter list of its own.  Opening and closing the copy has no effect on the original
+
+    The copy has a @ref Qore::File "File" object of its own with the encoding of the original's, and writes to the file
+    with the same name when it is opened
+
+    @note two open appenders for the same file do not know of each other: if one of them renames or truncates the file
+    (as an appender that rotates or archives it does), the other writes to the renamed file until it is opened again,
+    and lines that it has written can be lost.  Open only one of the two
+
+    @note if the code that makes the copy is restricted from external information, the layout formats no values of the
+    host (\c %%h, \c %%P, \c %%E) for the copy, as for an appender that such code creates; the locations of events are
+    given to the copy only as both the code that set the layout of the original and the code that makes the copy
+    see them
+
+    @throw ILLEGAL-FILESYSTEM-ACCESS the calling code is restricted from the file system
+
+    @throw SHARED-OBJECT-ERROR the appender is shared (see
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a published
+        logger, and the calling code is restricted
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+        does), and a sandbox governs the calling code
+
+    @since %Qore 3.0 an appender can be copied
+*/
+LoggerAppenderFile::copy() {
+    if (qore_logger_check_appender_copy(old, xsink)) {
+        return;
+    }
+    // as the constructor: the copy is a new object that opens a file
+    if (qore_caller_lent_to_restricts_domain(QDOM_FILESYSTEM)) {
+        xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "a file appender cannot be copied by code restricted from "
+            "the file system");
+        return;
+    }
+    ReferenceHolder<QoreLoggerAppenderFile> na(new QoreLoggerAppenderFile(xsink, self, *a), xsink);
+    if (*xsink || na->copyState(*a, xsink)) {
+        return;
+    }
+    self->setPrivate(CID_LOGGERAPPENDERFILE, na.release());
 }
 
 //! Returns the file object for the appender

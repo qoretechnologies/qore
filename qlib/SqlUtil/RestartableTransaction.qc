@@ -179,7 +179,7 @@ public bool sub is_commit_outcome_unknown(hash<ExceptionInfo> ex) {
         if (ex.err =~ /^DBI:PGSQL:/ && sqlutil_get_sql_state(ex) == "08007") {
             return True;
         }
-        if (!ex.next) {
+        if (!(ex.next instanceof hash<ExceptionInfo>)) {
             return False;
         }
         ex = ex.next;
@@ -435,23 +435,234 @@ public class RestartableTransaction {
         if (!restart_unknown_commit && is_commit_outcome_unknown(original)) {
             return NOTHING;
         }
-        hash<ExceptionInfo> ex = original;
-        while (True) {
-            if (ex.err == "DATASOURCEPOOL-PROCESS-ERROR") {
-                return "datasource pool server failover";
+        return sqlutil_restart_reason(driver, original);
+    }
+}
+
+# The caller checks the whole chain for an unknown commit before looking for a retry reason.
+*string sub sqlutil_restart_reason(string driver, hash<ExceptionInfo> original) {
+    hash<ExceptionInfo> ex = original;
+    while (True) {
+        if (ex.err == "DATASOURCEPOOL-PROCESS-ERROR") {
+            return "datasource pool server failover";
+        }
+        if (ex.err == "DATASOURCEPOOL-TIMEOUT") {
+            return "datasource pool access timeout";
+        }
+        if (*string reason = get_restart_transaction_reason(driver, ex, True)) {
+            return reason;
+        }
+        if (!(ex.next instanceof hash<ExceptionInfo>)) {
+            return NOTHING;
+        }
+        ex = ex.next;
+    }
+}
+
+#! Options for run_transaction()
+public hashdecl TransactionRunOptions {
+    #! Maximum restarts after the first attempt (0 through 1000), or NOTHING for no count limit
+    *int max_retries = 10;
+    #! Number of restarts with no delay
+    int immediate_retries = 2;
+    #! Delay in milliseconds after the immediate restarts
+    int delay_ms = 10000;
+    #! Stop starting attempts this many milliseconds after the first failure
+    *int timeout_ms;
+    #! Raise one alert after this many milliseconds of continuous failure
+    *int alert_ms;
+    #! Receives "alert" and then the terminal status, the restart count and elapsed milliseconds
+    *code<nothing(string, int, int)> alert;
+    #! Receives diagnostics for retries and the final outcome
+    *code<nothing(string)> log;
+    #! Omit descriptions from diagnostics. Arguments are never logged.
+    bool code_only = False;
+    #! Optional monotonic millisecond clock for deterministic tests, paired with wait_ms
+    *code<int()> clock_ms;
+    #! Optional wait that advances the test clock by the given milliseconds
+    *code<nothing(int)> wait_ms;
+}
+
+#! Outcome of run_transaction()
+public hashdecl TransactionOutcome {
+    #! "success", "recovered", "given_up" or "unknown"
+    string status;
+    #! Value returned by the committed attempt
+    auto value;
+    #! Restarts actually begun
+    int restarts = 0;
+    #! Total time including the first attempt, in milliseconds
+    int elapsed_ms = 0;
+    #! Error codes of failed log or alert callbacks, in order
+    list<string> hook_errors = ();
+}
+
+#! One invocation owns the retry budget and the alert, even when the options are shared
+class TransactionRun {
+    private {
+        hash<TransactionRunOptions> opts;
+        hash<TransactionOutcome> result = <TransactionOutcome>{"status": "success"};
+        int started;
+        *int failed;
+        bool alerted = False;
+    }
+
+    constructor(hash<TransactionRunOptions> options) {
+        opts = options;
+        if ((exists opts.max_retries && (opts.max_retries < 0 || opts.max_retries > 1000))
+                || opts.immediate_retries < 0 || opts.delay_ms < 0
+                || (!exists opts.max_retries && !opts.delay_ms)
+                || (exists opts.timeout_ms && opts.timeout_ms < 0)
+                || (exists opts.alert_ms && opts.alert_ms < 0)
+                || ((exists opts.clock_ms) != (exists opts.wait_ms))) {
+            throw "SQLUTIL-TRANSACTION-OPTIONS", "invalid retry count, delay, timeout, alert or clock pair";
+        }
+        started = ticks();
+    }
+
+    private int ticks() {
+        return opts.clock_ms ? opts.clock_ms() : clock_get_monotonic_us() / 1000;
+    }
+
+    private notify(code hook, list<auto> args) {
+        try {
+            call_function_args(hook, args);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
             }
-            if (ex.err == "DATASOURCEPOOL-TIMEOUT") {
-                return "datasource pool access timeout";
-            }
-            if (*string reason = get_restart_transaction_reason(driver, ex, True)) {
-                return reason;
-            }
-            if (!ex.next) {
-                return NOTHING;
-            }
-            ex = ex.next;
+            result.hook_errors += ex.err.toString();
         }
     }
+
+    private report(string status, string phase, *hash<ExceptionInfo> ex) {
+        result.elapsed_ms = ticks() - started;
+        if (opts.log) {
+            string msg = sprintf("transaction %s, phase %s, %d restarts, %d ms", status, phase,
+                result.restarts, result.elapsed_ms);
+            if (ex) {
+                msg += ": " + ex.err.toString();
+                if (!opts.code_only) {
+                    msg += ": " + ex.desc.toString();
+                }
+            }
+            notify(opts.log, (msg,));
+        }
+        if (alerted && status != "retry") {
+            notify(opts.alert, (status, result.restarts, result.elapsed_ms));
+        }
+    }
+
+    private checkAlert(int current) {
+        if (!alerted && opts.alert && exists opts.alert_ms && current - failed >= opts.alert_ms) {
+            alerted = True;
+            notify(opts.alert, ("alert", result.restarts, current - started));
+        }
+    }
+
+    private bool waitForRestart(string phase, hash<ExceptionInfo> ex) {
+        int current = ticks();
+        failed = failed ?? current;
+        checkAlert(current);
+        if (exists opts.max_retries && result.restarts >= opts.max_retries) {
+            return False;
+        }
+        int ready = current + (result.restarts < opts.immediate_retries ? 0 : opts.delay_ms);
+        report("retry", phase, ex);
+        while (True) {
+            current = ticks();
+            checkAlert(current);
+            current = ticks();
+            int delay = ready - current;
+            if (exists opts.timeout_ms) {
+                int left = opts.timeout_ms - (current - failed);
+                if (left <= 0) {
+                    return False;
+                }
+                delay = min(delay, left);
+            }
+            if (delay <= 0) {
+                return True;
+            }
+            if (!alerted && opts.alert && exists opts.alert_ms) {
+                delay = min(delay, opts.alert_ms - (current - failed));
+            }
+            if (delay > 0) {
+                if (opts.wait_ms) {
+                    opts.wait_ms(delay);
+                } else {
+                    usleep(delay * 1000);
+                }
+            }
+        }
+    }
+
+    hash<TransactionOutcome> run(AbstractDatasource ds, code body, *reference<*hash<TransactionOutcome>> outcome) {
+        string driver = ds.getDriverName();
+        while (True) {
+            if (ds.currentThreadInTransaction() || (ds instanceof Datasource && cast<Datasource>(ds).getAutoCommit())) {
+                throw "SQLUTIL-TRANSACTION-STATE", "run_transaction requires an idle connection without autocommit";
+            }
+            string phase = "begin";
+            bool clean = False;
+            auto value;
+            try {
+                on_error defer_thread_cancel(sub () {
+                    if (ds.currentThreadInTransaction()) {
+                        ds.rollback();
+                    }
+                    clean = !ds.currentThreadInTransaction();
+                });
+                ds.beginTransaction();
+                phase = "body";
+                value = body(ds);
+                if (!ds.currentThreadInTransaction()) {
+                    throw "SQLUTIL-TRANSACTION-STATE", "the body ended its transaction";
+                }
+                phase = "commit";
+                ds.commit();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+                # A driver need not mark a lost commit reply. Only an explicit abort proves it safe to retry.
+                bool aborted = driver == "pgsql" && ex.err == "DBI:PGSQL:ERROR"
+                    && PgsqlTransactionAbortCodes{sqlutil_get_sql_state(ex) ?? ""};
+                bool unknown = is_commit_outcome_unknown(ex) || (phase == "commit" && !aborted);
+                if (clean && !unknown && ex.err != "SQLUTIL-TRANSACTION-STATE"
+                        && sqlutil_restart_reason(driver, ex) && waitForRestart(phase, ex)) {
+                    ++result.restarts;
+                    continue;
+                }
+                result.status = unknown ? "unknown" : "given_up";
+                if (clean) {
+                    if (exists failed) {
+                        checkAlert(ticks());
+                    }
+                    report(result.status, phase, ex);
+                } else {
+                    result.elapsed_ms = ticks() - started;
+                }
+                outcome = result;
+                rethrow;
+            }
+            if (exists failed) {
+                checkAlert(ticks());
+                result.status = "recovered";
+            }
+            result.value = value;
+            report(result.status, phase, NOTHING);
+            outcome = result;
+            return result;
+        }
+    }
+}
+
+#! Runs body(ds) as a transaction and returns the committed result
+public hash<TransactionOutcome> sub run_transaction(AbstractDatasource ds, code body,
+        hash<TransactionRunOptions> options = <TransactionRunOptions>{}, *reference<*hash<TransactionOutcome>> outcome) {
+    TransactionRun run(options);
+    return run.run(ds, body, \outcome);
 }
 
 } # namespace SqlUtil

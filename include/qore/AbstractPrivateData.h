@@ -44,6 +44,9 @@ class RSetHelper;
 //! defined when AbstractScannablePrivateData and QorePrivateDataScanner are available
 #define _QORE_HAS_SCANNABLE_PRIVATE_DATA 1
 
+//! defined when AbstractDestructorPrivateData is available
+#define _QORE_HAS_DESTRUCTOR_PRIVATE_DATA 1
+
 //! the base class for all data to be used as private data of Qore objects
 /** C++ constructor code for Qore classes must set private data of the class
     against the class ID using QoreObject::setPrivate()
@@ -73,6 +76,43 @@ public:
         if (ROdereference())
             delete this;
     }
+};
+
+//! An interface for private data that relies on the destructor of its class
+/** The destructor of a class is not run for an object whose constructor failed (the constructor of a class derived from
+    it, for example), nor for one that could not be deserialized, and the call of a destructor can be refused.  The
+    private data of such an object is released with the object like any other, but nothing tells it that the object is
+    gone.  Private data that needs to know, because the destructor releases what it holds, or takes over references
+    that the members of the object hold, inherits this class beside AbstractPrivateData.
+
+    The class keeps the layout of AbstractPrivateData, which has no virtual function for this, so that modules built
+    against an earlier version of this header can still be used.
+
+    @since %Qore 3.0
+*/
+class DLLEXPORT AbstractDestructorPrivateData {
+public:
+    //! Called once when the object is deleted without the destructor of the class
+    /** The object is marked as deleted, so its methods cannot be called, and its members still have their values: they
+        are released after the private data.  The private data of its other classes can have been released already.  No
+        lock is held.  The object holds a reference to the private data during the call; other code can hold more, and
+        can be running a method of the class in another thread.  A cancellation of the thread and a program interrupt
+        are held back until it returns, as in the destructor of a builtin class; a sandbox limit only for the time and
+        the memory that all cleanups of the sandboxed call share.
+
+        It is also called if the destructor of the class was called and could not be entered, which raises an exception.
+        It is not called if the destructor was run, which takes the private data from the object.  Private data that
+        several objects share is told once for each of them that is deleted without its destructor.  It is called at
+        every deletion for a class set up with QoreClass::setReleasePrivateDataAfterDestructors(), which has no
+        destructor.
+
+        @param xsink for the exceptions of the values that are released; it has no exception at the start, also if the
+        object is deleted because of one, whose place at the head of the chain it keeps
+    */
+    virtual void objectReleased(ExceptionSink* xsink) = 0;
+
+protected:
+    virtual ~AbstractDestructorPrivateData();
 };
 
 //! Reports the values that private data holds in C++ containers to the garbage collector

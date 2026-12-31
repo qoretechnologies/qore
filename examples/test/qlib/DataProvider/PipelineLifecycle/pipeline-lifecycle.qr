@@ -4,6 +4,9 @@
 # runs a DataProviderPipeline lifecycle case given as the first argument; run by PipelineLifecycle-<n>.qtest
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+# CallProc and SelfProc have a weak reference to their pipeline
+%allow-weak-references
+
 %requires DataProvider
 
 /** Each case prints what it checks and ends the script normally; the program must then end (qore#7771): it waits for
@@ -204,6 +207,93 @@ class SinkProc inherits DataProvider::AbstractDataProcessor {
         m.lock();
         on_exit m.unlock();
         return sort(recs);
+    }
+}
+
+#! submits a record to its own pipeline, through a weak reference, once the test lets it go on
+class SelfProc inherits DataProvider::AbstractDataProcessor {
+    public {
+        #! gets an entry when a processor has its record
+        static Queue started();
+
+        #! a processor goes on when it gets an entry
+        static Queue gate();
+
+        #! the results of the submissions
+        static Queue results();
+    }
+
+    private {
+        DataProviderPipeline p;
+    }
+
+    constructor(DataProviderPipeline p) {
+        self.p := p;
+    }
+
+    string className() {
+        return "SelfProc";
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (_data == 1) {
+            SelfProc::started.push(True);
+            SelfProc::gate.get();
+            try {
+                p.submit(2);
+                SelfProc::results.push("accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                SelfProc::results.push(ex.err);
+            }
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! calls a method of its pipeline in its destructor, through a weak reference
+class CallProc inherits DataProvider::AbstractDataProcessor {
+    public {
+        #! what the call did: "returned", or the error
+        static *string result;
+
+        #! the TID of the thread that ran the destructor
+        static *int destroyed_in;
+    }
+
+    private {
+        DataProviderPipeline p;
+        string method;
+    }
+
+    constructor(DataProviderPipeline p, string method) {
+        self.p := p;
+        self.method = method;
+    }
+
+    destructor() {
+        CallProc::destroyed_in = gettid();
+        try {
+            call_object_method(p, method);
+            CallProc::result = "returned";
+        } catch (hash<ExceptionInfo> ex) {
+            CallProc::result = ex.err;
+        }
+    }
+
+    string className() {
+        return "CallProc";
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
     }
 }
 
@@ -707,8 +797,131 @@ switch (c) {
         break;
     }
 
+    # a queue thread releases the last reference to the pipeline during the run (the debug-only test hooks of the
+    # pipeline hold it there until the main thread has released its own), and the destructor of a processor ends the
+    # run: the thread waited for its own end
+    case "destructor-call": {
+        foreach string method in ("waitDone", "abort") {
+            Counter idle(1);
+            Counter released(1);
+            Queue gate();
+            int queue_tid;
+            code release = sub (int id, code rel) {
+                queue_tid = gettid();
+                idle.dec();
+                gate.get();
+                rel();
+                released.dec();
+            };
+            try {
+                call_static_method("DataProvider::DataProviderPipeline", "setTestHooks", NOTHING, NOTHING, release);
+            } catch (hash<ExceptionInfo> ex) {
+                # a module that was not built with QoreDebug has no test hooks
+                printf("skipped: %s\n", ex.err);
+                break;
+            }
+            on_exit call_static_method("DataProvider::DataProviderPipeline", "setTestHooks");
+
+            *DataProviderPipeline p = new DataProviderPipeline();
+            p.append(new CallProc(p, method));
+            p.submit(1);
+            idle.waitForZero();
+            remove p;
+            gate.push(True);
+            # a deadline: the destructor ends at once, or never
+            if (released.waitForZero(30s)) {
+                printf("%s(): the destructor did not end\n", method);
+                exit(1);
+            }
+            printf("%s(): %s; destroyed in the queue thread: %y\n", method, CallProc::result,
+                CallProc::destroyed_in == queue_tid);
+            remove CallProc::result;
+            remove CallProc::destroyed_in;
+        }
+        break;
+    }
+
     # a synchronous pipeline given an iterator processes its records on the caller's thread: they were queued for a
     # queue thread that a synchronous pipeline does not start, and waitDone() never returned (qore#7793)
+    # a processor submits a record to its own pipeline while another thread ends the run ("ending"), or after an
+    # interrupted thread has ended it without waiting for the queue threads ("ended"), also in two queues at once: the
+    # submission waited for the end of the thread that made it
+    case "self-submit": {
+%ifdef QoreDebug
+        foreach hash<auto> test in (
+                {"label": "ending", "queues": 1},
+                {"label": "ended", "queues": 1, "cancel": True},
+                {"label": "ending", "queues": 2},
+                {"label": "ended", "queues": 2, "cancel": True}) {
+            Queue records();
+            DataProviderPipeline p(<PipelineOptionInfo>{
+                "output_callback": sub (auto rec) { records.push(rec); },
+            });
+            if (test.queues == 1) {
+                p.append(new SelfProc(p));
+            } else {
+                for (int i = 0; i < test.queues; ++i) {
+                    int id = p.appendQueue(0);
+                    p.append(id, new SelfProc(p));
+                }
+            }
+            p.submit(1);
+            for (int i = 0; i < test.queues; ++i) {
+                SelfProc::started.get();
+            }
+
+            Queue ended();
+            int tid = background sub () {
+                try {
+                    p.waitDone();
+                    ended.push("returned");
+                } catch (hash<ExceptionInfo> ex) {
+                    ended.push(ex.err);
+                }
+            }();
+            # the thread that ends the run waits for the queues, whose processors are held
+            if (!dbg_wait_for_cancellable_wait(tid, 30000)) {
+                print("the end of the run does not wait\n");
+                exit(1);
+            }
+            string end = "-";
+            if (test.cancel) {
+                cancel_thread(tid);
+                end = ended.get();
+            }
+            for (int i = 0; i < test.queues; ++i) {
+                SelfProc::gate.push(True);
+            }
+            list<auto> results();
+            try {
+                # a deadline: the submission is refused at once, or never
+                for (int i = 0; i < test.queues; ++i) {
+                    push results, SelfProc::results.get(30s);
+                }
+                if (!test.cancel) {
+                    end = ended.get(30s);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s, %d: %s\n", test.label, test.queues, ex.err);
+                exit(1);
+            }
+            # the next run
+            p.submit(3);
+            p.waitDone();
+            list<auto> recs();
+            while (!records.empty()) {
+                push recs, records.get();
+            }
+            # one text if all submissions had the same result
+            printf("%s, %d: waitDone(): %s; submit(): %s; records: %y\n", test.label, test.queues, end,
+                (keys map {$1: True}, results).join(", "), sort(recs));
+        }
+%else
+        print("skipped: no debug library\n");
+%endif
+        break;
+    }
+
     case "sync-iterator": {
         DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": True});
         SinkProc sink();
