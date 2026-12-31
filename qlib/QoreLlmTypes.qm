@@ -661,8 +661,8 @@ public hashdecl LlmRequestOptions {
     /** @ref QoreLlmUtils::LlmBackend::chatCompletions() "LlmBackend::chatCompletions()" and
         @ref QoreLlmUtils::LlmBackend::chatCompletionsStream() "LlmBackend::chatCompletionsStream()" set it in the options
         that they give to \c chat() and \c chatStream(), so that all requests of one call are reported together; an
-        overriding method passes it on with the other options.  Another backend ignores it, and it is not given to the
-        provider.  Callers do not set it.
+        overriding method passes it on with the other options.  Another backend ignores it and reports its requests as
+        a call of its own, and it is not given to the provider.  Callers do not set it.
 
         @since QoreLlmTypes 1.7
     */
