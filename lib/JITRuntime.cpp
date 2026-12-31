@@ -4563,12 +4563,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_owned(LocalVar* var, int8_
     return rv;
 }
 
-//! Releases the object that qore_rt_load_local_weak_receiver() kept for a method call, when the call returns
-/** @param slot the cleanup slot of the value loaded, which holds it if the load owns it
-    @param owned_flag the flag set by the load: only a value that the load kept for the call (2) is released here and
-    its slot cleared; a value that the read of the local gave with a reference (1) is a temporary of the statement,
-    released at its end
-*/
 // documented in JITRuntime.h
 extern "C" DLLEXPORT uint64_t qore_rt_weak_load_cleanup_value(uint64_t val, const int8_t* owned_flag) {
     if (*owned_flag) {
@@ -4584,6 +4578,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_weak_load_cleanup_value(uint64_t val, cons
     return toBits(QoreValue(new WeakReferenceNode(v.get<QoreObject>())));
 }
 
+//! Releases the object that qore_rt_load_local_weak_receiver() kept for a method call, when the call returns
+/** @param slot the cleanup slot of the value loaded, which holds it if the load owns it
+    @param owned_flag the flag set by the load: only a value that the load kept for the call (2) is released here and
+    its slot cleared; a value that the read of the local gave with a reference (1) is a temporary of the statement,
+    released at its end
+*/
 extern "C" DLLEXPORT void qore_rt_end_weak_receiver_call(uint64_t* slot, int8_t* owned_flag, ExceptionSink* xsink) {
     if (*owned_flag != 2) {
         return;

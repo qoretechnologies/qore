@@ -26,7 +26,8 @@ class WeakLocalStoresTest inherits QUnit::Test {
         const DefaultEnv = "QORE_JIT_TIMING=1";
 
         #! the rows in which the IR interpreter copies a list or a hash that the same statement read before (qore#10130,
-        #! qore#10134); native code gives the result of the AST interpreter
+        #! qore#10134), so the local gets the copy, and the other weak reference reads as an empty container; native
+        #! code gives the result of the AST interpreter
         const OpenIR = "^(left_operand_(list|hash)|splice_(offset|length|new|member)"
             "|extract_(offset|length|member))_(typed|auto)";
 
@@ -100,7 +101,8 @@ class WeakLocalStoresTest inherits QUnit::Test {
 
     #! compares an output with the expected one, and shows only the rows that differ
     private compare(string out, string label, *string open) {
-        assertEq((), RowCompare::getDiffs(expected, out, open), label);
+        assertEq((), RowCompare::getDiffs(expected, out, open, open.val() ? \RowCompare::emptyLastField() : NOTHING),
+            label);
         if (open.val()) {
             assertEq((), RowCompare::getClosed(expected, out, open), label
                 + ": rows that differ no more, to remove from the list");

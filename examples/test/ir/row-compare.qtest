@@ -1,0 +1,69 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%include RowCompare.qc
+
+%exec-class RowCompareTest
+
+#! the comparison of the output of test programs row by row (RowCompare.qc)
+class RowCompareTest inherits QUnit::Test {
+    constructor() : QUnit::Test("comparison of test program rows", "1.0", \ARGV) {
+        addTestCase("rows of one line", \lineTest());
+        addTestCase("rows of several lines", \markedTest());
+        addTestCase("missing rows", \missingTest());
+        set_return_value(main());
+    }
+
+    #! a row that is known to differ has the expected text or its known other text, and no third one
+    lineTest() {
+        string exp = "a_typed 1 | (1,2) | (1,2)\nb_typed 2 | {a=1} | {a=1}\nc 3 | (1) | (1)\n";
+        string known = "a_typed 1 | (1,2) | ()\nb_typed 2 | {a=1} | {}\nc 3 | (1) | (1)\n";
+        code<string(string)> other = \RowCompare::emptyLastField();
+        assertEq((), RowCompare::getDiffs(exp, exp));
+        assertEq((), RowCompare::getDiffs(exp, exp, "_typed$", other));
+        assertEq((), RowCompare::getDiffs(exp, known, "_typed$", other));
+        assertEq(2, RowCompare::getDiffs(exp, known).size(), "without known differences");
+
+        assertEq((), RowCompare::getClosed(exp, known, "_typed$"));
+        assertEq(("a_typed", "b_typed"), RowCompare::getClosed(exp, exp, "_typed$"));
+
+        foreach list<string> change in ((
+            ("| ()", "| (1)", "a_typed"),
+            ("| {}", "| ()", "b_typed"),
+            ("a_typed 1", "a_typed 2", "a_typed"),
+            ("| (1,2) | ()", "| () | ()", "a_typed"),
+            ("c 3 | (1) | (1)", "c 3 | (1) | ()", "c"),
+        )) {
+            string actual = replace(known, change[0], change[1]);
+            assertTrue(actual != known);
+            list<string> diffs = RowCompare::getDiffs(exp, actual, "_typed$", other);
+            assertEq(1, diffs.size(), change[1]);
+            assertRegex("\\(" + change[2] + "\\): ", diffs[0]);
+        }
+    }
+
+    markedTest() {
+        string exp = "row a\none\ntwo\nthree\nrow b\none\ntwo\n";
+        string known = "row a\ntwo\none\nthree\nrow b\ntwo\none\n";
+        code<string(string)> other = \RowCompare::swapFirstLines();
+        assertEq((), RowCompare::getDiffs(exp, exp, "^[ab]$", other));
+        assertEq((), RowCompare::getDiffs(exp, known, "^[ab]$", other));
+        assertEq(1, RowCompare::getDiffs(exp, known, "^a$", other).size(), "row b is not known to differ");
+        assertEq(1, RowCompare::getDiffs(exp, replace(known, "one\nthree", "three\none"), "^[ab]$", other).size());
+        assertEq((), RowCompare::getClosed(exp, known, "^[ab]$"));
+        assertEq(("a", "b"), RowCompare::getClosed(exp, exp, "^[ab]$"));
+    }
+
+    #! a row that is missing or has another name is reported, also when it is known to differ
+    missingTest() {
+        string exp = "row a\none\ntwo\nrow b\none\ntwo\n";
+        code<string(string)> other = \RowCompare::swapFirstLines();
+        assertEq(1, RowCompare::getDiffs(exp, "row a\none\ntwo\n", "^[ab]$", other).size());
+        assertEq(1, RowCompare::getDiffs(exp, replace(exp, "row b", "row c"), "^[ab]$", other).size());
+    }
+}
