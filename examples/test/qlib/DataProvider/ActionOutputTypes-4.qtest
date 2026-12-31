@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# test-timeout: 600
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Util
+%requires json
+%requires ../../TestInterpreter.qm
+
+%include ActionOutputTypes.qc
+
+%exec-class ActionOutputTypesPart4
+
+#! runs part 4 of 4 of ActionOutputTypesBase
+class ActionOutputTypesPart4 inherits ActionOutputTypesBase {
+    constructor() : ActionOutputTypesBase("ActionOutputTypesPart4", 4) {
+    }
+}

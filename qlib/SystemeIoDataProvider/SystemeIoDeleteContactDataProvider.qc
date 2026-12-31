@@ -57,6 +57,7 @@ public class SystemeIoDeleteContactDataProvider inherits SystemeIoDataProviderBa
 
     #! Returns the response type
     private *AbstractDataProviderType getResponseTypeImpl() {
+        return AbstractDataProviderTypeMap."hash";
     }
 
     #! Executes the request

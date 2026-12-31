@@ -40,7 +40,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -172,6 +172,11 @@ module PaddleDataProvider {
 */
 /** @page paddledataproviderrelnotes Release Notes
 
+
+    @section paddledataproviderv1_11 PaddleDataProvider v1.11
+    - fixed @ref PaddleDataProvider::PaddleBaseEventDataProvider::getEventTypesImpl() "PaddleBaseEventDataProvider::getEventTypesImpl()"
+      to report @ref PaddleDataProvider::PaddleEventDataType "PaddleEventDataType" to match the emitted event payloads
+      and action output types
 
     @section paddledataproviderv1_10 PaddleDataProvider v1.10
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
