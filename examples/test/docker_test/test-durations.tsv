@@ -5033,6 +5033,9 @@ examples/test/qore/security/LibraryMemberRefusal-1.qtest	12.0	8.0	-	-	-	-	-	-	-	
 examples/test/qore/security/LibraryMemberRefusal-2.qtest	19.0	10.0	-	-	-	-	-	-	-	21.0	12.0
 examples/test/qore/security/LibraryMemberRefusal-3.qtest	25.0	18.0	-	-	-	-	-	-	-	78.0	26.0
 examples/test/qore/security/LibraryMemberRefusal-4.qtest	32.0	18.0	-	-	-	-	-	-	-	100.0	23.0
+examples/test/qore/security/SandboxLongOperations-1.qtest	89.0	41.0	-	87.0	82.0	-	-	132.0	-	161.0	45.0
+examples/test/qore/security/SandboxLongOperations-2.qtest	100.0	46.0	-	98.0	92.0	-	-	148.0	-	181.0	51.0
+examples/test/qore/security/SandboxLongOperations-3.qtest	74.0	34.0	-	73.0	68.0	-	-	110.0	-	134.0	37.0
 examples/test/qore/security/SandboxedExceptionReport-1.qtest	23.0	12.0	-	-	-	-	-	-	-	26.0	11.0
 examples/test/qore/security/SandboxedExceptionReport-2.qtest	16.0	12.0	-	-	-	-	-	-	-	27.0	11.0
 examples/test/qore/security/SandboxedExceptionReport-3.qtest	14.0	6.0	-	-	-	-	-	-	-	17.0	9.0
