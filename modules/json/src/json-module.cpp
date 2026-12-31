@@ -102,6 +102,22 @@ void json_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
        boolTypeInfo, QORE_PARAM_NO_ARG, "skip");
 #endif
    init_toon_functions(JNS);
+#ifdef DEBUG
+   JNS.addBuiltinVariant("dbg_toon_last_peek_steps",
+       +[](const QoreListNode*, RuntimeConfig&, ExceptionSink*) -> QoreValue {
+           return qore_toon_dbg_last_peek_steps();
+       },
+       QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 0);
+   JNS.addBuiltinVariant("dbg_toon_table_limit",
+       +[](const QoreListNode* args, RuntimeConfig&, ExceptionSink*) -> QoreValue {
+           return qore_toon_dbg_table_limit(get_param_value(args, 0).getAsBigInt(),
+               get_param_value(args, 1).getAsBigInt(), get_param_value(args, 2).getAsBool());
+       },
+       QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 3,
+       bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_table_bytes",
+       bigIntTypeInfo, QORE_PARAM_NO_ARG, "text_size",
+       boolTypeInfo, QORE_PARAM_NO_ARG, "sandboxed");
+#endif
 }
 
 void json_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

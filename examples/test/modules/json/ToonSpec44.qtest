@@ -1,0 +1,598 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires QUnit
+%requires json
+
+%exec-class ToonSpec44Test
+
+public class ToonSpec44Test inherits QUnit::Test {
+    public {
+        #! Decode fixtures intentionally not matching TOON 4.4 error expectations because of Qore's
+        #! documented extension accepting keyless tabular headers under list items ("- [N]{...}:")
+        #! for compatibility with default "3.0" make_toon() output (qore#10324).
+        const DocumentedDecodeExtensions = {
+            "validation-errors.json::throws on keyless fields-bearing header as list item":
+                "Qore 4.4 extension: accepts keyless tabular header under a list item (- [N]{...}:) for 3.0 make_toon() compatibility",
+            "validation-errors.json::throws on keyless fields-bearing header as list item in non-strict mode":
+                "Qore 4.4 extension: accepts keyless tabular header under a list item (- [N]{...}:) for 3.0 make_toon() compatibility",
+        };
+    }
+
+    private {
+        string fixture_root;
+    }
+
+    constructor() : Test("ToonSpec44Test", "1.0") {
+        fixture_root = get_script_dir() + "/toon-spec-fixtures";
+
+        addTestCase("TOON 4.4 official decode conformance fixtures", \decodeFixturesTest());
+        addTestCase("TOON 4.4 official encode conformance fixtures", \encodeFixturesTest());
+        addTestCase("spec_version and delimiter option validation", \optionsValidationTest());
+        addTestCase("default 3.0 compatibility and quoting safety", \default30CompatTest());
+        addTestCase("32-level header nested field group limit", \headerGroupDepthLimitTest());
+        addTestCase("combined indentation and header group max_depth limit", \combinedMaxDepthTest());
+        addTestCase("huge declared [N] does not pre-allocate", \hugeDeclaredLengthTest());
+        addTestCase("NUL key rejected via \\u0000 and duplicate key order in non-strict", \securityAndKeyOrderTest());
+        addTestCase("the names in tables are limited", \tableLimitTest());
+        addTestCase("the default limit of the names in tables", \tableLimitDefaultTest());
+        addTestCase("the limit of the names in tables in a sandbox", \tableLimitSandboxTest());
+        addTestCase("blank-line handling is O(N) and reports first blank line in strict mode", \blankLineLinearityTest());
+
+        set_return_value(main());
+    }
+
+    #! Each row counts what it makes of the header, in all tables of a document
+    tableLimitTest() {
+        hash<auto> v30 = {"spec_version": "3.0"};
+        hash<auto> v44 = {"spec_version": "4.4"};
+        list<hash<auto>> rows = ({"aa": 1, "bb": 2}, {"aa": 3, "bb": 4});
+        # the document, its options, its value, and what its rows count
+        foreach hash<auto> i in ((
+            {"doc": "[2]{aa,bb}:\n  1,2\n  3,4", "opts": v30, "value": rows, "bytes": 8},
+            {"doc": "[2]{aa,bb}:\n  1,2\n  3,4", "opts": v44, "value": rows, "bytes": 8},
+            {"doc": "[2]{aa,bb}:\n  1,2\n  3,4", "opts": v44 + {"strict": False}, "value": rows, "bytes": 8},
+            # the entry keys of a keyed table are in its rows
+            {"doc": "[2:]{aa,bb}:\n  long_key: 1,2\n  l: 3,4", "opts": v44,
+                "value": {"long_key": rows[0], "l": rows[1]}, "bytes": 8},
+            # two tables
+            {"doc": "x[1]{aa,bb}:\n  1,2\ny[1]{aa,bb}:\n  3,4", "opts": v30,
+                "value": {"x": (rows[0],), "y": (rows[1],)}, "bytes": 8},
+            {"doc": "x[1]{aa,bb}:\n  1,2\ny[1:]{aa,bb}:\n  k: 3,4", "opts": v44,
+                "value": {"x": (rows[0],), "y": {"k": rows[1]}}, "bytes": 8},
+            # the hash of a nested field group counts 256
+            {"doc": "[2]{a,g{bb,h{c}}}:\n  1,2,3\n  4,5,6", "opts": v44,
+                "value": ({"a": 1, "g": {"bb": 2, "h": {"c": 3}}}, {"a": 4, "g": {"bb": 5, "h": {"c": 6}}}),
+                "bytes": 2 * (6 + 2 * 256)},
+            {"doc": "[1:]{a,g{bb}}:\n  k: 1,2", "opts": v44, "value": {"k": {"a": 1, "g": {"bb": 2}}},
+                "bytes": 4 + 256},
+            # a name that is there twice counts twice
+            {"doc": "[1]{aa,aa}:\n  1,2", "opts": v44 + {"strict": False}, "value": ({"aa": 2},), "bytes": 4},
+            # a cell that is not in the row counts 128
+            {"doc": "[2]{aa,bb,cc}:\n  1,2\n  3,4", "opts": v30 + {"strict": False},
+                "value": (map $1 + {"cc": ""}, rows), "bytes": 2 * (6 + 128)},
+        )) {
+            string label = sprintf("%y %y", i.doc, i.opts);
+            assertEq(i.value, parse_toon(i.doc, i.opts), label);
+            assertEq(i.value, parse_toon(i.doc, i.opts + {"max_table_bytes": i.bytes}), label);
+            assertEq(i.value, parse_toon(i.doc, i.opts + {"max_table_bytes": 0}), label);
+            # the row that is too much is refused
+            int line = (i.doc =~ x/(\n)/g).size() + 1;
+            assertThrows("TOON-PARSE-ERROR", sprintf("^line %d: .*max_table_bytes limit of %d$", line, i.bytes - 1),
+                \parse_toon(), (i.doc, i.opts + {"max_table_bytes": i.bytes - 1}), label);
+        }
+
+        # other data does not count
+        string doc = "long_name_1:\n  long_name_2: 1\nlong_name_3[2]: 1,2\nlong_name_4[1]:\n  - long_name_5: 1";
+        foreach hash<auto> opts in ((v30, v44)) {
+            assertEq({"long_name_1": {"long_name_2": 1}, "long_name_3": (1, 2), "long_name_4": ({"long_name_5": 1},)},
+                parse_toon(doc, opts + {"max_table_bytes": 1}));
+            foreach auto value in ((-1, "1", True, 1.5)) {
+                assertThrows("TOON-PARSE-ERROR", "'max_table_bytes' option must be an integer", \parse_toon(),
+                    (doc, opts + {"max_table_bytes": value}));
+            }
+        }
+
+        # a sandbox can set a lower limit
+        Program p(PO_NEW_STYLE);
+        p.loadModule("json");
+        p.setSandboxManager(new SandboxManager());
+        p.parse("auto sub t(string doc, hash<auto> opts) { return parse_toon(doc, opts); }", "table");
+        doc = "[2]{aa,bb}:\n  1,2\n  3,4";
+        foreach hash<auto> opts in ((v30, v44)) {
+            foreach int max in ((0, 8, 1 << 40)) {
+                assertEq(rows, p.callFunction("t", doc, opts + {"max_table_bytes": max}));
+            }
+            assertThrows("TOON-PARSE-ERROR", "limit of 7$", \p.callFunction(), ("t", doc,
+                opts + {"max_table_bytes": 7}));
+        }
+    }
+
+    #! The limit without the option, for large documents, and in a sandbox; asked for, without such a document
+    tableLimitDefaultTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("this build has no debugging functions");
+        }
+        int mb = 1024 * 1024;
+        foreach hash<auto> i in ((
+            {"args": (-1, 100, False), "limit": 256 * mb},
+            {"args": (-1, 16 * mb, False), "limit": 256 * mb},
+            {"args": (-1, 17 * mb, False), "limit": 272 * mb},
+            {"args": (0, 100, False), "limit": 0},
+            {"args": (1 << 40, 100, False), "limit": 1 << 40},
+            {"args": (100, 17 * mb, False), "limit": 100},
+            {"args": (-1, 100, True), "limit": 256 * mb},
+            {"args": (0, 100, True), "limit": 256 * mb},
+            {"args": (0, 17 * mb, True), "limit": 272 * mb},
+            {"args": (1 << 40, 100, True), "limit": 256 * mb},
+            {"args": (100, 100, True), "limit": 100},
+        )) {
+            assertEq(i.limit, call_function_args("dbg_toon_table_limit", i.args), sprintf("%y", i.args));
+        }
+    }
+
+    #! Both parsers apply the limit of a sandbox if the option asks for none
+    /** One row that would count more than 256 MB is refused before it is made, so the test does not need that memory
+    */
+    tableLimitSandboxTest() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("json");
+        p.setSandboxManager(new SandboxManager());
+        p.parse("auto sub t(string doc, hash<auto> opts) { return parse_toon(doc, opts); }", "table");
+
+        # all cells but the first one are missing: each counts 128 and its name
+        int count = 2050000;
+        string fields = foldl $1 + "," + $2, (map sprintf("a%x", $1), xrange(count));
+        assertThrows("TOON-PARSE-ERROR", "max_table_bytes limit of 268435456$", \p.callFunction(), ("t",
+            "[1]{" + fields + "}:\n  1", {"spec_version": "3.0", "strict": False, "max_table_bytes": 0}));
+
+        # each field group counts 256 and its names
+        count = 1030000;
+        fields = foldl $1 + "," + $2, (map sprintf("a%x{b}", $1), xrange(count));
+        assertThrows("TOON-PARSE-ERROR", "max_table_bytes limit of 268435456$", \p.callFunction(), ("t",
+            "[1]{" + fields + "}:\n  1" + strmul(",1", count - 1), {"spec_version": "4.4", "max_table_bytes": 0}));
+    }
+
+    #! Compares two decoded JSON-model values, preserving hash key order and distinguishing types
+    private assertJsonModelEq(auto expected, auto actual, string label) {
+        if (!exists expected) {
+            assertNothing(actual, label + " (null)");
+            return;
+        }
+        int et = expected.typeCode();
+        int at = actual.typeCode();
+        # JSON numbers: int/float/number compare by numeric value per TOON §2 (e.g. 1.0 == 1, -0 == 0)
+        if ((et == NT_INT || et == NT_FLOAT || et == NT_NUMBER)
+                && (at == NT_INT || at == NT_FLOAT || at == NT_NUMBER)) {
+            assertEq(number(expected), number(actual), label + " (number value)");
+            return;
+        }
+        assertEq(et, at, sprintf("%s (type: expected %s, got %s)", label, expected.type(), actual.type()));
+        if (et == NT_LIST) {
+            assertEq(expected.size(), actual.size(), label + " (list size)");
+            for (int i = 0; i < expected.size(); ++i) {
+                assertJsonModelEq(expected[i], actual[i], sprintf("%s[%d]", label, i));
+            }
+            return;
+        }
+        if (et == NT_HASH) {
+            assertEq(keys expected, keys actual, label + " (hash key order)");
+            foreach string k in (keys expected) {
+                assertJsonModelEq(expected{k}, actual{k}, sprintf("%s.%y", label, k));
+            }
+            return;
+        }
+        assertEq(expected, actual, label);
+    }
+
+    private list<string> sortedJsonFiles(string dir) {
+        Dir d();
+        d.chdir(dir);
+        return sort(d.listFiles("\\.json$"));
+    }
+
+    decodeFixturesTest() {
+        string dir = fixture_root + "/decode";
+        list<string> files = sortedJsonFiles(dir);
+        assertEq(14, files.size(), "all 14 official decode fixture files present");
+
+        int total = 0;
+        hash<string, bool> seen_extensions = {};
+        foreach string fn in (files) {
+            hash<auto> suite = parse_json(ReadOnlyFile::readTextFile(dir + "/" + fn));
+            foreach hash<auto> tc in (suite.tests) {
+                ++total;
+                string key = fn + "::" + tc.name;
+                hash<auto!> opts = {"spec_version": "4.4"};
+                if (exists tc.options.strict) {
+                    opts.strict = tc.options.strict;
+                }
+                if (exists tc.options.indentSize) {
+                    opts.indent = tc.options.indentSize;
+                }
+
+                if (exists DocumentedDecodeExtensions{key}) {
+                    seen_extensions{key} = True;
+                    # Verify the documented extension parses cleanly instead of throwing
+                    auto val = parse_toon(tc.input, opts);
+                    assertEq({"items": ((),)}, val, key + " (" + DocumentedDecodeExtensions{key} + ")");
+                    continue;
+                }
+
+                if (tc.shouldError) {
+                    assertThrows("TOON-PARSE-ERROR", \parse_toon(), (tc.input, opts), key);
+                } else {
+                    auto actual = parse_toon(tc.input, opts);
+                    assertJsonModelEq(tc.expected, actual, key);
+                }
+            }
+        }
+        assertEq(404, total, "all 404 official decode fixture cases executed");
+        assertEq(DocumentedDecodeExtensions.size(), seen_extensions.size(),
+            "every named documented extension fixture was exercised");
+    }
+
+    encodeFixturesTest() {
+        string dir = fixture_root + "/encode";
+        list<string> files = sortedJsonFiles(dir);
+        assertEq(9, files.size(), "all 9 official encode fixture files present");
+
+        int total = 0;
+        foreach string fn in (files) {
+            hash<auto> suite = parse_json(ReadOnlyFile::readTextFile(dir + "/" + fn));
+            foreach hash<auto> tc in (suite.tests) {
+                ++total;
+                string key = fn + "::" + tc.name;
+                hash<auto!> opts = {"spec_version": "4.4"};
+                if (exists tc.options.indentSize) {
+                    opts.indent = tc.options.indentSize;
+                }
+                if (exists tc.options.delimiter) {
+                    opts.delimiter = tc.options.delimiter;
+                }
+                if (tc.shouldError) {
+                    assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), (tc.input, opts), key);
+                } else {
+                    string actual = make_toon(tc.input, opts);
+                    assertEq(tc.expected, actual, key);
+                }
+            }
+        }
+        assertEq(160, total, "all 160 official encode fixture cases executed");
+    }
+
+    optionsValidationTest() {
+        # invalid spec_version on make_toon and parse_toon
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({"a": 1}, {"spec_version": "2.0"}));
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({"a": 1}, {"spec_version": "4.0"}));
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({"a": 1}, {"spec_version": 4}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a: 1", {"spec_version": "2.0"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a: 1", {"spec_version": "4.0"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a: 1", {"spec_version": 4}));
+
+        # invalid delimiter on make_toon
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({"a": 1}, {"delimiter": ";"}));
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({"a": 1}, {"delimiter": ""}));
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({"a": 1}, {"delimiter": "||"}));
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({"a": 1}, {"delimiter": 1}));
+
+        # valid delimiters round-trip in both 3.0 and 4.4
+        hash<auto> data = {"tags": ("a,b", "c|d", "e")};
+        foreach string d in ((",", "\t", "|")) {
+            assertEq(data, parse_toon(make_toon(data, {"spec_version": "4.4", "delimiter": d}), {"spec_version": "4.4"}));
+            assertEq(data, parse_toon(make_toon(data, {"spec_version": "3.0", "delimiter": d})));
+        }
+    }
+
+    default30CompatTest() {
+        # Both make_toon() and parse_toon() default to "3.0":
+        # empty arrays stay [0]:, keyed/nested tabular not emitted
+        assertEq("items[0]:", make_toon({"items": ()}));
+        assertEq("[0]:", make_toon(()));
+        assertEq("items: []", make_toon({"items": ()}, {"spec_version": "4.4"}));
+        assertEq("[]", make_toon((), {"spec_version": "4.4"}));
+
+        # Keyed-eligible object stays nested in default 3.0, keyed tabular in 4.4
+        hash<auto> keyed = {"users": {"alice": {"age": 30}, "bob": {"age": 25}}};
+        string t30 = make_toon(keyed);
+        string t44 = make_toon(keyed, {"spec_version": "4.4"});
+        assertEq("users:\n  alice:\n    age: 30\n  bob:\n    age: 25", t30);
+        assertEq("users[2:]{age}:\n  alice: 30\n  bob: 25", t44);
+        assertEq(keyed, parse_toon(t30));
+        assertEq(keyed, parse_toon(t30, {"spec_version": "4.4"}));
+        assertEq(keyed, parse_toon(t44, {"spec_version": "4.4"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (t44,));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (t44, {"spec_version": "3.0"}));
+
+        # Nested field groups stay list form in default 3.0, nested tabular in 4.4
+        hash<auto> nested_tab = {"orders": ({"id": 1, "c": {"n": "Ada"}}, {"id": 2, "c": {"n": "Bob"}})};
+        string nt30 = make_toon(nested_tab);
+        string nt44 = make_toon(nested_tab, {"spec_version": "4.4"});
+        assertFalse(nt30 =~ /\{/, "default 3.0 does not emit nested field groups");
+        assertEq("orders[2]{id,c{n}}:\n  1,Ada\n  2,Bob", nt44);
+        assertEq(nested_tab, parse_toon(nt30));
+        assertEq(nested_tab, parse_toon(nt30, {"spec_version": "4.4"}));
+        assertEq(nested_tab, parse_toon(nt44, {"spec_version": "4.4"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (nt44,));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (nt44, {"spec_version": "3.0"}));
+
+        # Exception (e): '#', '+1', and root U+FEFF are ALWAYS quoted (in default 3.0 too)
+        assertEq("\"#hello\"", make_toon("#hello"));
+        assertEq("\"+1\"", make_toon("+1"));
+        assertEq("\"\ufeffhello\"", make_toon("\ufeffhello"));
+        assertEq("k: \ufeffhello", make_toon({"k": "\ufeffhello"}));
+        assertEq("#hello", parse_toon(make_toon("#hello")));
+        assertEq("#hello", parse_toon(make_toon("#hello"), {"spec_version": "4.4"}));
+        assertEq("+1", parse_toon(make_toon("+1")));
+        assertEq("+1", parse_toon(make_toon("+1"), {"spec_version": "4.4"}));
+        assertEq("\ufeffhello", parse_toon(make_toon("\ufeffhello")));
+        assertEq("\ufeffhello", parse_toon(make_toon("\ufeffhello"), {"spec_version": "4.4"}));
+        assertEq({"k": "\ufeffhello"}, parse_toon(make_toon({"k": "\ufeffhello"})));
+        assertEq({"k": "\ufeffhello"}, parse_toon(make_toon({"k": "\ufeffhello"}), {"spec_version": "4.4"}));
+
+        # Existing 3.0 payloads with unquoted '#' (emitted by older 3.0 encoders) parse
+        # unchanged with default parse_toon(), while explicit "4.4" treats '#' as a comment
+        assertEq("#hello", parse_toon("#hello"));
+        assertEq("#hello", parse_toon("#hello", {"strict": False}));
+        assertEq("#hello", parse_toon("#hello", {"spec_version": "3.0"}));
+        assertEq({}, parse_toon("#hello", {"spec_version": "4.4"}));
+        assertEq({}, parse_toon("#hello", {"spec_version": "4.4", "strict": False}));
+
+        string old_30_table = "[2]{a,b}:\n  #foo,1\n  bar,2";
+        list<hash<auto>> expected_rows = ({"a": "#foo", "b": 1}, {"a": "bar", "b": 2});
+        assertEq(expected_rows, parse_toon(old_30_table));
+        assertEq(expected_rows, parse_toon(old_30_table, {"strict": False}));
+        assertEq(expected_rows, parse_toon(old_30_table, {"spec_version": "3.0"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (old_30_table, {"spec_version": "4.4"}));
+        assertEq(({"a": "bar", "b": 2},), parse_toon(old_30_table, {"spec_version": "4.4", "strict": False}));
+
+        # \uXXXX escape rejected in default 3.0, accepted in explicit 4.4
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("\"\\u0041\"",));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("\"\\u0041\"", {"spec_version": "3.0"}));
+        assertEq("A", parse_toon("\"\\u0041\"", {"spec_version": "4.4"}));
+
+        # Control characters: error in default 3.0 (even after early-quote prefixes), \uXXXX in 4.4
+        assertThrows("TOON-SERIALIZATION-ERROR", "control character", \make_toon(), ("a\x01b",));
+        assertThrows("TOON-SERIALIZATION-ERROR", "control character", \make_toon(), ("#\x01",));
+        assertThrows("TOON-SERIALIZATION-ERROR", "control character", \make_toon(), ("-\x01",));
+        assertThrows("TOON-SERIALIZATION-ERROR", "control character", \make_toon(), (" \x01",));
+        assertThrows("TOON-SERIALIZATION-ERROR", "control character", \make_toon(), ("\ufeff\x01",));
+        assertEq("\"a\\u0001b\"", make_toon("a\x01b", {"spec_version": "4.4"}));
+        assertEq("\"#\\u0001\"", make_toon("#\x01", {"spec_version": "4.4"}));
+        assertEq("a\x01b", parse_toon(make_toon("a\x01b", {"spec_version": "4.4"}), {"spec_version": "4.4"}));
+
+        # 4.4 encoder rejects unpaired UTF-8 surrogates in values and object keys
+        string lone_surrogate = <eda080>.toString("UTF-8");
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), (lone_surrogate, {"spec_version": "4.4"}));
+        assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({lone_surrogate: 1}, {"spec_version": "4.4"}));
+
+        # 3.0 depth+2 keyless non-tabular list-item arrays round-trip through both 3.0 and 4.4 parse_toon()
+        list<auto> nested_nontab = ((({"a": 1}, {"b": 2}),),);
+        string t30_nontab = make_toon(nested_nontab);
+        assertEq(nested_nontab, parse_toon(t30_nontab));
+        assertEq(nested_nontab, parse_toon(t30_nontab, {"spec_version": "4.4"}));
+        list<auto> deep_tab_list = ((({"x": 1}, {"x": 2}),),);
+        assertEq(deep_tab_list, parse_toon(make_toon(deep_tab_list)));
+        assertEq(deep_tab_list, parse_toon(make_toon(deep_tab_list), {"spec_version": "4.4"}));
+
+        # Keyless keyed header under list item is rejected in both strict and non-strict 4.4 modes
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(),
+            ("items[1]:\n  - [1:]{a}:\n      k: 1", {"spec_version": "4.4"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(),
+            ("items[1]:\n  - [1:]{a}:\n      k: 1", {"spec_version": "4.4", "strict": False}));
+
+        # Float vs integer return type for zero (consistent with parse_json()) under 4.4
+        # (TOON 4.4 §2 normalizes -0.0 to +0.0)
+        hash<auto> v44 = {"spec_version": "4.4"};
+        auto f_zero = parse_toon("0.0", v44);
+        assertEq("float", f_zero.type());
+        assertEq(0.0, f_zero);
+        auto f_neg_zero = parse_toon("-0.0", v44);
+        assertEq("float", f_neg_zero.type());
+        assertEq("0", sprintf("%g", f_neg_zero));
+        auto f_exp_zero = parse_toon("0e1", v44);
+        assertEq("float", f_exp_zero.type());
+        assertEq(0.0, f_exp_zero);
+        assertEq("integer", parse_toon("0", v44).type());
+        assertEq("integer", parse_toon("-0", v44).type());
+
+        # Keyless tabular inside list item emitted by default 3.0 round-trips with both 3.0 and 4.4 parse_toon()
+        list<auto> list_of_tab = (({"a": 1, "b": 2}, {"a": 3, "b": 4}),);
+        string lt30 = make_toon(list_of_tab);
+        assertTrue(lt30 =~ /- \[2\]\{a,b\}:/, "3.0 emits keyless tabular under list item");
+        assertEq(list_of_tab, parse_toon(lt30), "default 3.0 parse_toon reads 3.0 keyless list-item tabular");
+        assertEq(list_of_tab, parse_toon(lt30, {"spec_version": "4.4"}),
+            "4.4 parse_toon reads 3.0 keyless list-item tabular");
+        string lt44 = make_toon(list_of_tab, {"spec_version": "4.4"});
+        assertFalse(lt44 =~ /- \[2\]\{/, "4.4 emits list form instead of keyless tabular under list item");
+        assertEq(list_of_tab, parse_toon(lt44, {"spec_version": "4.4"}));
+    }
+
+    private hash<auto> makeNestedRow(int group_levels) {
+        auto v = 1;
+        for (int i = group_levels; i >= 1; --i) {
+            v = {sprintf("g%d", i): v};
+        }
+        return {"k": v};
+    }
+
+    private string makeNestedHeaderDoc(int group_levels) {
+        string hdr = "[1]{";
+        for (int i = 1; i <= group_levels; ++i) {
+            hdr += sprintf("g%d{", i);
+        }
+        hdr += "leaf";
+        hdr += strmul("}", group_levels) + "}:\n  1";
+        return hdr;
+    }
+
+    headerGroupDepthLimitTest() {
+        hash<auto> v44 = {"spec_version": "4.4"};
+        hash<auto> v44_ns = {"spec_version": "4.4", "strict": False};
+
+        # Encoder: up to 32 nested field group levels -> tabular form; 33 -> falls back to list/nested-object form
+        list<hash<auto>> rows31 = (makeNestedRow(31), makeNestedRow(31));
+        string enc31 = make_toon(rows31, v44);
+        assertTrue(enc31 =~ /^\[2\]\{k\{/, "31 nested groups uses tabular form");
+        assertEq(rows31, parse_toon(enc31, v44));
+
+        list<hash<auto>> rows32 = (makeNestedRow(32), makeNestedRow(32));
+        string enc32 = make_toon(rows32, v44);
+        assertTrue(enc32 =~ /^\[2\]\{k\{/, "32 nested groups uses tabular form");
+        assertEq(rows32, parse_toon(enc32, v44));
+
+        list<hash<auto>> rows33 = (makeNestedRow(33), makeNestedRow(33));
+        string enc33 = make_toon(rows33, v44);
+        assertTrue(enc33 =~ /^\[2\]:\n/, "33 nested groups falls back to list form");
+        assertEq(rows33, parse_toon(enc33, v44));
+
+        # Keyed object: 32 nested groups -> keyed tabular; 33 -> nested object
+        hash<auto> keyed32 = {"a": makeNestedRow(32), "b": makeNestedRow(32)};
+        string ke32 = make_toon(keyed32, v44);
+        assertTrue(ke32 =~ /^\[2:\]\{k\{/, "32 nested groups uses keyed tabular form");
+        assertEq(keyed32, parse_toon(ke32, v44));
+
+        hash<auto> keyed33 = {"a": makeNestedRow(33), "b": makeNestedRow(33)};
+        string ke33 = make_toon(keyed33, v44);
+        assertFalse(ke33 =~ /^\[2:\]/, "33 nested groups falls back to nested object form");
+        assertEq(keyed33, parse_toon(ke33, v44));
+
+        # Parser: 32 nested groups accepted, 33 rejected for both tabular and keyed headers (strict & non-strict)
+        assertTrue(exists parse_toon(makeNestedHeaderDoc(32), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeNestedHeaderDoc(33), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeNestedHeaderDoc(33), v44_ns));
+
+        code makeKeyedNestedHeaderDoc = string sub (int group_levels) {
+            string hdr = "[1:]{";
+            for (int i = 1; i <= group_levels; ++i) {
+                hdr += sprintf("g%d{", i);
+            }
+            hdr += "leaf" + strmul("}", group_levels) + "}:\n  k: 1";
+            return hdr;
+        };
+        assertTrue(exists parse_toon(makeKeyedNestedHeaderDoc(32), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeKeyedNestedHeaderDoc(33), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeKeyedNestedHeaderDoc(33), v44_ns));
+    }
+
+    combinedMaxDepthTest() {
+        # Combine indentation depth + nested field group depth against max_depth
+        # Build object nested `ind` levels deep, with a tabular header having `grp` nested groups
+        code makeDoc = string sub (int ind, int grp) {
+            string doc = "";
+            for (int i = 0; i < ind; ++i) {
+                doc += strmul(" ", i) + "a:\n";
+            }
+            doc += strmul(" ", ind) + "t[1]{";
+            for (int g = 1; g <= grp; ++g) {
+                doc += sprintf("g%d{", g);
+            }
+            doc += "x" + strmul("}", grp) + "}:\n" + strmul(" ", ind + 1) + "1";
+            return doc;
+        };
+
+        # ind=240 + 1 + grp=14 = 255 < 256 -> allowed; ind=240 + 1 + grp=15 = 256 >= 256 -> refused
+        assertTrue(exists parse_toon(makeDoc(240, 14), {"spec_version": "4.4", "indent": 1}));
+        assertThrows("TOON-PARSE-ERROR", "maximum nesting depth \\(256\\)",
+            \parse_toon(), (makeDoc(240, 15), {"spec_version": "4.4", "indent": 1}));
+        # Raising max_depth outside sandbox allows it
+        assertTrue(exists parse_toon(makeDoc(240, 15), {"spec_version": "4.4", "indent": 1, "max_depth": 300}));
+
+        # Inside sandbox, max_depth cannot exceed 256 (parse_toon and make_toon 4.4)
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        p.setSandboxManager(new SandboxManager());
+        p.loadModule("json");
+        p.parse("auto sub run(string s, hash<auto> o) { return parse_toon(s, o); }\n"
+            "string sub enc(auto v, hash<auto> o) { return make_toon(v, o); }", "sb");
+        assertTrue(exists p.callFunction("run", makeDoc(240, 14),
+            {"spec_version": "4.4", "indent": 1, "max_depth": 300}));
+        assertThrows("TOON-PARSE-ERROR", "maximum nesting depth \\(256\\)",
+            \p.callFunction(), ("run", makeDoc(240, 15),
+            {"spec_version": "4.4", "indent": 1, "max_depth": 300}));
+
+        # Build a 260-deep nested hash to verify make_toon 4.4 enforces sandbox depth limit
+        auto deep = 1;
+        for (int i = 0; i < 260; ++i) {
+            deep = {"k": deep};
+        }
+        assertThrows("TOON-SERIALIZATION-ERROR", "maximum nesting depth",
+            \p.callFunction(), ("enc", deep, {"spec_version": "4.4"}));
+    }
+
+    hugeDeclaredLengthTest() {
+        hash<auto> v44 = {"spec_version": "4.4"};
+        hash<auto> v44_ns = {"spec_version": "4.4", "strict": False};
+
+        # Huge declared [N] must NOT pre-allocate memory (§15)
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a[999999999999]: 1", v44));
+        assertEq({"a": (1,)}, parse_toon("a[999999999999]: 1", v44_ns));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a[18446744073709551617]: 1", v44));
+        assertEq({"a": (1,)}, parse_toon("a[18446744073709551617]: 1", v44_ns));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("m[999999999999:]{v}:\n  k: 1", v44));
+        assertEq({"m": {"k": {"v": 1}}}, parse_toon("m[999999999999:]{v}:\n  k: 1", v44_ns));
+    }
+
+    securityAndKeyOrderTest() {
+        hash<auto> v44 = {"spec_version": "4.4"};
+        hash<auto> v44_ns = {"spec_version": "4.4", "strict": False};
+
+        # NUL character in key via \u0000 must raise TOON-PARSE-ERROR
+        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("\"a\\u0000b\": 1", v44));
+        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("t[1]{\"a\\u0000b\"}:\n  1", v44));
+        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("m[1:]{v}:\n  \"a\\u0000b\": 1", v44));
+        # NUL character in string VALUE is preserved
+        assertEq({"v": "a\x00b"}, parse_toon("v: \"a\\u0000b\"", v44));
+
+        # Non-strict duplicate keys preserve first-occurrence key position (§14.4 #2)
+        hash<auto> dup = parse_toon("a: 1\nb: 2\na: 3", v44_ns);
+        assertEq(("a", "b"), keys dup);
+        assertEq({"a": 3, "b": 2}, dup);
+
+        hash<auto> kdup = parse_toon("m[3:]{v}:\n  a: 1\n  b: 2\n  a: 3", v44_ns);
+        assertEq(("a", "b"), keys kdup.m);
+        assertEq({"a": {"v": 3}, "b": {"v": 2}}, kdup.m);
+    }
+
+    blankLineLinearityTest() {
+        # Point B: unwinding out of deeply nested scopes across a large run of blank lines
+        # must stay O(depth + blanks), not O(depth * blanks).
+        code makeDeepWithBlanks = string sub (int depth, int blank_count) {
+            string doc = "";
+            for (int i = 0; i < depth; ++i) {
+                doc += strmul(" ", i) + sprintf("k%d:\n", i);
+            }
+            doc += strmul(" ", depth) + "leaf: 1\n";
+            doc += strmul("\n", blank_count);
+            doc += "tail: 2";
+            return doc;
+        };
+
+        hash<auto> opts = {"spec_version": "4.4", "indent": 1, "strict": False};
+        hash<auto> r10 = parse_toon(makeDeepWithBlanks(50, 10), opts);
+        int steps10 = Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_toon_last_peek_steps") : 0;
+
+        hash<auto> r50k = parse_toon(makeDeepWithBlanks(50, 50000), opts);
+        int steps50k = Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_toon_last_peek_steps") : 0;
+
+        assertEq(r10, r50k, "50,000 blank lines decode identically to 10 blank lines");
+        assertEq(2, r50k.tail);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(steps10, steps50k,
+                "peekNonBlank step count is independent of blank-line count (no O(depth * blanks) rescan)");
+        }
+
+        # Strict mode: blank line inside a header span followed by a comment and another blank
+        # must report the first blank line number (line 3, not line 5)
+        string blank_with_comment = "items[2]:\n  - a\n\n  # comment between blanks\n\n  - b";
+        assertThrows("TOON-PARSE-ERROR", "line 3",
+            \parse_toon(), (blank_with_comment, {"spec_version": "4.4", "strict": True}));
+
+        # Blank line followed by a comment and a sibling outside the array span is allowed in strict mode
+        string blank_outside = "items[1]:\n  - a\n\n  # comment outside array\nother: 1";
+        assertEq({"items": ("a",), "other": 1},
+            parse_toon(blank_outside, {"spec_version": "4.4", "strict": True}));
+    }
+}
