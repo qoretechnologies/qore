@@ -157,7 +157,8 @@ qore_ci_suite "data-provider i18n catalog check (qore-data-provider-i18n)" ${RUN
     LD_LIBRARY_PATH="${EARLY_LD_LIBRARY_PATH}" \
     QORE_MODULE_DIR="${EARLY_MODULE_DIR}" \
     "${BUILD_DIR}/qore" --enable-debug \
-    "${QORE_SRC_DIR}/bin/qore-data-provider-i18n" --no-color --check-source-tree -o "${QORE_SRC_DIR}/qlib"
+    "${QORE_SRC_DIR}/bin/qore-data-provider-i18n" --no-color --check-source-tree \
+    --require-standard-locales --require-complete-locales -o "${QORE_SRC_DIR}"
 
 qore_ci_suite "release notes (doxygen/check-release-notes.py)" ${RUN_AS} \
     python3 -I "${QORE_SRC_DIR}/doxygen/check-release-notes.py"

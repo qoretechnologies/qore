@@ -331,8 +331,11 @@ exec "$@"
             self.assertTrue(any(line == "run_tests:-penable-debug:examples/test/a.qtest"
                                 for line in lines), lines)
             self.assertIn(f"py:{root / 'build'}", lines)
-            self.assertTrue(any("--check-source-tree" in line and "--enable-debug" in line
-                                for line in lines), lines)
+            checks = [line for line in lines if "--check-source-tree" in line]
+            self.assertEqual(len(checks), 1, lines)
+            for flag in ("--enable-debug", "--require-standard-locales", "--require-complete-locales"):
+                self.assertIn(flag, checks[0].partition(":")[2].split())
+            self.assertTrue(checks[0].endswith(f"-o {root}"), checks[0])
             self.assertFalse(any("--exec-mode" in line for line in lines), lines)
             self.assertIn("release_notes", lines)
             self.assertIn("module_api_headers", lines)

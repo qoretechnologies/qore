@@ -1,7 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# The provider catalog checks read hundreds of MiB on a shared CI host.
-# test-timeout: 2400
 
 # Copyright 2026 Qore Technologies, s.r.o.
 #
