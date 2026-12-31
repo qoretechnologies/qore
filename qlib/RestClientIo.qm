@@ -307,6 +307,9 @@ resp = rc.restGet("/api/data");
     - an operation that renews a shared login checks the settings of its request before the request is made: if the
       client is changed meanwhile, no request is sent, and the refresh token is not used; if the client is changed
       after that, the operation ends with \c REST-LOGIN-ERROR, and the other clients have the new login
+    - an answer of the token server without a token raises \c REST-LOGIN-ERROR, as in the RestClient module, also for a
+      client that does not share its login; so does one with an empty or blank \c access_token, and an empty or blank
+      \c refresh_token is ignored
 
     @subsection restclientio_v1_43 Version 1.43
     - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
@@ -6315,7 +6318,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 addLoginReport(new_opts);
             }
             # the server can have invalidated the refresh token that the client had
-            if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()) {
+            if (RestClient::RestDiagnostics::isToken(answer.refresh_token)) {
                 AutoLock kept_lock(login_report_lock);
                 AutoWriteLock al(config_lock);
                 if (refresh_token !== answer.refresh_token) {
@@ -6343,11 +6346,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             # the first values are strings, so the hash must not take their narrow type
             hash<auto> rv = {};
-            if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()
+            if (RestClient::RestDiagnostics::isToken(answer.refresh_token)
                     && answer.refresh_token != old_refresh_token) {
                 rv.oauth2_refresh_token = answer.refresh_token;
             }
-            if (renewed && answer.access_token.typeCode() == NT_STRING && answer.access_token.val()) {
+            if (renewed && RestClient::RestDiagnostics::isToken(answer.access_token)) {
                 rv.token = answer.access_token;
                 if (answer.token_type.typeCode() == NT_STRING && answer.token_type.lwr() != cur_token_type.lwr()) {
                     rv.token_type = answer.token_type;
@@ -10407,6 +10410,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             given; @ref False is a value. An option that the client does not have is ignored, as when it is created. The
             client keeps its token: the next request for a new one is made with the options set here.
 
+            \c username and \c password are those of the login here: the user of other requests is set with
+            @ref setUserPassword().
+
             If an option that the grant type in \a new_opts requires is missing there, the client's own one is used. If
             the client does not have it either, but has a token or \a new_opts has one, no exception is raised: the
             client keeps its grant type and all options that a grant type can require, including \c username,
@@ -10605,6 +10611,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** @return the OAuth2 token response hash
 
             @throw OAUTH2-ERROR if OAuth2 is not configured or token acquisition fails
+            @throw REST-LOGIN-ERROR the answer of the token server has no access token, or an empty or blank one
         */
         hash<auto> getNewToken() {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
@@ -11695,7 +11702,8 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @return the response hash
 
-            @throw OAUTH2-ERROR if the response is invalid
+            @throw REST-LOGIN-ERROR the response has no access token, an empty or blank one, or no token type; an
+            empty or blank refresh token is ignored
         */
         private hash<auto> gotOAuth2LoginInfo(hash<auto> h) {
             # An OAuth2 server that answers the token request with XML rather than JSON produces a
@@ -11707,11 +11715,13 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (h.OAuth.typeCode() == NT_HASH) {
                 h = h.OAuth;
             }
-            if (h.token_type.typeCode() != NT_STRING || h.access_token.typeCode() != NT_STRING) {
+            if (*string fault = RestClient::RestDiagnostics::getTokenResponseFault(h)) {
                 # only the types and keys: the response holds the tokens
-                throw "OAUTH2-ERROR", sprintf("OAuth2 response is invalid, needs both token_type "
-                    "(type %y) and access_token (type %y); keys in the response: %s", h.token_type.type(),
-                    h.access_token.type(), describeTokenResponseKeys(h));
+                throw "REST-LOGIN-ERROR", sprintf("OAuth2 response is invalid: it has %s; keys in the response: %s",
+                    fault, describeTokenResponseKeys(h));
+            }
+            if (!RestClient::RestDiagnostics::isToken(h.refresh_token)) {
+                remove h.refresh_token;
             }
             # the answer of a poll operation that renewed the shared login (qore#9811)
             if (!isProcessingLogin()) {

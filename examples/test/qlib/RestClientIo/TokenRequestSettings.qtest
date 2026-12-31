@@ -735,7 +735,7 @@ class TokenRequestSettingsTest inherits QUnit::Test {
     private invalidAnswerTest() {
         RestClientIo::RestClientIo client = getClient("RestClientIo", "/oauth/token", sub () {});
         hash<auto> h = client.startOAuth2PollRefreshToken();
-        assertThrows("OAUTH2-ERROR", \client.updateOAuth2Token(), ({"token_type": "Bearer"}, h.token_state));
+        assertThrows("REST-LOGIN-ERROR", \client.updateOAuth2Token(), ({"token_type": "Bearer"}, h.token_state));
         assertEq("given", client.getToken());
         assertEq("refresh-0", client.getOAuth2Options().oauth2_refresh_token);
         # and the state is not used for the next answer

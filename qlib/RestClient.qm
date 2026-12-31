@@ -528,14 +528,18 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
       - all options are checked first: an error changes nothing
       - an \c oauth2_token_expiry that the client has already does not move the time from which the token is renewed
     - the user name and password of the URL or the options stay with the connection after a token request, also in a
-      client that is created with a token, which lost them with the first token request; they are sent with requests
+      client that is created with a token; they are sent with requests
       without an \c Authorization header, also if the token has a header of its own (\c token_api_key_header).  If the
-      client gets a URL of another origin during the token request, they are not set for its server
+      client gets another URL from another thread during the token request, they are not set again
+    - a \c username given to @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" is also
+      the user of the connection, unless the connection had it for another server
     - @ref RestClient::RestClient::setUserPassword() "RestClient::setUserPassword()" also sets the user that the client
       logs in as, for example with the \c password grant type
     - an operation that renews a shared login checks the settings of its request before the request is made: if the
       client is changed meanwhile, no request is sent, and the refresh token is not used; if the client is changed
       after that, the operation ends with \c REST-LOGIN-ERROR, and the other clients have the new login
+    - an answer of the token server with an empty or blank \c access_token raises \c REST-LOGIN-ERROR, as one without a
+      token does, and an empty or blank \c refresh_token is ignored; before, both were used
 
     @section restclientv2_57 RestClient v2.57
     - @ref RestClient::RestClient::setLogger() "RestClient::setLogger()" releases the old logger, and
@@ -2199,6 +2203,38 @@ throw error.code ?? "MY-RESPONSE-ERROR", error.desc, body.arg;
             }
         }
         return rv;
+    }
+
+    #! Returns @ref True if a value of a token response is a token: a string that is not empty or blank
+    /** @param value the value
+
+        @since RestClient 2.58
+    */
+    static bool isToken(auto value) {
+        return value.typeCode() == NT_STRING && value =~ /\S/;
+    }
+
+    #! Returns what an OAuth2 token response lacks, for an error
+    /** @param response the response
+
+        @return the text, which has no value of the response, or @ref nothing if the response has an access token and
+        its type
+
+        @since RestClient 2.58
+    */
+    static *string getTokenResponseFault(hash<auto> response) {
+        list<string> rv = ();
+        foreach string key in (("access_token", "token_type")) {
+            if (!exists response{key}) {
+                push rv, "no " + key;
+            } else if (response{key}.typeCode() != NT_STRING) {
+                push rv, sprintf("%s with type %y", key, response{key}.type());
+            }
+        }
+        if (response.access_token.typeCode() == NT_STRING && !RestDiagnostics::isToken(response.access_token)) {
+            push rv, "an empty access_token";
+        }
+        return rv ? rv.join(" and ") : NOTHING;
     }
 
     #! Returns a description of the keys of an OAuth2 token response for an error
@@ -7113,14 +7149,13 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         if (answer.OAuth.typeCode() == NT_HASH) {
             answer = answer.OAuth;
         }
-        return answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()
-            ? answer.refresh_token
-            : NOTHING;
+        return RestDiagnostics::isToken(answer.refresh_token) ? answer.refresh_token : NOTHING;
     }
 
     #! Returns an answer that has no login without its values
     /** The error for such an answer names the keys and the types of the values: they are the same in the returned one,
-        without the refresh token. The members that describe an error keep their text.
+        without the refresh token. The members that describe an error keep their text, and an access token that lacks
+        its type is masked: the error does not call it empty.
     */
     private:internal static auto getAnswerWithoutLogin(auto answer) {
         if (answer.typeCode() != NT_HASH) {
@@ -7133,7 +7168,9 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             $1.key: $1.value.typeCode() == NT_STRING
                     && ($1.key == "error" || $1.key == "error_description" || $1.key == "error_uri")
                 ? $1.value
-                : AbstractRestClient::getEmptyAnswerValue($1.value),
+                : ($1.key == "access_token" && RestDiagnostics::isToken($1.value)
+                    ? "<masked>"
+                    : AbstractRestClient::getEmptyAnswerValue($1.value)),
         }, answer.pairIterator(), $1.key != "refresh_token");
     }
 
@@ -7158,15 +7195,14 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         if (answer.OAuth.typeCode() == NT_HASH) {
             answer = answer.OAuth;
         }
-        if (answer.access_token.typeCode() != NT_STRING || !answer.access_token.val()
-                || answer.token_type.typeCode() != NT_STRING) {
+        if (RestDiagnostics::getTokenResponseFault(answer)) {
             return;
         }
         date now = now_us();
         return {} + {
             "token": answer.access_token,
             "token_type": answer.token_type,
-            "refresh_token": answer.refresh_token.typeCode() == NT_STRING ? answer.refresh_token : NOTHING,
+            "refresh_token": RestDiagnostics::isToken(answer.refresh_token) ? answer.refresh_token : NOTHING,
             "expiry": answer.hasKey("expires_in") && answer.expires_in.intp()
                 ? now + seconds(answer.expires_in)
                 : NOTHING,
@@ -8961,7 +8997,7 @@ public final class SealedOAuth2Credentials {
         RestClient rc = getClient(\form, \hdr, proxy);
         try {
             auto body = rc.doRequest("POST", "", form, \info, True, hdr).body;
-            if (body.typeCode() != NT_HASH || !body.access_token.val()) {
+            if (body.typeCode() != NT_HASH || !RestDiagnostics::isToken(body.access_token)) {
                 throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
                     getDiagnosticTokenUrl()), {"status_code": info."response-code"};
             }
@@ -9543,6 +9579,14 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! The user name and password that a token request has removed from the connection; see removeUserPassword()
         transient *hash<auto> removed_user;
+
+        #! The user name and password that the connection lost when it got a URL of another origin, with their origin
+        /** Those of the options if the connection had been cleared before, and also \c login_username,
+            \c login_password and \c login_origin: those of the options at the last change of the origin, with the
+            origin that the client left when it first had them.  Until the connection gets a user or is cleared; see
+            isLeftUser()
+        */
+        transient *hash<auto> left_user;
 
         #! The program of the code that created the client (qore#7864)
         /** Copies made with copyWithUrl() have the owner of the original.  transient: a deserialized client has none;
@@ -10488,6 +10532,18 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         given; @ref False is a value.  An option that the client does not have is ignored, as when it is created.  The
         client keeps its token: the next request for a new one is made with the options set here.
 
+        A \c username given here is also the user of the connection from now on, as with
+        @ref setUserPassword(string, string) "setUserPassword()", also if the connection had another user or none.  A
+        \c password given alone is that of the user in the options, and is set for the connection if it has this user.
+        After a move to another server (see @ref setURL()) the connection does not get the user name and password here
+        that it had for the first server, or that the options had at the move, for example with the options of
+        @ref getOAuth2Options(), and no user with a \c username that is given without a \c password: only the options
+        are set, and a warning is logged.  Another user name and password are set, and
+        @ref setUserPassword(string, string) "setUserPassword()" sets any.  This holds until the client gets a URL with
+        a user, or @ref setUserPassword(string, string) "setUserPassword()" or @ref clearUserPassword() is called; the
+        options can still have the user name and password of the first server then, and setting them here sets them for
+        the connection.
+
         If an option that the grant type in \a new_opts requires is missing there, the client's own one is used.  If the
         client does not have it either, but has a token or \a new_opts has one, no exception is raised: the client keeps
         its grant type and all options that a grant type can require, including \c username, \c password and
@@ -10542,6 +10598,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         *string new_password;
         hash<auto> user = getConnectionUser();
         if (set_user) {
+            # a password alone belongs to the user name in the options, which can be another one than the connection has
             new_username = set.username ?? username ?? user.username;
             new_password = set.password ?? password ?? user.password;
             # another client raises the errors of the user name and password that setUserPassword() would raise here
@@ -10557,41 +10614,98 @@ RestClient rest({"url": "http://localhost:8001/rest"});
                 "options for it, and goes on with its token", effective.oauth2_grant_type,
                 AbstractRestClient::getMissingGrantOptionNames(effective.oauth2_grant_type, effective));
         }
-        # the client can have a login of its own now; a refresh token in the options is not used, as before (qore#9811);
-        # before anything is changed, so that no request for the clients that share the login has the new options
-        leaveSharedLogin(SharedLoginAccess::get());
+        # the questions about the calling code: they have another answer in a closure of this module
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         # also if such code has removed the callback before
         bool lent = (!caller.library || caller.restricted)
             && !isUpdateOptionsOwner(update_options ?? dropped_callback.callback, owner_pgm_id);
-        dropLentUpdateOptions(caller);
-        if (lent && AbstractRestClient::hasTokenPlaceOption(set)) {
-            # also in code that a login of the client calls: no later login goes to this place with the callback
-            removeLentUpdateOptions();
-        }
-        if (set.oauth2_sealed_credentials) {
-            setSealedOAuth2Credentials(set.oauth2_sealed_credentials);
-        }
-        if (set_user) {
-            if (new_username.val()
-                && (new_username !== (username ?? user.username) || new_password !== (password ?? user.password))) {
-                setUserPassword(new_username, new_password ?? "");
+        # as in dropLentUpdateOptions(); also in code that a login of the client calls if the place of the token
+        # requests is changed: no later login goes to this place with the callback
+        bool drop_callback = (!isUpdatingToken() && isLoginLentTo(caller))
+            || (lent && AbstractRestClient::hasTokenPlaceOption(set));
+        object access = SharedLoginAccess::get();
+        bool login_only = isUserForLoginOnly();
+        bool refused;
+        # a canceled thread does not leave the client with some of the changes
+        defer_thread_cancel(sub () {
+            # the client can have a login of its own now; a refresh token in the options is not used, as before
+            # (qore#9811); before anything is changed, so that no request for the clients that share the login has the
+            # new options
+            leaveSharedLogin(access);
+            if (drop_callback) {
+                removeLentUpdateOptions();
             }
-            map self{$1} = set{$1}, ("username", "password"), exists set{$1};
+            if (set.oauth2_sealed_credentials) {
+                setSealedOAuth2Credentials(set.oauth2_sealed_credentials);
+            }
+            if (set_user) {
+                # in one step, as another thread can change the URL, which notes the user in the options
+                changeConnectionUser(sub () {
+                    if (new_username.val() && !login_only) {
+                        refused = !setGivenUser(new_username, new_password, exists set.username, exists set.password);
+                    }
+                    map self{$1} = set{$1}, ("username", "password"), exists set{$1};
+                });
+            }
+            AutoLock al(login_report_lock);
+            map noteTokenPlaceOptionIntern($1, self{$1}, set{$1}, lent),
+                ("oauth2_token_url", "oauth2_alt_token_url"), exists set{$1};
+            map self{$1} = set{$1}, keys (set - ("username", "password", "oauth2_sealed_credentials",
+                "oauth2_token_expiry"));
+            if (oauth2_grant_type == "none") {
+                # as when the client is created
+                remove oauth2_grant_type;
+            }
+            # an expiry given here sets the time from which the token is renewed, as when the client is created
+            if (set.oauth2_token_expiry) {
+                setTokenExpiry(set.oauth2_token_expiry);
+            }
+        });
+        if (refused) {
+            warn("the options 'username' and 'password' are not set for the connection: it had them for another "
+                "server; they are set with setUserPassword()");
         }
-        AutoLock al(login_report_lock);
-        map noteTokenPlaceOptionIntern($1, self{$1}, set{$1}, lent), ("oauth2_token_url", "oauth2_alt_token_url"),
-            exists set{$1};
-        map self{$1} = set{$1}, keys (set - ("username", "password", "oauth2_sealed_credentials",
-            "oauth2_token_expiry"));
-        if (oauth2_grant_type == "none") {
-            # as when the client is created
-            remove oauth2_grant_type;
-        }
-        # an expiry given here sets the time from which the token is renewed, as when the client is created
-        if (set.oauth2_token_expiry) {
-            setTokenExpiry(set.oauth2_token_expiry);
-        }
+    }
+
+    #! Sets a user name or password of setOAuth2Options() for the connection
+    /** Called with thread cancellation deferred, before the options are changed
+
+        @param new_username the user name
+        @param new_password the password
+        @param user_given @ref True if the caller gave the user name; a password alone belongs to the user in the
+        options
+        @param password_given @ref True if the caller gave the password
+
+        @return @ref False if they are not set, as the connection had them for another server
+    */
+    private:internal bool setGivenUser(string new_username, *string new_password, bool user_given,
+            bool password_given) {
+        bool rv = True;
+        # in one step with the check, as another thread can change the URL
+        changeConnectionUser(sub () {
+            hash<auto> user = getConnectionUser();
+            if ((!user_given && new_username !== user.username)
+                || (new_username === user.username && new_password === user.password)) {
+                return;
+            }
+            # the user of another server is not given to this one with options that were only passed on, and neither is
+            # its password with another user name that is given alone
+            if (isLeftUser(new_username, password_given ? new_password ?? "" : NOTHING)) {
+                rv = False;
+                return;
+            }
+            setUserPasswordIntern(new_username, new_password ?? "");
+        });
+        return rv;
+    }
+
+    #! Returns @ref True if the client only logs in with its user name and password, and its connection has no user
+    /** @ref setOAuth2Options() does not set the user of the connection then
+
+        @since %RestClient 2.58
+    */
+    private bool isUserForLoginOnly() {
+        return False;
     }
 
     #! Return OAuth2 options
@@ -11911,6 +12025,11 @@ hash<auto> ans = rest.del("/orders/1");
         gave the client, its server is verified with the trust options of the client, without its verification
         opt-out and its pin, which apply to its other origins (qore#9124)
 
+        The user name and password of the connection are those in \a url, or none.  If the client moves to another
+        origin without a user, those that the connection or the options had before are not set for it with
+        @ref setOAuth2Options(), only with @ref setUserPassword(string, string) "setUserPassword()", until the client
+        has a URL of the first origin again; see @ref setOAuth2Options() for what ends this before.
+
         The settings are made stricter before the URL changes to an origin that a server gave the client, and
         restored exactly only after it has changed to another origin, so that no request to an origin that a server
         gave the client is made with the settings of the configured origin; while the client is on an origin that a
@@ -11996,6 +12115,9 @@ hash<auto> ans = rest.del("/orders/1");
         bool login_user = exists username && isUserLogin();
         changeConnectionUser(sub () {
             HTTPClient::setUserPassword(new_username, new_password);
+            # a token request that is under way does not set the old ones again, also if these are empty
+            remove removed_user;
+            remove left_user;
             if (login_user) {
                 username = new_username;
                 password = new_password;
@@ -12010,10 +12132,24 @@ hash<auto> ans = rest.del("/orders/1");
         @since %RestClient 2.54 this class reimplements the method
     */
     nothing setUserPassword() {
+        clearConnectionUser();
+    }
+
+    #! Clears the username and password for the connection
+    /** As @ref setUserPassword() without arguments
+
+        @since %RestClient 2.58 this class reimplements the method
+    */
+    nothing clearUserPassword() {
+        clearConnectionUser();
+    }
+
+    #! Clears the user name and password of the connection, also those that a token request would set again
+    private:internal clearConnectionUser() {
         changeConnectionUser(sub () {
             HTTPClient::clearUserPassword();
-            # also those that a token request would set again
             remove removed_user;
+            remove left_user;
         });
     }
 
@@ -12038,6 +12174,34 @@ hash<auto> ans = rest.del("/orders/1");
             if (rest_client_token_requests{id}.validator) {
                 rest_client_token_requests{id}.url_changed = True;
             }
+        }
+        hash<auto> old_user = getConnectionUser() + {"origin": getConnectionOrigin()};
+        on_success if (HTTPClient::getUsername().val()) {
+            remove left_user;
+        } else if (old_user.origin && old_user.origin !== getConnectionOrigin()) {
+            *hash<auto> left = left_user;
+            if (old_user.username.val()) {
+                left = old_user;
+            } else if (!left && username.val()) {
+                # the connection was cleared before; the options still have the user of the other server
+                left = {} + {"username": username, "password": password, "origin": old_user.origin};
+            }
+            if (left) {
+                # those that the options have had since an earlier move belong to the origin that was left then
+                if (!left.login_origin || username !== left.login_username || password !== left.login_password) {
+                    left += {
+                        "login_username": username,
+                        "login_password": password,
+                        "login_origin": old_user.origin,
+                    };
+                }
+                left_user = left;
+            }
+        }
+        # the new URL has its own user, or none: the one that another thread has removed for its token request is not
+        # set again
+        on_success if (removed_user && removed_user.tid != gettid()) {
+            remove removed_user;
         }
         if (!server_given_origins) {
             HTTPClient::setURL(url);
@@ -13883,18 +14047,23 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @param h the OAuth2 login response hash
         @param refresh used to distinguish an initial login or new information from a token refresh
 
+        @throw REST-LOGIN-ERROR the response has no access token, an empty or blank one, or no token type; an empty or
+        blank refresh token is ignored
+
         @since %RestClient 2.0
     */
     hash<auto> gotOAuth2LoginInfo(hash<auto> h, *bool refresh) {
-        if (h.OAuth) {
+        if (h.OAuth.typeCode() == NT_HASH) {
             h = h.OAuth;
         }
         # only the keys of the response, which holds the tokens
         debug("login info keys: %y", keys h);
-        if (h.token_type.typeCode() != NT_STRING || h.access_token.typeCode() != NT_STRING) {
-            throw "REST-LOGIN-ERROR", sprintf("OAuth2 response for grant type %y is invalid, needs both "
-                "token_type (type %y) and access_token (type %y); keys in the response: %s", oauth2_grant_type,
-                h.token_type.type(), h.access_token.type(), describeTokenResponseKeys(h));
+        if (*string fault = RestDiagnostics::getTokenResponseFault(h)) {
+            throw "REST-LOGIN-ERROR", sprintf("OAuth2 response for grant type %y is invalid: it has %s; keys in the "
+                "response: %s", oauth2_grant_type, fault, describeTokenResponseKeys(h));
+        }
+        if (!RestDiagnostics::isToken(h.refresh_token)) {
+            remove h.refresh_token;
         }
         if (!isProcessingLogin() && isSharedLoginAnswer(SharedLoginAccess::get(), h)) {
             return h;
@@ -15439,7 +15608,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             addLoginReport(new_opts);
         }
         # the server can have invalidated the refresh token that the client had
-        if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()) {
+        if (RestDiagnostics::isToken(answer.refresh_token)) {
             refresh_token = answer.refresh_token;
         }
     }
@@ -15457,11 +15626,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private *hash<auto> getAnswerOptions(hash<auto> answer, bool renewed, *string old_refresh_token) {
         # the first values are strings, so the hash must not take their narrow type
         hash<auto> rv = {};
-        if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()
-                && answer.refresh_token != old_refresh_token) {
+        if (RestDiagnostics::isToken(answer.refresh_token) && answer.refresh_token != old_refresh_token) {
             rv.oauth2_refresh_token = answer.refresh_token;
         }
-        if (renewed && answer.access_token.typeCode() == NT_STRING && answer.access_token.val()) {
+        if (renewed && RestDiagnostics::isToken(answer.access_token)) {
             rv.token = answer.access_token;
             if (answer.token_type.typeCode() == NT_STRING && answer.token_type.lwr() != token_type.lwr()) {
                 rv.token_type = answer.token_type;
@@ -17001,6 +17169,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     "username": old_username,
                     "password": HTTPClient::getPassword(),
                     "origin": getConnectionOrigin(),
+                    "tid": gettid(),
                 };
                 # for other threads, until they are restored
                 removed_user = rv;
@@ -17011,8 +17180,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Sets the user name and password again that a token request has removed from the connection
-    /** They are not set if the connection got other ones meanwhile, if they were cleared, or if it got a URL of another
-        origin: they were not given for its server
+    /** They are not set if the connection got other ones, or a URL from another thread, meanwhile, if they were
+        cleared, or if it got a URL of another origin: they were not given for its server
 
         @param removed the return value of removeUserPassword()
     */
@@ -17057,6 +17226,19 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             pass = removed.password;
         }
         return {} + {"username": user, "password": pass};
+    }
+
+    #! Returns @ref True if the connection had a user name and password for another origin, and lost them when it left
+    /** @param user the user name
+        @param pass the password; if not given, any user name and password of another origin count
+    */
+    private:internal bool isLeftUser(string user, *string pass) {
+        *hash<auto> left = left_user;
+        *string origin = getConnectionOrigin();
+        return left && ((left.origin !== origin
+                && (!exists pass || (user == left.username && pass == (left.password ?? ""))))
+            || (left.login_origin !== origin
+                && (!exists pass || (user == left.login_username && pass == (left.login_password ?? "")))));
     }
 
     #! Returns the origin of the URL of the connection, if it has one
@@ -20771,10 +20953,18 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Processes OAuth2 login responses and returns updated options
+    /** @throw REST-LOGIN-ERROR the response has an access token that is empty, blank or not a string
+    */
     private *hash<auto> processOAuth2TokenResponseImpl(hash<auto> resp) {
         hash<auto> new_opts;
-        if (resp.hasKey("access_token") && resp.access_token != real_opts.token) {
-            new_opts.token = resp.access_token;
+        if (exists resp.access_token) {
+            if (!RestDiagnostics::isToken(resp.access_token)) {
+                throw "REST-LOGIN-ERROR", sprintf("connection %y: the OAuth2 response is invalid: it has %s", name,
+                    RestDiagnostics::getTokenResponseFault({} + {"token_type": ""} + resp{"access_token",}));
+            }
+            if (resp.access_token != real_opts.token) {
+                new_opts.token = resp.access_token;
+            }
         }
         if (resp.expires_in) {
             if (!resp.expires_in.intp()) {
@@ -20784,7 +20974,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                 new_opts.oauth2_token_expiry = now_us() + seconds(resp.expires_in);
             }
         }
-        if (resp.refresh_token && resp.refresh_token != real_opts.oauth2_refresh_token) {
+        if (RestDiagnostics::isToken(resp.refresh_token) && resp.refresh_token != real_opts.oauth2_refresh_token) {
             new_opts.oauth2_refresh_token = resp.refresh_token;
         }
         return new_opts;

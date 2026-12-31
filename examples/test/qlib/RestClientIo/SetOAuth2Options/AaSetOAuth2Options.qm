@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# @file AaSetOAuth2Options.qm module of SetOAuth2Options.qtest that changes a client for its caller
+
+/*  Copyright 2026 Qore Technologies, s.r.o. */
+
+%requires qore >= 2.0
+%modern
+
+module AaSetOAuth2Options {
+    version = "1.0";
+    desc = "changes the options of a client for the caller";
+    author = "Qore Technologies <info@qoretechnologies.com>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace AaSetOAuth2Options {
+    #! Sets the options of the client
+    public sub set_oauth2_options(object client, hash<auto> opts) {
+        client.setOAuth2Options(opts);
+    }
+}

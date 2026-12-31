@@ -9,6 +9,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}/SetOAuth2Options"
 
 %requires QUnit
 %requires Util
@@ -17,6 +18,7 @@
 %requires Logger
 %requires RestClient
 %requires RestClientIo
+%requires AaSetOAuth2Options
 
 %exec-class SetOAuth2OptionsTest
 
@@ -95,9 +97,18 @@ class SyncClient inherits RestClient::RestClient {
         *code<nothing ()> before_place;
         int calls = 0;
         bool header_error = False;
+        #! called by setOAuth2Options() after its checks and before its first change
+        *code<nothing ()> before_change;
     }
 
     constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private bool isUserForLoginOnly() {
+        if (*code<nothing ()> call = remove before_change) {
+            call();
+        }
+        return RestClient::RestClient::isUserForLoginOnly();
     }
 
     private hash<auto> oauth2AuthIntern(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
@@ -171,11 +182,16 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
         addTestCase("RestClient: password grant and a token, user in the URL", \passwordGrantTest(), True);
         addTestCase("RestClient: user of the URL and a token request", \urlUserTest());
         addTestCase("RestClient: user set during a token request", \userDuringTest());
+        addTestCase("RestClient: the user after a move to another server", \movedUserTest());
+        addTestCase("RestClient: the user after a canceled token request", \canceledThreadTest());
+        addTestCase("RestClient: all options are set in a canceled thread", \canceledChangeTest());
+        addTestCase("RestClientIo: the user of the options", \asyncUserTest());
         addTestCase("RestClient: a failed polled token request keeps the user", \polledUserTest());
         addTestCase("RestClient: setUserPassword() and the password grant", \setUserPasswordTest());
         addTestCase("RestClientIo: a borrower sets the token URL", \borrowedIoTest());
         addTestCase("RestClient: a borrower sets the token URL in a login", \borrowedInLoginTest());
         addTestCase("RestClient: a refused change of a borrower keeps the callback", \borrowedErrorTest());
+        addTestCase("RestClient: library code called by a borrower sets a user", \borrowedLibraryTest());
         foreach string option in (("oauth2_token_url", "oauth2_alt_token_url")) {
             string o = option;
             addTestCase("RestClient: a borrower sets " + o + " before the request", sub () { borrowedTest(o); });
@@ -577,6 +593,21 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
         assertEq(("u", "p2"), (client.getUsername(), client.getPassword()));
         client.setOAuth2Options({"username": "u2"});
         assertEq(("u2", "p2"), (client.getUsername(), client.getPassword()));
+        # a user name given is set, also if the options have it already and the connection has another user or none
+        foreach *list<string> other in ((NOTHING, ("v", "q"))) {
+            client = make(False, Full + {"token": "t"});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            if (other) {
+                client.setUserPassword(other[0], other[1]);
+            } else {
+                client.setUserPassword();
+            }
+            # the password belongs to the user name in the options
+            client.setOAuth2Options({"password": "p2"});
+            assertEq((other[0], other[1]), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options({"username": "u", "password": "p2"});
+            assertEq(("u", "p2"), (client.getUsername(), client.getPassword()));
+        }
         # those of the URL count as its own
         client = make(False, {"url": "http://u:p@127.0.0.1:1"});
         client.setOAuth2Options({"username": "u", "password": "p"});
@@ -588,6 +619,162 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
         client.getNewToken();
         assertEq(("u2", "p2"), (client.getUsername(), client.getPassword()));
         handler.takeRequests();
+    }
+
+    #! The user of the connection does not come to another server with options that are only passed on
+    movedUserTest() {
+        # the user name and password of the connection, and those of the options, which can be other ones
+        foreach *list<string> other in ((NOTHING, ("v", "q"))) {
+            code<object ()> moved = object sub () {
+                object client = make(False, Full + Login + {"url": url});
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                # the same server
+                client.setOAuth2Options(client.getOAuth2Options());
+                assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+                if (other) {
+                    client.setUserPassword(other[0], other[1]);
+                }
+                client.setURL(other_url);
+                hash<auto> old = client.getOAuth2Options();
+                foreach hash<auto> opts in ((old, old - ("username", "password"), {"username": "u"},
+                    {"username": other[0] ?? "u", "password": other[1] ?? "p"})) {
+                    client.setOAuth2Options(opts);
+                    assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()),
+                        sprintf("%y", keys opts));
+                }
+                return client;
+            };
+            # another user name or password is set, and then the first one too
+            foreach hash<auto> opts in (({"username": "u2", "password": "p"}, {"username": "u", "password": "p2"})) {
+                object client = moved();
+                client.setOAuth2Options(opts);
+                assertEq((opts.username, opts.password), (client.getUsername(), client.getPassword()));
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+            }
+            # these end it
+            foreach code<nothing (object)> change in ((
+                nothing sub (object client) { client.setUserPassword("x", "y"); },
+                nothing sub (object client) { client.setUserPassword(); },
+                nothing sub (object client) { client.clearUserPassword(); },
+                nothing sub (object client) { client.setURL(replace(other_url, "://", "://x:y@")); },
+                # back on the first server
+                nothing sub (object client) { client.setURL(url); },
+            )) {
+                object client = moved();
+                change(client);
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                assertEq(("u", "p"), (client.getUsername(), client.getPassword()), sprintf("change %d", $#));
+            }
+        }
+
+        # a password that was given after the move belongs to this server, but not to the next one
+        {
+            object client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setURL(other_url);
+            client.setOAuth2Options({"password": "p2"});
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            client.setURL("http://127.0.0.2:1");
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            # back on the first server: the password of the other one is not set for it
+            client.setURL(url);
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options({"username": "u2"});
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options({"username": "u"});
+            client.setURL(other_url);
+            client.setOAuth2Options({"password": "p3"});
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u", "p3"), (client.getUsername(), client.getPassword()));
+        }
+
+        # a client that had no URL has left no server
+        {
+            SyncClient client(Full + Login);
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setURL(url);
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        }
+
+        # the connection was cleared on the first server: the options still have its user
+        foreach code<nothing (object)> clear in ((
+            nothing sub (object client) { client.setURL(url + "/v2"); },
+            nothing sub (object client) { client.clearUserPassword(); },
+        )) {
+            object client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            clear(client);
+            client.setURL(other_url);
+            client.setOAuth2Options(client.getOAuth2Options());
+            # nor does the password go there with another user name
+            client.setOAuth2Options({"username": "u2"});
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()), sprintf("clear %d", $#));
+            client.setOAuth2Options({"username": "u2", "password": "p2"});
+            assertEq(("u2", "p2"), (client.getUsername(), client.getPassword()));
+        }
+
+        # another thread moves the client after the checks
+        {
+            SyncClient client = cast<SyncClient>(make(False, Full + Login + {"url": url}));
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setUserPassword("v", "q");
+            client.before_change = sub () { client.setURL(other_url); };
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+        }
+
+        # a move while a token request has removed the user
+        object client = make(False, Full + Login + {"url": replace(url, "://", "://u:p@")});
+        handler.setHook(sub () { client.setURL(other_url); });
+        client.getNewToken();
+        client.setOAuth2Options({"username": "u", "password": "p"});
+        assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+        handler.takeRequests();
+    }
+
+    #! A thread that is canceled in setOAuth2Options() after the checks makes all changes
+    canceledChangeTest() {
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {"url": url}));
+        client.before_change = sub () {
+            int tid = gettid();
+            defer_thread_cancel(sub () {
+                Counter canceled(1);
+                background sub () {
+                    on_exit canceled.dec();
+                    cancel_thread(tid);
+                }();
+                canceled.waitForZero(30s);
+            });
+        };
+        Queue results();
+        background sub () {
+            string err = "none";
+            try {
+                client.setOAuth2Options({"username": "u", "password": "p", "oauth2_client_id": "id-2",
+                    "oauth2_scopes": ("s2",)});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            defer_thread_cancel(sub () { results.push(err); });
+        }();
+        assertTrue(inlist(results.get(30s), ("none", "THREAD-CANCELLED")));
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        assertEq({"username": "u", "password": "p", "oauth2_client_id": "id-2", "oauth2_scopes": ("s2",)},
+            client.getOAuth2Options(){"username", "password", "oauth2_client_id", "oauth2_scopes"});
+    }
+
+    #! RestClientIo: the options have the user of the login, and not of other requests
+    asyncUserTest() {
+        object client = make(True, {"username": "u", "password": "p"});
+        string auth = client.getDefaultHeaders().authorization;
+        assertEq("Basic " + "u:p".toBase64(), auth);
+        client.setOAuth2Options({"username": "u2", "password": "p2"});
+        assertEq(("u2", "p2"), (client.getOAuth2Options().username, client.getOAuth2Options().password));
+        assertEq(auth, client.getDefaultHeaders().authorization);
     }
 
     #! The user of the URL stays with the server that it was given for
@@ -605,6 +792,18 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
         client.getNewToken();
         assertEq(other_url, client.getURL());
         assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+
+        # a URL of the same server has its own user, or none
+        foreach hash<auto> h in ((
+            {"user": "", "result": (NOTHING, NOTHING)},
+            {"user": "u3:p3@", "result": ("u3", "p3")},
+        )) {
+            client = make(False, opts);
+            string new_url = replace(url, "://", "://" + h.user) + "/v2";
+            handler.setHook(sub () { client.setURL(new_url); });
+            client.getNewToken();
+            assertEq(h.result, (client.getUsername(), client.getPassword()), h.user);
+        }
         handler.takeRequests();
     }
 
@@ -627,9 +826,39 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
         assertEq((NOTHING, NOTHING), users);
         assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
         # cleared ones are not set again
-        handler.setHook(sub () { client.setUserPassword(); });
-        client.getNewToken();
-        assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+        foreach code<nothing ()> clear in ((\client.setUserPassword(), \client.clearUserPassword(),
+            nothing sub () { client.setUserPassword("", ""); })) {
+            client.setUserPassword("u2", "p");
+            handler.setHook(sub () { clear(); });
+            client.getNewToken();
+            assertEq(("", ""), (client.getUsername() ?? "", client.getPassword() ?? ""));
+        }
+        handler.takeRequests();
+    }
+
+    #! The user comes back also if the thread is canceled while it waits for the answer
+    canceledThreadTest() {
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {"url": replace(url, "://", "://u:p@")}));
+        Queue tids();
+        Queue results();
+        # the thread ends when it has the answer, which has the only new refresh token
+        handler.setHook(sub () {
+            results.push(client.getUsername() ?? "none");
+            cancel_thread(tids.get(30s));
+        });
+        background sub () {
+            defer_thread_cancel(sub () { tids.push(gettid()); });
+            string err = "none";
+            try {
+                client.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            defer_thread_cancel(sub () { results.push(err); });
+        }();
+        assertEq("none", results.get(30s));
+        assertEq("THREAD-CANCELLED", results.get(30s));
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
         handler.takeRequests();
     }
 
@@ -687,8 +916,9 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
 
     #! Returns code that sets options as code that the client was lent to
     /** @param same_thread @ref True: in the calling thread, @ref False: in a thread of its own
+        @param library @ref True: through a module that the test has loaded
     */
-    private static code getBorrower(object client, bool same_thread = False) {
+    private static code getBorrower(object client, bool same_thread = False, bool library = False) {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
@@ -696,8 +926,8 @@ class SetOAuth2OptionsTest inherits QUnit::Test {
         p.parse("%modern
 %requires RestClient
 %requires RestClientIo
-sub set_opts(object client, hash<auto> opts) {
-    client.setOAuth2Options(opts);
+" + (library ? "%requires AaSetOAuth2Options\n" : "") + "sub set_opts(object client, hash<auto> opts) {
+    " + (library ? "set_oauth2_options(client, opts);" : "client.setOAuth2Options(opts);") + "
 }", "borrower");
         return sub (hash<auto> opts) {
             if (same_thread) {
@@ -762,6 +992,21 @@ sub set_opts(object client, hash<auto> opts) {
         });
         client.getNewToken();
         assertEq(1, handler.takeRequests().size());
+        assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports));
+    }
+
+    #! Library code that a borrower calls sets a user while the client logs in: the owner keeps its callback
+    borrowedLibraryTest() {
+        handler.takeRequests();
+        list<auto> reports = ();
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {
+            "url": url,
+            "update_options": sub (hash<auto> opts) { push reports, opts; },
+        }));
+        code set = getBorrower(client, False, True);
+        handler.setHook(sub () { set({"username": "u", "password": "p"}); });
+        client.getNewToken();
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
         assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports));
     }
 
