@@ -4076,8 +4076,12 @@ process_ended() {
 # runner's user.
 runs_stack_helper() {
     # the helper takes a limit of at most 300 s (see ci-stack-capture.sh)
-    if [ $3 -gt 300 ]; then
-        set -- $1 $2 300
+    stack_h_tool=$1
+    stack_h_pid=$2
+    stack_h_secs=$3
+    stack_h_root=$4
+    if [ $stack_h_secs -gt 300 ]; then
+        stack_h_secs=300
     fi
     stack_reply="${TEST_EVENT_DIR:-${TMPDIR:-/tmp}}/stack-reply.$$"
     rm -f "$stack_reply" "$stack_reply.out"
@@ -4087,15 +4091,15 @@ runs_stack_helper() {
     fi
     # one line, which a FIFO takes whole; the helper holds its FIFO open, so the open blocks only if it has ended
     if ! $TIMEOUT_CMD -s KILL 5 sh -c 'printf "%s\n" "$2" > "$1"' sh "$QORE_TEST_STACK_CAPTURE_HELPER" \
-            "$2 $3 $TEST_PROCESS_MARK $1 $stack_reply" 2>/dev/null; then
+            "$stack_h_pid $stack_h_secs $stack_h_root $stack_h_tool $stack_reply" 2>/dev/null; then
         rm -f "$stack_reply"
-        echo "*** the stack capture helper ($QORE_TEST_STACK_CAPTURE_HELPER) does not read its requests: $1 runs" \
+        echo "*** the stack capture helper ($QORE_TEST_STACK_CAPTURE_HELPER) does not read its requests: $stack_h_tool runs" \
             "as the runner's user ***"
         return 125
     fi
     # the answer is read up to its status line, which ends it, not up to the end of the FIFO: a read that waits when
     # the helper closes it can miss the end on macOS (#8000)
-    $TIMEOUT_CMD -s KILL $(($3 + 30)) awk '{ print; fflush() } /^qore-stack-capture-status: / { exit }' \
+    $TIMEOUT_CMD -s KILL $(($stack_h_secs + 30)) awk '{ print; fflush() } /^qore-stack-capture-status: / { exit }' \
         "$stack_reply" > "$stack_reply.out" 2>/dev/null
     rm -f "$stack_reply"
     grep -v '^qore-stack-capture-status: ' "$stack_reply.out" 2>/dev/null
@@ -4103,7 +4107,7 @@ runs_stack_helper() {
         tail -1`
     rm -f "$stack_reply.out"
     if [ -z "$stack_status" ]; then
-        echo "*** the stack capture helper did not answer within $(($3 + 30))s ***"
+        echo "*** the stack capture helper did not answer within $(($stack_h_secs + 30))s ***"
         return 137
     fi
     return $stack_status
@@ -4267,7 +4271,8 @@ for pid in sys.argv[1:]:
                 break
             fi
             # the tool has no terminal input and not the watchdog's event FIFO (descriptor 4)
-            runs_stack_tool $tool $pid $stack_secs < /dev/null > "$stack_out" 2>&1 4>&-
+            stack_root_arg="$1${2:+.$2}"
+            runs_stack_tool $tool $pid $stack_secs "$stack_root_arg" < /dev/null > "$stack_out" 2>&1 4>&-
             stack_rc=$?
             cat "$stack_out" 2>/dev/null
             stack_limit=$stack_secs

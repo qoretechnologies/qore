@@ -621,13 +621,13 @@ class LinuxScanAndHelperTest(StacksCase):
             self.addCleanup(leader.stdout.close)
             child = int(leader.stdout.readline())
             self.assertEqual(os.getpgid(leader.pid), os.getpgid(child))
-            answer = self.ask(fifo, "%d 5 77.7 gdb {reply}" % child, directory)
+            answer = self.ask(fifo, "%d 5 %d gdb {reply}" % (child, leader.pid), directory)
             self.assertIn("the helper ran gdb ", answer)
             self.assertIn(" -p %d " % child, answer)
             self.assertTrue(answer.endswith("qore-stack-capture-status: 0\n"), answer)
-            # another mark: refused
-            answer = self.ask(fifo, "%d 5 77.8 gdb {reply}" % child, directory)
-            self.assertIn("refused: process %d is not a process of the test with mark 77.8" % child, answer)
+            # another unrelated root PID: refused
+            answer = self.ask(fifo, "%d 5 1 gdb {reply}" % child, directory)
+            self.assertIn("refused: process %d is not a process of test 1" % child, answer)
 
     def test_the_helper_takes_the_identity_before_its_checks(self):
         # The process executes another program right after the helper's last check (its mark), as one that executes a
@@ -641,16 +641,17 @@ class LinuxScanAndHelperTest(StacksCase):
             os.mkfifo(first)
             os.mkfifo(second)
             fifo = self.start_helper(directory)
-            grep = Path(directory) / "helper-bin" / "grep"
-            grep.write_text('#!/bin/sh\ncase "$*" in\n    *QORE_TEST_PROCESS_MARK=77.6*)\n        cat > /dev/null\n'
-                            '        echo released > "%s"\n        exec 3> "%s"\n        exit 0\n        ;;\nesac\n'
-                            'exec \'%s\' "$@"\n' % (first, second, shutil.which("grep")))
-            grep.chmod(0o755)
+            # The ancestry check runs awk with -v target=<pid>; hook it to trigger exec right after the check.
+            awk_stub = Path(directory) / "helper-bin" / "awk"
+            awk_stub.write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in target=*)\n'
+                                '    echo released > "%s"\n    exec 3> "%s"\n    break ;;\nesac; done\n'
+                                'exec \'%s\' "$@"\n' % (first, second, shutil.which("awk")))
+            awk_stub.chmod(0o755)
             target = self.start_ready_target(
                 ["sh", "-c", 'echo ready; read x < "$1"; exec "$3" -c "$4" "$2"', "sh", str(first), str(second),
                  sys.executable, STAYS],
-                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.6"))
-            answer = self.ask(fifo, "%d 5 77.6 gdb {reply}" % target.pid, directory)
+                env=dict(os.environ))
+            answer = self.ask(fifo, "%d 5 %d gdb {reply}" % (target.pid, target.pid), directory)
             self.assertEqual("qore-stack-capture: refused: process %d changed during the capture\n"
                              "qore-stack-capture-status: 126\n" % target.pid, answer)
 
@@ -691,8 +692,8 @@ class LinuxScanAndHelperTest(StacksCase):
                 os.mkfifo(latch)
                 target = self.start_ready_target(
                     ["sh", "-c", 'exec 3<>"$1"; echo ready; read x <&3', "sh", str(latch)],
-                    env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.5"))
-                answer = self.ask(fifo, "%d 5 77.5 gdb {reply}" % target.pid, directory)
+                    env=dict(os.environ))
+                answer = self.ask(fifo, "%d 5 %d gdb {reply}" % (target.pid, target.pid), directory)
                 if sent:
                     self.assertEqual("#0  0x0000 in read () from libc\nqore-stack-capture-status: 0\n", answer)
                 else:
@@ -716,8 +717,8 @@ class LinuxScanAndHelperTest(StacksCase):
             target = self.start_ready_target(
                 ["sh", "-c", 'echo ready; read x < "$1"; exec "$3" -c "$4" "$2"', "sh", str(first), str(second),
                  sys.executable, STAYS],
-                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.9"))
-            answer = self.ask(fifo, "%d 5 77.9 gdb {reply}" % target.pid, directory)
+                env=dict(os.environ))
+            answer = self.ask(fifo, "%d 5 %d gdb {reply}" % (target.pid, target.pid), directory)
             self.assertEqual("qore-stack-capture: refused: process %d changed during the capture\n"
                              "qore-stack-capture-status: 126\n" % target.pid, answer)
 
@@ -762,8 +763,8 @@ class LinuxScanAndHelperTest(StacksCase):
             )
             target = self.start_ready_target(
                 [sys.executable, "-c", delayed_exec, sh_path, str(latch), str(exec_done)],
-                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.4"))
-            answer = self.ask(fifo, "%d 5 77.4 gdb {reply}" % target.pid, directory)
+                env=dict(os.environ))
+            answer = self.ask(fifo, "%d 5 %d gdb {reply}" % (target.pid, target.pid), directory)
             self.assertEqual("#0  0x0000 in read () from libc\nqore-stack-capture-status: 0\n", answer)
 
     def test_the_helper_refuses_any_request_but_a_test_s_process(self):
@@ -785,7 +786,7 @@ class LinuxScanAndHelperTest(StacksCase):
             self.addCleanup(zombie.wait)
             os.waitid(os.P_PID, zombie.pid, os.WEXITED | os.WNOWAIT)
             cases = [
-                ("%d 5 1.1 gdb {reply}" % me, "process %d is not a process of the test with mark 1.1" % me),
+                ("%d 5 1.1 gdb {reply}" % me, "process %d is not a process of test 1.1" % me),
                 ("%d 5 1.1 gdb {reply}" % ended.pid, "process %d has ended" % ended.pid),
                 ("%d 5 1.1 gdb {reply}" % zombie.pid, "process %d has ended" % zombie.pid),
             ]
@@ -801,7 +802,7 @@ class LinuxScanAndHelperTest(StacksCase):
                     ("1234567890 5 1.1 gdb {reply}", "the process ID is not a number"),
                     ("%d 0 1.1 gdb {reply}" % me, "the time limit is not 1 to 300 seconds"),
                     ("%d 301 1.1 gdb {reply}" % me, "the time limit is not 1 to 300 seconds"),
-                    ("%d 5 a.1 gdb {reply}" % me, "the mark is not a test's"),
+                    ("%d 5 a.1 gdb {reply}" % me, "the test root is not a process ID"),
                     ("%d 5 1.1 sh {reply}" % me, "the tool is neither gdb nor eu-stack"),
                     ("%d 5 1.1 /bin/sh {reply}" % me, "the tool is neither gdb nor eu-stack")]:
                 with self.subTest(request=request):
