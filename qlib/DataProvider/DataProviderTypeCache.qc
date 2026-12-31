@@ -366,6 +366,45 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return old_type != type;
     }
 
+    #! Marks the type registered at the given path as a built-in type visible to tenant-isolated code (qore#10127)
+    /** Built-in types are the types that every tenant-isolated caller sees (see
+        @ref DataProvider::DataProvider::markBuiltinTypes() "DataProvider::markBuiltinTypes()").  The mark sits on the
+        registered entry: replacing, removing or registering a type again at the path loses it.
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is sandboxed or acts for sandboxed code; a built-in
+        mark changes what every tenant sees, so it is refused as any change to the process-wide cache is (qore#10127)
+        @throw PROVIDER-ERROR no data provider type is registered at the path
+    */
+    markBuiltin(string path) {
+        # a built-in mark changes what every tenant-isolated caller sees: sandboxed code, and code that acts for it,
+        # is refused, as for any change to the process-wide cache (qore#10127)
+        checkChange(path);
+        # take the write lock re-entrantly: a type-registering module marks its types from its top-level code, which
+        # runs while the module-load transaction already holds the write lock, so an unconditional grab would raise
+        # LOCK-ERROR ("grab the write lock twice"); this follows the cache's own locking discipline (qore#10127)
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        # the mark is made on the entry resolved under the write lock, so a concurrent replacement of the entry at the
+        # path does not race with it (qore#10127)
+        *DataProviderTypeEntry entry = lookupTypeEntryFromPath(path);
+        if (!exists entry || !entry.hasType()) {
+            throw "PROVIDER-ERROR", sprintf("cannot mark %y as a built-in data provider type: no type is registered "
+                "at that path", path);
+        }
+        DataProviderTypeEntryPrivate::setBuiltin(entry, True);
+        # the tenant type view forwards a read of a built-in type to this process-wide cache and hands out its own type
+        # object, not a copy; freeze it here, once, when the host marks it, so tenant-isolated callers that reach it
+        # cannot change it.  The process-wide cache freezes a type when it is registered (see
+        # DataProviderTypeEntry::freezeShared()), so this is an idempotent guarantee made where the built-in mark is
+        # set, not a per-read cost (qore#10127)
+        *AbstractDataProviderType type = entry.getType();
+        if (type) {
+            type.freeze();
+        }
+    }
+
     #! Indexes the type that was set on an entry of the cache, which had no type (qore#8950)
     /** The cache's write lock must be held, with no code running since the entry was resolved
 
@@ -400,6 +439,9 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         if (old_type == type) {
             return;
         }
+        # a replaced entry loses any built-in mark; the host re-marks a built-in type after replacing it, so a type
+        # the host forgets to re-mark is hidden from tenant-isolated code, never shown (qore#10127)
+        DataProviderTypeEntryPrivate::setBuiltin(entry, False);
         # the ID of the replaced type no longer finds the entry, which has another type
         if (exists old_id && old_id != entry.getEpheremalTypeId() && tmap{old_id} == entry) {
             remove tmap{old_id};
@@ -1082,6 +1124,40 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     }
 
     # process-wide registry getter (qore#8245)
+    #! Returns a type from its path only if its registered entry is marked built-in, reading the mark and the type under one read lock (qore#10127)
+    /** Used by the tenant type view (DataProviderTypeReadView) for the process-wide branch of its
+        lookupTypeFromPath(): an exact registered-path lookup like lookupTypeFromPath(), but the type is returned
+        only when the registered entry is marked built-in, so a host-owned, non-built-in type stays hidden from
+        tenant-isolated code.
+
+        @param path the full path for the type
+
+        @return the type if the exact registered entry for the path is marked built-in, otherwise @ref NOTHING
+
+        @note the built-in mark and the type are read under a single read lock: registerOrReplaceType() replaces an
+        existing entry in place under the write lock, setting the entry's type before its built-in mark, so a reader
+        that read the mark and the type without the lock could pair the old mark (built-in) with the new, not yet
+        marked type and hand out a type the host has not marked built-in; holding the read lock across both reads
+        excludes that writer, so the mark and the type always belong to the same registration (qore#10127)
+    */
+    private *AbstractDataProviderType lookupBuiltinTypeFromPath(string path) {
+        if (path !~ /^\//) {
+            path = "/" + path;
+        }
+        bool needs_lock = !rwlock.lockOwner();
+        if (needs_lock) {
+            rwlock.readLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.readUnlock();
+        }
+        *DataProviderTypeEntry entry = trmap{path};
+        if (entry && entry.isBuiltin()) {
+            return entry.getType();
+        }
+    }
+
+    # process-wide registry getter (qore#8245)
     #! Returns a type from its path
     /** @param path the full path for the type
 
@@ -1195,6 +1271,28 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     */
     *list<string> listRegisteredTypes() {
         return keys trmap;
+    }
+
+    #! Returns the paths of the registered types marked as built-in types visible to tenant-isolated code (qore#10127)
+    /** Built-in types are the registered types that every tenant-isolated caller sees in addition to its own tenant
+        types (see @ref DataProvider::DataProvider::markBuiltinTypes() "DataProvider::markBuiltinTypes()" and
+        DataProviderTypeCache::markBuiltin()).  The tenant type view uses this to list the built-in paths without
+        building a type tree (qore#10127).
+
+        @return the paths of the built-in registered types, or @ref NOTHING if none are marked
+
+        @note the mark sits on the registered top-level entry; a built-in mark set on a deeper, non-top-level entry is
+        still honoured by getType() but is not listed here
+    */
+    *list<string> listBuiltinTypes() {
+        bool needs_lock = !rwlock.lockOwner();
+        if (needs_lock) {
+            rwlock.readLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.readUnlock();
+        }
+        return map $1.key, trmap.pairIterator(), $1.value.isBuiltin();
     }
 
     #! Returns a list of registered data provider type paths
@@ -1316,7 +1414,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
           module (see DataProvider::getTypeCache()), \a type_loader is called without the lock of the cache held, so
           that it cannot block the other callers of the cache; the cache is searched again after it returns nothing
     */
-    *AbstractDataProviderType getTypeImpl(string path, bool throw_exception, *code type_loader) {
+    *AbstractDataProviderType getTypeImpl(string path, bool throw_exception, *code type_loader, bool builtin_only = False) {
         # we have to grab the write lock if there is a type_loader
         bool need_lock = !rwlock.lockOwner();
         # the loader of code that cannot change the process-wide cache runs without its lock (issue #7679)
@@ -1355,6 +1453,15 @@ public class DataProviderTypeCache inherits Qore::Serializable {
                 # check for fields
                 *AbstractDataProviderType type = type_entry.getType();
                 if (type) {
+                    if (builtin_only && !type_entry.isBuiltin()) {
+                        # the type at this node is registered but not marked built-in: hidden from tenant-isolated
+                        # code; report a generic unknown, exposing no field or child names of the hidden type
+                        # (qore#10127)
+                        if (throw_exception) {
+                            throw "PROVIDER-ERROR", sprintf("data provider type path %y is unknown", path);
+                        }
+                        return;
+                    }
                     return getTypeFromFields(path, type, type_path[$#..], throw_exception);
                 }
                 if (throw_exception) {
@@ -1367,7 +1474,16 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         }
 
         *AbstractDataProviderType type = type_entry.getType();
+        if (builtin_only && exists type && !type_entry.isBuiltin()) {
+            # the type is registered but not marked built-in: hidden from tenant-isolated code (qore#10127)
+            type = NOTHING;
+        }
         if (!type && throw_exception) {
+            if (builtin_only) {
+                # report a generic unknown, exposing no child names of a hidden subtree to tenant-isolated code
+                # (qore#10127)
+                throw "PROVIDER-ERROR", sprintf("data provider type path %y is unknown", path);
+            }
             throw "PROVIDER-ERROR", sprintf("data provider type path %y does not contain a type but rather is an "
                 "intermediate node with children: %y", path, type_entry.getChildNames());
         }

@@ -31,7 +31,7 @@
 module FilePoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "Filesystem polling solution";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -41,6 +41,8 @@ module FilePoller {
         DataProvider::registerFactory(new FilePollerDataProviderFactory());
         # register the event data type
         DataProvider::registerType("qore/file/event", FilePollerFileEventInfoDataType);
+        # the event type is a standard host type; mark it built-in so tenant-isolated code can see it (qore#10127)
+        DataProvider::markBuiltinTypes(("qore/file/event",));
 
         # register the data provider application
         # NOTE: this application is also registed in the FileDataProvider module
@@ -191,6 +193,10 @@ module FilePoller {
     created, so they keep the contract of the host in which they are created.
 
     @section file_poller_relnotes FilePoller Release Notes
+
+    @subsection file_poller_2_7 FilePoller v2.7
+    - the event type is marked built-in so that tenant-isolated code can see it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10127">issue 10127</a>)
 
     @subsection file_poller_2_6 FilePoller v2.6
     - the file poller data providers cannot be copied: a copy raises a

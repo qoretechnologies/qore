@@ -35,6 +35,34 @@ thread_local *int _dp_schema_locks;
 thread_local *bool _dp_reg_scope;
 #! Thread-local owners of the action definitions built in the registration scope: app -> action -> owner
 thread_local *hash<string, hash<string, PublishedSchemaObject>> _dp_reg_owners;
+
+#! set while the per-tenant type-cache host callback runs on this thread (qore#10127)
+/** A type read that the callback itself makes (@ref DataProvider::DataProvider::getType() "getType()",
+    @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()") must not recurse back into the callback; while
+    this is set, getCallerTypeView() reaches the process-wide cache for the callback's own reads so they are not
+    recursed back into it.  The callback is host-owned, trusted code, so the process-wide cache is the right store for
+    its reads.
+
+    This holds only when the callback's own code is not in a module: getCallerTypeView() still asks
+    SandboxManager::isCallingCodeSandboxed() while this is set, and that walks to the nearest frame that is not a
+    module's.  A callback whose own code is in a module is therefore seen as the tenant-isolated caller below it and
+    gets the built-in-only view, not the process-wide cache; such a host must take the cache with
+    @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" beforehand (outside the callback, from
+    non-sandboxed code) and build the tenant cache from it (qore#10127)
+*/
+thread_local *bool _dp_in_tenant_type_callback;
+
+#! error codes that end the calling thread or its %Program and must never be swallowed (qore#10127)
+/** A host type-cache callback that raises one of these is not an ordinary callback failure (which falls closed to the
+    built-in types): the exception must propagate so the thread or %Program ends as asked
+*/
+const _dp_caller_end_errors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "STACK-LIMIT-EXCEEDED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+};
 /** @defgroup DataProviderGlobalOptions Data Provider Global Options
     These are constants for global data provider behavior
 
@@ -621,6 +649,12 @@ public class DataProvider {
 
         #! data provider data type cache
         static DataProviderTypeCache type_cache(True);
+
+        #! the host callback that returns the per-tenant data provider type cache, if set (qore#10127)
+        static *code<*DataProviderTypeCache()> tenant_type_cache_callback;
+
+        #! guards the set-once check-and-set of tenant_type_cache_callback (qore#10127)
+        static Mutex tenant_type_cache_lock();
 
         #! data provider type module map
         static hash<string, string> type_module_map = {};
@@ -1811,12 +1845,176 @@ class MyProvider {
         return call_function_args(build, args);
     }
 
+    #! Registers the host callback that returns the per-tenant data provider type cache (qore#10127)
+    /** Tenant-isolated code (sandboxed, tenant-isolated, with exactly one isolation domain) then sees, through
+        @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" and the other type reads, a read-only view of
+        the per-tenant cache the callback returns and of the built-in types only (see
+        @ref DataProvider::DataProvider::markBuiltinTypes() "markBuiltinTypes()"); it never sees the host-owned,
+        non-built-in entries of the process-wide cache.  The callback returns a live, host-owned
+        @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" (it may return the process-wide cache itself)
+        or @ref nothing; the library calls no mutator on it and freezes the type objects it exposes where it may (see
+        @ref DataProvider::DataProviderTypeReadView "DataProviderTypeReadView").  May be set only once; the host sets
+        it before the first tenant-isolated type read, so that no tenant-isolated caller sees the process-wide cache
+        before the per-tenant store is in place.
+
+        @param callback the callback; it is called on the thread of the tenant-isolated reader, with that reader's
+        isolation domain, and must return that tenant's cache
+
+        @note A type read that the callback makes while it runs is answered from the process-wide cache only when the
+        callback's own code is not in a module.  A callback whose own code is in a module sees only the types that are
+        visible for the tenant-isolated caller (the built-in types), because the library asks for the nearest calling
+        frame that is not a module's (see
+        @ref DataProvider::DataProvider::getCallerTypeView() "getCallerTypeView()").  A host that builds the tenant
+        cache in a module callback must therefore take the process-wide cache with
+        @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" beforehand, from non-sandboxed code (outside
+        the callback), and build the tenant cache from it; reading inside the callback would give an incomplete cache
+        with no error (qore#10127)
+
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or the callback
+        records the provenance of a sandbox or runs the code of a sandboxed Program (qore#10127)
+        @throw DATA-PROVIDER-TENANT-TYPE-CACHE-ERROR the callback has already been set
+
+        @since DataProvider 3.76
+    */
+    static setTenantTypeCache(code<*DataProviderTypeCache()> callback) [dom=PROCESS_CONTROL] {
+        DataProvider::checkNotRestricted("set the tenant data provider type cache callback", callback);
+        # the check and the set are done under the lock so that two concurrent calls cannot both pass the check and
+        # the second silently replace the first tenant type-cache callback (qore#10127)
+        AutoLock al(tenant_type_cache_lock);
+        if (exists tenant_type_cache_callback) {
+            throw "DATA-PROVIDER-TENANT-TYPE-CACHE-ERROR", "the tenant data provider type cache callback has "
+                "already been set";
+        }
+        tenant_type_cache_callback = callback;
+    }
+
+    #! Marks the types at the given paths as built-in types visible to tenant-isolated code (qore#10127)
+    /** Built-in types are the types that every tenant-isolated caller sees, in addition to its own per-tenant types
+        (see @ref DataProvider::DataProvider::setTenantTypeCache() "setTenantTypeCache()").  A type is hidden from
+        tenant-isolated code until it is marked here by the host module that registers it, so that a type the host
+        forgets to mark is hidden, never shown (qore#10127).  The mark sits on the registered entry: replacing,
+        removing or registering a type again at a marked path loses the mark, and the host marks the new type again.
+
+        @param paths the \c "/" separated paths of the types to mark
+
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (qore#10127)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED a sandbox governs the calling code, or it acts for sandboxed code: a
+        built-in mark changes what every tenant sees and is refused as any change to the process-wide cache is
+        (qore#10127)
+        @throw PROVIDER-ERROR no data provider type is registered at one of the paths
+
+        @note the paths are marked in order and the marking is not atomic: if a \c PROVIDER-ERROR is thrown for a path
+        with no registered type, the paths before it in the list are already marked and stay marked.  This is safe: a
+        built-in mark only widens what tenant-isolated code may see (to host-chosen types), so a partial application
+        never hides a type that was visible nor exposes a type the host did not name; the host fixes the offending path
+        and calls this again for the rest (qore#10127)
+
+        @since DataProvider 3.76
+    */
+    static markBuiltinTypes(list<string> paths) [dom=PROCESS_CONTROL] {
+        # restricted code, and trusted code acting for restricted code, is refused here; sandboxed code, and trusted
+        # code acting for it, is refused in the cache (type_cache.markBuiltin() -> checkChange()).  Trusted deferred
+        # initialization is exempt from the restricted-code gate, as registerType() is (see its inTrustedDeferredInit()
+        # case): a host that registers its types in a deferred init, run on a governed reader's thread, and marks them
+        # built-in in the same init would otherwise register but fail to mark.  The cache's own sandbox check still
+        # applies (qore#10127)
+        if (!DataProviderSandboxState::inTrustedDeferredInit()) {
+            DataProvider::checkNotRestricted("mark built-in data provider types", NOTHING);
+        }
+        map type_cache.markBuiltin($1), paths;
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns the per-tenant read view of the type cache for the calling code, or @ref nothing to use the
+    #! process-wide cache directly (qore#10127)
+    /** Code that is not sandboxed, and sandboxed code that is not tenant-isolated (\c QSEL_CODE_SAFETY, which runs
+        the main system interfaces and must see the process-wide types), uses the process-wide cache.  A
+        tenant-isolated caller with exactly one isolation domain sees a read view of the per-tenant cache the host
+        callback returns (if any) and the built-in types; with no domain or several domains, or if the callback is
+        not set or throws, it sees the built-in types only and the callback is not called (fails closed).
+
+        Trusted deferred initialization (see @ref DataProvider::DataProvider::deferStaticInit() "deferStaticInit()")
+        uses the process-wide cache, as registerType() does: it registers and reads for everybody, so what it registers
+        never holds one tenant's type and a host type it reads is not hidden from it (qore#10127).
+    */
+    private:internal static *DataProviderTypeReadView getCallerTypeView() {
+        if (DataProviderSandboxState::inTrustedDeferredInit()) {
+            # trusted deferred initialization registers and reads for everybody, as registerType() does (see its
+            # inTrustedDeferredInit() case): it uses the process-wide cache, not a per-tenant view, so a type it
+            # registers never holds one tenant's type and a host type it reads is not hidden from it (qore#10127)
+            return;
+        }
+        if (!SandboxManager::isSandboxed() || !SandboxManager::isTenantIsolated()) {
+            # not sandboxed, or sandboxed only for code safety (QSEL_CODE_SAFETY): the process-wide cache is used.
+            # isTenantIsolated() fails closed - sandboxed code that no manager governs is isolated - so such code
+            # does not reach the process-wide cache here but the built-in-only view below (qore#10127)
+            return;
+        }
+        if (_dp_in_tenant_type_callback) {
+            # a read made while the host callback runs.  The callback is host-owned, trusted code, so its own reads
+            # reach the process-wide cache and the callback is not called again for them.  But if the callback calls
+            # into a sandboxed Program (for example to let the tenant register its own types), that code must not
+            # reach the process-wide cache: it gets the built-in types only, through a view with no per-tenant cache,
+            # and the callback is still not called again for it.  isCallingCodeSandboxed() distinguishes the two by
+            # the calling frames and sees through this module's own frames, as inTrustedDeferredInit() relies on.
+            # Because it asks for the nearest frame that is not a module's, a callback whose own code is in a module is
+            # seen as the tenant-isolated caller below it and takes this built-in-only branch too; such a host must
+            # capture the process-wide cache with getTypeCache() before the callback (from non-sandboxed code) and
+            # build the tenant cache from it rather than read inside the callback (see setTenantTypeCache()) (qore#10127)
+            if (SandboxManager::isCallingCodeSandboxed()) {
+                return new DataProviderTypeReadView(type_cache, NOTHING);
+            }
+            return;
+        }
+        if (!exists tenant_type_cache_callback) {
+            # the host has not opted in to a per-tenant type store: the process-wide cache is used unchanged, as
+            # before (sandboxed code still cannot change it; see checkSharedRegistration()) (qore#10127)
+            return;
+        }
+        *string domain;
+        try {
+            # a single isolation domain returns its value; several or mixed domains throw (fail closed to built-in
+            # types only)
+            domain = SandboxManager::getCallerIsolationDomain();
+        } catch (hash<ExceptionInfo> ex) {
+            domain = NOTHING;
+        }
+        *DataProviderTypeCache tenant;
+        # copy the callback to a local so the parser reads a closure call, not a call to a function of this
+        # name (qore#10127)
+        *code<*DataProviderTypeCache()> cb = tenant_type_cache_callback;
+        if (exists domain) {
+            # set the reentrancy guard around the callback so a type read it makes uses the process-wide cache
+            # directly instead of recursing into the callback (qore#10127)
+            _dp_in_tenant_type_callback = True;
+            on_exit {
+                remove _dp_in_tenant_type_callback;
+            }
+            try {
+                tenant = cb();
+            } catch (hash<ExceptionInfo> ex) {
+                if (_dp_caller_end_errors{ex.err}) {
+                    # a thread-stop, program-interrupt or sandbox-limit exception ends the calling thread or its
+                    # Program: it must propagate, never be swallowed by this fail-closed path (qore#10127)
+                    rethrow;
+                }
+                # any other callback failure falls closed: the caller sees the built-in types only.  A
+                # host-visible diagnostic is deliberately not emitted here: this runs on the tenant-isolated
+                # caller's thread, where terminal or file I/O may be refused by the sandbox (qore#10127)
+                tenant = NOTHING;
+            }
+        }
+        return new DataProviderTypeReadView(type_cache, tenant);
+    }
+
     # process-wide registry getter (qore#8245)
     #! Returns the data provider cache
-    /** The cache is process-wide: sandboxed code cannot change it (see checkSharedRegistration())
+    /** The cache is process-wide, unless the calling code is tenant-isolated: it then gets a read-only, per-tenant
+        view (see @ref DataProvider::DataProviderTypeReadView "DataProviderTypeReadView"); sandboxed code cannot
+        change the process-wide cache (see checkSharedRegistration()) (qore#10127)
     */
     static DataProviderTypeCache getTypeCache() {
-        return type_cache;
+        return DataProvider::getCallerTypeView() ?? type_cache;
     }
 
     #! Register a new data provider type
@@ -1899,6 +2097,10 @@ class MyProvider {
     */
     static *AbstractDataProviderType getType(string path) {
         DataProvider::checkRequest();
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            # tenant-isolated code sees only its own types and the built-in types, and loads no type module on demand
+            return view.getType(path);
+        }
         return type_cache.getTypeImpl(path, False, \DataProvider::tryLoadTypeFromPath());
     }
 
@@ -1916,12 +2118,19 @@ class MyProvider {
     */
     static AbstractDataProviderType getTypeEx(string path) {
         DataProvider::checkRequest();
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            # tenant-isolated code sees only its own types and the built-in types, and loads no type module on demand
+            return view.getTypeEx(path);
+        }
         return type_cache.getTypeImpl(path, True, \DataProvider::tryLoadTypeFromPath());
     }
 
     # process-wide registry getter (qore#8245)
     #! Returns the root type entry
     static DataProviderTypeEntry getTypeRoot() {
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            return view.getRoot();
+        }
         return type_cache.getRoot();
     }
 
@@ -1945,6 +2154,9 @@ class MyProvider {
         and therefore not suitable for indexing)
     */
     static *list<string> listTypes() {
+        if (*DataProviderTypeReadView view = DataProvider::getCallerTypeView()) {
+            return view.listTypes();
+        }
         return type_cache.listTypes();
     }
 
@@ -3183,6 +3395,18 @@ if (errors) {
         DataProvider::registerType("qore/date", new QoreDateDataType());
         DataProvider::registerType("qore/bool", new QoreBoolDataType());
         DataProvider::registerType("qore/binary", new QoreBinaryDataType());
+
+        # the basic qore types are built-in types visible to tenant-isolated code; mark each explicitly.  No type is
+        # marked by the mark of a type above it, so every type-registering module is responsible for marking its own
+        # types.  The @ref TypeMap modules are loaded next; the bare @ref TypeMap keys ("qore/ftp" etc.) are routing
+        # prefixes, not registered types.  Of those modules, FtpPollerUtil marks the type it registers
+        # ("qore/ftp/event") built-in in its own init code; SftpPollerUtil (in the external module-ssh2) and
+        # FsEventPollerUtil do not yet mark theirs, so their types remain host-only and are not visible to
+        # tenant-isolated code until those two modules are updated to mark them (follow-up) (qore#10127)
+        map type_cache.markBuiltin($1), (
+            "qore/hash", "qore/string", "qore/int", "qore/number", "qore/float", "qore/date", "qore/bool",
+            "qore/binary",
+        );
 
         map DataProvider::tryLoad($1, True), TypeMap.iterator();
     }
