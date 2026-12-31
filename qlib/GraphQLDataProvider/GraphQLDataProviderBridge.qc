@@ -1320,6 +1320,10 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
             # the GraphQL names that several fields have
             hash<string, bool> ambiguous();
             foreach string fname in (keys fields) {
+                # a field with a GraphQL name as its own name has no other name
+                if (fname =~ /^[_A-Za-z][_0-9A-Za-z]*\z/) {
+                    continue;
+                }
                 string name = DataProviderGraphQLSchema::sanitizeName(fname);
                 if (gql_names.hasKey(name)) {
                     ambiguous{name} = True;
