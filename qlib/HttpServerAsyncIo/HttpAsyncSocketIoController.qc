@@ -4674,8 +4674,8 @@ if (cx."log-context") {
         # handler can have set the value, or have caused this object to be deleted
         try {
             logRequest(conn_info, LoggerLevel::DEBUG,
-                "HTTP/1.x request routed to persistent queue: %y %s %s",
-                uh, conn_info.hdr.method, getLogRequestPath(conn_info.hdr.path));
+                "HTTP/1.x request routed to persistent queue: %y %s",
+                uh, getLogRequestLine(conn_info.hdr.method, conn_info.hdr.path));
         } catch () {
         }
         return True;
@@ -7974,8 +7974,8 @@ if (cx."log-context") {
         int session_id = request.session_id;
         int stream_id = request.stream_id;
 
-        logIntern(LoggerLevel::DEBUG, "HTTP/3 request ready: session=%d stream=%d %s %s",
-            session_id, stream_id, request.method, getLogRequestPath(request.path));
+        logIntern(LoggerLevel::DEBUG, "HTTP/3 request ready: session=%d stream=%d %s",
+            session_id, stream_id, getLogRequestLine(request.method, request.path));
 
         # NOTE: h3op is already in STATE_READING — getOutput() atomically
         # transitions from STATE_REQUEST_READY to STATE_READING when it
@@ -8070,7 +8070,7 @@ if (cx."log-context") {
             && request.headers.":protocol" == "websocket";
         if (is_extended_connect) {
             logRequest(log_context, LoggerLevel::DEBUG, "HTTP/3 extended CONNECT (%s): session=%d stream=%d %s",
-                request.headers.":protocol", session_id, stream_id,
+                getLogRequestField(request.headers.":protocol"), session_id, stream_id,
                 getLogRequestPath(request.path));
         }
 
@@ -12818,7 +12818,7 @@ if (cx."log-context") {
 
         if (is_extended_connect) {
             logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 extended CONNECT (%s): %y stream=%d %s",
-                request.headers.":protocol", uh, stream_id,
+                getLogRequestField(request.headers.":protocol"), uh, stream_id,
                 getLogRequestPath(request.path));
             handleHttp2ExtendedConnect(uh, cinfo, h2op, request, stream_id,
                 is_websocket_connect);
@@ -12827,8 +12827,8 @@ if (cx."log-context") {
 
         # Multiplexed path: h2op stays on the I/O thread, handler sends response via
         # submitHttp2Response() — supports true HTTP/2 multiplexing with all response types
-        logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 request ready: %y stream=%d %s %s",
-            uh, stream_id, request.method, getLogRequestPath(request.path));
+        logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 request ready: %y stream=%d %s",
+            uh, stream_id, getLogRequestLine(request.method, request.path));
 
         # Build header hash
         # the fields are given under "headers", and at the top level unless the listener turned it off (the accepted
@@ -13198,9 +13198,9 @@ if (cx."log-context") {
         # as in routeRequestToPersistentQueue()
         try {
             logRequest(conn_info, LoggerLevel::DEBUG,
-                "%s request routed to persistent queue: %y stream=%d %s %s",
-                conn_info.hdr.http_version, key, stream_id, conn_info.hdr.method,
-                getLogRequestPath(conn_info.hdr.path));
+                "%s request routed to persistent queue: %y stream=%d %s",
+                conn_info.hdr.http_version, key, stream_id,
+                getLogRequestLine(conn_info.hdr.method, conn_info.hdr.path));
         } catch () {
         }
         return True;
@@ -13513,7 +13513,7 @@ if (cx."log-context") {
         RWLock m_pin = m;
         logRequest(cinfo, LoggerLevel::DEBUG,
             "HTTP/2 extended CONNECT (%s, multiplexed): %y stream=%d %s",
-            request.headers.":protocol", uh, stream_id,
+            getLogRequestField(request.headers.":protocol"), uh, stream_id,
             getLogRequestPath(request.path));
 
         # Tells the session that the handler is done with the stream once the request has been handled: the session
@@ -14575,28 +14575,45 @@ if (cx."log-context") {
         }
     }
 
-    #! Returns a safe request target only when protocol diagnostics are enabled
-    /** This is an argument of a call of log(), and is evaluated before it, outside of the handling of log(): an
+    #! Returns True if protocol diagnostics are enabled, so that a value of a request is masked for a message
+    /** The values are arguments of a call of log(), and are evaluated before it, outside of the handling of log(): an
         exception of the logger (an isEnabledFor() that raises) is dropped here, as in log(), so that it does not cut
         off the handling of the request whose message is logged, such as its routing to a persistent queue
-        (qore#8731); the target is then not given
+        (qore#8731); the value is then not given
     */
-    private string getLogRequestPath(string path) {
+    private bool isRequestLogged() {
         try {
             # for every request: without a callback only the check of the logger
             *hash<auto> cbi = log_callback;
-            if (cbi ? !isLogEnabled(LoggerLevel::DEBUG, cbi) : (!logger || !logger.isEnabledFor(LoggerLevel::DEBUG))) {
-                return "";
-            }
+            return cbi ? isLogEnabled(LoggerLevel::DEBUG, cbi)
+                : (logger && logger.isEnabledFor(LoggerLevel::DEBUG)).toBool();
         } catch (hash<ExceptionInfo> ex) {
             # a logging failure is not the controller's (see log()); debug runs show it
-            @debug(stderr.printf("HttpAsyncSocketIoController::getLogRequestPath(): the error of the logger is "
+            @debug(stderr.printf("HttpAsyncSocketIoController::isRequestLogged(): the error of the logger is "
                 "dropped: %s: %s\n", get_ex_pos(ex), log_get_masked_exception_summary(ex)));
-            return "";
+            return False;
         }
+    }
+
+    #! Returns a safe request target only when protocol diagnostics are enabled
+    private string getLogRequestPath(string path) {
         # the target is also masked as a log message, as the request line of the server is: the values of sensitive
         # names stay masked in every query log masking mode (qore#9192)
-        return http_mask_data(query_log_mask.maskTarget(path));
+        return isRequestLogged() ? http_mask_data(query_log_mask.maskTarget(path)) : "";
+    }
+
+    #! Returns the method and the safe target of a request only when protocol diagnostics are enabled
+    /** The method of an HTTP/1.x request is everything before the first space, so it can be any text
+    */
+    private string getLogRequestLine(auto method, string path) {
+        return isRequestLogged()
+            ? sprintf("%s %s", http_get_masked_excerpt(method), http_mask_data(query_log_mask.maskTarget(path)))
+            : "";
+    }
+
+    #! Returns the value of a field of a request, masked, only when protocol diagnostics are enabled
+    private auto getLogRequestField(auto value) {
+        return isRequestLogged() ? http_get_masked_excerpt(value) : NOTHING;
     }
 
     #! Returns the effective HTTP version respecting global HTTP/2 mode

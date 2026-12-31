@@ -877,6 +877,12 @@ public class HttpServerLogContextTest inherits QUnit::Test {
             hash<auto> h = handler.seen.get();
             assertEq((True, False), (h."class", h.has), "each request has its own object");
         }
+
+        # the method of an HTTP/1.x request can be any text
+        s.send("https://user:SECRET@a.example/?token=SECRET /ok HTTP/1.1\r\nHost: x\r\n\r\n");
+        string msg = m.waitFor("request routed to persistent queue").msg;
+        assertRegex(" https://[^ ]*a\\.example/[^ ]* /ok$", msg);
+        assertEq(-1, msg.find("SECRET"), msg);
     }
 
     #! the response is sent by a timer, when the handler returned

@@ -307,6 +307,7 @@ module HttpServerAsyncIo {
       @ref HttpServerAsyncIo::HttpRequestLogContext "HttpRequestLogContext", with which each message about a request is
       logged with a value of the application, also after the handler has returned
       (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
+    - the method and the field \c :protocol of a request are masked in the log messages
 
     @subsection httpserverasyncio_v1_27 Version 1.27
     - the stop of a server or a listener no longer waits for a request whose task the handler pool could not run
