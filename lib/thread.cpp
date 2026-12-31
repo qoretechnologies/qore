@@ -15431,7 +15431,7 @@ static bool qore_hidden_caller_is_restricted(const ThreadData* td) {
 
 bool qore_caller_is_untrusted() {
     // the in-module domain only marks the Programs of modules
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
@@ -15575,7 +15575,7 @@ bool qore_caller_or_switch_target_is_untrusted_module_loader() {
 
 bool qore_caller_is_restricted_or_untrusted() {
     // the in-module domain only marks the Programs of modules
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
@@ -15623,7 +15623,7 @@ static inline bool qore_program_is_domain_restricted(const QoreProgram* pgm) {
         return false;
     }
     // the in-module domain only marks the Programs of modules
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     return !!(qore_program_private::getParseOptions(*pgm) & restricting);
 }
@@ -15640,7 +15640,7 @@ qore_program_id_t qore_current_frame_domain_restricted_pgm_id() {
     // Reflection calls (e.g. Class::newObject() called by unrestricted host code on a restricted Program's class)
     // enter the target Program before allocating the object while runtime_po_state.po still reflects the caller's
     // unrestricted parse options (qore#9015).
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     if (!(td->runtime_po_state.po & restricting)) {
         return 0;
@@ -15734,7 +15734,7 @@ bool qore_program_code_is_untrusted(const QoreProgram* pgm) {
         return true;
     }
     // the in-module domain only marks the Programs of modules
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     return !!(qore_program_private::getParseOptions(*pgm) & restricting);
 }
@@ -15762,7 +15762,7 @@ bool qore_program_code_is_restricted_or_untrusted(const QoreProgram* pgm) {
         return true;
     }
     // the in-module domain only marks the Programs of modules
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
     return !!(pgm->getParseOptions() & restricting);
 }
@@ -16602,7 +16602,7 @@ bool qore_creating_code_is_library_code(ThreadData* td, const QoreProgram* pgm) 
 }
 
 QoreParseOptions qore_restricting_domain_options() {
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     return restricting;
 }
@@ -19220,7 +19220,7 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
             return;
         }
         // the in-module domain only marks the Programs of modules
-        static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+        const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
             & ~QoreParseOptions(QDOM_IN_MODULE);
         if (facts.untrusted_context || !!(facts.caller_restrictions & restricting)) {
             w.fail(QAR_INHERITED_CONTEXT, true);
@@ -20834,7 +20834,8 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
 }
 
 QoreSandboxContext::QoreSandboxContext(const QoreSandboxContext* src, ModuleCleanupWork kind)
-        : module_cleanup_delegate(true), module_cleanup_work(true),
+        // the context of the same operation; copied first, as it can throw std::bad_alloc
+        : async_owner(src ? src->async_owner : std::string()), module_cleanup_delegate(true), module_cleanup_work(true),
         module_cleanup_canceled(kind == ModuleCleanupWork::Canceled) {
     copyGoverning(src);
 }
@@ -23356,9 +23357,14 @@ bool QoreOsThreadCharge::tryCharge(QoreSandboxManager* m, ExceptionSink* xsink) 
         qore_raise_allocation_failure(xsink, "the count of an OS thread of a sandbox");
         return false;
     }
+    set(m);
+    return true;
+}
+
+void QoreOsThreadCharge::set(QoreSandboxManager* m) {
     m->ref();
     sm = m;
-    return true;
+    generation = qore_fork_get_generation();
 }
 
 int QoreOsThreadCharge::charge(QoreSandboxManager* m, ExceptionSink* xsink, bool* limit_reached) {
@@ -23390,8 +23396,7 @@ int QoreOsThreadCharge::charge(QoreSandboxManager* m, ExceptionSink* xsink, bool
         qore_raise_allocation_failure(xsink, "the count of an OS thread of a sandbox");
         return -1;
     }
-    m->ref();
-    sm = m;
+    set(m);
     return 0;
 }
 
@@ -23399,7 +23404,9 @@ void QoreOsThreadCharge::reset() {
     if (sm) {
         QoreSandboxManager* m = sm;
         sm = nullptr;
-        qore_sandbox_manager_ops(m).releaseOsThread();
+        if (generation == qore_fork_get_generation()) {
+            qore_sandbox_manager_ops(m).releaseOsThread();
+        }
         m->deref(nullptr);
     }
 }
@@ -26280,7 +26287,7 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::captureForThread() 
 bool QoreThreadRuntimeParseOptions::currentRestrictsNothing() {
     ThreadData* td = thread_data.get();
     // the options that grant or deny access: the functional domains and the positive options
-    static const QoreParseOptions access_options = QoreParseOptions(QDOM_ALL) | QoreParseOptions::POSITIVE_OPTIONS;
+    const QoreParseOptions access_options = QoreParseOptions(QDOM_ALL) | QoreParseOptions::POSITIVE_OPTIONS;
     return !(td->runtime_po_state.po & access_options)
         && !td->runtime_po_state.override_mask
         && !td->runtime_po_state.override_value
@@ -27059,9 +27066,10 @@ private:
 constexpr int64 QORE_PROCESS_END_WAIT_MS = 10 * 1000;
 
 //! the process's callbacks; never destroyed, as they can run while the static objects are destroyed
+QoreNeverDestroyed<QoreProcessEndCallbacks> process_end_callbacks_storage(QORE_PROCESS_END_WAIT_MS);
+
 QoreProcessEndCallbacks* qore_process_end_callbacks() {
-    static QoreProcessEndCallbacks* cbs = new QoreProcessEndCallbacks(QORE_PROCESS_END_WAIT_MS);
-    return cbs;
+    return &process_end_callbacks_storage.value;
 }
 
 // every child process created with fork() takes the lock when it ends; the handler also creates the object when the

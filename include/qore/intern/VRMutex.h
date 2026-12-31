@@ -59,6 +59,18 @@ public:
         return count;
     }
 
+    //! the lock is free in a child process of fork() although a thread of the parent was taking it; see
+    //! qore_smart_lock_ops::renew()
+    DLLLOCAL void resetCount() {
+        count = 0;
+    }
+
+#ifdef DEBUG
+    DLLLOCAL int* dbgGetCount() {
+        return &count;
+    }
+#endif
+
 private:
     int count = 0;
 

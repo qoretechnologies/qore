@@ -54,7 +54,7 @@ public:
     QoreCondition asl_cond;
 
     DLLEXPORT AbstractSmartLock() {}
-    DLLEXPORT virtual ~AbstractSmartLock() {}
+    DLLEXPORT virtual ~AbstractSmartLock();
     DLLEXPORT void destructor(ExceptionSink* xsink);
     DLLEXPORT virtual void cleanup(ExceptionSink* xsink);
 
@@ -74,17 +74,10 @@ public:
     DLLEXPORT int extern_wait(QoreCondition* cond, ExceptionSink* xsink, int64 timeout_ms = 0);
 
     //! Returns the TID of the thread holding the lock, or a negative lock status; read under the internal mutex
-    DLLEXPORT int get_tid() const {
-        AutoLocker al(&asl_lock);
-        return tid;
-    }
+    DLLEXPORT int get_tid() const;
     DLLEXPORT int get_waiting() const { return waiting; }
     DLLEXPORT virtual const char* getName() const = 0;
-    DLLLOCAL int cond_count(QoreCondition *cond) const {
-        AutoLocker al(&asl_lock);
-        cond_map_t::const_iterator i = cmap.find(cond);
-        return i != cmap.end() ? i->second : 0;
-    }
+    DLLEXPORT int cond_count(QoreCondition *cond) const;
 
 protected:
     enum lock_status_e { Lock_Deleted = -2, Lock_Unlocked = -1 };

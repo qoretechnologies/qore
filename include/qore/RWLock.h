@@ -75,25 +75,13 @@ public:
     /** The lock state is read under the lock's internal mutex: the owner and reader count are changed by other
         threads, so reading them without it is a data race even though the caller only asks about itself.
     */
-    DLLLOCAL bool lockOwner() const {
-        int mtid = q_gettid();
-        AutoLocker al(&asl_lock);
-        return tid == mtid || readLockOwnerIntern(mtid);
-    }
+    DLLEXPORT bool lockOwner() const;
 
     //! Returns true if the calling thread holds the write lock
-    DLLLOCAL bool writeLockOwner() const {
-        int mtid = q_gettid();
-        AutoLocker al(&asl_lock);
-        return tid == mtid;
-    }
+    DLLEXPORT bool writeLockOwner() const;
 
     //! Returns true if the calling thread holds the read lock
-    DLLLOCAL bool readLockOwner() const {
-        int mtid = q_gettid();
-        AutoLocker al(&asl_lock);
-        return readLockOwnerIntern(mtid);
-    }
+    DLLEXPORT bool readLockOwner() const;
 
     DLLLOCAL virtual const char* getName() const {
         return "RWLock";
