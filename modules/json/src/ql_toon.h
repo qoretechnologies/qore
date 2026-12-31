@@ -30,6 +30,8 @@
 DLLLOCAL void init_toon_functions(QoreNamespace& ns);
 #ifdef DEBUG
 DLLLOCAL int64 qore_toon_dbg_last_peek_steps();
+// the limit that a document of this size gets for the max_table_bytes option (-1: without the option)
+DLLLOCAL int64 qore_toon_dbg_table_limit(int64 max_table_bytes, int64 text_size, bool sandboxed);
 #endif
 
 #endif // _QORE_QL_TOON_H

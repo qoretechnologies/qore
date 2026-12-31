@@ -28,6 +28,8 @@
         under \c "4.4"
       - note that the \c json module versions with %Qore itself (currently \c 3.0.0) and the TOON 4.4 specification is
         a Working Draft whose later drafts may differ
+    - @ref Qore::Json::parse_toon() "parse_toon()": tables with very many or very long names are limited; the
+      \c max_table_bytes option sets another limit
     - added limits for big numbers, decimal exponents, stringref references, and nesting depth in CBOR documents:
       @ref Qore::Json::parse_cbor() "parse_cbor()" now accepts an optional
       @ref Qore::Json::CborParseOptions "CborParseOptions" hash with \c max_bignum_bytes (default

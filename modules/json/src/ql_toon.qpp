@@ -69,6 +69,7 @@
 */
 
 #include <cerrno>
+#include <cinttypes>
 #include <charconv>
 #include <cstdint>
 #include <limits>
@@ -1709,6 +1710,56 @@ static int toon_emit_document(ToonEncCtx& c, const QoreValue& data) {
 // parser
 //////////////////////////////////////////////////////////////////////////////
 
+// the limit of what the rows of tables make beyond their text (the max_table_bytes option)
+static constexpr uint64_t TOON_DEFAULT_MAX_TABLE_BYTES = 256ULL * 1024ULL * 1024ULL;
+// the default is larger for large documents: their size times this
+static constexpr uint64_t TOON_TABLE_BYTES_PER_TEXT_BYTE = 16;
+// what a hash of a nested field group counts, and a cell that is missing in a row
+static constexpr uint64_t TOON_TABLE_GROUP_BYTES = 256;
+static constexpr uint64_t TOON_TABLE_MISSING_CELL_BYTES = 128;
+
+//! Counts the names and hashes that the rows of all tables in a document make from their headers
+/** A header has each name once, and each row of its table makes a hash with all of them.  A row is counted before its
+    hashes are made
+*/
+class ToonTableLimit {
+public:
+    /** @param max the max_table_bytes option: -1 = the default, 0 = no limit
+        @param text_size the size of the document in bytes
+        @param sandboxed if the caller runs in a sandbox, for which the default is the highest limit
+    */
+    DLLLOCAL ToonTableLimit(int64 max, size_t text_size, bool sandboxed) {
+        uint64_t def = text_size > TOON_DEFAULT_MAX_TABLE_BYTES / TOON_TABLE_BYTES_PER_TEXT_BYTE
+            ? text_size * TOON_TABLE_BYTES_PER_TEXT_BYTE
+            : TOON_DEFAULT_MAX_TABLE_BYTES;
+        if (max < 0 || (sandboxed && (!max || static_cast<uint64_t>(max) > def))) {
+            limit = def;
+        } else {
+            limit = static_cast<uint64_t>(max);
+        }
+    }
+
+    //! Counts one row; returns true if the limit does not allow it
+    DLLLOCAL bool add(uint64_t bytes) {
+        if (!limit) {
+            return false;
+        }
+        if (bytes > limit - used) {
+            return true;
+        }
+        used += bytes;
+        return false;
+    }
+
+    DLLLOCAL uint64_t getLimit() const {
+        return limit;
+    }
+
+private:
+    uint64_t limit;
+    uint64_t used = 0;
+};
+
 struct ToonLine {
     int indent;            // leading space count
     int depth;             // indent / indent_size
@@ -1728,10 +1779,10 @@ struct ToonHeader {
 
 class ToonParser30 {
 public:
-    DLLLOCAL ToonParser30(const QoreString& src, bool strict, int indent_size, int max_depth, QoreSandboxManager* sm,
-            ExceptionSink* xsink)
+    DLLLOCAL ToonParser30(const QoreString& src, bool strict, int indent_size, int max_depth, int64 max_table_bytes,
+            QoreSandboxManager* sm, ExceptionSink* xsink)
         : strict(strict), indent_size(indent_size), max_depth(json_get_nesting_limit(max_depth, sm)), sm(sm),
-            xsink(xsink), pos(0), iteration(0) {
+            xsink(xsink), table_limit(max_table_bytes, src.size(), (bool)sm), pos(0), iteration(0) {
         buildLines(src);
     }
 
@@ -1817,9 +1868,21 @@ private:
     int max_depth;
     QoreSandboxManager* sm;
     ExceptionSink* xsink;
+    ToonTableLimit table_limit;
     std::vector<ToonLine> lines;
     size_t pos;
     unsigned iteration;
+
+    // counts what a row makes beyond its text, before it is made
+    DLLLOCAL bool countRow(uint64_t bytes, int line_no) {
+        if (table_limit.add(bytes)) {
+            QoreStringMaker desc("the names of the table's fields in all rows exceed the max_table_bytes limit of "
+                "%" PRIu64, table_limit.getLimit());
+            err(line_no, desc.c_str());
+            return true;
+        }
+        return false;
+    }
 
     // raises the exception for a document that is nested too deeply
     DLLLOCAL void depthErr(int line_no) {
@@ -2352,6 +2415,10 @@ private:
 
         if (hdr.has_fields) {
             // tabular rows
+            uint64_t row_bytes = 0;
+            for (const std::string& name : hdr.fields) {
+                row_bytes += name.size();
+            }
             long rows = 0;
             while (true) {
                 if (checkCancel("parsing TOON tabular array")) {
@@ -2383,6 +2450,10 @@ private:
                 splitDelimited(cl.content, hdr.delim, cells);
                 if (strict && cells.size() != hdr.fields.size()) {
                     err(cl.line_no, "tabular row value count does not match field count");
+                    return QoreValue();
+                }
+                if (countRow(row_bytes + (cells.size() < hdr.fields.size()
+                        ? (hdr.fields.size() - cells.size()) * TOON_TABLE_MISSING_CELL_BYTES : 0), cl.line_no)) {
                     return QoreValue();
                 }
                 ReferenceHolder<QoreHashNode> rh(new QoreHashNode(autoTypeInfo), xsink);
@@ -2750,6 +2821,10 @@ static thread_local int64 toon_dbg_peek_steps = 0;
 int64 qore_toon_dbg_last_peek_steps() {
     return toon_dbg_peek_steps;
 }
+
+int64 qore_toon_dbg_table_limit(int64 max_table_bytes, int64 text_size, bool sandboxed) {
+    return static_cast<int64>(ToonTableLimit(max_table_bytes, static_cast<size_t>(text_size), sandboxed).getLimit());
+}
 #endif
 
 struct ToonLine44 {
@@ -2762,10 +2837,11 @@ struct ToonLine44 {
 
 class ToonParser44 {
 public:
-    DLLLOCAL ToonParser44(const QoreString& src, bool strict, int indent_size, int max_depth, QoreSandboxManager* sm,
-            ExceptionSink* xsink)
+    DLLLOCAL ToonParser44(const QoreString& src, bool strict, int indent_size, int max_depth, int64 max_table_bytes,
+            QoreSandboxManager* sm, ExceptionSink* xsink)
         : strict(strict), indent_size(indent_size), max_depth(json_get_nesting_limit(max_depth, sm)), sm(sm),
-            xsink(xsink), pos(0), iteration(0), active_header_spans(0) {
+            xsink(xsink), table_limit(max_table_bytes, src.size(), (bool)sm), pos(0), iteration(0),
+            active_header_spans(0) {
 #ifdef DEBUG
         toon_dbg_peek_steps = 0;
 #endif
@@ -2844,10 +2920,22 @@ private:
     int max_depth;
     QoreSandboxManager* sm;
     ExceptionSink* xsink;
+    ToonTableLimit table_limit;
     std::vector<ToonLine44> lines;
     size_t pos;
     unsigned iteration;
     int active_header_spans;
+
+    // counts what a row makes beyond its text, before it is made
+    DLLLOCAL bool countRow(uint64_t bytes, int line_no) {
+        if (table_limit.add(bytes)) {
+            QoreStringMaker desc("the names of the table's fields in all rows exceed the max_table_bytes limit of "
+                "%" PRIu64, table_limit.getLimit());
+            err(line_no, desc.c_str());
+            return true;
+        }
+        return false;
+    }
 
     DLLLOCAL void depthErr(int line_no) {
         QoreStringMaker desc("maximum nesting depth (%d) exceeded; %s", max_depth,
@@ -3593,6 +3681,19 @@ private:
         return true;
     }
 
+    // what each row makes of the header: the names, and a hash for each nested field group
+    DLLLOCAL static uint64_t getRowBytes(const std::vector<ToonField44>& fields) {
+        uint64_t rv = 0;
+        for (const ToonField44& field : fields) {
+            rv += field.name.size();
+            if (!field.children.empty()) {
+                // header groups have at most 32 levels
+                rv += TOON_TABLE_GROUP_BYTES + getRowBytes(field.children);
+            }
+        }
+        return rv;
+    }
+
     // materialize a row's cells into a QoreHashNode following the recursive field tree
     DLLLOCAL QoreHashNode* materializeFields(const std::vector<ToonField44>& fields,
             const std::vector<std::string>& cells, size_t& cell_idx, int line_no) {
@@ -3705,6 +3806,7 @@ private:
             ~SpanGuard() { --ref; }
         } span_guard{active_header_spans};
 
+        const uint64_t row_bytes = getRowBytes(hdr.fields);
         uint64_t entries = 0;
         std::vector<std::string> cells;
         bool first_iter = true;
@@ -3760,6 +3862,9 @@ private:
             }
             if (cells.size() != hdr.leaf_count) {
                 err(cl.line_no, "keyed entry row value count does not match field count");
+                return QoreValue();
+            }
+            if (countRow(row_bytes, cl.line_no)) {
                 return QoreValue();
             }
             QoreHashNode* rh;
@@ -3893,6 +3998,7 @@ private:
                 ~SpanGuard() { --ref; }
             } span_guard{active_header_spans};
 
+            const uint64_t row_bytes = getRowBytes(hdr.fields);
             uint64_t rows = 0;
             std::vector<std::string> cells;
             bool first_iter = true;
@@ -3935,6 +4041,9 @@ private:
                 // row width mismatch is an error in BOTH strict and non-strict modes (§14.1, §14.4 #1)
                 if (cells.size() != hdr.leaf_count) {
                     err(cl.line_no, "tabular row value count does not match field count");
+                    return QoreValue();
+                }
+                if (countRow(row_bytes, cl.line_no)) {
                     return QoreValue();
                 }
                 if (!hdr.has_nested_groups && !hdr.has_dup_fields) {
@@ -4054,6 +4163,9 @@ private:
                 return QoreValue();
             }
             l->push(iv, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
             ++items;
         }
         if (strict && (hdr.length_overflow || items != hdr.length)) {
@@ -4550,6 +4662,11 @@ DataFrame::DataFrame df(rows);
       together; in a sandbox, at most 256 levels are allowed, and a greater
       value has the same effect as 256 (since json 3.0).  Additionally, a single
       tabular or keyed header may have at most 32 levels of nested field groups.
+    - \c max_table_bytes: (int, default 268435456 (256 MB), or 16 times the size of the document if that is more) the
+      highest number of bytes that the rows of all tables in the document can make of the field names in their headers:
+      each row makes a hash with all the names, which count by their size; a nested field group counts 256 bytes for
+      its hash, and a cell that is missing in a row 128 bytes; \c 0 = no limit.  In a sandbox, the default is the
+      highest limit, and \c 0 or a greater value has the same effect as the default (since json 3.0)
 
     @return the %Qore data structure corresponding to the input string; TOON
     \c null is returned as %Qore \c NOTHING (consistent with parse_json() and
@@ -4558,8 +4675,8 @@ DataFrame::DataFrame df(rows);
     a \c DataFrame.
 
     @throw TOON-PARSE-ERROR syntax error parsing the TOON string (with line and
-    column where available), the maximum nesting depth or 32-level header group
-    limit was exceeded, or a key has a NUL character, which a hash key cannot
+    column where available), the maximum nesting depth, 32-level header group
+    limit, or the \c max_table_bytes limit was exceeded, or a key has a NUL character, which a hash key cannot
     hold
     @throw INVALID-ENCODING the TOON string is not valid in its encoding; the description has the byte offset of the
     first invalid byte sequence (since json 3.0)
@@ -4600,6 +4717,8 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
     bool strict = true;
     int indent = 2;
     int max_depth = TOON_MAX_NESTING_DEPTH;
+    // the default
+    int64 max_table_bytes = -1;
     bool v44 = false;
     if (options) {
         if (json_get_max_depth_option(options, "TOON-PARSE-ERROR", max_depth, xsink)) {
@@ -4640,6 +4759,15 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
             }
             indent = static_cast<int>(v.getAsBigInt());
         }
+        v = options->getKeyValue("max_table_bytes");
+        if (!v.isNothing()) {
+            if (v.getType() != NT_INT || v.getAsBigInt() < 0) {
+                xsink->raiseException("TOON-PARSE-ERROR",
+                    "'max_table_bytes' option must be an integer greater than or equal to 0");
+                return QoreValue();
+            }
+            max_table_bytes = v.getAsBigInt();
+        }
     }
 
     // the text is valid in its encoding where it enters the program (qore#6604)
@@ -4658,14 +4786,14 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
     if (v44) {
-        ToonParser44 parser(**utf8, strict, indent, max_depth, smh.get(), xsink);
+        ToonParser44 parser(**utf8, strict, indent, max_depth, max_table_bytes, smh.get(), xsink);
         QoreValue rv = parser.parse();
         if (*xsink) {
             return QoreValue();
         }
         return rv;
     }
-    ToonParser30 parser(**utf8, strict, indent, max_depth, smh.get(), xsink);
+    ToonParser30 parser(**utf8, strict, indent, max_depth, max_table_bytes, smh.get(), xsink);
     QoreValue rv = parser.parse();
     if (*xsink) {
         return QoreValue();

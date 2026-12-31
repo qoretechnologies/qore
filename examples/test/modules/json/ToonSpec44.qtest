@@ -37,9 +37,123 @@ public class ToonSpec44Test inherits QUnit::Test {
         addTestCase("combined indentation and header group max_depth limit", \combinedMaxDepthTest());
         addTestCase("huge declared [N] does not pre-allocate", \hugeDeclaredLengthTest());
         addTestCase("NUL key rejected via \\u0000 and duplicate key order in non-strict", \securityAndKeyOrderTest());
+        addTestCase("the names in tables are limited", \tableLimitTest());
+        addTestCase("the default limit of the names in tables", \tableLimitDefaultTest());
+        addTestCase("the limit of the names in tables in a sandbox", \tableLimitSandboxTest());
         addTestCase("blank-line handling is O(N) and reports first blank line in strict mode", \blankLineLinearityTest());
 
         set_return_value(main());
+    }
+
+    #! Each row counts what it makes of the header, in all tables of a document
+    tableLimitTest() {
+        hash<auto> v30 = {"spec_version": "3.0"};
+        hash<auto> v44 = {"spec_version": "4.4"};
+        list<hash<auto>> rows = ({"aa": 1, "bb": 2}, {"aa": 3, "bb": 4});
+        # the document, its options, its value, and what its rows count
+        foreach hash<auto> i in ((
+            {"doc": "[2]{aa,bb}:\n  1,2\n  3,4", "opts": v30, "value": rows, "bytes": 8},
+            {"doc": "[2]{aa,bb}:\n  1,2\n  3,4", "opts": v44, "value": rows, "bytes": 8},
+            {"doc": "[2]{aa,bb}:\n  1,2\n  3,4", "opts": v44 + {"strict": False}, "value": rows, "bytes": 8},
+            # the entry keys of a keyed table are in its rows
+            {"doc": "[2:]{aa,bb}:\n  long_key: 1,2\n  l: 3,4", "opts": v44,
+                "value": {"long_key": rows[0], "l": rows[1]}, "bytes": 8},
+            # two tables
+            {"doc": "x[1]{aa,bb}:\n  1,2\ny[1]{aa,bb}:\n  3,4", "opts": v30,
+                "value": {"x": (rows[0],), "y": (rows[1],)}, "bytes": 8},
+            {"doc": "x[1]{aa,bb}:\n  1,2\ny[1:]{aa,bb}:\n  k: 3,4", "opts": v44,
+                "value": {"x": (rows[0],), "y": {"k": rows[1]}}, "bytes": 8},
+            # the hash of a nested field group counts 256
+            {"doc": "[2]{a,g{bb,h{c}}}:\n  1,2,3\n  4,5,6", "opts": v44,
+                "value": ({"a": 1, "g": {"bb": 2, "h": {"c": 3}}}, {"a": 4, "g": {"bb": 5, "h": {"c": 6}}}),
+                "bytes": 2 * (6 + 2 * 256)},
+            {"doc": "[1:]{a,g{bb}}:\n  k: 1,2", "opts": v44, "value": {"k": {"a": 1, "g": {"bb": 2}}},
+                "bytes": 4 + 256},
+            # a name that is there twice counts twice
+            {"doc": "[1]{aa,aa}:\n  1,2", "opts": v44 + {"strict": False}, "value": ({"aa": 2},), "bytes": 4},
+            # a cell that is not in the row counts 128
+            {"doc": "[2]{aa,bb,cc}:\n  1,2\n  3,4", "opts": v30 + {"strict": False},
+                "value": (map $1 + {"cc": ""}, rows), "bytes": 2 * (6 + 128)},
+        )) {
+            string label = sprintf("%y %y", i.doc, i.opts);
+            assertEq(i.value, parse_toon(i.doc, i.opts), label);
+            assertEq(i.value, parse_toon(i.doc, i.opts + {"max_table_bytes": i.bytes}), label);
+            assertEq(i.value, parse_toon(i.doc, i.opts + {"max_table_bytes": 0}), label);
+            # the row that is too much is refused
+            int line = (i.doc =~ x/(\n)/g).size() + 1;
+            assertThrows("TOON-PARSE-ERROR", sprintf("^line %d: .*max_table_bytes limit of %d$", line, i.bytes - 1),
+                \parse_toon(), (i.doc, i.opts + {"max_table_bytes": i.bytes - 1}), label);
+        }
+
+        # other data does not count
+        string doc = "long_name_1:\n  long_name_2: 1\nlong_name_3[2]: 1,2\nlong_name_4[1]:\n  - long_name_5: 1";
+        foreach hash<auto> opts in ((v30, v44)) {
+            assertEq({"long_name_1": {"long_name_2": 1}, "long_name_3": (1, 2), "long_name_4": ({"long_name_5": 1},)},
+                parse_toon(doc, opts + {"max_table_bytes": 1}));
+            foreach auto value in ((-1, "1", True, 1.5)) {
+                assertThrows("TOON-PARSE-ERROR", "'max_table_bytes' option must be an integer", \parse_toon(),
+                    (doc, opts + {"max_table_bytes": value}));
+            }
+        }
+
+        # a sandbox can set a lower limit
+        Program p(PO_NEW_STYLE);
+        p.loadModule("json");
+        p.setSandboxManager(new SandboxManager());
+        p.parse("auto sub t(string doc, hash<auto> opts) { return parse_toon(doc, opts); }", "table");
+        doc = "[2]{aa,bb}:\n  1,2\n  3,4";
+        foreach hash<auto> opts in ((v30, v44)) {
+            foreach int max in ((0, 8, 1 << 40)) {
+                assertEq(rows, p.callFunction("t", doc, opts + {"max_table_bytes": max}));
+            }
+            assertThrows("TOON-PARSE-ERROR", "limit of 7$", \p.callFunction(), ("t", doc,
+                opts + {"max_table_bytes": 7}));
+        }
+    }
+
+    #! The limit without the option, for large documents, and in a sandbox; asked for, without such a document
+    tableLimitDefaultTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("this build has no debugging functions");
+        }
+        int mb = 1024 * 1024;
+        foreach hash<auto> i in ((
+            {"args": (-1, 100, False), "limit": 256 * mb},
+            {"args": (-1, 16 * mb, False), "limit": 256 * mb},
+            {"args": (-1, 17 * mb, False), "limit": 272 * mb},
+            {"args": (0, 100, False), "limit": 0},
+            {"args": (1 << 40, 100, False), "limit": 1 << 40},
+            {"args": (100, 17 * mb, False), "limit": 100},
+            {"args": (-1, 100, True), "limit": 256 * mb},
+            {"args": (0, 100, True), "limit": 256 * mb},
+            {"args": (0, 17 * mb, True), "limit": 272 * mb},
+            {"args": (1 << 40, 100, True), "limit": 256 * mb},
+            {"args": (100, 100, True), "limit": 100},
+        )) {
+            assertEq(i.limit, call_function_args("dbg_toon_table_limit", i.args), sprintf("%y", i.args));
+        }
+    }
+
+    #! Both parsers apply the limit of a sandbox if the option asks for none
+    /** One row that would count more than 256 MB is refused before it is made, so the test does not need that memory
+    */
+    tableLimitSandboxTest() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("json");
+        p.setSandboxManager(new SandboxManager());
+        p.parse("auto sub t(string doc, hash<auto> opts) { return parse_toon(doc, opts); }", "table");
+
+        # all cells but the first one are missing: each counts 128 and its name
+        int count = 2050000;
+        string fields = foldl $1 + "," + $2, (map sprintf("a%x", $1), xrange(count));
+        assertThrows("TOON-PARSE-ERROR", "max_table_bytes limit of 268435456$", \p.callFunction(), ("t",
+            "[1]{" + fields + "}:\n  1", {"spec_version": "3.0", "strict": False, "max_table_bytes": 0}));
+
+        # each field group counts 256 and its names
+        count = 1030000;
+        fields = foldl $1 + "," + $2, (map sprintf("a%x{b}", $1), xrange(count));
+        assertThrows("TOON-PARSE-ERROR", "max_table_bytes limit of 268435456$", \p.callFunction(), ("t",
+            "[1]{" + fields + "}:\n  1" + strmul(",1", count - 1), {"spec_version": "4.4", "max_table_bytes": 0}));
     }
 
     #! Compares two decoded JSON-model values, preserving hash key order and distinguishing types

@@ -98,6 +98,10 @@ making dataframe a required dependency of this module.
 - `max_depth` (int, default 256) — maximum nesting depth counting indentation
   and nested header field groups together (capped at 256 in a sandbox);
   headers have a fixed cap of 32 nested field group levels (`TOON_MAX_HEADER_GROUP_DEPTH`)
+- `max_table_bytes` (int, default 256 MB or 16 times the size of the document, whichever is more; 0 = no limit) —
+  the highest number of bytes that the rows of all tables make of their headers (both versions). A row counts before
+  its hashes are made (`ToonTableLimit`): the size of each name, 256 for the hash of each nested field group, and 128
+  for each cell that a row does not have (non-strict `"3.0"` only). In a sandbox the default is the highest limit
 
 In `ToonParser44`, blank lines are not stored in `lines`; `buildLines()` folds
 the 1-based line number of the first blank line preceding each content line

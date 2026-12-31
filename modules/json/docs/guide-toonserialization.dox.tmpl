@@ -82,6 +82,9 @@
     - \c max_depth: (int, default \c 256) maximum nesting depth counting indentation depth and nested field groups \
       together (capped at \c 256 in a sandbox); a single tabular or keyed header may have at most \c 32 levels of \
       nested field groups
+    - \c max_table_bytes: (int, default 256 MB or 16 times the size of the document, whichever is more) the highest \
+      number of bytes that the rows of all tables can make of the field names in their headers; \c 0 = no limit; in a \
+      sandbox, the default is the highest limit
 
     Under \c spec_version \c "4.4", lines whose first non-space character is \c # are stripped as full-line comments
     (§5.1), so unquoted \c # text written by earlier TOON 3.0 encoders should be parsed with default \c "3.0".  Qore
