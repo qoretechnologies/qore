@@ -35,7 +35,7 @@
 module KatanaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Katana MRP";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -214,7 +214,7 @@ module KatanaDataProvider {
             "desc": "Delete a product from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteProductRequestDataType::Fields),
@@ -325,7 +325,7 @@ module KatanaDataProvider {
             "desc": "Delete a material from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteMaterialRequestDataType::Fields),
@@ -399,7 +399,7 @@ module KatanaDataProvider {
             "desc": "Create a new variant in Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return new KatanaVariantDataType();
+                return new KatanaVariantRecordDataType();
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateVariantRequestDataType::Fields),
@@ -415,7 +415,7 @@ module KatanaDataProvider {
             "desc": "Update an existing variant in Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return new KatanaVariantDataType();
+                return new KatanaVariantRecordDataType();
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateVariantRequestDataType::Fields),
@@ -431,7 +431,7 @@ module KatanaDataProvider {
             "desc": "Delete a variant from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteVariantRequestDataType::Fields),
@@ -545,7 +545,7 @@ module KatanaDataProvider {
             "desc": "Delete a manufacturing order from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteManufacturingOrderRequestDataType::Fields),
@@ -707,7 +707,7 @@ module KatanaDataProvider {
             "desc": "Delete a sales order from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSalesOrderRequestDataType::Fields),
@@ -809,7 +809,7 @@ module KatanaDataProvider {
             "desc": "Delete a sales order row from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSalesOrderRowRequestDataType::Fields),
@@ -911,7 +911,7 @@ module KatanaDataProvider {
             "desc": "Delete a sales order address from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSalesOrderAddressRequestDataType::Fields),
@@ -1058,7 +1058,7 @@ module KatanaDataProvider {
             "desc": "Delete a purchase order from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeletePurchaseOrderRequestDataType::Fields),
@@ -1160,7 +1160,7 @@ module KatanaDataProvider {
             "desc": "Delete a purchase order row from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeletePurchaseOrderRowRequestDataType::Fields),
@@ -1296,7 +1296,7 @@ module KatanaDataProvider {
             "desc": "Delete a customer from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteCustomerRequestDataType::Fields),
@@ -1398,7 +1398,7 @@ module KatanaDataProvider {
             "desc": "Delete a customer address from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteCustomerAddressRequestDataType::Fields),
@@ -1498,7 +1498,7 @@ module KatanaDataProvider {
             "desc": "Delete a supplier from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSupplierRequestDataType::Fields),
@@ -1713,7 +1713,7 @@ module KatanaDataProvider {
             "desc": "Delete a stock adjustment from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteStockAdjustmentRequestDataType::Fields),
@@ -1890,7 +1890,7 @@ module KatanaDataProvider {
             "desc": "Delete a webhook from Katana MRP",
             "action_code": DPAT_API,
             "get_output_type": AbstractDataProviderType sub () {
-                return AbstractDataProviderType::get(AutoHashType);
+                return AbstractDataProviderTypeMap."nothing";
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteWebhookRequestDataType::Fields),
@@ -2371,6 +2371,10 @@ module KatanaDataProvider {
     All the public symbols in the module are defined in the KatanaDataProvider namespace.
 
     @section katanadataproviderrelnotes Release Notes
+
+    @subsection katanadataproviderv1_7 KatanaDataProvider v1.7
+    - fixed the registered action output types of \c create-variant, \c update-variant, and the \c delete-* actions to
+      match their data providers (\c KatanaVariantRecordDataType and \c nothing respectively)
 
     @subsection katanadataproviderv1_6 KatanaDataProvider v1.6
     - a running event source takes over a changed connection with
