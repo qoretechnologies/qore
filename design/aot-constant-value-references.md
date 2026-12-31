@@ -481,7 +481,8 @@ default stays as it is written if the conversion would run an initializer (a has
 it has no value for a member whose initializer is an expression), as the source runs
 such initializers for each new hash: `typed_hash_decl_private::initMembersImpl()`
 converts the default then. A default whose conversion fails stays as it is written,
-too, and the first new hash of the hashdecl raises the error.
+too, and the first new hash of the hashdecl raises the error. Only missing memory
+during the conversion is an error of the load, as for the values of constants.
 
 The constant list or hash of a static class variable is converted in the same phase.
 If its conversion would run an initializer

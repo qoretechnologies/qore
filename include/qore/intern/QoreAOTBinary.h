@@ -5215,7 +5215,11 @@ public:
     //! converts the initial values of static class variables; see convertConstantInitialValuesPhase()
     bool convertStaticInitialValues(std::string& error);
     //! converts a default value; see convertConstantInitialValuesPhase()
-    void convertHashDeclDefault(const PendingHashDeclDefault& def);
+    /** A value that cannot be converted stays as it is: a new hash of the hashdecl raises the error
+
+        @return false, with \a error set, if memory was missing
+    */
+    bool convertHashDeclDefault(const PendingHashDeclDefault& def, std::string& error);
 
     //! Phase-split 2a compatibility entry point — resolve base classes, types,
     //! constants, static members, functions/methods, and this session's OWN

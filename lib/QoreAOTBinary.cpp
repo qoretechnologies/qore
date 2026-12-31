@@ -20336,8 +20336,9 @@ void QoreAOTBinaryDeserializer::attachAOTParseShellConstantValue(
 }
 
 //! Clears an error whose value is kept as it is, unless memory was missing, which is an error of the load
-/** The latter is a safeguard: no known module reaches it, as the compiler converts the values before it writes them,
-    and the reader reports missing memory itself for the values that qcc writes.
+/** For the value of a constant, the latter is a safeguard: no known module reaches it, as the compiler converts the
+    values before it writes them, and the reader reports missing memory itself for the values that qcc writes.  A
+    default value of a hashdecl member is converted by the load (see convertHashDeclDefault()).
 
     @param xsink the sink of the operation
     @param what the kind of the item, for the message
@@ -21051,16 +21052,16 @@ bool QoreAOTBinaryDeserializer::convertStaticInitialValues(std::string& error) {
     return true;
 }
 
-void QoreAOTBinaryDeserializer::convertHashDeclDefault(const PendingHashDeclDefault& def) {
+bool QoreAOTBinaryDeserializer::convertHashDeclDefault(const PendingHashDeclDefault& def, std::string& error) {
     HashDeclMemberInfo* mi = def.mi;
     // the source evaluates such initializers for each new hash, so the value is left as it is written, and
     // typed_hash_decl_private::initMembersImpl() converts it each time
     switch (qore_aot_get_conversion_need(mi->exp, mi->getTypeInfo())) {
         case QoreAOTConversionNeed::Members:
             pending_hashdecl_defaults.push_back(def);
-            return;
+            return true;
         case QoreAOTConversionNeed::Initializer:
-            return;
+            return true;
         case QoreAOTConversionNeed::Nothing:
             break;
     }
@@ -21068,7 +21069,7 @@ void QoreAOTBinaryDeserializer::convertHashDeclDefault(const PendingHashDeclDefa
     // one; the source keeps the declared type with the expression, and code parsed later that folds a constant of this
     // hashdecl needs it (ex: a hash<string, hash<MapperRuntimeKeyInfo>> member of a constant hash<DataProviderInfo>)
     ExceptionSink xs;
-    // an error of the conversion is dropped
+    // an error of the conversion is dropped, but for missing memory
     QoreUncheckedConversionHelper unchecked(true);
     // the value is held while a copy is converted: a conversion that fails can leave a list or a hash with its new type
     // and elements that are not converted
@@ -21080,14 +21081,15 @@ void QoreAOTBinaryDeserializer::convertHashDeclDefault(const PendingHashDeclDefa
     }
     if (!xs.isException()) {
         std::swap(mi->exp, *converted);
-        return;
+        return true;
     }
-    // the value stays as it is; a new hash of the hashdecl raises the same error
+    // the value stays as it is; a new hash of the hashdecl raises the same error.  Missing memory says nothing about
+    // the value, so it is an error of the load
     QoreStringValueHelper es(xs.getExceptionErr());
     QoreStringValueHelper ds(xs.getExceptionDesc());
     printd(2, "AOT deser: hashdecl '%s' member '%s' default narrowing to '%s' failed: %s: %s\n",
         def.hd->getName(), def.name, QoreTypeInfo::getName(mi->getTypeInfo()), es->c_str(), ds->c_str());
-    xs.clear();
+    return clearKeptValueError(xs, "hashdecl member", std::string(def.hd->getName()) + "::" + def.name, error);
 }
 
 bool QoreAOTBinaryDeserializer::convertConstantInitialValuesPhase(std::string& error) {
@@ -21107,7 +21109,9 @@ bool QoreAOTBinaryDeserializer::convertConstantInitialValuesPhase(std::string& e
                     || (mi->exp.getType() != NT_HASH && mi->exp.getType() != NT_LIST)) {
                 continue;
             }
-            convertHashDeclDefault({hd, i.first, mi});
+            if (!convertHashDeclDefault({hd, i.first, mi}, error)) {
+                return false;
+            }
         }
     }
     return true;
@@ -21129,7 +21133,9 @@ bool QoreAOTBinaryDeserializer::convertPendingConstantInitialValuesPhase(std::st
             error = "AOT hashdecl member default conversion cancelled";
             return false;
         }
-        convertHashDeclDefault(i);
+        if (!convertHashDeclDefault(i, error)) {
+            return false;
+        }
     }
     // the source is committed, so that the members of its hashdecls are known, too; a value that still needs one that
     // could not be resolved stays as it is written, and is converted when it is used
