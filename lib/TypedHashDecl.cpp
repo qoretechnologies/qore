@@ -717,11 +717,53 @@ bool typed_hash_decl_private::checkTypeLimits() {
     return !QoreTypeInfo::isBeyondLimit(typeInfo) && !QoreTypeInfo::isBeyondLimit(orNothingTypeInfo);
 }
 
-bool typed_hash_decl_private::lacksPendingDefault(const QoreHashNode& h) const {
-    const typed_hash_decl_private* hd = this;
-    // follows hd at half its speed: a cycle of parents is refused later (see parseInit())
+bool typed_hash_decl_private::isInParentCycle() const {
+    // the second pointer follows the first one at half its speed, so that they meet in any cycle
+    const typed_hash_decl_private* p = this;
     const typed_hash_decl_private* behind = this;
     bool step = false;
+    do {
+        p = p->parentHashDecl ? get(*p->parentHashDecl) : nullptr;
+        if (!p) {
+            return false;
+        }
+        if (step) {
+            behind = get(*behind->parentHashDecl);
+        }
+        step = !step;
+    } while (p != behind);
+    // a hashdecl whose parents lead into a cycle is not in it itself
+    do {
+        if (p == this) {
+            return true;
+        }
+        p = get(*p->parentHashDecl);
+    } while (p != behind);
+    return false;
+}
+
+const TypedHashDecl* typed_hash_decl_private::releaseCyclicParents() noexcept {
+    const TypedHashDecl* rv = nullptr;
+    // the parent is a hashdecl of the load or a form of one, which its namespace or the cache keeps
+    auto release = [&rv] (typed_hash_decl_private& p) {
+        if (p.isInParentCycle()) {
+            p.releaseParentHashDecl();
+            p.hier_code_init.store(-1, std::memory_order_relaxed);
+            if (!rv) {
+                rv = p.thd;
+            }
+        }
+    };
+    release(*this);
+    std::lock_guard<std::mutex> lock(cacheLock());
+    for (auto& c : parameterized_hashdecl_cache) {
+        release(*get(*c.second));
+    }
+    return rv;
+}
+
+bool typed_hash_decl_private::lacksPendingDefault(const QoreHashNode& h) const {
+    const typed_hash_decl_private* hd = this;
     while (hd) {
         const typed_hash_decl_private* base = hd->parameterized_base ? get(*hd->parameterized_base) : hd;
         if (base->defaults_pending) {
@@ -732,13 +774,6 @@ bool typed_hash_decl_private::lacksPendingDefault(const QoreHashNode& h) const {
             }
         }
         hd = hd->parentHashDecl ? get(*hd->parentHashDecl) : nullptr;
-        if (step) {
-            behind = get(*behind->parentHashDecl);
-        }
-        step = !step;
-        if (hd == behind) {
-            return true;
-        }
     }
     return false;
 }
