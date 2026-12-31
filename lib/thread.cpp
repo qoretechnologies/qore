@@ -2534,9 +2534,6 @@ public:
     size_t destructor_floor_limit = 0;
     //! the number of frames of calls into sandboxes when the floor was set (see qore_sandbox_leave_stack())
     size_t destructor_floor_frames = 0;
-    //! the limit moved for a deferred deletion, and the limit that it replaced (see QoreElidedStackHelper)
-    size_t elided_limit = 0;
-    size_t elided_old_limit = 0;
     //! the exit blocks that run because of the stack limit (see qore_exit_block_check_stack()): their number, the
     //! failures since the outermost one started, and the innermost one
     unsigned exit_block_depth = 0;
@@ -5659,11 +5656,10 @@ static inline size_t stack_limit_at(size_t pos, size_t bytes) {
 }
 
 //! Returns the limit of the running calls that \a limit stands for: that of the thread or of a call into a sandbox
-/** The limit in force can be one that replaced it: the floor of a destructor, the limit of an exit block, or the one
-    moved for a deferred deletion.  Each can have replaced another one, so all are looked up until none matches; called
-    only where a stack check fails.  Addresses can be equal by chance, so the number of steps is limited: a wrong result
-    gives no more stack, as the limits of the calls into sandboxes hold in any case
-    (QoreSandboxBudgetStack::getExitBlockStepLimit())
+/** The limit in force can be one that replaced it: the floor of a destructor or the limit of an exit block.  Each can
+    have replaced another one, so both are looked up until none matches; called only where a stack check fails.
+    Addresses can be equal by chance, so the number of steps is limited: a wrong result gives no more stack, as the
+    limits of the calls into sandboxes hold in any case (QoreSandboxBudgetStack::getExitBlockStepLimit())
 */
 static size_t call_stack_limit(const ThreadData* td, size_t limit) {
     for (unsigned i = 0; i < 8; ++i) {
@@ -5672,8 +5668,6 @@ static size_t call_stack_limit(const ThreadData* td, size_t limit) {
         if (td->destructor_floor_limit && limit == td->destructor_floor_limit
             && limit != td->destructor_floor_old_limit) {
             replaced = td->destructor_floor_old_limit;
-        } else if (td->elided_limit && limit == td->elided_limit) {
-            replaced = td->elided_old_limit;
         } else if (td->exit_block) {
             replaced = td->exit_block->getReplacedLimit(limit);
         }
@@ -6240,65 +6234,6 @@ void q_destructor_stack_floor_leave() {
         td->setStackLimit(td->destructor_floor_old_limit);
     }
     td->destructor_floor_old_limit = td->destructor_floor_limit = 0;
-#endif
-}
-
-QoreElidedStackHelper::QoreElidedStackHelper(size_t elided) {
-#ifdef QORE_MANAGE_STACK
-    ThreadData* td = thread_data.get();
-    // a thread with no stack guard has no limit (see QTF_NO_STACK_GUARD)
-    if (!elided || !td || !td->stack_limit) {
-        return;
-    }
-    old_limit = td->stack_limit;
-    old_elided_limit = td->elided_limit;
-    old_elided_old_limit = td->elided_old_limit;
-#ifdef STACK_DIRECTION_DOWN
-    // a limit beyond the stack's start makes every check fail, as the recursion would have
-    td->setStackLimit(elided > SIZE_MAX - old_limit ? SIZE_MAX : old_limit + elided);
-#else
-    // a limit of zero means no limit: the recursion would have exceeded the limit anywhere
-    td->setStackLimit(elided >= old_limit ? 1 : old_limit - elided);
-#endif
-    // the limit that this one replaced, if it was moved already: deletion loops do not nest, but the helper does not
-    // depend on it
-    if (!td->elided_limit || old_limit != td->elided_limit) {
-        td->elided_old_limit = old_limit;
-    }
-    td->elided_limit = td->stack_limit;
-    shifted = true;
-#endif
-}
-
-QoreElidedStackHelper::~QoreElidedStackHelper() {
-#ifdef QORE_MANAGE_STACK
-    if (shifted) {
-        ThreadData* td = thread_data.get();
-        td->setStackLimit(old_limit);
-        td->elided_limit = old_elided_limit;
-        td->elided_old_limit = old_elided_old_limit;
-    }
-#endif
-}
-
-size_t QoreElidedStackHelper::getStackPos() {
-#ifdef QORE_MANAGE_STACK
-    return get_stack_pos();
-#else
-    return 0;
-#endif
-}
-
-size_t QoreElidedStackHelper::getStackUsedSince(size_t outer_pos) {
-#ifdef QORE_MANAGE_STACK
-    size_t pos = get_stack_pos();
-#ifdef STACK_DIRECTION_DOWN
-    return outer_pos > pos ? outer_pos - pos : 0;
-#else
-    return pos > outer_pos ? pos - outer_pos : 0;
-#endif
-#else
-    return 0;
 #endif
 }
 
@@ -11251,6 +11186,9 @@ int ThreadEntryHandlerFrame::enterHandlers(ThreadData* td, QoreProgram* pgm, Exc
     if (!handlers || !handlers->on_enter) {
         return 0;
     }
+    // the entry can be made for the destructor of an object of the Program; also what a failed entry releases, such as
+    // the value that the handler returned, is deleted at once: see RObject::DestructorCodeHelper
+    RObject::DestructorCodeHelper dch;
     // the caller's sink can already hold an exception, as when a destructor runs while the stack unwinds, so the
     // handler gets a sink of its own, which also tells whether it failed
     ExceptionSink handler_xsink;
@@ -11338,6 +11276,9 @@ void ThreadEntryHandlerFrame::exit(ThreadData* td, ExceptionSink* xsink) {
 
 void ThreadEntryHandlerFrame::exitHandlers(ThreadData* td, ExceptionSink* xsink) {
     assert(handlers);
+    // the value of the entry handler, which can be a guard object, is released before the Program is left: see
+    // RObject::DestructorCodeHelper
+    RObject::DestructorCodeHelper dch;
     // the handler runs even if an exception is pending; it gets a sink of its own, whose exceptions are added after
     // the pending ones
     ExceptionSink handler_xsink;

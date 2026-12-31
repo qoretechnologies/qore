@@ -1090,8 +1090,6 @@ constinit thread_local ObjectDeleteState object_delete_state;
 //! An object or closure-bound variable whose deletion is deferred to a deletion loop
 struct DeferredObjectDelete {
     RObject* obj;
-    // the stack that the recursion replaced by the deferral would have used; see QoreElidedStackHelper
-    size_t elided;
     // the other members of the object's collected recursive set, which are released after the object's deletion
     std::vector<RObject*> retained;
 };
@@ -1103,15 +1101,10 @@ struct ObjectDeleteLoop {
     // the last queue holds the objects and variables deferred while deleting the one that the loop is deleting,
     // which are deleted before the remaining ones of the previous queues, in the depth-first order of the recursion
     deferred_delete_stack_t stack;
-    // the stack elided for the deletion that the loop is making
-    size_t elided = 0;
-    // the stack position from which the loop makes the deletion
-    size_t pos = 0;
-    // the number of destructors running in the thread when the loop started the deletion
-    unsigned destructor_depth = 0;
 };
 
-// the deletion loop of this thread, if any
+// the deletion loop that takes the deletions which are nested too deeply, if any; none is set while the code of a
+// destructor runs (see RObject::DestructorCodeHelper)
 thread_local ObjectDeleteLoop* object_delete_loop = nullptr;
 
 //! Counts a deletion that is made while it exists
@@ -1191,6 +1184,25 @@ void q_set_destructor_floor_depth(unsigned depth) {
     set_destructor_floor_depth(object_delete_state, depth);
 }
 
+RObject::DestructorCodeHelper::DestructorCodeHelper(bool data_at_limit) : loop(object_delete_loop) {
+    if (loop) [[unlikely]] {
+        if (data_at_limit && q_thread_stack_reserve_exceeded(0)) {
+            // the loop stays, and nothing is restored
+            loop = nullptr;
+            return;
+        }
+        object_delete_loop = nullptr;
+    }
+}
+
+RObject::DestructorCodeHelper::~DestructorCodeHelper() {
+    if (loop) [[unlikely]] {
+        // a loop that the code started has ended
+        assert(!object_delete_loop);
+        object_delete_loop = static_cast<ObjectDeleteLoop*>(loop);
+    }
+}
+
 RObject::DestructorRunHelper::DestructorRunHelper() : state(&object_delete_state) {
     ++static_cast<ObjectDeleteState*>(state)->destructor_depth;
 }
@@ -1225,19 +1237,13 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
     }
 
     if (object_delete_loop) {
-        // the enclosing deletion loop deletes the object after the one that it is deleting.  When a destructor that
-        // started during that deletion is still running, the recursion from the loop to here runs through user code,
-        // which the stack bounds: the stack it uses is accounted for.  Otherwise it releases data, which is what the
-        // deferral makes iterative: the object is deleted as deep as the one the loop is deleting
-        size_t elided = object_delete_loop->elided;
-        if (object_delete_state.destructor_depth > object_delete_loop->destructor_depth) {
-            elided += QoreElidedStackHelper::getStackUsedSince(object_delete_loop->pos);
-        }
+        // the enclosing deletion loop deletes the object after the one that it is deleting: the release of data comes
+        // here, not that by the code of a destructor, whose objects are deleted before the code goes on
         try {
 #ifdef DEBUG
             qore_dbg_dgc_alloc_fail_point();
 #endif
-            object_delete_loop->stack.back().push_back(DeferredObjectDelete{this, elided, {}});
+            object_delete_loop->stack.back().push_back(DeferredObjectDelete{this, {}});
             cleanup.take(object_delete_loop->stack.back().back().retained);
             return;
         } catch (const std::bad_alloc&) {
@@ -1250,8 +1256,7 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
     }
 
     // a thread's stack may be much smaller than a chain of objects and closures, so this deletion starts a loop that
-    // deletes more deeply nested ones without recursion; it makes the first deletion from this frame, so nothing is
-    // elided for it
+    // deletes more deeply nested ones without recursion
     ObjectDeleteLoop loop;
     deferred_delete_stack_t& stack = loop.stack;
     try {
@@ -1259,7 +1264,7 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
         qore_dbg_dgc_alloc_fail_point();
 #endif
         stack.emplace_back();
-        stack.back().push_back(DeferredObjectDelete{this, 0, {}});
+        stack.back().push_back(DeferredObjectDelete{this, {}});
         cleanup.take(stack.back().back().retained);
     } catch (const std::bad_alloc&) {
         stack.clear();
@@ -1303,12 +1308,6 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
                 release_budget_depth = stack.size();
             }
         }
-        // stack checks account for the frames of the recursion that the deferral replaced, so that a destructor
-        // recursing without end raises STACK-LIMIT-EXCEEDED as it would have without the deferral
-        QoreElidedStackHelper esh(d.elided);
-        loop.elided = d.elided;
-        loop.pos = QoreElidedStackHelper::getStackPos();
-        loop.destructor_depth = object_delete_state.destructor_depth;
         {
             ObjectDeleteDepthHelper dh;
             d.obj->deleteNow(xsink);

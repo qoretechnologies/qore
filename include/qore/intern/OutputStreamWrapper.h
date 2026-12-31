@@ -33,6 +33,7 @@
 #define _QORE_OUTPUTSTREAMWRAPPER_H
 
 #include "qore/OutputStream.h"
+#include "qore/intern/RSet.h"
 
 /**
  * @brief Implements the private data for all subclasses of Qore::OutputStream implemented in the Qore language.
@@ -56,6 +57,8 @@ public:
     OutputStreamWrapper& operator=(const OutputStreamWrapper&) = delete;
 
     DLLLOCAL virtual void close(ExceptionSink* xsink) override {
+        // a builtin class can close its stream in its destructor: see RObject::DestructorCodeHelper
+        RObject::DestructorCodeHelper dch;
         self->evalMethod("close", 0, xsink);
     }
 
@@ -70,6 +73,8 @@ public:
 
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
         args->push(buf.release(), xsink);
+        // a builtin class can write the rest of its data in its destructor: see RObject::DestructorCodeHelper
+        RObject::DestructorCodeHelper dch;
         self->evalMethod("write", *args, xsink);
     }
 

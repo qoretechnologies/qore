@@ -810,6 +810,9 @@ int SqlMutationContext::dispatchOwn(const SqlMutationEvent& ev, const Datasource
         const SqlMutationContext& decls, ExceptionSink* xsink) {
     assert(xsink);
 
+    // a datasource in a transaction that is deleted calls the observer: what its code releases and returns is deleted
+    // at once, also the observer and its argument if they are removed during the call
+    RObject::DestructorCodeHelper dch;
     ReferenceHolder<ResolvedCallReferenceNode> cb(xsink);
     ReferenceHolder<QoreHashNode> decl(xsink);
     ValueHolder arg(xsink);
