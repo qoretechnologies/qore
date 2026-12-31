@@ -3145,7 +3145,9 @@ public class LlmThreadPoolExecutor inherits LlmAsyncExecutor {
 
     #! Stops the workers once the tasks already handed over have run, and waits for them to end
     /** Tasks handed over afterwards are refused.  Called from a task of the executor, it does not wait for the
-        calling worker.  Calls after the first have no effect.
+        calling worker.  Calls after the first have no effect and do not wait: if the first call is ended from outside
+        while it waits (a cancellation of its thread, or an interrupt or a limit of its sandbox), the workers still end
+        once the tasks have run, but a later call returns at once, also while they run.
     */
     shutdown() {
         state.shutdown();

@@ -16588,6 +16588,13 @@ public class RestPersistentSession {
     }
 
     #! creates the session; use @ref RestClientIo::startPersistentSession() rather than constructing directly
+    /** The session owns the lease of the connection from then on, also if the constructor fails: the calling code does
+        not release the connection itself, as another request could have leased it again by then
+
+        @param mgr the connection manager that owns the connection
+        @param conn the connection, leased with
+        @ref HttpClientIo::HttpClientConnectionManager::leaseConnection() "leaseConnection()"
+    */
     constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientConnection conn) {
         holder_id = get_object_unique_hash(self);
         self.mgr = mgr;
