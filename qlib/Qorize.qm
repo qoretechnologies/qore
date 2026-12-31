@@ -598,8 +598,12 @@ class QorizeHelper {
     }
 
     static string escape(string val) {
-        string escaped = replace(val, '"', '\"');
-        return sprintf("\"%s\"", escaped);
+        return QorizeHelper::quote(val);
+    }
+
+    # returns the string literal that has the value of the string or hash key given
+    static string quote(string val) {
+        return "\"" + replace(replace(val, "\\", "\\\\"), "\"", "\\\"") + "\"";
     }
 
     static string escape(int val) {
@@ -692,7 +696,7 @@ class QorizeHelper {
     private processNamed(hash val, string prefixName) {
         HashIterator it = val.iterator();
         while (it.next()) {
-            processNamed(it.getValue(), prefixName+".\""+it.getKey()+"\"");
+            processNamed(it.getValue(), prefixName + "." + QorizeHelper::quote(it.getKey()));
         }
     }
 
@@ -707,7 +711,7 @@ class QorizeHelper {
         if (it2 instanceof HashIterator) {
             HashIterator it = cast<HashIterator>(it2);
             while (it.next()) {
-                processNamed(it.getValue(), prefixName+".\""+it.getKey()+"\"");
+                processNamed(it.getValue(), prefixName + "." + QorizeHelper::quote(it.getKey()));
             }
         } else {
             # when a class overrides iterator() then process it as well
@@ -788,7 +792,7 @@ class QorizeHelper {
             level++;
             HashIterator it(val);
             while (it.next()) {
-                 code += sprintf("\n%s\"%s\": ", strmul(" ", level*indentation), it.getKey());
+                 code += sprintf("\n%s%s: ", strmul(" ", level*indentation), QorizeHelper::quote(it.getKey()));
                  process(it.getValue());
                  code += ",";
             }

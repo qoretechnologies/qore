@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the source code that qorize_val() and qorize_named() give for strings and hash keys has the original value
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Qorize
+
+%exec-class QorizeStringsTest
+
+class QorizeStringsTest inherits QUnit::Test {
+    private {
+        # in single quotes a backslash is a character like any other
+        const Strings = (
+            "",
+            "street",
+            'the "blue" house',
+            'C:\temp\new',
+            '\d+\.\d+',
+            'two characters: \n',
+            "a tab:\tand a line\nend",
+            "it's 100 % $5",
+            "žluťoučký kůň",
+        );
+    }
+
+    constructor() : Test("QorizeStringsTest", "1.0") {
+        addTestCase("strings", \stringTest());
+        addTestCase("hash keys", \keyTest());
+        addTestCase("lists and hashes with a name", \namedTest());
+        set_return_value(main());
+    }
+
+    private stringTest() {
+        foreach string str in (Strings) {
+            assertEq(str, evaluate("return " + qorize_val(str) + ";"), sprintf("%y", str));
+        }
+        assertEq(Strings, evaluate("return " + qorize_val(Strings) + ";"));
+    }
+
+    private keyTest() {
+        hash<auto> h = getHash();
+        assertEq(h, evaluate("return " + qorize_val(h) + ";"));
+        assertEq(h, evaluate("return " + qorize_val(h, 2, False) + ";"), "round parentheses");
+    }
+
+    private namedTest() {
+        hash<auto> h = getHash();
+        assertEq(h, evaluate(qorize_named(h, "h") + "return h;"));
+        assertEq(Strings, evaluate(qorize_named(Strings, "l") + "return l;"));
+    }
+
+    private static hash<auto> getHash() {
+        return {
+            "street": "s",
+            'C:\temp\new': 'C:\temp\new',
+            'two characters: \n': {'\d+': 1, "postal-code": ("a", 'the "blue" house')},
+        };
+    }
+
+    # returns the value that the generated source code gives
+    private static auto evaluate(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse("auto sub get() {\n" + code + "\n}", "generated");
+        return p.callFunction("get");
+    }
+}

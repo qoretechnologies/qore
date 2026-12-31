@@ -52,8 +52,8 @@ public class QorizeTest inherits QUnit::Test {
         testAssertion("string in newstyle", \qorize(), ("lorem ipsum", "str", NEWSTYLE), new TestResultValue("string str = \"lorem ipsum\";"));
         testAssertion("string val", \qorize_val(), ("lorem ipsum",), new TestResultValue("\"lorem ipsum\""));
 
-        testAssertion("escaped string in oldstyle", \qorize(), ('foo \n"bar"\n', "str", OLDSTYLE), new TestResultValue("my string $str = \"foo \\n\\\"bar\\\"\\n\";"));
-        testAssertion("escaped string val", \qorize_val(), ('foo \n"bar"\n',), new TestResultValue("\"foo \\n\\\"bar\\\"\\n\""));
+        testAssertion("escaped string in oldstyle", \qorize(), ('foo \n"bar"\n', "str", OLDSTYLE), new TestResultValue("my string $str = \"foo \\\\n\\\"bar\\\"\\\\n\";"));
+        testAssertion("escaped string val", \qorize_val(), ('foo \n"bar"\n',), new TestResultValue("\"foo \\\\n\\\"bar\\\"\\\\n\""));
 
         testAssertion("float in oldstyle", \qorize(), (10.34, "f", OLDSTYLE), new TestResultValue("my float $f = 10.34;"));
         testAssertion("float in newstyle", \qorize(), (10.34, "f", NEWSTYLE), new TestResultValue("float f = 10.34;"));
