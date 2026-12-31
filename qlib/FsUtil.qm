@@ -372,11 +372,11 @@ public namespace FsUtil {
         @par Example:
         @code{.py}
 bool b = path_exists("/tmp");                    # True (directory exists)
-bool b = path_exists("/nonexistent");            # False
-bool b = path_exists("/tmp/mylink");             # True (symlink exists)
-bool b = path_exists("/tmp/mylink", True);       # True if target exists, False if dangling
-bool b = path_exists("/tmp/broken_link");        # True (link itself exists)
-bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
+b = path_exists("/nonexistent");            # False
+b = path_exists("/tmp/mylink");             # True (symlink exists)
+b = path_exists("/tmp/mylink", True);       # True if target exists, False if dangling
+b = path_exists("/tmp/broken_link");        # True (link itself exists)
+b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         @endcode
         @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
         cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
