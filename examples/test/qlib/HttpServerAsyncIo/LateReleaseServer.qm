@@ -1,0 +1,63 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of HttpServerLateRelease.qtest: tells when the modules are released, before HttpServer is, and can start a
+# server then, when those that exist were stopped; it keeps it in LateReleaseStore, which is released after HttpServer
+
+%modern
+%allow-weak-references
+
+%requires HttpServer
+%requires LateReleaseStore
+
+module LateReleaseServer {
+    version = "1.0";
+    desc = "tells when the modules are released, and can start a server then";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! Tells when it is released with the data of this module, before HttpServer is released, and can start a server then
+public class LateReleaseServer {
+    private:internal {
+        *string method;
+        static *LateReleaseServer starter;
+    }
+
+    #! @param method the method of the server that is called when the static variables of HttpServer are gone; no server
+    #! is started without it
+    constructor(*string method) {
+        self.method = method;
+    }
+
+    static set(*string method) {
+        starter = new LateReleaseServer(method);
+    }
+
+    destructor() {
+        print("the modules are released\n");
+        if (!method) {
+            return;
+        }
+        HttpServer server(<HttpServerOptionInfo>{"logger": new LateReleaseLogger()});
+        LateReleaseNotification notification();
+        notification.setServer(server);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        # a stop that waits: its notification stops the server as well
+        if (method == "stop") {
+            opts.stopc = \notification.stopped();
+        }
+        server.addListener(opts);
+        # another listener, so that the stop of one is not that of the last
+        if (method == "stopListenerID") {
+            # only for the listener that the call stops: the other one is stopped when the notification is gone
+            opts.stopc = \notification.stopped();
+        }
+        int id = server.addListener(opts).id;
+        # released in this order: the notification has no reference to its object
+        LateReleaseStore::set((new LateReleaseCall(server, method, method =~ /ID/ ? id : NOTHING), notification));
+        print("server started in the cleanup\n");
+    }
+}

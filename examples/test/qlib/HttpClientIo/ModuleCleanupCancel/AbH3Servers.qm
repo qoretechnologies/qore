@@ -53,7 +53,7 @@ class ListenerAppender inherits LoggerAppenderWithLayout {
 #! the data of this module
 public class Holder {
     public {
-        #! starts the server, or cancels the operation of its listener, when the cleanup deletes it
+        #! starts the server when the cleanup deletes it
         static *Finisher finisher;
     }
 
@@ -93,42 +93,46 @@ public class Holder {
         finisher = new Finisher();
     }
 
-    #! starts the server now and has its listener's operation end, after which the listener goes on with a new one at
-    #! once; the cleanup cancels that one, after which the listener would go on with a delay
-    /** @param receive_error False to cancel the first operation; True to have it end with an error of its socket, so
-        that the cancel in the cleanup is an error that the listener has not logged yet (needs a debug build)
+    #! has a server started when the cleanup deletes the data of this module (one that exists before is stopped when
+    #! the cleanup begins), whose listener's first operation ends with an error of its socket, after which the listener
+    #! goes on with a new one at once; that one is canceled in the cleanup, an error that the listener has not logged
+    #! yet, after which the listener would go on with a delay (needs a debug build)
+    /** The first operation cannot be canceled instead: the listener gets no new one after a cancel in the cleanup
     */
-    static cancelInCleanup(bool receive_error) {
+    static cancelInCleanup() {
+        finisher = new Finisher(True);
+    }
+
+    #! starts the server and has the first operation of its listener fail; returns the hash of the listener
+    static string startFailed() {
         hash<auto> server = startServer(False);
-        if (receive_error) {
-            # an error that stays is taken for one of the socket; the datagram has the operation read
-            # debug-builtin-guard: runH3ServersCase() of ModuleCleanupCancel.qtest skips the case in a release build
-            call_function("dbg_quic_fail_server", 0, server.port, 17, Err::ECONNREFUSED);
-            Socket sock();
-            sock.connectINET("127.0.0.1", server.port, 20s, AF_INET, SOCK_DGRAM);
-            sock.send("x");
-        } else {
-            AsyncIoController::cancelByOwner(server.owner);
-        }
+        # an error that stays is taken for one of the socket; the datagram has the operation read
+        # debug-builtin-guard: runH3ServersCase() of ModuleCleanupCancel.qtest skips the case in a release build
+        call_function("dbg_quic_fail_server", 0, server.port, 17, Err::ECONNREFUSED);
+        Socket sock();
+        sock.connectINET("127.0.0.1", server.port, 20s, AF_INET, SOCK_DGRAM);
+        sock.send("x");
         # the new operation is submitted, and the failure is logged, in either order
         server.submitted.get(20s);
         server.failed.get(20s);
-        finisher = new Finisher(server.owner);
+        return server.owner;
     }
 }
 
-#! starts the server, or cancels the operation of its listener, when the cleanup deletes it
+#! starts the server, and cancels the operation of its listener if that is asked for, when the cleanup deletes it
 class Finisher {
     private {
-        *string owner;
+        bool cancel;
     }
 
-    constructor(*string owner) {
-        self.owner = owner;
+    #! @param cancel see Holder::cancelInCleanup(); False to start the server only
+    constructor(bool cancel = False) {
+        self.cancel = cancel;
     }
 
     destructor() {
-        if (owner) {
+        if (cancel) {
+            string owner = Holder::startFailed();
             printf("canceled in the cleanup: %d\n", AsyncIoController::cancelByOwner(owner));
             flush();
         } else {

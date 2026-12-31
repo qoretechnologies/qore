@@ -4,7 +4,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Child program of ControllerLateRelease.qtest: ends with a controller that a module holds that is released after
-# HttpServerAsyncIo
+# HttpServerAsyncIo, or starts such a controller while the modules are released
 
 %modern
 
@@ -14,14 +14,21 @@
 %requires LateReleaseStore
 %requires AsyncSocketIo
 %requires HttpServerAsyncIo
+%requires LateReleaseController
 
 %exec-class ControllerLateReleaseChild
 
 class ControllerLateReleaseChild {
     constructor() {
+        string state = shift ARGV;
+        LateReleaseController::set(state == "late");
+        if (state == "late") {
+            print("end of the program\n");
+            return;
+        }
         AsyncSocketIoController io();
         HttpAsyncSocketIoController controller(io, new LateReleaseLogger());
-        if ((shift ARGV) == "started") {
+        if (state == "started") {
             controller.start();
         }
         LateReleaseStore::set(controller);

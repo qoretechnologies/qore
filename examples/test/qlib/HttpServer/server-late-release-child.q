@@ -15,6 +15,8 @@
 %requires LateReleaseStore
 %requires HttpServerUtil
 %requires HttpServer
+%requires HttpLateRequests
+%requires LateReleaseServer
 
 %exec-class ServerLateReleaseChild
 
@@ -29,18 +31,21 @@ class LateReleaseHandler inherits AbstractHttpRequestHandler {
 
 class ServerLateReleaseChild {
     constructor() {
+        # a server that exists now is stopped before the modules are released, one that is started then is stopped later
+        LateReleaseServer::set(ARGV[0] =~ /^stop/ ? ARGV[0] : NOTHING);
+        if (ARGV[0] == "requests") {
+            requests();
+            return;
+        }
+        string state = shift ARGV;
+        if (state =~ /^stop/) {
+            print("end of the program\n");
+            return;
+        }
         HttpServer server(<HttpServerOptionInfo>{"logger": new LateReleaseLogger()});
         server.setDefaultHandler("late", new LateReleaseHandler());
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         *Socket client;
-        string state = shift ARGV;
-        if (state =~ /^stop/) {
-            # another listener, so that the stop of one is not that of the last
-            int id = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).id;
-            LateReleaseStore::set(new LateReleaseCall(server, state, state =~ /ID/ ? id : NOTHING));
-            print("end of the program\n");
-            return;
-        }
         if (state == "connection") {
             client = new Socket();
             client.connect("127.0.0.1:" + port, HangGuard);
@@ -51,6 +56,21 @@ class ServerLateReleaseChild {
             }
         }
         LateReleaseStore::set((server, client));
+        print("end of the program\n");
+    }
+
+    #! Requests arrive after the threads of the program have ended: one runs and one waits for its thread when the
+    #! server is stopped, which does not drain, so that both are left to the end of the handler pool
+    private requests() {
+        LateRequestHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new LateReleaseLogger(\handler.serverMessage()),
+            "max_handler_threads": 1,
+        });
+        server.setDefaultHandler("late", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LateRequestHandler::set(server, port, handler);
+        LateReleaseStore::set(server);
         print("end of the program\n");
     }
 }

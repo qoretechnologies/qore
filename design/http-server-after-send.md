@@ -57,7 +57,21 @@ If a process-wide registration accepted the server, its connections refuse the c
 `writeResponseEntry()` then writes the connection's entry without the callback, logs the refusal as an error, reports
 `False` once, and the response is sent as before, on a connection that is kept if the response allows it.
 
-Results are dispatched with `dispatchResponseSendResult()` onto the handler pool, never run on the dispatcher.
+Results are dispatched with `dispatchResponseSendResult()` onto the handler pool, never run on the dispatcher. If the
+pool refuses the call (it is stopping, or cannot start a worker), it runs in a thread of its own.
+
+## No thread for the callback
+
+This is the one exception to "exactly once" and to a correct result. If that thread cannot be started, the controller
+logs an error and releases the callback without a call. It cannot call it in the thread that reports the result, which
+can be an I/O thread or hold locks, and it does not raise the exception, as its callers still have to handle the
+connection. With a response of `HttpServer`, the release runs the destructor of `ResponseAfterSendNotifier`, which
+tries a thread once more: the callback is then called with `False`, also if the response was sent, or not at all if
+that thread cannot be started either.
+
+A connection that is closed before the watch of an HTTP/2 or HTTP/3 response is registered is different: the result is
+reported on the request's own thread. `watchMultiplexedResponseSend()` raises the exception there, and `HttpServer`
+calls the callback with `False` on that thread.
 
 ## HTTP/2 and HTTP/3: stream watches
 
