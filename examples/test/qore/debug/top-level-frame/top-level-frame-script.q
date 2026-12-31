@@ -310,6 +310,14 @@ if (!aot) {
 }
 
 debugger.addProgram(pgm);
+# A debugger must see every completed write to a top-level scalar (qore#10440).
+while (ctop < 4) {
+    ++top;
+    ++ctop;
+}
+printf("loop top: %y\n", get_local_vars(0).top.value);
+top -= 3;
+ctop = 1;
 # the step callback of the debugger, before the statement after the one that arms it
 if (!aot) {
     step_armed = True;
