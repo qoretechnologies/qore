@@ -13,6 +13,8 @@ class Kept {
     public {
         static *object obj;
         static bool fail = False;
+        # gets a value for each step of an operation implemented in Qore
+        static Queue<bool> steps();
     }
 
     static check(object obj) {
@@ -73,6 +75,7 @@ class QoreOperation inherits AbstractPollOperation<auto> {
     }
 
     *hash<SocketPollInfo> continuePoll() {
+        Kept::steps.push(True);
         return <SocketPollInfo>{
             "events": SOCK_POLLIN,
             "socket": sock,
@@ -150,12 +153,19 @@ string sub operation(code maker, bool fail, *string refuse) {
         "to": -1s,
         "resultQueue": rq,
     });
-    # the I/O thread has made the first step and waits for the socket: an operation that is deleted before that ends with
-    # the error of the step, also if its destructor runs
+    # the first step has started: an operation that is deleted before that ends with the error of the step, also if its
+    # destructor runs.  waitForProcessing() returns when the I/O thread has the operation, which can be before the step;
+    # it makes the step before it reads its next command, and cancelByOwner() waits for that command
     if (!AsyncIoController::waitForProcessing(HangGuard)) {
         return "the operation was not processed";
     }
+    AsyncIoController::cancelByOwner(key + "-none");
+    # a step in Qore is made by another thread
+    if (op instanceof QoreOperation) {
+        Kept::steps.get(HangGuard);
+    }
     string rv = end(op, refuse);
+    Kept::steps.clear();
     hash<auto> r;
     try {
         r = rq.get(HangGuard);
