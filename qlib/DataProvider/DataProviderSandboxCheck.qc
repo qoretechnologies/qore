@@ -148,22 +148,28 @@ public final class DataProviderSandboxCheck {
             return;
         }
         list<string> hierarchy = modules ?? DataProviderSandboxState::getHierarchyModules(classes);
-        bool initialized = False;
+        # the deferred apps that this check initialized
+        hash<string, bool> initialized = {};
         for (int i = 0; i < DataProviderSandboxState::MaxCheckRounds && !d.undecided; ++i) {
             if (d.refused) {
                 # returns only if the module's last such app was removed since the decision: another state decides then
                 DataProviderActionCatalog::checkModuleSandboxAccess(what, name, d.refused, True);
             } else if (!d.pending) {
                 return;
-            } else if (initialized) {
-                throw "APP-SANDBOX-ACCESS-DENIED", sprintf("%s %y belongs to module(s) %y, whose deferred "
-                    "application(s) %y could not be initialized, so whether sandboxed code may use it cannot be "
-                    "decided", what, name, d.pending, sort(keys DataProviderSandboxState::getPendingApps(d.pending)));
             } else {
+                # the apps can have changed since the decision: without any, the state is read again
+                hash<string, bool> pending_apps = DataProviderSandboxState::getPendingApps(d.pending);
+                hash<string, bool> new_apps = pending_apps - (keys initialized);
+                if (pending_apps && !new_apps) {
+                    throw "APP-SANDBOX-ACCESS-DENIED", sprintf("%s %y belongs to module(s) %y, whose deferred "
+                        "application(s) %y could not be initialized, so whether sandboxed code may use it cannot be "
+                        "decided", what, name, d.pending, sort(keys pending_apps));
+                }
                 # the declarations of a deferred app are known once it is initialized; for a sandboxed reader, the
-                # initialization that trusted code registered runs on the catalog worker
-                DataProviderActionCatalog::initLoadedApps(keys DataProviderSandboxState::getPendingApps(d.pending));
-                initialized = True;
+                # initialization that trusted code registered runs on the catalog worker.  Another app of the modules
+                # can become pending meanwhile: it is initialized in the next round
+                DataProviderActionCatalog::initLoadedApps(keys new_apps);
+                initialized += new_apps;
             }
             d = decide(hierarchy);
         }

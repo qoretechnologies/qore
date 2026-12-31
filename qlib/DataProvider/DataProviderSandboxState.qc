@@ -58,7 +58,8 @@ class DataProviderSandboxState {
 
         #! The most times that a check reads a state that changes meanwhile; a sandboxed caller is refused after them
         /** A limit for the work of one check: a round takes no lock and reads a few values, while each change takes the
-            lock of the catalog, so more than a few rounds are not expected
+            lock of the catalog, so more than a few rounds are not expected.  DataProviderSandboxCheck::check() and each
+            decision that it makes have this limit, so in the worst case one check reads the state 100 * 100 times
         */
         const MaxCheckRounds = 100;
 
@@ -1024,55 +1025,69 @@ class DataProviderSandboxState {
     }
 
     #! The module now does, or no longer does, register an app with uncontrolled external I/O
+    /** No cancellation point, like setAppPending() and clearAppPending(): the catalog makes the change with others that
+        belong to it, and a stop of the thread is raised after them.  Each of these methods takes one lock for a few
+        assignments, and runs no code of a caller
+    */
     static setModuleUncontrolled(string module_name, bool uncontrolled) {
-        AutoLock al(lck);
-        if (uncontrolled) {
-            uncontrolled_modules{module_name} = True;
-        } else {
-            remove uncontrolled_modules{module_name};
-        }
-        # after the change: a factory that read the old generation scans the modules again
-        ++generation;
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            if (uncontrolled) {
+                uncontrolled_modules{module_name} = True;
+            } else {
+                remove uncontrolled_modules{module_name};
+            }
+            # after the change: a factory that read the old generation scans the modules again
+            ++generation;
+        });
     }
 
     #! The module's deferred app is now, or is no longer, pending
-    /** @param module_name the module that registered the app
+    /** No cancellation point; see setModuleUncontrolled()
+
+        @param module_name the module that registered the app
         @param app the app
         @param pending @ref True if the app is pending, @ref False if it was initialized or removed
     */
     static setAppPending(string module_name, string app, bool pending) {
-        AutoLock al(lck);
-        if (pending) {
-            pending_modules{module_name}{app} = True;
-        } else {
-            if (!exists pending_modules{module_name}{app}) {
-                return;
-            }
-            remove pending_modules{module_name}{app};
-            if (!pending_modules{module_name}) {
-                remove pending_modules{module_name};
-            }
-        }
-        ++generation;
-    }
-
-    #! The app is no longer pending, in whichever module registered it
-    static clearAppPending(string app) {
-        AutoLock al(lck);
-        bool changed;
-        # also if the thread is stopped in the loop: no decision made before a change counts after it
-        on_exit if (changed) {
-            ++generation;
-        }
-        foreach string module_name in (keys pending_modules) {
-            if (exists pending_modules{module_name}{app}) {
-                changed = True;
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            if (pending) {
+                pending_modules{module_name}{app} = True;
+            } else {
+                if (!exists pending_modules{module_name}{app}) {
+                    return;
+                }
                 remove pending_modules{module_name}{app};
                 if (!pending_modules{module_name}) {
                     remove pending_modules{module_name};
                 }
             }
-        }
+            ++generation;
+        });
+    }
+
+    #! The app is no longer pending, in whichever module registered it
+    /** No cancellation point; see setModuleUncontrolled()
+    */
+    static clearAppPending(string app) {
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            bool changed;
+            # also if an exception ends the loop: no decision made before a change counts after it
+            on_exit if (changed) {
+                ++generation;
+            }
+            foreach string module_name in (keys pending_modules) {
+                if (exists pending_modules{module_name}{app}) {
+                    changed = True;
+                    remove pending_modules{module_name}{app};
+                    if (!pending_modules{module_name}) {
+                        remove pending_modules{module_name};
+                    }
+                }
+            }
+        });
     }
 
     #! Returns the deferred apps of the given modules that are still pending

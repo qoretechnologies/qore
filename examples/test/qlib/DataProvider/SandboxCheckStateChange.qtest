@@ -34,6 +34,8 @@ class SandboxCheckStateChangeTest inherits QUnit::Test {
         addTestCase("an app is removed after another one became pending", \replacedTest());
         addTestCase("a change of another module", \otherModuleTest());
         addTestCase("a state that changes each time", \alwaysChangedTest());
+        addTestCase("another app becomes pending while the first one is initialized", \laterPendingTest());
+        addTestCase("a thread is stopped while it registers an app", \stoppedRegistrationTest());
         addTestCase("the app of an action is registered again", \actionTest(), "uncontrolled");
         addTestCase("the app of an action is registered again without its class", \actionTest(), "no class");
         addTestCase("the app of an action is registered again each time", \actionTest(), "each time");
@@ -44,21 +46,26 @@ class SandboxCheckStateChangeTest inherits QUnit::Test {
         return sprintf("StateChange_%d_%d", getpid(), ++seq);
     }
 
+    #! Returns the declaration of an app
+    private static hash<DataProviderAppInfo> getInfo(string app, bool external_io) {
+        return <DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app " + app,
+            "desc": "Test app " + app,
+            "groups": (DataProvider::AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_file_name": "generic.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+            "external_io": external_io,
+        };
+    }
+
     #! Registers a pending app of a module, with uncontrolled I/O unless \a external_io is @ref False
     private static pending(string app, string module, bool external_io = True) {
         DataProviderActionCatalog::registerPendingApp(app, sub () {
-            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
-                "name": app,
-                "display_name": app,
-                "short_desc": "Test app " + app,
-                "desc": "Test app " + app,
-                "groups": (DataProvider::AppGroup::DataTransformation,),
-                "logo": "<svg/>",
-                "logo_file_name": "generic.svg",
-                "logo_mime_type": MimeTypeSvg,
-                "dynamic": True,
-                "external_io": external_io,
-            });
+            DataProviderActionCatalog::registerApp(getInfo(app, external_io));
         }, get_module_hash(){module}.filename);
     }
 
@@ -181,20 +188,99 @@ class SandboxCheckStateChangeTest inherits QUnit::Test {
 %endif
     }
 
+    #! An app that becomes pending during the initialization that the check makes is initialized as well
+    laterPendingTest() {
+        string first = newApp();
+        string later = newApp();
+        on_exit {
+            DataProviderActionCatalog::deregisterDynamicApp(first);
+            DataProviderActionCatalog::deregisterDynamicApp(later);
+        }
+        hash<DataProviderAppInfo> info = getInfo(first, False);
+        DataProviderActionCatalog::registerPendingApp(first, sub () {
+            SandboxCheckStateChangeTest::pending(later, "LazyAppActionsHooks", False);
+            DataProviderActionCatalog::registerApp(info);
+        }, get_module_hash()."LazyAppActionsHooks".filename);
+        DataProviderSandboxCheck check();
+        *hash<ExceptionInfo> ex = access(check);
+        assertNothing(ex ? ex.err + ": " + ex.desc : NOTHING, "both applications do no uncontrolled I/O");
+        assertFalse(check.needsCheck(True), "decided");
+
+        # an application whose initialization fails is initialized once by a check
+        string failing = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(failing, sub () {
+            ++runs;
+            throw "TEST-ERROR", "the initialization fails";
+        }, get_module_hash()."LazyAppActionsHooks".filename);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(failing);
+        ex = access(check);
+        assertEq(Denied, ex.err);
+        assertRegex(failing + ".*could not be initialized", ex.desc);
+        assertEq(1, runs);
+    }
+
+    #! The state of the module is recorded with the app if the thread that registers it is stopped
+    stoppedRegistrationTest() {
+%ifndef QoreDebug
+        testSkip("needs a debug build (dbgSetPublicationHooks())");
+%else
+        string first = newApp();
+        string second = newApp();
+        on_exit {
+            DataProviderActionCatalog::deregisterDynamicApp(first);
+            DataProviderActionCatalog::deregisterDynamicApp(second);
+        }
+        hash<DataProviderAppInfo> info1 = getInfo(first, False);
+        hash<DataProviderAppInfo> info2 = getInfo(second, True);
+        DataProviderActionCatalog::registerPendingApp(first, sub () {
+            DataProviderActionCatalog::registerApp(info1);
+            DataProviderActionCatalog::registerApp(info2);
+        }, get_module_hash()."LazyAppActionsHooks".filename);
+        # the hook runs on the thread that registers, with its cancellation deferred: the stop is pending when the
+        # application is recorded
+        list<auto> stops = ();
+        DataProviderActionCatalog::dbgSetPublicationHooks(NOTHING, sub (list<string> apps, *list<string> reserved) {
+            if (apps[0] == second) {
+                int tid = gettid();
+                Queue stopped();
+                background sub () {
+                    cancel_thread(tid);
+                    stopped.push("stopped");
+                }();
+                stops += stopped.get(Limit);
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+        Queue done();
+        background sub () {
+            try {
+                DataProviderActionCatalog::getApp(first);
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                done.push(ex.err);
+                return;
+            }
+            clear_thread_cancel();
+            done.push("no error");
+        }();
+        string result = done.get(Limit);
+        # the stop is raised at the next cancellation point, if the thread reaches one
+        assertTrue(inlist(result, ("THREAD-CANCELLED", "no error")), result);
+        assertEq(("stopped",), stops, "premise: the thread was stopped while it registered the second application");
+        assertEq(second, DataProviderActionCatalog::getAppEx(second).name, "premise: the application is registered");
+        DataProviderSandboxCheck check();
+        *hash<ExceptionInfo> ex = access(check);
+        assertEq(Denied, ex.err, "the module has an uncontrolled application");
+        assertRegex("belongs to module .*LazyAppActionsHooks.*" + second, ex.desc);
+        DataProviderActionCatalog::deregisterDynamicApp(second);
+        assertNothing(access(check), "the application was removed");
+%endif
+    }
+
     #! Registers an app with an action whose class a module provides
     private static registerWithAction(string app, string path, bool external_io, bool with_class = True) {
-        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
-            "name": app,
-            "display_name": app,
-            "short_desc": "Test app " + app,
-            "desc": "Test app " + app,
-            "groups": (DataProvider::AppGroup::DataTransformation,),
-            "logo": "<svg/>",
-            "logo_file_name": "generic.svg",
-            "logo_mime_type": MimeTypeSvg,
-            "dynamic": True,
-            "external_io": external_io,
-        });
+        DataProviderActionCatalog::registerApp(getInfo(app, external_io));
         DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
             "app": app,
             "action": "run",
@@ -275,8 +361,9 @@ class SandboxCheckStateChangeTest inherits QUnit::Test {
         assertEq((), (select results, $1 != "registered"), "the application was registered again each time");
         assertRegex("^" + Denied, result);
         if (once) {
-            assertRegex(kind == "uncontrolled" ? "does network or filesystem I/O" : "did not register for that application",
-                result, "the new registration decides");
+            assertRegex(kind == "uncontrolled"
+                ? "does network or filesystem I/O"
+                : "did not register for that application", result, "the new registration decides");
             assertEq(1, changes);
             assertRegex("^" + Denied, use(), "the next use");
         } else {

@@ -7423,15 +7423,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Removes an app from @ref external_io_module_apps for one module; the catalog lock is held
+    /** The module's mark is removed first: a check takes no lock, and never finds a mark without an app, for which it
+        would decide again until its limit.  There is no cancellation point between the two changes (see
+        DataProviderSandboxState::setModuleUncontrolled())
+    */
     private:internal static removeExternalIoModuleAppFor(string app, string module_name) {
         if (!exists external_io_module_apps{module_name}{app}) {
             return;
         }
-        remove external_io_module_apps{module_name}{app};
-        if (!external_io_module_apps{module_name}) {
-            remove external_io_module_apps{module_name};
-            DataProviderSandboxState::setModuleUncontrolled(module_name, False);
+        if (external_io_module_apps{module_name}.size() > 1) {
+            remove external_io_module_apps{module_name}{app};
+            return;
         }
+        DataProviderSandboxState::setModuleUncontrolled(module_name, False);
+        remove external_io_module_apps{module_name};
     }
 
     #! Returns the name of the module of a module path that trusted code gives
@@ -8058,7 +8063,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw APP-SANDBOX-ACCESS-DENIED a sandboxed caller (also one whose sandbox allows uncontrolled APIs) names a
         class that the catalog did not register for the app of the action, or the app's external I/O is not
         controlled by the caller's sandbox, or the app is not registered, or (a restricted sandbox) the class that
-        is registered for the app under another action name reaches uncontrolled I/O by its class hierarchy
+        is registered for the app under another action name reaches uncontrolled I/O by its class hierarchy, or (a
+        restricted sandbox) the app or the state of the class's modules changed each of the 100 times that it was read
         @throw UNKNOWN-CLASS the class does not exist (raised only for a caller that is not sandboxed; a sandboxed
         caller is refused before the class is looked up)
         @throw PROVIDER-ERROR the action's module is not loaded and a sandboxed caller cannot load it, the app is not
