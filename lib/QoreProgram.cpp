@@ -2313,11 +2313,14 @@ const QoreProgramLocation* qore_program_private_base::getLocationIntern(const Qo
 }
 
 void qore_program_private_base::limitExpressionIndex() noexcept {
+    // the entries are freed after the locks are released: other Programs share the stripe lock, and fork() takes it
+    str_set_t old_strings;
+    loc_set_t old_locations;
     std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
     std::lock_guard<std::mutex> rl(threadContainerLock());
     if (str_set.size() > MaxExpressionIndexEntries || loc_set.size() > MaxExpressionIndexEntries) {
-        str_set.clear();
-        loc_set.clear();
+        str_set.swap(old_strings);
+        loc_set.swap(old_locations);
     }
 }
 
