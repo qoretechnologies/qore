@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,9 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
+    - deserialized schemas: a transient member keeps its default when the serialized data have a value for it
 
     @subsection restschemavalidator_2_25 RestSchemaValidator v2.25
     - added shared boolean formatting for query and header parameters and case-insensitive header override checks

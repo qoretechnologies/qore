@@ -9027,7 +9027,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! Returns @ref True "True" if inserting the given row requires row-by-row execution
-    /** @since PgsqlSqlUtilBase 1.37
+    /** @since PgsqlSqlUtilBase 1.38
     */
     bool isRowByRowInsert(hash<auto> row, bool bulk = False) {
         return boolean(getInsertSqlAndArgs(row, bulk).row_by_row);
