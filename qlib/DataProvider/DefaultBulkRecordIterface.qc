@@ -28,6 +28,12 @@ public namespace DataProvider {
 public class DefaultBulkRecordInterface inherits AbstractDataProviderBulkRecordInterface {
     private {
         AbstractDataProviderRecordIterator i;
+        *hash<auto> pending_row;
+        bool cut;
+    }
+
+    private bool hasPendingRow() {
+        return cut;
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -62,8 +68,25 @@ public class DefaultBulkRecordInterface inherits AbstractDataProviderBulkRecordI
     */
     private *auto getShapedValueImpl() {
         list<hash<auto>> recs = ();
-        while (i.next()) {
-            push recs, i.getValue();
+        int remaining = max_block_bytes ?? 0;
+        cut = False;
+        while (exists pending_row || i.next()) {
+            hash<auto> row = exists pending_row ? (remove pending_row) : i.getValue();
+            if (max_block_bytes) {
+                int n = PayloadBlock::bytes(row);
+                if (recs && n > remaining) {
+                    pending_row = row;
+                    cut = True;
+                    break;
+                }
+                if (n >= remaining) {
+                    push recs, row;
+                    cut = True;
+                    break;
+                }
+                remaining -= n;
+            }
+            push recs, row;
             if (recs.size() >= block_size) {
                 break;
             }

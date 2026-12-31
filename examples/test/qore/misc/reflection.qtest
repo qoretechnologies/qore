@@ -3503,6 +3503,7 @@ class ReflectionTest inherits QUnit::Test {
         PseudoClass buffer_class = PseudoClass::forValue(buffer_value);
         assertTrue(buffer_class.getMethod("iterator").getVariants()[0].isConstMethod());
         assertFalse(buffer_class.getMethod("view").getVariants()[0].isConstMethod());
+        assertTrue(buffer_class.getMethod("payloadBytes").getVariants()[0].isConstMethod());
         assertFalse(buffer_class.getMethod("materialize").getVariants()[0].isConstMethod());
 
         list<AbstractMethodVariant> vl = m.getVariants();
