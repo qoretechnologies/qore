@@ -1317,7 +1317,7 @@ DLLLOCAL const QoreStackLocation* push_aot_native_call_stack_location(void* thre
 DLLLOCAL void pop_native_call_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc,
         const AbstractStatement* runtime_stmt, const QoreProgramLocation* runtime_loc);
 //! Returns true if the location is the call stack frame of a call that AOT-compiled code makes directly to native code
-/** Such a call has no frame on the stack of local variables (see ProgramThreadCountContextHelper::getContextFrame())
+/** Such a call has no frame on the stack of local variables (see QoreInternalStackLocation::hasLocalVarFrame())
 */
 DLLLOCAL bool qore_is_aot_native_call_frame(const QoreStackLocation* loc);
 //! Returns true if the location is one where AOT-compiled native code runs, or if it is not known
@@ -1388,6 +1388,21 @@ DLLLOCAL void swap_toplevel_code_parse_options(const QoreParseOptions& po, const
     and the run of top-level code compiled ahead of time)
 */
 DLLLOCAL void set_toplevel_code_parse_options(const QoreParseOptions& po);
+
+//! Returns true if code with the given options can run in the current frame: the thread's runtime options are those
+//! that entering the code would set (enter_compiled_body_options())
+DLLLOCAL bool runtime_parse_options_match(const QoreParseOptions& po);
+
+//! Sets the runtime parse options of the thread for the lowered code of a function, method or closure that follows
+//! (QoreIROpcode::SetCodeParseOptions)
+/** The code of a module compiled ahead of time also keeps the restrictions that the module inherited from the Program
+    that loaded it, as the options that the function starts with have them (attachAOTEntryStatementBlock()): those of
+    the Program that the function's frame names, which is the one that compiled the code or, for some calls into
+    another Program, that Program, with an override that has the restrictions of the call.  The
+    options are restored by the runtime's call of the function; code whose options change is never called directly by
+    native code (qore_ir_call_keeps_parse_options()).  As when a function is entered, the RuntimeConfig is unchanged.
+*/
+DLLLOCAL void set_function_parse_options(const QoreParseOptions& po);
 
 //! Restores the runtime statement, location and parse options saved by swap_toplevel_code_parse_options()
 DLLLOCAL void restore_toplevel_code_parse_options(const AbstractStatement* stmt, const QoreProgramLocation* loc,
@@ -7711,6 +7726,16 @@ public:
     DLLLOCAL virtual const QoreStackLocation* getCodeOwnerFrame() const {
         return this;
     }
+
+    //! Returns true if the call has a frame on the thread's stack of local variables
+    /** Asked for the entries of calls of user code only.  A fast path that makes a call without a frame pushes an entry
+        of a type that returns false, so that get_local_vars() and set_local_var_value() can tell that the frame is
+        missing and the call itself does nothing for it (qore#10307; see
+        ProgramThreadCountContextHelper::getContextFrame())
+    */
+    DLLLOCAL virtual bool hasLocalVarFrame() const {
+        return true;
+    }
 };
 
 #ifdef DEBUG
@@ -9200,6 +9225,11 @@ public:
         sandbox_clear_pgm = cur_pgm;
         sandbox_clear_gen = gen;
     }
+
+private:
+    //! raises AOT-FRAME-ERROR if a frame up to the given one is a call without a frame of its own; see lib/thread.cpp
+    DLLLOCAL static int checkFramelessCalls(ThreadData* td, int frame, ExceptionSink* xsink,
+            const QoreProgramLocation*& frame_loc);
 
 protected:
     // a context is created on every call; the members without an initializer are written by set() before they are

@@ -1322,8 +1322,12 @@ resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v64
-(native code that gives the loops that read a list through the address of its values their
+range. The current format is v66 (adds opcode `ReleaseIndexReceiver`, qore#9234; v65 images
+read cleanly so the minimum stays v65). Each incompatible format bump sets the minimum to the
+version that it writes: v65
+(the parse options of a closure's own code in its record, and the marks of closures and
+variants whose parse options change inside the body; v64 had native code that gives the
+loops that read a list through the address of its values their
 source with `qore_rt_list_loop_source()`, and the `WeakTargets` flag of `IteratorCreateSource`;
 v63 had the arguments of the helpers with which native code reads a member of a hash, qore#9670; v62 had
 a third operand of `ListSetScannedType`, a second one of `MapHashKeyValue` and the check of

@@ -74,6 +74,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreLogicalOrOperatorNode::evalCommon(bool& 
         return true;
     }
 
+    QoreStatementTempScope::releaseIndexReceiver(left, right, xsink);
     QoreOperandEvalHolder rh(right, xsink);
     if (*xsink)
         return false;

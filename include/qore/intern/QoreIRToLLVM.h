@@ -4127,7 +4127,10 @@ private:
         QoreIRBuilder::createCallDirect() applies the same test when it sets
         `is_self_recursive`; re-applying it at emission also covers the FunctionEntry-keyed
         Invoke path, which derives self-recursion on its own, and neutralizes a stale flag
-        restored from an AOT binary written before that test compared variants. */
+        restored from an AOT binary written before that test compared variants.
+
+        False in code whose parse options change inside it: such a call would run the start of the body with the
+        options of the statement that makes the call; the runtime makes it, and sets them. */
     bool isSelfRecursiveVariant(const AbstractQoreFunctionVariant* variant) const;
 
     //! Emits the release of the active iterators (qore_rt_iterator_cleanup())

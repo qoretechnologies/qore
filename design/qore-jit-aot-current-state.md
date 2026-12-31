@@ -86,11 +86,38 @@ JIT batch, `qore_ir_resolve_context_free_fast_entries()`; disabled with
 from another. The class context of the caller that AST frames record for reflection
 (`ThreadData::caller_class`) is not set on these paths.
 
+Code runs with the parse options of its own source, which the runtime sets for each call
+that it makes (`enter_compiled_body_options()`).  A direct native call does not set them, in
+JIT and in AOT code, and neither does code of a callee that is compiled into its caller.
+So both need the same question, `qore_ir_call_keeps_parse_options()`: the options of the
+calling and of the called body are known and are the same, all of them, as a program can
+read each one.  `QoreIRToLLVM::findBatchCallee()` asks it for every direct call and every
+use of the facts of a callee, and `qore_aot_find_nested_callee()` for the facts about a
+function that rely on its own direct calls, such as that its entry needs no context: a
+call that is made through the runtime after all would make such a fact wrong.  The options
+of a body are those of its block (`UserVariantBase::getUniformParseOptions()`), recorded in
+an AOT image with the function or closure, never those of its Program, which each parse can
+change.  They are not known if a parse directive changes them inside the body
+(`StatementBlock::parse_options_vary`).  The native entry of a call through a reference
+compares the options of the body with those in effect
+(`qore_rt_try_call_jit_callref_entry_t()`), as does a closure that the IR interpreter runs
+inline (`runtime_parse_options_match()`).  The entry of a function of another module sets
+them, and the entries that run only operations on numbers need none (native leaves, the
+call-reference entries of AOT code).
+
+A body whose statements have different options sets them itself: the lowering emits
+`SetCodeParseOptions` before each of its statements, and where a statement goes on with its
+own expressions after a block of it, as at the condition of a loop
+(`QoreIRLowering::emitCodeParseOptions()`); other bodies have no such instruction.  In a
+function it sets the options of the thread, and keeps the restrictions that a module
+compiled ahead of time inherited when it was loaded (`set_function_parse_options()`); the
+runtime's call restores the options of the calling code.  A function whose options change
+inside it is therefore never called directly, by itself neither.
+
 A JIT batch also takes the user static methods of its Program as callees (qore#5697).
 `collectBatchCallees()` collects the target of a `CallStaticDirect` (the instruction or
 an `Invoke` of it) whose method is static, of a class without type arguments, with a
-fast entry (approach B eligible: `isApproachBEligible()`) whose body has the Program's
-parse options (`isStaticMethodFastEntryBodyEligible()`), and the call is a direct call
+fast entry (approach B eligible: `isApproachBEligible()`), and the call is a direct call
 of that fast entry (`QoreIRToLLVM::jitStaticMethodFastEntry()`) only if its arguments
 need no binding (`qore_ir_fast_entry_args_need_no_binding()`, as for a function, not
 widened: the widening of a narrowed container, the real reference of an object and the
@@ -617,13 +644,14 @@ counts the language exposes.
 
 ## Tiered Execution
 
-Tiered mode lowers `%modern` functions to IR when their Program is committed, so
-they start on the IR tier; a function that is not lowered then (a closure, for
-example) starts on AST. Functions are promoted by call count:
+Tiered mode lowers `%modern` script functions and methods to IR when their Program
+is committed, while user module code and closures are lowered on their first call
+in normal execution (code evaluated during `qcc` compilation keeps
+`--jit-ir-threshold`, default 100). Functions are promoted by call count:
 
-- AST -> IR after `--jit-ir-threshold` calls; the call that promotes the function
-  runs on the IR tier itself (`UserVariantBase::evalTiered()`), so with a threshold
-  of 1 every call runs on the IR tier.
+- AST -> IR on first call for user module code and closures in `ir`, `jit` and
+  `tiered` modes (`UserVariantBase::evalTiered()`, qore#5719, qore#10292), or
+  after `--jit-ir-threshold` calls under `qcc`.
 - IR -> JIT after `--jit-jit-threshold` calls.
 
 IR lowering recurses with the nesting of the code, so it stops while the thread's
@@ -672,10 +700,11 @@ The code lowered at commit (`eagerlyCompileAllFunctions()` in `lib/QoreProgram.c
 modes) is the code that the committing Program defined: the variants whose `UserVariantBase::pgm` it is and the
 classes it declared (`qore_class_private::declaredBy()`), without the variants that have code compiled ahead of time;
 a Program that imports a module never lowers the module's code.  A user module's Program (`PO_IN_MODULE`) lowers
-nothing at commit: a function or method of a user module is lowered on its first call (an IR threshold of 1 in the
-AST tier of `UserVariantBase::evalTiered()`; closures keep the threshold of a script's closures), so that loading a
-module from its source lowers only the code that runs (qore#5719: lowering the whole HttpServer source stack at commit
-tripled its load time).  The calls made at the same time as the first one wait for its lowering in the variant's
+nothing at commit: a function or method of a user module, and a closure in either a script or a module, is lowered on
+its first call in the AST tier of `UserVariantBase::evalTiered()` (under `qcc`, module code and closures keep
+`--jit-ir-threshold`), so that loading a module from its source or creating uncalled closures lowers only the code that
+runs (qore#5719, qore#10292: lowering the whole HttpServer source stack at commit tripled its load time).  The calls
+made at the same time as the first one wait for its lowering in the variant's
 lowering gate (`QoreIRLoweringGate`, see below) and run the IR that it published;
 `QORE_IR_TEST_LAZY_LOWER_PAIR=<name>` makes the lowering of a function wait for a second call, which
 `examples/test/ir/module-code-ir-tier.qtest` uses, and
