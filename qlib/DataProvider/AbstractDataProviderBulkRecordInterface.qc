@@ -24,6 +24,155 @@
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Counts logical payload bytes and walks a shaped block without materializing its rows
+class PayloadBlock {
+    private {
+        auto data;
+        DataProviderShape shape;
+        int rows;
+        int pos = 0;
+        *int next_bytes;
+        list<auto> columns = ();
+        int constants = 0;
+    }
+
+    constructor(auto data, DataProviderShape shape, int rows) {
+        self.data = data;
+        self.shape = shape;
+        self.rows = rows;
+        if (shape == DataProviderShape::RowRecords) {
+            return;
+        }
+        if (shape == DataProviderShape::DataFrameBlock) {
+            list<string> names = data.columnNames();
+            list<string> types = data.dtypes();
+            for (int i = 0; i < names.size(); ++i) {
+                if (types[i] == "string" || types[i] == "auto") {
+                    push columns, data.getColumn(names[i]);
+                }
+            }
+        } else if (AbstractDataProcessor::isColumnarResult(data)) {
+            foreach string field in (data.columnNames()) {
+                push columns, data.getColumn(field);
+            }
+        } else {
+            foreach auto col in (data.iterator()) {
+                if (col.typeCode() == NT_LIST || col.typeCode() == NT_BUFFER) {
+                    push columns, col;
+                } else {
+                    constants += PayloadBlock::bytes(col);
+                }
+            }
+        }
+    }
+
+    static checkLimit(*int cap) {
+        if (exists cap && cap <= 0) {
+            throw "INVALID-BLOCK-SIZE", "max_block_bytes must be positive";
+        }
+    }
+
+    static int bytes(auto v) {
+        int n = 0;
+        switch (v.typeCode()) {
+            case NT_STRING: return strlen(v);
+            case NT_BINARY: return v.size();
+            case NT_HASH:
+                foreach auto item in (v.iterator()) {
+                    n += PayloadBlock::bytes(item);
+                }
+                break;
+            case NT_LIST:
+                foreach auto item in (v) {
+                    n += PayloadBlock::bytes(item);
+                }
+                break;
+            case NT_BUFFER: return PayloadBlock::bufferBytes(v, 0, v.size());
+        }
+        return n;
+    }
+
+    private static int bufferBytes(auto col, int start, int count) {
+        return col.payloadBytes(start, count);
+    }
+
+    private int rowBytes(int i) {
+        if (shape == DataProviderShape::RowRecords) {
+            return PayloadBlock::bytes(rows > 1 && data.typeCode() == NT_LIST ? data[i] : data);
+        }
+        int n = constants;
+        foreach auto col in (columns) {
+            n += col.typeCode() == NT_BUFFER ? PayloadBlock::bufferBytes(col, i, 1)
+                : PayloadBlock::bytes(col[i]);
+        }
+        return n;
+    }
+
+    int totalBytes() {
+        int total = constants * rows;
+        if (shape == DataProviderShape::RowRecords) {
+            return PayloadBlock::bytes(data);
+        }
+        foreach auto col in (columns) {
+            total += PayloadBlock::bytes(col);
+        }
+        return total;
+    }
+
+    bool more() {
+        return pos < rows;
+    }
+
+    int position() {
+        return pos;
+    }
+
+    auto take(*int cap) {
+        int start = pos;
+        if (cap) {
+            int remaining = cap;
+            while (pos < rows) {
+                int n = next_bytes ?? rowBytes(pos);
+                if (pos > start && n > remaining) {
+                    next_bytes = n;
+                    break;
+                }
+                next_bytes = NOTHING;
+                ++pos;
+                if (n >= remaining) {
+                    break;
+                }
+                remaining -= n;
+            }
+        } else {
+            pos = rows;
+        }
+        return !start && pos == rows ? data : PayloadBlock::slice(data, shape, start, pos - start);
+    }
+
+    #! Returns a shaped block for a contiguous range of rows
+    static auto slice(auto rv, DataProviderShape shape, int start, int size) {
+        switch (shape) {
+            case DataProviderShape::HashOfLists:
+                return AbstractDataProcessor::sliceColumnBlock(rv, start, size);
+            case DataProviderShape::BufferColumns:
+                if (AbstractDataProcessor::isColumnarResult(rv)) {
+                    return cast<ColumnarResult>(rv).slice(offset: start, count: size);
+                }
+                return AbstractDataProcessor::sliceColumnBlock(rv, start, size);
+            case DataProviderShape::DataFrameBlock:
+                return rv.slice(start, size);
+            case DataProviderShape::RowRecords:
+                if (rv.typeCode() == NT_LIST) {
+                    return size ? rv[start..(start + size - 1)] : ();
+                }
+                return size ? rv : NOTHING;
+        }
+        return rv;
+    }
+
+}
+
 #! Defines the abstract class for data provider iterators; the destructor releases the iterator
 public class AbstractDataProviderBulkRecordInterface {
     public {
@@ -46,6 +195,44 @@ public class AbstractDataProviderBulkRecordInterface {
 
         #! Valid flag
         bool valid = True;
+        *int max_block_bytes;
+        *PayloadBlock pending_block;
+        bool final_block;
+    }
+
+    #! Limits subsequent blocks by the stored bytes of string and binary values
+    /** Pass a positive byte count or @ref nothing to disable the limit. The record limit still applies.
+        An oversized row is returned alone. A native source can fetch a larger block before it is sliced.
+        A short slice can be followed by more data. Read until getShapedValue() returns @ref nothing.
+
+        @throw INVALID-BLOCK-SIZE the byte count is zero or negative
+    */
+    setMaxBlockBytes(*int bytes) {
+        PayloadBlock::checkLimit(bytes);
+        max_block_bytes = bytes;
+    }
+
+    #! Returns the current byte limit, or @ref nothing when disabled
+    *int getMaxBlockBytes() {
+        return max_block_bytes;
+    }
+
+    #! True if a short physical block ended at the byte limit before the iterator ended
+    private bool hasPendingRow() {
+        return False;
+    }
+
+    private:internal auto takeSlice() {
+        int start = pending_block.position();
+        auto result = pending_block.take(max_block_bytes);
+        record_count += pending_block.position() - start;
+        if (!pending_block.more()) {
+            remove pending_block;
+            if (final_block) {
+                markInvalid();
+            }
+        }
+        return result;
     }
 
     #! Creates the object
@@ -126,7 +313,7 @@ public class AbstractDataProviderBulkRecordInterface {
           block whose records all have no fields is a \c RowRecords list of empty hashes, which is counted as one
           record for each hash in the record count, \c limit and \c max_records, and which does not end the stream
           (see @ref dataprovider_bulk_empty_records)
-        - The stream ends with a short block, with the block that reaches \c limit, and with the exceptions above, and
+        - A byte cut can return a short block before the end. The stream ends with a short physical read, with the block that reaches \c limit, and with the exceptions above, and
           releases then what it holds, such as an implicit transaction.  If the number of records is exactly
           \c max_records and the last block is a full one, only the next call finds that there are no more records, so
           the stream does not end before that call
@@ -137,28 +324,37 @@ public class AbstractDataProviderBulkRecordInterface {
         if (!valid) {
             return;
         }
+        if (pending_block) {
+            return takeSlice();
+        }
         *auto rv = getShapedValueImpl();
         DataProviderShape shape = AbstractDataProcessor::detectShape(rv);
         int size = exists rv ? AbstractDataProcessor::shapeRecordCount(rv, shape) : 0;
         if (size) {
             if (limit && ((record_count + size) > limit)) {
                 size = limit - record_count;
-                rv = truncateShapedValue(rv, shape, size);
+                rv = PayloadBlock::slice(rv, shape, 0, size);
             }
-            record_count += size;
-            if ((max_records > 0) && (record_count > max_records)) {
+            if ((max_records > 0) && (record_count + size > max_records)) {
+                record_count += size;
                 # an error of the end of the stream follows this error in the exception
                 on_exit markInvalid();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (%d) has been exceeded in the "
                     "record stream (%d records retrieved)", max_records, record_count);
             }
+            if (max_block_bytes && size > 1 && !hasPendingRow()) {
+                final_block = size < block_size || (limit && record_count + size >= limit);
+                pending_block = new PayloadBlock(rv, shape, size);
+                return takeSlice();
+            }
+            record_count += size;
         } else if (!record_count && requires_result) {
             # if we are required to return at least one result, return an empty block once
             on_exit markInvalid();
             throw "NO-DATA", "No data available to return from bulk iterator but the 'requires_result' flag is set";
         }
         # the block that reaches the limit is the last one also if it is a full block (qore#10446)
-        if (size < block_size || (limit && record_count >= limit)) {
+        if ((size < block_size && !hasPendingRow()) || (limit && record_count >= limit)) {
             markInvalid();
             if (!size) {
                 return;
@@ -264,27 +460,6 @@ public class AbstractDataProviderBulkRecordInterface {
     #! Called when the iterator is marked as invalid
     private markInvalid() {
         valid = False;
-    }
-
-    #! Returns a shaped block truncated to the given row count
-    private auto truncateShapedValue(auto rv, DataProviderShape shape, int size) {
-        switch (shape) {
-            case DataProviderShape::HashOfLists:
-                return AbstractDataProcessor::sliceColumnBlock(rv, 0, size);
-            case DataProviderShape::BufferColumns:
-                if (AbstractDataProcessor::isColumnarResult(rv)) {
-                    return cast<ColumnarResult>(rv).slice(offset: 0, count: size);
-                }
-                return AbstractDataProcessor::sliceColumnBlock(rv, 0, size);
-            case DataProviderShape::DataFrameBlock:
-                return rv.slice(0, size);
-            case DataProviderShape::RowRecords:
-                if (rv.typeCode() == NT_LIST) {
-                    return size ? rv[0..(size - 1)] : ();
-                }
-                return size ? rv : NOTHING;
-        }
-        return rv;
     }
 
     #! Returns the native pipeline shape produced by getShapedValueImpl()

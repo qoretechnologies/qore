@@ -171,7 +171,9 @@ public class PipelineMetricsAccuracyTest inherits QUnit::Test {
         addTestCase("the error_count of a branch's failing element (qore#9477)", \branchErrorTest());
         addTestCase("the error_count of an element whose flush fails (qore#9477)", \flushErrorTest());
         addTestCase("a submission refused by a branch aborted by another branch's error is not an error (qore#9477)",
-            \refusedSubmissionTest());
+            \refusedSubmissionTest(), (False,));
+        addTestCase("a capped flush into an aborted branch reports only the original failure",
+            \refusedSubmissionTest(), (True,));
         addTestCase("an error of the output callback is counted for the queue (qore#9477)", \outputErrorTest());
         addTestCase("back-pressure of submissions to a full queue is counted (qore#9477)",
             \submitBackpressureTest());
@@ -243,12 +245,13 @@ public class PipelineMetricsAccuracyTest inherits QUnit::Test {
 
     #! queue 0 waits to submit a record to a full branch when another branch fails: the full branch refuses the record
     #! as the pipeline has aborted, which is not an error of its own
-    refusedSubmissionTest() {
+    refusedSubmissionTest(bool capped_flush) {
         Counter error_logged(1);
         bool logged;
         HoldFirstProcessor hold(error_logged);
         DataProviderPipeline pipe(<PipelineOptionInfo>{
             "name": "refused-submission",
+            "max_block_bytes": capped_flush ? 1 : NOTHING,
             "metrics_collector": new EndCollector(),
             "error_log": sub (string fmt, ...) {
                 if (!logged) {
@@ -257,7 +260,11 @@ public class PipelineMetricsAccuracyTest inherits QUnit::Test {
                 }
             },
         });
-        pipe.append(new PassProcessor());
+        if (capped_flush) {
+            pipe.append(new HoldingFlushProcessor());
+        } else {
+            pipe.append(new PassProcessor());
+        }
         # the failing branch gets each record first
         int q_fail = pipe.appendQueue(0);
         int q_hold = pipe.appendQueue(0);
