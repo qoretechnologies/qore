@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.46";
+    version = "1.45";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -588,7 +588,7 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
-    @section http1_46 HttpServer 1.46
+    @section http1_45 HttpServer 1.45
     - a stop of a server or a listener ends the event streams that are open, after the events that they have queued,
       and no longer waits the whole drain timeout for them; an event source that is still sending is cut off (see
       @ref HttpServer::HttpServer::stop() "HttpServer::stop()")
@@ -596,8 +596,8 @@ log("started listener on %s", lh.desc);
     - the stop of a listener closes the WebSocket connections of its HTTP/3 listener before it waits for the drain, and
       no longer waits the whole drain timeout for them
       (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
-
-    @section http1_45 HttpServer 1.45
+    - a handler that sends an event over HTTP/1.1 after a stop has ended the stream gets \c SSE-CLOSED, as over HTTP/2
+      and HTTP/3 (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
     - @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()" and
       @ref HttpServer::HttpServer::stopListener() "stopListener()" stop the listener also when the thread of the stop is
       interrupted before the stop begins, and raise \c HTTP-SERVER-ERROR if the class of the listener overrides
@@ -4816,7 +4816,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
           once, as stopImmediate() does
         - an application whose event streams must send their last events lets them send these before it calls this
           method; an event stream that a handler sends as the chunks of a response is a request in progress
-        - before HttpServer 1.46, this method waited the whole \c drain_timeout for an open event stream
+        - before HttpServer 1.45, this method waited the whole \c drain_timeout for an open event stream
 
         - when called in code that a stop of the server or of one of its listeners calls (a stop notification, a handler
           of dedicated connections, or an override of @ref HttpServer::HttpListener::stop() "HttpListener::stop()"),

@@ -1610,6 +1610,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             try {
                 conn.sendEvent(task_id, event_type, event_data);
             } catch (hash<ExceptionInfo> ex) {
+                # not an error: the stream has ended, as when the server is stopped (qore#9937)
+                if (ex.err == "SSE-CLOSED") {
+                    continue;
+                }
                 error("SSE notification failed: %s", log_get_masked_exception_summary(ex));
             }
         }

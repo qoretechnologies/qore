@@ -319,7 +319,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
                     sse_stream.queueRawString(chunk);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # the client may have disconnected
+                # the client may have disconnected; the stream logs a client that it drops for its bound itself
             }
         }
         background sub () {

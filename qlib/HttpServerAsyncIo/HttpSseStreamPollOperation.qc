@@ -149,8 +149,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         bool overflowed = False;
 
         #! Set when the producer ended the stream with @ref close(): data that is queued later is refused, as on an
-        #! HTTP/2 or HTTP/3 stream, so that a source that goes on sending cannot keep the stream open (qore#9937);
-        #! protected by @ref qm
+        #! HTTP/2 or HTTP/3 stream, so that a source that goes on sending cannot keep the stream open (qore#9937); set
+        #! with @ref qm held, so that no data is queued after it; it is never reset, and @ref continuePoll() reads it
+        #! without this lock
         bool producer_closed = False;
 
         #! The measurement of the minimum rate of the stream, if any, unless it is the floor's (qore#7280)
@@ -1079,7 +1080,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             cb = warning_callback;
         }
         # a stream that has already ended (the client went away, or it was aborted) is not dropped for its bound: it
-        # is closed; a draining stream (see close()) still has a client, which is dropped
+        # is closed; a stream that another thread ends now (see close()) still has a client, which is dropped
         bool ended;
         try {
             string st = getState();
@@ -1239,7 +1240,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         headers are out and the SSE state machine is installed),
         eliminating that race.
 
-        Events that are queued after the call are refused with \c SSE-CLOSED (qore#9937).
+        Events that are queued after the call are refused with \c SSE-CLOSED (qore#9937).  The call never waits for
+        a thread that works on the stream; the stream ends when that thread goes on.
 
         Idempotent against itself; @ref abort() called after
         @ref close() still wins (transitions to @ref STATE_DISCONNECTED
@@ -1256,9 +1258,12 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             AutoLock al(qm);
             producer_closed = True;
         }
-        # also if the state lock is not free in time: the next pass of continuePoll() then ends the stream
-        on_error notifier.notify();
-        lockState("close");
+        # the state lock is not waited for: a stop of the server ends its streams one after another, and a thread of the
+        # controller can hold the lock of each one.  The next pass of continuePoll() then ends the stream
+        if (m_pin.trylock()) {
+            notifier.notify();
+            return;
+        }
         on_exit m_pin.unlock();
         if (state == STATE_STREAMING) {
             state = STATE_DRAINING;

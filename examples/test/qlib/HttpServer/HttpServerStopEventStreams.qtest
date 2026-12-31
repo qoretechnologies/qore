@@ -263,6 +263,10 @@ class StopWsHandler inherits WebSocketHandler {
 
 #! Gives the number of the event streams of HTTP/2 and HTTP/3 connections that the controller knows
 class StreamCountController inherits HttpAsyncSocketIoController {
+    public {
+        Queue ended();
+    }
+
     constructor(*LoggerInterface logger)
             : HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(), logger) {
     }
@@ -270,6 +274,26 @@ class StreamCountController inherits HttpAsyncSocketIoController {
     int countConnections() {
         AutoReadLock al(m);
         return sse_streams.size();
+    }
+
+    #! Returns the event streams of HTTP/1.x connections
+    list<HttpSseStreamPollOperation> getHttp1Streams() {
+        AutoReadLock al(m);
+        list<HttpSseStreamPollOperation> rv = ();
+        foreach string key in (keys connections) {
+            if (*HttpSseStreamPollOperation op = HttpAsyncSocketIoController::getSseOperation(connections{key})) {
+                push rv, op;
+            }
+        }
+        return rv;
+    }
+
+    #! Reports how many streams a drain has ended
+    private endDrainingSseStreams(*list<auto> streams) {
+        HttpAsyncSocketIoController::endDrainingSseStreams(streams);
+        if (streams) {
+            ended.push(streams.size());
+        }
     }
 
     int countStreams() {
@@ -288,6 +312,20 @@ class StreamCountServer inherits HttpServer {
         asyncIo.stop();
         asyncIo = new StreamCountController(opts.logger);
         asyncIo.start();
+    }
+}
+
+#! Holds the state of an event stream, as a thread of the controller that works on the stream does
+class HeldStream inherits HttpSseStreamPollOperation {
+    constructor() : HttpSseStreamPollOperation(new Socket()) {
+    }
+
+    static hold(HttpSseStreamPollOperation op) {
+        op.m.lock();
+    }
+
+    static release(HttpSseStreamPollOperation op) {
+        op.m.unlock();
     }
 }
 
@@ -341,6 +379,7 @@ class HttpServerStopEventStreamsTest inherits QUnit::Test {
         }
         addTestCase("a stop of a listener ends the event streams of its HTTP/3 connections", \pairedTest());
         addTestCase("h1: a client that does not read holds the stop until the drain timeout", \notReadingTest());
+        addTestCase("h1: a stop does not wait for the threads that work on its event streams", \heldTest());
         set_return_value(main());
     }
 
@@ -433,7 +472,7 @@ class HttpServerStopEventStreamsTest inherits QUnit::Test {
             "protocol": proto,
             "logger": new Logger("stop-event-streams-client", LoggerLevel::getLevelError()),
             "request_timeout": LongDrain,
-            "connect_timeout": 10s,
+            "connect_timeout": HangTimeout,
             "max_request_retries": 0,
         });
     }
@@ -466,11 +505,17 @@ class HttpServerStopEventStreamsTest inherits QUnit::Test {
 
     #! Checks that the drain of the stop ended, and that it did not end with its timeout
     private checkDrained(hash<auto> s, Counter done) {
+%ifdef QoreDebug
+        # also after a failure, so that the next case does not get the phases of this one
+        *Queue q = remove phases;
+        on_exit if (q) {
+            HttpListener::dbgSetStopPhaseHook();
+        }
+%endif
         assertEq(0, done.waitForZero(HangTimeout), "the stop returns before the drain timeout");
         assertFalse(s.log.hasMessage(DrainTimeoutMessage), "the drain ended");
 %ifdef QoreDebug
-        if (*Queue q = remove phases) {
-            HttpListener::dbgSetStopPhaseHook();
+        if (q) {
             list<string> l = ();
             while (!q.empty()) {
                 l += q.get();
@@ -792,6 +837,42 @@ class HttpServerStopEventStreamsTest inherits QUnit::Test {
 
         Counter done = stop(s, "server");
         checkDrained(s, done);
+    }
+
+    #! The stop ends the streams without a wait for each one whose state is in use, and ends when the streams go on
+    heldTest() {
+        const int Streams = 4;
+        # the time that one call would wait for the state of a stream
+        const int StateLockTimeout = 5000;
+        StreamHandler h();
+        hash<auto> s = startServer("h1", h);
+        on_exit s.srv.stopImmediate();
+        Counter first(Streams);
+        list<Queue> clients = map openStream("h1", s.li.port, first), xrange(0, Streams);
+        map h.sendOne(h.opened.get(HangTimeout), <SseMessageInfo>{"data": FirstEvent}), xrange(0, Streams);
+        assertEq(0, first.waitForZero(HangTimeout), "every client got the first event");
+        StreamCountController ctl = cast<StreamCountController>(s.srv.getHttpAsyncIo());
+        list<HttpSseStreamPollOperation> streams = ctl.getHttp1Streams();
+        assertEq(Streams, streams.size());
+        map HeldStream::hold($1), streams;
+        bool held = True;
+        on_exit if (held) {
+            map HeldStream::release($1), streams;
+        }
+        date start = now_us();
+        Counter done = stop(s, "server");
+        int count = 0;
+        while (count < Streams) {
+            count += ctl.ended.get(HangTimeout);
+        }
+        assertLt(StateLockTimeout, (now_us() - start).durationMilliseconds(),
+            "the stop has ended every stream before it could have waited for one");
+        map assertThrows("SSE-CLOSED", \$1.queueRawString(), "data: late\n\n"), streams;
+        held = False;
+        map HeldStream::release($1), streams;
+        checkDrained(s, done);
+        assertLt(Streams * StateLockTimeout, (now_us() - start).durationMilliseconds(), "the whole stop");
+        map assertEq(200, $1.get(HangTimeout).code, "the client got the end of the stream"), clients;
     }
 
     #! The queued data of a client that reads nothing is given up when the drain timeout expires
