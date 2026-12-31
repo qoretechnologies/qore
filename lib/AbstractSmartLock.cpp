@@ -475,7 +475,7 @@ void qore_smart_lock_ops::destroy(ExceptionSink* xsink) {
         // in a child process created with fork(), a thread of the parent that held the lock then does not exist: no code
         // that needs the lock is cut short by its end, and nothing could release the lock before
         bool vanished = l->vl->isVanished();
-        l->vl->pop(l);
+        l->vl->removeDeleted(l);
 
         int mtid = q_gettid();
         if (vanished) {

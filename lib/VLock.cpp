@@ -39,8 +39,10 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <iterator>
 #include <limits>
 #include <new>
 #include <string>
@@ -476,6 +478,16 @@ void VLock::show(class VLock* vl) const {
 
 void VLock::push(AbstractSmartLock* g) {
     //printd(5, "VLock::push() this=%p asl=%p size=%d\n", this, g, size());
+    purge();
+    if (size() == room) [[unlikely]] {
+        size_t n = room ? room * 2 : 4;
+        {
+            AutoLocker al(deleted_lck);
+            deleted.reserve(n);
+        }
+        reserve(n);
+        room = n;
+    }
     push_back(g);
 }
 
@@ -484,25 +496,50 @@ int VLock::pop(AbstractSmartLock* g) {
     if (isVanished()) [[unlikely]] {
         return 0;
     }
-    assert(begin() != end());
-
-    if (g == back()) {
+    purge();
+    if (!empty() && g == back()) {
         pop_back();
         return 0;
     }
 
-    abstract_lock_list_t::iterator i = end();
-    --i;
-    --i;
-    while (*i != g) {
-        --i;
+    // the lock is missing only if a thread of the parent process was deleting it at the moment of fork()
+    for (auto i = rbegin(), e = rend(); i != e; ++i) {
+        if (*i == g) {
+            erase(std::next(i).base());
+            break;
+        }
     }
-
-    erase(i);
     return -1;
 }
 
-AbstractSmartLock* VLock::find(AbstractSmartLock* g) const {
+void VLock::removeDeleted(AbstractSmartLock* g) {
+    if (isVanished()) {
+        return;
+    }
+    if (this == getVLock()) {
+        pop(g);
+        return;
+    }
+    AutoLocker al(deleted_lck);
+    assert(deleted.size() < deleted.capacity());
+    deleted.push_back(g);
+    has_deleted.store(true, std::memory_order_release);
+}
+
+void VLock::purgeIntern() {
+    AutoLocker al(deleted_lck);
+    for (AbstractSmartLock* g : deleted) {
+        auto i = std::find(begin(), end(), g);
+        if (i != end()) {
+            erase(i);
+        }
+    }
+    deleted.clear();
+    has_deleted.store(false, std::memory_order_relaxed);
+}
+
+AbstractSmartLock* VLock::find(AbstractSmartLock* g) {
+    purge();
     for (auto& i : *this) {
         if (i == g) {
             return g;

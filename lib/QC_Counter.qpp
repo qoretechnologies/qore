@@ -82,9 +82,18 @@ Counter::destructor() {
     @code{.py}
 Counter new_counter = counter.copy();
     @endcode
+
+    @throw COUNTER-ERROR the original object was deleted in another thread while it was copied
  */
 Counter::copy() {
-   self->setPrivate(CID_COUNTER, new QoreObjectPrivateData<Counter>(c->getCount()));
+   int count = c->getCount();
+   // a deleted Counter has no count
+   if (count < 0) {
+      xsink->raiseException("COUNTER-ERROR", "cannot execute Counter::copy(): Counter has been deleted in another "
+         "thread");
+      return;
+   }
+   self->setPrivate(CID_COUNTER, new QoreObjectPrivateData<Counter>(count));
 }
 
 //! Atomically increments the counter value

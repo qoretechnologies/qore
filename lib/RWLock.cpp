@@ -366,8 +366,9 @@ void RWLock::destructorImpl(ExceptionSink *xsink) {
     num_readers = 0;
 
     // release all read locks, but do not remove from the thread resource list
-    for (vlock_map_t::iterator vi = vmap.begin(), ve = vmap.end(); vi != ve; ++vi)
-        vi->second->pop((AbstractSmartLock*)this);
+    for (vlock_map_t::iterator vi = vmap.begin(), ve = vmap.end(); vi != ve; ++vi) {
+        vi->second->removeDeleted(this);
+    }
 
     vmap.clear();
     tmap.clear();

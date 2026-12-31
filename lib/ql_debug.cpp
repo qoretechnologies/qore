@@ -42664,6 +42664,18 @@ static QoreValue f_dbg_held_lock_count(const QoreListNode* params, RuntimeConfig
     return static_cast<int64>(getVLock()->dbgSize());
 }
 
+//! Debug-only: does the work of the destructor of a Counter, whose object stays
+/** This is what a copy of the object sees that another thread deletes at that moment
+*/
+static QoreValue f_dbg_destroy_counter(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<Counter> c(static_cast<Counter*>(obj->getReferencedPrivateData(CID_COUNTER, xsink)), xsink);
+    if (!*xsink) {
+        c->destructor(xsink);
+    }
+    return QoreValue();
+}
+
 //! Debug-only: calls \a call while another thread holds the internal mutex of a lock or a queue (qore#9941)
 /** The other thread is inside the mutex that a \c Mutex, an \c RWLock, a \c Gate or a \c Queue holds for a few
     instructions in each of its methods, until \a call has returned; \a call must not use the object itself, but a child
@@ -72646,6 +72658,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_parse_start_gate", f_dbg_release_parse_start_gate, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_destroy_counter", f_dbg_destroy_counter, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "counter");
     qns.addBuiltinVariant("dbg_held_lock_count", f_dbg_held_lock_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_call_while_internal_lock_held", f_dbg_call_while_internal_lock_held, QCF_NO_FLAGS,
