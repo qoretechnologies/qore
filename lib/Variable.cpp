@@ -1367,11 +1367,20 @@ QORE_INTERN_COLD bool QoreBindRetry::convertOperand() {
     const LexicalSemanticPolicy* policy = st.convert_lexical ? &st.convert_policy : nullptr;
     // as in convertValue()
     QoreReferenceBindProbeSuspend suspend;
+    // each list or hash is looked at on its own, as each one that holds an iterator is converted: the elements can be
+    // the same long list any number of times.  Returns true for an exception
+    auto check = [xsink](const QoreValue& value) -> bool {
+        const qore_type_t t = value.getType();
+        return (t == NT_LIST || t == NT_HASH) && qore_check_walk_limits(xsink, "type conversion", 1);
+    };
 
     if (st.operand_list) {
         const QoreTypeInfo* ti = st.operand_type;
         // converts an element as qore_list_private::checkVal() does; returns -1 for an exception
         auto convert = [&](QoreValue& value) -> int {
+            if (check(value)) {
+                return -1;
+            }
             if (!QoreTypeInfo::storeReadsIterator(ti, value)) {
                 return 0;
             }
@@ -1419,6 +1428,9 @@ QORE_INTERN_COLD bool QoreBindRetry::convertOperand() {
         while (i.next()) {
             const char* key = i.getKey();
             ValueHolder holder(i.getReferenced(), xsink);
+            if (check(*holder)) {
+                return false;
+            }
             if (hd) {
                 // a key that the hashdecl does not declare is refused by the operation
                 const HashDeclMemberInfo* m = hd->findMember(key);
@@ -8835,13 +8847,15 @@ static QoreHashNode* qore_container_store_object_members(LValueHelper& lvh, cons
 */
 static bool qore_container_store_reads_iterator(const QoreValue& operand, bool merge, bool list,
         const QoreTypeInfo* ti, const TypedHashDecl* hd) {
+    // for all elements together: they can hold the same lists and hashes
+    QoreStoreContainers found;
     if (list) {
         if (!merge || operand.getType() != NT_LIST) {
-            return QoreTypeInfo::storeReadsIterator(ti, operand);
+            return QoreTypeInfo::storeReadsIterator(ti, operand, found);
         }
         ConstListIterator i(operand.get<const QoreListNode>());
         while (i.next()) {
-            if (QoreTypeInfo::storeReadsIterator(ti, i.getValue())) {
+            if (QoreTypeInfo::storeReadsIterator(ti, i.getValue(), found)) {
                 return true;
             }
         }
@@ -8857,7 +8871,7 @@ static bool qore_container_store_reads_iterator(const QoreValue& operand, bool m
             }
             mti = m->getTypeInfo();
         }
-        if (QoreTypeInfo::storeReadsIterator(mti, i.get())) {
+        if (QoreTypeInfo::storeReadsIterator(mti, i.get(), found)) {
             return true;
         }
     }

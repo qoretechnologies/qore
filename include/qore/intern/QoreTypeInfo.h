@@ -42,6 +42,7 @@
 #include "qore/intern/QoreTypeOwner.h"
 #include <atomic>
 #include <memory>
+#include <tuple>
 #include <unordered_set>
 
 #include "qore/intern/QoreTypeSpec.h"
@@ -120,6 +121,48 @@ DLLLOCAL int64_t qore_dbg_derived_reads_after_free();
 //! Returns true if \a p, a list (\a t is NT_LIST) or a hash (NT_HASH), was freed under a weak reference, or is a copy
 //! of one, which a type takes as no value (qore#7760); defined inline in qore/intern/QoreContainerFreed.h
 DLLLOCAL inline bool qore_container_is_freed(const AbstractQoreNode* p, qore_type_t t);
+
+//! The lists and hashes that QoreTypeInfo::storeReadsIterator() has found in the values that one operation stores
+/** The values can hold the same list or hash any number of times, and the look at them has no exception sink, so no
+    limit can stop it.  It looks at each container once with each type.
+
+    Most values are small, so nothing is remembered for the first entries: there is then only the count.  No reference
+    is taken: nothing is released while an object of this class is in use.
+*/
+class QoreStoreContainers {
+public:
+    //! what else decides what is looked at in a hash without a hashdecl
+    enum Kind : unsigned char {
+        //! the hash is not converted to a hashdecl
+        Member,
+        //! the hash is converted to a hashdecl unless the type keeps it
+        Element,
+        //! the value that is stored itself: its members are added to a hashdecl one by one
+        Top,
+    };
+
+    //! nothing is remembered before this number of entries was found
+    static constexpr size_t MinEntries = 10000;
+
+    //! returns true if the container has to be looked at
+    /** @param node the list or hash
+        @param size its number of entries
+        @param ti the type that it is stored with
+        @param kind what else decides what is looked at
+    */
+    DLLLOCAL bool add(const AbstractQoreNode* node, size_t size, const QoreTypeInfo* ti, Kind kind) {
+        if (entries < MinEntries) {
+            entries += size + 1;
+            return true;
+        }
+        // a container with one reference is only found again with the one that holds it
+        return node->is_unique() || seen.emplace(node, ti, kind).second;
+    }
+
+private:
+    size_t entries = 0;
+    std::set<std::tuple<const AbstractQoreNode*, const QoreTypeInfo*, Kind>> seen;
+};
 
 class QoreTypeInfo {
 public:
@@ -588,6 +631,12 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n);
 
+    //! as above, for one of the values that an operation stores
+    /** @param found the containers that were found in the values of the operation
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n,
+            QoreStoreContainers& found);
+
     //! returns false if storeReadsIterator() is false for \a n, found with less work; true if it has to be called
     /** For the values that are stored normally, which hold no object where the type has a list: they are looked at in
         place, and the types only once for each container.  Every store of a list or hash into a type with a
@@ -635,9 +684,6 @@ public:
 
     //! the number of entries that storeMayReadIterator() looks at in the containers inside a value
     static constexpr size_t StoreNestedEntriesMax = 1000000;
-
-    //! storeReadsIterator() remembers the containers that it finds in a value after this number
-    static constexpr size_t StoreContainersCounted = 1000;
 
     //! the number of entries that valueMayHoldIterator() looks at for one value
     static constexpr unsigned StoreEntriesMax = 256;

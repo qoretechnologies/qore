@@ -36,6 +36,7 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreParseListNode.h"
+#include "qore/intern/QorePlainElementCopies.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QoreListNodeEvalOptionalRefHolder.h"
@@ -568,10 +569,14 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
 
         const QoreTypeInfo* vti = QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
         qore_list_private* ll = qore_list_private::get(*l);
+        QorePlainElementCopies copies(vti);
         ListIterator i(l);
         while (i.next()) {
             QoreListEntryEdit edit(*ll, i.index());
             QoreValue& entry = edit.get();
+            if (copies.convert(entry, xsink)) {
+                return nullptr;
+            }
             bool retyped;
             if constexpr (Lexical) {
                 retyped = QoreTypeInfo::retypeValue(entry, vti, xsink, policy);
@@ -1652,7 +1657,8 @@ QoreValue QoreListNode::min(const ResolvedCallReferenceNode* fr, ExceptionSink* 
 
         safe_qorelist_t args(do_args(v, rv), xsink);
         ValueHolder result(fr->invoke(*args, xsink), xsink);
-        if (*xsink) {
+        // code of the host does not check the limits of the caller's sandbox
+        if (*xsink || qore_check_cancel(xsink, "min()")) {
             return QoreValue();
         }
         if (result->getAsBigInt() < 0) {
@@ -1673,7 +1679,8 @@ QoreValue QoreListNode::max(const ResolvedCallReferenceNode* fr, ExceptionSink* 
 
         safe_qorelist_t args(do_args(v, rv), xsink);
         ValueHolder result(fr->invoke(*args, xsink), xsink);
-        if (*xsink) {
+        // code of the host does not check the limits of the caller's sandbox
+        if (*xsink || qore_check_cancel(xsink, "max()")) {
             return QoreValue();
         }
         if (result->getAsBigInt() > 0) {

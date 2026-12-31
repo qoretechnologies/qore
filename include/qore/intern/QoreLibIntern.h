@@ -5325,6 +5325,8 @@ DLLLOCAL qore_offset_t q_UTF16LE_get_char_len(const char* p, size_t len);
 
 DLLLOCAL int64 get_ms_zero(const QoreValue& v);
 
+//! returns true if a list or a hash has a type of its own; the types of the values in it are not looked at
+DLLLOCAL bool has_complex_type(const AbstractQoreNode* n);
 DLLLOCAL AbstractQoreNode* copy_strip_complex_types(const AbstractQoreNode* n);
 DLLLOCAL QoreValue copy_strip_complex_types(const QoreValue& n);
 //! the copy of a list or a hash, out of line, so that a loop over other values has no call for each of them

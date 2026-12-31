@@ -45,6 +45,7 @@
 #include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/QoreFormatPublicMembers.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QoreSharedCopies.h"
 #include "qore/intern/QoreAllocFailure.h"
 #ifdef QORE_HAVE_ALLOC_TRACKING
 #include "qore/intern/AllocTracking.h"
@@ -4461,7 +4462,7 @@ int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, Reference
         const qore_class_private* class_ctx, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
     // returns the type of the member if its value must be converted, otherwise nullptr; the errors of the access are
     // raised by the merge itself
-    auto get_type = [&](const char* key, const QoreValue& value) -> const QoreTypeInfo* {
+    auto get_type = [&](const char* key, const QoreValue& value, QoreStoreContainers& found) -> const QoreTypeInfo* {
         // the value is looked at first, as finding the type of the member costs more
         const qore_type_t t = value.getType();
         if (t == NT_OBJECT) {
@@ -4487,11 +4488,13 @@ int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, Reference
             return nullptr;
         }
         return (t == NT_OBJECT || QoreTypeInfo::storeMayReadIterator(ti, value))
-            && QoreTypeInfo::storeReadsIterator(ti, value) ? ti : nullptr;
+            && QoreTypeInfo::storeReadsIterator(ti, value, found) ? ti : nullptr;
     };
     const qhlist_t& members = qore_hash_private::get(*h)->member_list;
+    // for all members together, as this ends at the first one that has to be converted
+    QoreStoreContainers searched;
     if (std::none_of(members.begin(), members.end(), [&](const HashMember* m) {
-            return get_type(m->key.c_str(), m->val);
+            return get_type(m->key.c_str(), m->val, searched);
         })) {
         return 0;
     }
@@ -4500,7 +4503,13 @@ int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, Reference
     ConstHashIterator hi(h);
     while (hi.next()) {
         ValueHolder qv(hi.getReferenced(), xsink);
-        if (const QoreTypeInfo* ti = get_type(hi.getKey(), *qv)) {
+        // each member that holds an iterator is converted, also if it is the value of another one
+        const qore_type_t t = qv->getType();
+        if ((t == NT_LIST || t == NT_HASH) && qore_check_walk_limits(xsink, "type conversion", 1)) {
+            return -1;
+        }
+        QoreStoreContainers found;
+        if (const QoreTypeInfo* ti = get_type(hi.getKey(), *qv, found)) {
             // a sink of its own tells the errors of the conversion from an exception that the caller's sink holds
             ExceptionSink convert_xsink;
             if constexpr (Lexical) {
@@ -5671,6 +5680,15 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeDataToHashIntern(QoreHa
     }
 
     qore_hash_private* hp = qore_hash_private::get(*hash);
+    // one for all members: they can share their values
+    QoreSharedCopies shared;
+    auto merge_member = [&] (const char* key, const QoreValue& val) -> int {
+        if constexpr (Lexical) {
+            return hp->mergeMember(key, val, shared, sdh, xsink, policy);
+        } else {
+            return hp->mergeMember(key, val, shared, sdh, xsink);
+        }
+    };
     if (class_ctx) {
         // all the members only in the object's class: another class context gets the members that it can use (issue
         // #6760); not if sandboxed code declared the class and it inherits private members of a class that trusted
@@ -5688,10 +5706,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeDataToHashIntern(QoreHa
                 if (!theclass_priv->runtimeCanUseMember(hi.getKey(), class_ctx)) {
                     continue;
                 }
-                if constexpr (Lexical) {
-                    hp->setKeyValue(hi.getKey(), hi.getReferenced(), sdh, xsink, policy);
-                } else {
-                    hp->setKeyValue(hi.getKey(), hi.getReferenced(), sdh, xsink);
+                if (merge_member(hi.getKey(), hi.get())) {
+                    return;
                 }
             }
         }
@@ -5718,10 +5734,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeDataToHashIntern(QoreHa
             continue;
         }
 
-        if constexpr (Lexical) {
-            hp->setKeyValue(hi.getKey(), hi.getReferenced(), sdh, xsink, policy);
-        } else {
-            hp->setKeyValue(hi.getKey(), hi.getReferenced(), sdh, xsink);
+        if (merge_member(hi.getKey(), hi.get())) {
+            return;
         }
     }
 
@@ -5732,10 +5746,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeDataToHashIntern(QoreHa
         getContextStorageMembers(storage_ctx, sm);
         for (auto& m : sm) {
             // the value that a direct access finds replaces a public member of the same name that a subclass declares
-            if constexpr (Lexical) {
-                hp->setKeyValue(m.key, m.store->getKeyValue(m.key).refSelf(), sdh, xsink, policy);
-            } else {
-                hp->setKeyValue(m.key, m.store->getKeyValue(m.key).refSelf(), sdh, xsink);
+            if (merge_member(m.key, m.store->getKeyValue(m.key))) {
+                return;
             }
         }
     }

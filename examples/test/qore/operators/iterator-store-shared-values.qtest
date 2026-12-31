@@ -23,7 +23,13 @@ class IteratorStoreSharedValuesTest inherits QUnit::Test {
         const Levels = 24;
 
         #! the levels of the values that hold an iterator: more occurrences than are only counted
-        const IteratorLevels = 12;
+        const IteratorLevels = 14;
+
+        #! the number of entries of a long list, and of the list or hash that holds it as often
+        const LongSize = 20000;
+
+        #! the number of values that hold the same iterator: more than are only counted
+        const IteratorLists = 12000;
 
         #! the most CPU time of an operation in milliseconds, which is many times what it needs
         const MaxMs = 1500;
@@ -79,6 +85,9 @@ auto sub bottom(auto v) {
     constructor() : QUnit::Test("IteratorStoreSharedValuesTest", "1.0", \ARGV) {
         addTestCase("a list that is in a value many times", \listTest());
         addTestCase("a long list that is in a value many times", \longListTest());
+        addTestCase("one long list in each of the values that are stored", \eachValueTest());
+        addTestCase("one list with an iterator in each of the values that are stored", \eachIteratorTest());
+        addTestCase("a very long list that is in a value less often", \veryLongListTest());
         addTestCase("an iterator in a list that is in a value many times", \iteratorTest());
         addTestCase("a hash of a hashdecl that refers to itself", \hashdeclTest());
         addTestCase("the same hash with two types", \twoTypesTest());
@@ -148,6 +157,71 @@ auto sub bottom(auto v) {
             assertEq(({"push": 1, "unshift": 1}{i.key} ?? 4, (1, 2)),
                 run(i.key, sprintf(init, listType(6, "softint"), 4, i.value)), i.key);
             stopped(i.key, sprintf(init, listType(6, "softint"), 300, i.value));
+        }
+    }
+
+    eachValueTest() {
+        # each value is looked at on its own if one of them holds an iterator: the look at the last one, which does,
+        # comes after that at all others
+        foreach hash<auto> i in ({
+            "+= of a list": "l += v;",
+            "splice": "splice l, 0, 1, v;",
+            "extract": "extract l, 0, 1, v;",
+            "+= of a hash": "h += hv;",
+            "+= of a hash in an object": "o.h += hv;",
+            "an object += a hash": "o += {'h': hv};",
+        }.pairIterator()) {
+            string init = "class C { public { hash<string, list<*list<int>>> h; } }\n"
+                "our list<list<*list<int>>> l;\nour hash<string, list<*list<int>>> h;\nour C o;\n"
+                "our auto v;\nour auto hv;\n"
+                "sub init() {\n    l = ();\n    h = {};\n    o = new C();\n    list<auto!> x = ();\n"
+                "    for (int i = 1; i < %d; ++i) { push x, NOTHING; }\n    push x, (1, 2);\n"
+                "    list<auto!> y = ();\n    hash<auto!> z = {};\n"
+                "    for (int i = 0; i < %d; ++i) { push y, x; z{'k' + i} = x; }\n"
+                "    push y, (new ListIterator((5, 6)),);\n    z.last = (new ListIterator((5, 6)),);\n"
+                "    v = y;\n    hv = z;\n}\n"
+                "auto sub store() { %s return (l.size(), h.size(), o.h.size()); }\n";
+            int lists = i.key =~ /list|splice|extract/ ? 4 : 0;
+            assertEq((lists, i.key == "+= of a hash" ? 4 : 0, i.key =~ /object/ ? 4 : 0),
+                run(i.key, sprintf(init, 3, 3, i.value)), i.key);
+            stopped(i.key, sprintf(init, LongSize, LongSize, i.value));
+        }
+    }
+
+    eachIteratorTest() {
+        # a list with an iterator that was found before is converted in each value that holds it
+        foreach hash<auto> i in ({
+            "+=": "l += v;",
+            "splice": "splice l, 0, 1, v;",
+            "extract": "extract l, 0, 1, v;",
+            "assignment": "l = v;",
+            "+= of a hash": "h += hv; l = h.values();",
+        }.pairIterator()) {
+            string source = sprintf("our list<list<*list<int>>> l;\nour hash<string, list<*list<int>>> h;\n"
+                "our auto v;\nour auto hv;\n"
+                "sub init() {\n    l = ();\n    h = {};\n    list<auto!> x = (new ListIterator((5, 6)),);\n"
+                "    list<auto!> y = ();\n    hash<auto!> z = {};\n"
+                "    for (int i = 0; i < %d; ++i) { push y, x; z{'k' + i} = x; }\n    v = y;\n    hv = z;\n}\n"
+                "auto sub store() {\n    %s\n    int n = 0;\n"
+                "    foreach auto e in (l) { if (e[0] === (5, 6)) { ++n; } }\n    return (l.size(), n);\n}\n",
+                IteratorLists, i.value);
+            assertEq((IteratorLists, IteratorLists), run(i.key, source), i.key);
+        }
+    }
+
+    veryLongListTest() {
+        # the time is that of the entries, not that of the lists: 900 lists are few, but not with 300000 entries each
+        foreach hash<auto> i in ((Operations{"+=", "splice", "extract", "assignment"} + {
+            "argument": "take(v);",
+        }).pairIterator()) {
+            string init = "our list<list<*list<int>>> l;\nour auto v;\n"
+                "sub take(list<list<*list<int>>> x) { l = x; }\n"
+                "sub init() {\n    l = ();\n    list<auto!> x = ();\n"
+                "    for (int i = 1; i < %d; ++i) { push x, NOTHING; }\n    push x, (1, 2);\n"
+                "    list<auto!> y = ();\n    for (int i = 0; i < %d; ++i) { push y, x; }\n    v = y;\n}\n"
+                "auto sub store() { %s return l.size(); }\n";
+            assertEq(3, run(i.key, sprintf(init, 3, 3, i.value)), i.key);
+            stopped(i.key, sprintf(init, 300000, 900, i.value));
         }
     }
 
