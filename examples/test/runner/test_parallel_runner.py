@@ -102,7 +102,7 @@ class ParallelRunnerTest(unittest.TestCase):
             return f"ps unavailable: {exc}"
         if listing.returncode:
             return f"ps failed: {listing.stderr.strip()}"
-        rows = ["PID PPID ELAPSED CPU STAT WCHAN COMMAND"]
+        rows = ["PID PPID ELAPSED CPU STAT WCHAN COMM"]
         for line in listing.stdout.splitlines():
             try:
                 if os.getsid(int(line.split()[0])) == sid:
@@ -216,7 +216,8 @@ class ParallelRunnerTest(unittest.TestCase):
         result = self.run_runner(1, timeout=15, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("left processes running", result.stdout)
-        self.assertIn("sleep 90", result.stdout)
+        self.assertRegex(result.stdout, r"comm (env|sleep), test \./examples/test/leaves\.qtest")
+        self.assertNotIn("sleep 90", result.stdout)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux capture FIFO ownership")
     def test_unhandled_paused_reader(self):
@@ -233,14 +234,16 @@ class ParallelRunnerTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux capture FIFO ownership")
     def test_unhandled_held_descriptor(self):
-        # A writer on fd 3 evades the checks for inherited stdout and stderr. It must affect only its own test.
+        # A writer on fd 3 evades checks for inherited stdout and stderr.  With the per-test subreaper helper it is
+        # killed and reported as a leftover process before capture drains, affecting only its own test.
         self.make_test("a.qtest", "env -i /bin/sleep 45 3>&1 >/dev/null 2>&1 &\n")
         self.make_test("b.qtest", "echo second\n")
         self.make_test("c.qtest", "echo third\n")
         result = self.run_runner(1, timeout=30, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("Passed 2 out of 3", result.stdout)
-        self.assertEqual(1, result.stderr.count("Could not finish capturing output"))
+        self.assertIn("left processes running", result.stdout)
+        self.assertNotIn("sleep 45", result.stdout)
 
     def test_unhandled_exceptions(self):
         user = "unhandled QORE User exception thrown in TID 2 at first.q:17"
@@ -496,8 +499,20 @@ class ParallelRunnerTest(unittest.TestCase):
 
     def test_shell_that_dies_is_a_failure(self):
         # the shell that runs a test is killed (here by the test itself): the run counts the test as failed and goes
-        # on, instead of waiting for its result
-        self.make_test("dies.qtest", "kill -9 $PPID\n")
+        # on, instead of waiting for its result.  With the per-test helper, $PPID is the helper and its parent is the
+        # worker shell.
+        self.make_test("dies.qtest", r'''
+parent() {
+    if [ -r /proc/$1/status ]; then
+        awk '/^PPid:/ { print $2 }' /proc/$1/status
+    else
+        ps -o ppid= -p $1 | tr -d ' '
+    fi
+}
+worker=$(parent $PPID)
+kill -9 "$worker"
+sleep 5
+''')
         self.make_test("ok.qtest", "exit 0\n")
         result = self.run_runner(2, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
@@ -671,27 +686,27 @@ kill -9 $shells
                 self.assertIn("Passed 2 out of 2 tests. 0 tests failed.", result.stdout)
 
     def child_runs(self, pid, fifo):
-        """Returns True if the given process runs and is the child that the hanging test started (its command reads
-        the given FIFO): a process that has ended (also a zombie that its new parent has not waited for yet) or that
-        has taken its process ID since does not.  /proc on Linux (BusyBox ps has neither -p nor "command"), ps
-        elsewhere; fails if it cannot tell, so that a check that cannot see the process does not pass"""
+        """Returns True if the given process runs and is the cat child that the hanging test started (checking state
+        and comm only; never reading /proc/<pid>/cmdline or running ps -o command=)."""
         if os.path.isdir("/proc/self"):
             try:
                 with open(f"/proc/{pid}/stat") as f:
                     stat = f.read()
-                with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    cmdline = f.read().replace(b"\0", b" ").decode(errors="replace")
             except (FileNotFoundError, ProcessLookupError):
                 return False
+            comm = stat[stat.index("(") + 1:stat.rindex(")")]
             # the state, after the command name in parentheses
-            return stat[stat.rindex(")") + 2:].split()[0] != "Z" and str(fifo) in cmdline
-        result = subprocess.run(["ps", "-o", "stat=", "-o", "command=", "-p", str(pid)], capture_output=True,
+            return stat[stat.rindex(")") + 2:].split()[0] != "Z" and comm == "cat"
+        result = subprocess.run(["ps", "-o", "stat=", "-o", "comm=", "-p", str(pid)], capture_output=True,
                                 text=True)
         line = result.stdout.strip()
         # ps exits with 1 and prints nothing for a process that does not exist
         if result.returncode not in (0, 1) or result.stderr.strip() or (result.returncode == 0) != bool(line):
             raise AssertionError("ps cannot tell whether process %d runs: %r" % (pid, result))
-        return bool(line) and not line.startswith("Z") and str(fifo) in line
+        if not line:
+            return False
+        parts = line.split(None, 1)
+        return len(parts) == 2 and not parts[0].startswith("Z") and os.path.basename(parts[1].strip()) == "cat"
 
     def child_ends(self, pid, fifo, timeout=10):
         """Returns True if the child (see child_runs()) has ended or ends within the time given: a SIGKILL that the
@@ -796,7 +811,9 @@ kill -9 $shells
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         blocks = self.blocks(result.stdout)
         self.assertIn("*** FAILURE: the test left processes running; they are killed: ***", blocks["leaves.qtest"])
-        self.assertTrue(any("sleep 300" in line for line in blocks["leaves.qtest"]), blocks["leaves.qtest"])
+        self.assertTrue(any(re.search(r"comm (env|sleep), test \./examples/test/leaves\.qtest", line)
+                            for line in blocks["leaves.qtest"]), blocks["leaves.qtest"])
+        self.assertFalse(any("sleep 300" in line for line in blocks["leaves.qtest"]), blocks["leaves.qtest"])
         self.assertEqual(["./examples/test/leaves.qtest"],
                          result.stdout.split("Failed tests:\n", 1)[1].split("\n*")[0].split())
 
