@@ -246,10 +246,11 @@ inserter.setRowCode(rowcode);
             if (!initialized) {
                 list<auto> ret = returning_args + ret_args;
                 insert_opts = rowcode && ret ? {"returning": ret} : NOTHING;
-                bool per_block = (!t.hasArrayBind() && insert_opts) || t.isRowByRowInsert(row);
+                bool per_block = (!t.hasArrayBind() && insert_opts) || t.isRowByRowInsert(row, True);
+                hash<auto> block_opts = insert_opts ? insert_opts + {"bulk": True} : {"bulk": True};
                 string sql;
                 # insert the data
-                rh = t.insert(row, \sql, insert_opts);
+                rh = t.insert(row, \sql, block_opts);
                 if (!per_block) {
                     if (insert_opts) {
                         ret_bind_args = t.getReturningBindArgs(insert_opts);
@@ -262,11 +263,11 @@ inserter.setRowCode(rowcode);
                 use_insert_per_block = per_block;
                 initialized = True;
             } else if (use_insert_per_block) {
-                rh = t.insert(row, insert_opts);
+                rh = t.insert(row, insert_opts ? insert_opts + {"bulk": True} : {"bulk": True});
             } else {
                 # bind exactly the arguments the prepared SQL binds (omitting immediate SQL operators such as
                 # iop_seq() and appending any driver-specific returning placeholder types)
-                list<auto> args = t.getInsertArgs(row);
+                list<auto> args = t.getInsertArgs(row, True);
                 if (t.hasArrayBind()) {
                     stmt.execArgs(args + ret_bind_args);
                     if (insert_opts) {

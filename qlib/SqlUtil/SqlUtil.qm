@@ -820,8 +820,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - added @ref SqlUtil::AbstractTable::getReturningBindArgs() "AbstractTable::getReturningBindArgs()",
       @ref SqlUtil::AbstractTable::normalizeReturningOutput() "AbstractTable::normalizeReturningOutput()", and
       @ref SqlUtil::AbstractTable::isRowByRowInsert() "AbstractTable::isRowByRowInsert()" (forwarded on
-      @ref SqlUtil::Table "Table") so bulk insert operations bind the right returning placeholder types and handle
-      row-by-row insert shapes consistently across blocks
+      @ref SqlUtil::Table "Table"), plus the internal \c "bulk" insert option and \a bulk parameter on
+      @ref SqlUtil::AbstractTable::getInsertArgs() "AbstractTable::getInsertArgs()" and \c isRowByRowInsert(), so bulk
+      insert operations bind the right returning placeholder types and handle row-by-row insert shapes consistently
+      across blocks
 
     @section sqlutilv3_42 SqlUtil v3.42
     - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"

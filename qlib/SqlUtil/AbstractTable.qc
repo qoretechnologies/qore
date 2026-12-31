@@ -454,10 +454,15 @@ public class AbstractTable inherits AbstractSqlUtilBase {
                   - \c "key": (required) the column name to return
                   - \c "type": (optional) the data type for the output placeholder buffer (ex: @ref Qore::Type::Number "Type::Number")
 
+            - \c bulk: (@ref bool_type "bool") internal option used by
+              @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" to indicate that \a row is a hash-of-lists
+              block rather than a single row
+
             @note using \c "returning" with a database that does not support this clause will cause an exception to be thrown; see @ref SqlUtil::AbstractTable::hasReturning()
         */
         const InsertOptions = SqlDataCallbackOptions + {
             "returning": "stringhashlist",
+            "bulk": "bool",
         };
 
         #! default upsert option keys
@@ -5427,6 +5432,9 @@ table.insert(row);
         takes it in the SQL, such as the same operator on Oracle (\c "seq.nextval").
 
         @param row a hash representing the row to insert, as given to @ref SqlUtil::AbstractTable::insert() "insert()"
+        @param bulk @ref True "True" when the caller already knows \a row is a hash-of-lists block (internal, used by
+        @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" and
+        @ref TableMapper::InboundTableMapper "InboundTableMapper"; since %SqlUtil 3.43)
 
         @return the values bound to the placeholders of the insert's SQL, in their order; the output placeholders
         of a \c "returning" option follow them
@@ -5435,8 +5443,8 @@ table.insert(row);
 
         @since SqlUtil 3.11
     */
-    list<auto> getInsertArgs(hash<auto> row) {
-        return getInsertSqlAndArgs(row).args;
+    list<auto> getInsertArgs(hash<auto> row, bool bulk = False) {
+        return getInsertSqlAndArgs(row, bulk).args;
     }
 
     #! Inserts a row or a hash-of-lists row batch without transaction management
@@ -5505,7 +5513,7 @@ table.insert(row);
         # check data callback options if any
         validateOptionsIntern("OPTION-ERROR", getInsertOptions(), \opt);
 
-        hash<auto> ia = getInsertSqlAndArgs(row);
+        hash<auto> ia = getInsertSqlAndArgs(row, boolean(opt.bulk));
         sql = ia.sql;
         list<auto> exec_args = ia.args;
         args = exec_args;
@@ -5557,7 +5565,8 @@ table.insert(row);
         driver that binds arrays sets \c row_by_row to @ref True "True" for a row of list values that it cannot bind as
         arrays, which is then inserted row by row (issue #6695)
     */
-    private hash<auto> getInsertSqlAndArgs(hash<auto> row) {
+    private hash<auto> getInsertSqlAndArgs(hash<auto> row, bool bulk = False) {
+        delete bulk;
         # issue #3352: do not execute runtime DML while holding the lock
         if (!columns) {
             l.lock();
@@ -19563,17 +19572,20 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     #! Returns @ref True "True" if inserting the given row requires row-by-row execution
-    /** Some drivers execute bulk inserts containing certain column value shapes (such as PostgreSQL array columns)
-        one row at a time rather than with array binds; callers reusing a prepared statement across blocks can check
-        this method to delegate each block to insert().
+    /** Drivers that execute bulk inserts containing certain column value shapes (such as PostgreSQL array columns)
+        one row at a time rather than with array binds override this method so callers reusing a prepared statement
+        across blocks can delegate each block to insert().  The default implementation returns @ref False "False".
 
         @param row the row or hash-of-lists block to inspect
+        @param bulk @ref True "True" when the caller already knows \a row is a hash-of-lists block (internal, used by
+        @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation")
         @return @ref True "True" if inserting \a row requires row-by-row execution, @ref False "False" otherwise
 
         @since SqlUtil 3.43
     */
-    bool isRowByRowInsert(hash<auto> row) {
-        return boolean(getInsertSqlAndArgs(row).row_by_row);
+    bool isRowByRowInsert(hash<auto> row, bool bulk = False) {
+        delete bulk;
+        return False;
     }
 
     private abstract bool emptyImpl();

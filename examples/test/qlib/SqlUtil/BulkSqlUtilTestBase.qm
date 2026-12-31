@@ -432,6 +432,143 @@ public class SqlTestBase inherits QUnit::Test {
             assertEq(ids[i], returned[i].id);
             assertEq(tags[i], returned[i].tags);
         }
+
+        # Array-columns-only table: blocks starting with NULL, all-NULL block 1, and empty-list first row
+        string arr_only = "qore_bulk_pg_array_only_test";
+        ds.exec(sprintf("drop table if exists %s", arr_only));
+        ds.exec(sprintf("create table %s (tags integer[])", arr_only));
+        on_exit {
+            try {
+                ds.exec(sprintf("drop table if exists %s", arr_only));
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+
+        list<auto> expected_null_first = (NULL, (1, 2), (3,), NULL, (4, 5));
+        {
+            Table target(ds, arr_only);
+            BulkInsertOperation ins(target, {"block_size": 2});
+            on_success ins.flush();
+            on_error ins.discard();
+
+            ins.queueData({"tags": expected_null_first});
+        }
+        list<hash<auto>> arr_rows = ds.selectRows(sprintf("select tags from %s", arr_only));
+        assertEq(5, arr_rows.size());
+        for (int i = 0; i < 5; ++i) {
+            assertEq(expected_null_first[i], arr_rows[i].tags);
+        }
+
+        ds.exec(sprintf("delete from %s", arr_only));
+        list<auto> expected_all_null_block1 = (NULL, NULL, (1, 2), (3,));
+        {
+            Table target(ds, arr_only);
+            BulkInsertOperation ins(target, {"block_size": 2});
+            on_success ins.flush();
+            on_error ins.discard();
+
+            ins.queueData({"tags": expected_all_null_block1});
+        }
+        arr_rows = ds.selectRows(sprintf("select tags from %s", arr_only));
+        assertEq(4, arr_rows.size());
+        for (int i = 0; i < 4; ++i) {
+            assertEq(expected_all_null_block1[i], arr_rows[i].tags);
+        }
+
+        ds.exec(sprintf("delete from %s", arr_only));
+        list<auto> expected_empty_first = ((), (1, 2), (3,));
+        {
+            Table target(ds, arr_only);
+            BulkInsertOperation ins(target, {"block_size": 2});
+            on_success ins.flush();
+            on_error ins.discard();
+
+            ins.queueData({"tags": expected_empty_first});
+        }
+        arr_rows = ds.selectRows(sprintf("select tags from %s", arr_only));
+        assertEq(3, arr_rows.size());
+        for (int i = 0; i < 3; ++i) {
+            assertEq(expected_empty_first[i], arr_rows[i].tags);
+        }
+
+        # Direct insert() with NULL first and a list later is recognized as bulk
+        ds.exec(sprintf("delete from %s", arr_only));
+        {
+            Table target(ds, arr_only);
+            target.insert({"tags": (NULL, (1, 2))});
+        }
+        arr_rows = ds.selectRows(sprintf("select tags from %s", arr_only));
+        assertEq(({"tags": NULL}, {"tags": (1, 2)}), arr_rows);
+
+        # Single-row array values containing NULL remain single rows (cases a, b, c, d, and upsert)
+        # c) array-only table: {"tags": (NULL,)} -> 1 row with array {NULL}
+        ds.exec(sprintf("delete from %s", arr_only));
+        {
+            Table target(ds, arr_only);
+            target.insert({"tags": (NULL,)});
+        }
+        arr_rows = ds.selectRows(sprintf("select tags from %s", arr_only));
+        assertEq(({"tags": (NULL,)},), arr_rows);
+
+        # a) & b) & d) & block (NULL, NULL) beside a scalar column (table with no PK on id so b would insert 2 rows if broken)
+        string arr_scalar = "qore_bulk_pg_array_scalar_test";
+        ds.exec(sprintf("drop table if exists %s", arr_scalar));
+        ds.exec(sprintf("create table %s (id integer, tags integer[])", arr_scalar));
+        on_exit {
+            try {
+                ds.exec(sprintf("drop table if exists %s", arr_scalar));
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        {
+            Table target(ds, arr_scalar);
+            # a) single row {"id": 1, "tags": (1, NULL)}
+            target.insert({"id": 1, "tags": (1, NULL)});
+            assertEq(({"id": 1, "tags": (1, NULL)},),
+                ds.selectRows(sprintf("select id, tags from %s order by id", arr_scalar)));
+
+            # b) single row {"id": 1, "tags": (NULL, NULL)} -> 1 row {NULL, NULL}, not 2 rows
+            ds.exec(sprintf("delete from %s", arr_scalar));
+            target.insert({"id": 1, "tags": (NULL, NULL)});
+            assertEq(({"id": 1, "tags": (NULL, NULL)},),
+                ds.selectRows(sprintf("select id, tags from %s order by id", arr_scalar)));
+
+            # d) getBulkUpdateClosure() setting tags to (1, NULL) with scalar condition {"id": 1}
+            code<int(hash<auto>, hash<auto>)> upd = target.getBulkUpdateClosure({"tags": (1,)}, {"id": 1});
+            assertEq(1, upd({"tags": (1, NULL)}, {"id": 1}));
+            assertEq(({"id": 1, "tags": (1, NULL)},),
+                ds.selectRows(sprintf("select id, tags from %s order by id", arr_scalar)));
+
+            # block (NULL, NULL) beside a scalar column: both direct insert() and BulkInsertOperation
+            ds.exec(sprintf("delete from %s", arr_scalar));
+            target.insert({"id": (1, 2), "tags": (NULL, NULL)});
+            assertEq(({"id": 1, "tags": NULL}, {"id": 2, "tags": NULL}),
+                ds.selectRows(sprintf("select id, tags from %s order by id", arr_scalar)));
+
+            ds.exec(sprintf("delete from %s", arr_scalar));
+            BulkInsertOperation ins(target, {"block_size": 2});
+            on_success ins.flush();
+            on_error ins.discard();
+            ins.queueData({"id": (1, 2, 3), "tags": (NULL, NULL, (1, 2))});
+        }
+        assertEq(({"id": 1, "tags": NULL}, {"id": 2, "tags": NULL}, {"id": 3, "tags": (1, 2)}),
+            ds.selectRows(sprintf("select id, tags from %s order by id", arr_scalar)));
+
+        # isBulkUpsertRow(): single-row upsert with (1, NULL) on an array-columns-only table
+        string arr_upsert = "qore_bulk_pg_array_upsert_test";
+        ds.exec(sprintf("drop table if exists %s", arr_upsert));
+        ds.exec(sprintf("create table %s (tags integer[] primary key)", arr_upsert));
+        on_exit {
+            try {
+                ds.exec(sprintf("drop table if exists %s", arr_upsert));
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        {
+            Table target(ds, arr_upsert);
+            target.upsert({"tags": (1, NULL)});
+            assertEq(({"tags": (1, NULL)},), ds.selectRows(sprintf("select tags from %s", arr_upsert)));
+        }
     }
 
     bulkDataFrameInsertTest() {

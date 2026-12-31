@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.42
+%requires SqlUtil >= 3.43
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -338,6 +338,12 @@ $function$
 
 
     @section pgsqlsqlutilbasev1_38 PgsqlSqlUtilBase v1.38
+    - fixed bulk inserts into tables with array columns only when a block starts with \c NULL
+    - implemented @ref PgsqlSqlUtilBase::PgsqlTable::isRowByRowInsert() "PgsqlTable::isRowByRowInsert()" so bulk
+      insert operations detect PostgreSQL row-by-row insert shapes without building block-1 SQL twice on other drivers,
+      recognized a list for an array column as bulk in \c isBulkInsertRow() and \c isBulkUpsertRow() only when at least
+      one element is a list (preserving single-row array values containing \c NULL), and honored the internal \c "bulk"
+      insert option passed by bulk insert callers
     - an object given as a value is refused with \c VALUE-ERROR, or with
       \c INDEX-OPTION-ERROR for an index option
 
@@ -9020,11 +9026,18 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return result;
     }
 
+    #! Returns @ref True "True" if inserting the given row requires row-by-row execution
+    /** @since PgsqlSqlUtilBase 1.37
+    */
+    bool isRowByRowInsert(hash<auto> row, bool bulk = False) {
+        return boolean(getInsertSqlAndArgs(row, bulk).row_by_row);
+    }
+
     #! Overrides the default insert SQL with an UNNEST-based insert for bulk inserts (a hash of lists)
     /** The SQL binds the arguments of the scalar expressions of its SELECT (insert operators, constant values) before
         the arrays of its UNNEST, which the arguments are in, whatever the order of the columns
     */
-    private hash<auto> getInsertSqlAndArgs(hash<auto> row) {
+    private hash<auto> getInsertSqlAndArgs(hash<auto> row, bool bulk = False) {
         # check if this is a bulk insert (a list for a column that is not an array column, or a list of lists for an
         # array column) (issue #6695); a row without a list is not
         bool has_list;
@@ -9037,7 +9050,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (!has_list) {
             return AbstractTable::getInsertSqlAndArgs(row);
         }
-        bool is_bulk = isBulkInsertRow(row);
+        bool is_bulk = bulk || isBulkInsertRow(row);
         if (!is_bulk || !hasPgsqlArrayBind()) {
             # the default SQL for single-row inserts or drivers without native typed-array binds
             return AbstractTable::getInsertSqlAndArgs(bindArrayColumns(row, is_bulk));
@@ -9840,7 +9853,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! returns @ref True "True" if the row is a row of list values (bulk DML)
     /** the first value is a list; a list for an array column is a value of the column: the first column that is not
         an array decides (its value is a list in a row of list values); a row of only array columns is a row of list
-        values if an element of its first value is a list or \c NULL (the value of the column in a row) (issue #6691)
+        values if at least one element of an array column's list is a list (issue #6691)
     */
     private bool isBulkUpsertRow(hash<auto> row) {
         auto v = row.firstValue();
@@ -9854,9 +9867,13 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 return i.value.typeCode() == NT_LIST;
             }
         }
-        foreach auto e in (v) {
-            if (e.typeCode() == NT_LIST || e === NULL || !exists e) {
-                return True;
+        foreach hash<auto> i in (row.pairIterator()) {
+            if (i.value.typeCode() == NT_LIST) {
+                foreach auto e in (i.value) {
+                    if (e.typeCode() == NT_LIST) {
+                        return True;
+                    }
+                }
             }
         }
         return False;
@@ -10050,8 +10067,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! returns @ref True "True" if an insert row is a row of list values (bulk DML)
-    /** a list for a column that is not an array column, or a list of lists for an array column (whose value in a row
-        is a list) makes a row of list values (issue #6695)
+    /** a list for a column that is not an array column, or for an array column a list containing at least one list
+        element at any position, makes a row of list values (issue #6695)
     */
     private bool isBulkInsertRow(hash<auto> row) {
         # a row without a list is not a row of list values
@@ -10073,8 +10090,13 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             if (!cols) {
                 cols = describeForLibrary();
             }
-            if (!isArrayColumn(cols, i.key) || (i.value && i.value[0].typeCode() == NT_LIST)) {
+            if (!isArrayColumn(cols, i.key)) {
                 return True;
+            }
+            foreach auto e in (i.value) {
+                if (e.typeCode() == NT_LIST) {
+                    return True;
+                }
             }
         }
         return False;
