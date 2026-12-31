@@ -575,17 +575,21 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
             }
         }
 
+        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
+            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+            : NOTHING;
         hash<auto> resp;
         try {
             resp = callCancellable(hash<auto> sub () {
                 if (opts.cancellation) {
                     return rest_client.restDoCancellableRequestTarget("POST",
                         <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts),
-                        getRequestCancelRegistration(opts));
+                        getRequestCancelRegistration(opts), attempt_cb);
                 }
                 # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
                 return rest_client.restDoRequestTargetWithTimeout("POST",
-                    <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts));
+                    <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts),
+                    attempt_cb);
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") { rethrow; }

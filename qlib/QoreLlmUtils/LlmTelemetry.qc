@@ -668,8 +668,8 @@ public class LlmAttemptTracker {
     }
 
     #! Returns a transport-level attempt callback bound to @ref recordTransportAttempt()
-    code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> getTransportCallback() {
-        return sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+    code<nothing(hash<auto>)> getTransportCallback() {
+        return sub (hash<auto> info) {
             recordTransportAttempt(info);
         };
     }

@@ -3536,6 +3536,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             # the limit of the request, capped at this manager's; a negative one is refused (qore#9035)
             "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
             "redirect_passthru": options.redirect_passthru,
+            "attempt_callback": options.attempt_callback,
+            "attempt_cause": options.attempt_cause,
+            "attempt_cause_reason": options.attempt_cause_reason,
         });
         return op.startAsync();
     }
@@ -3632,8 +3635,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
 
-        *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb = options.attempt_callback
-            ?? HttpClientAttemptScope::current();
+        *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb = options.attempt_callback;
 
         # a request with a limit of its own is made with a poll operation, which limits the body as it arrives; in the
         # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
@@ -3715,8 +3717,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
             # authentication challenges are answered once for each request
             if (processAuthChallengeIntern(resp.status_code, resp.headers, auth, \auth_state)) {
-                next_cause = "auth_replay";
-                next_cause_reason = sprintf("http_%d", resp.status_code ?? 401);
+                if (attempt_cb) {
+                    next_cause = "auth_replay";
+                    next_cause_reason = sprintf("http_%d", resp.status_code ?? 401);
+                }
                 continue;
             }
 
@@ -3724,8 +3728,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             if (rf.isFollowed(resp.status_code)) {
                 logRedirect(rf, resp.status_code, resp.headers);
                 rf.follow(resp.status_code, resp.status_message, resp.headers);
-                next_cause = "redirect";
-                next_cause_reason = sprintf("http_%d", resp.status_code);
+                if (attempt_cb) {
+                    next_cause = "redirect";
+                    next_cause_reason = sprintf("http_%d", resp.status_code);
+                }
                 continue;
             }
 
@@ -4466,7 +4472,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         bool alpn_fallback_done = False;
         string iter_cause = attempt_cause;
         *string iter_cause_reason = attempt_cause_reason;
-        *hash<auto> attempt_ep = attempt_cb ? HttpClientAttemptScope::extractEndpoint(url) : NOTHING;
+        *hash<auto> attempt_ep = attempt_cb ? http_client_extract_attempt_endpoint(url) : NOTHING;
         # the connection error of the last attempt that was resent, which decides how a timeout of the request is
         # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
@@ -4522,10 +4528,9 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
                     rethrow full.err, full.desc, full.arg;
                 }
-                checkAltSvc(url, resp);
                 if (attempt_cb) {
                     int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-                    HttpClientAttemptScope::emit(attempt_cb, <HttpClientAttemptInfo>{
+                    http_client_emit_attempt(attempt_cb, <HttpClientAttemptInfo>{
                         "host": attempt_ep.host,
                         "port": attempt_ep.port,
                         "http_status": resp.status_code,
@@ -4535,14 +4540,28 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                         "cause_reason": iter_cause_reason,
                     });
                 }
+                checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
                 if (attempt_cb) {
                     int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
-                    HttpClientAttemptScope::emit(attempt_cb, <HttpClientAttemptInfo>{
+                    *int observed_status;
+                    if (stream) {
+                        *hash<auto> sr = stream.getResponse();
+                        if (sr && sr.status_code) {
+                            observed_status = sr.status_code.toInt();
+                        }
+                    }
+                    if (!exists observed_status && ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
+                        observed_status = ex.arg.status_code.toInt();
+                    }
+                    http_client_emit_attempt(attempt_cb, <HttpClientAttemptInfo>{
                         "host": attempt_ep.host,
                         "port": attempt_ep.port,
-                        "send_state": HttpClientAttemptScope::classifyFailedSendState(stream, ex),
+                        "http_status": observed_status,
+                        "send_state": exists observed_status
+                            ? "completely_sent"
+                            : http_client_classify_failed_send_state(stream, ex),
                         "error_code": ex.err,
                         "duration_ms": dur_ms,
                         "cause": iter_cause,

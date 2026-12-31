@@ -134,7 +134,10 @@ public hashdecl HttpClientRequestPollOptions {
     *string path;
 
     #! Optional per-request callback receiving @ref HttpClientAttemptInfo for each physical wire attempt
-    /** @since HttpClientIo 1.53
+    /** Invoked on the thread driving the poll operation (including async I/O controller threads) outside internal
+        locks and before the operation's Future settles; must not block or perform waiting I/O.
+
+        @since HttpClientIo 1.53
     */
     *code<nothing(hash<HttpClientAttemptInfo>)> attempt_callback;
 
@@ -361,7 +364,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         #! True once the current physical attempt has been queued for emission
         bool attempt_reported = False;
         #! Queued attempt records to emit after releasing @ref m
-        list<hash<HttpClientAttemptInfo>> pending_attempts = ();
+        *list<hash<HttpClientAttemptInfo>> pending_attempts;
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
@@ -385,10 +388,10 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         self.mgr = mgr;
         starter = HttpClientOwnerIdentity::getStarter(maker, self, True, False);
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
-        self.attempt_cb = self.opts.attempt_callback ?? HttpClientAttemptScope::current();
-        self.attempt_cause = self.opts.attempt_cause ?? "first";
-        self.attempt_cause_reason = self.opts.attempt_cause_reason;
+        self.attempt_cb = self.opts.attempt_callback;
         if (self.attempt_cb) {
+            self.attempt_cause = self.opts.attempt_cause ?? "first";
+            self.attempt_cause_reason = self.opts.attempt_cause_reason;
             self.attempt_start_us = clock_get_monotonic_us();
         }
         # a negative redirect limit is refused before any I/O; the limit is capped at the manager's limit when the
@@ -575,12 +578,10 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         *hash<HttpClientRequestSettlement> s;
         on_exit HttpClientRequestPollOperation::settle(s);
         *code<nothing(hash<HttpClientAttemptInfo>)> cb_pin = attempt_cb;
-        list<hash<HttpClientAttemptInfo>> emit_attempts = ();
-        on_exit {
-            if (cb_pin && emit_attempts) {
-                foreach hash<HttpClientAttemptInfo> info in (emit_attempts) {
-                    HttpClientAttemptScope::emit(cb_pin, info);
-                }
+        *list<hash<HttpClientAttemptInfo>> emit_attempts;
+        on_exit if (cb_pin && emit_attempts) {
+            foreach hash<HttpClientAttemptInfo> info in (emit_attempts) {
+                http_client_emit_attempt(cb_pin, info);
             }
         }
         Mutex m_pin = m;
@@ -589,8 +590,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         on_exit m_pin.unlock();
         on_exit {
             if (pending_attempts) {
-                emit_attempts = pending_attempts;
-                pending_attempts = ();
+                emit_attempts = remove pending_attempts;
             }
             s = s_pin.take();
         }
@@ -759,11 +759,21 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         # the Future is settled once the lock is released; an operation that is deleted meanwhile settles it all the same
         # (qore#9101)
         on_exit HttpClientRequestPollOperation::settle(s);
+        *code<nothing(hash<HttpClientAttemptInfo>)> cb_pin = attempt_cb;
+        *list<hash<HttpClientAttemptInfo>> emit_attempts;
+        on_exit if (cb_pin && emit_attempts) {
+            foreach hash<HttpClientAttemptInfo> info in (emit_attempts) {
+                http_client_emit_attempt(cb_pin, info);
+            }
+        }
         Mutex m_pin = m;
         HttpClientRequestSettlementHolder s_pin = settlement;
         *hash<auto> end = defer_thread_cancel(*hash<auto> sub () { return endRequestIntern(active_only, ex); });
         if (!end) {
             return False;
+        }
+        if (end.attempts) {
+            emit_attempts = end.attempts;
         }
         on_error if (ex && !s) {
             s = defer_thread_cancel(*hash<HttpClientRequestSettlement> sub () { return rejectRequestIntern(ex); });
@@ -805,7 +815,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         end_error = ex;
         state = ST_ABORTED;
-        return {"stream": stream};
+        if (attempt_cb && ex) {
+            queueAttemptFailureLocked(ex);
+        }
+        return {
+            "stream": stream,
+            "attempts": pending_attempts ? remove pending_attempts : NOTHING,
+        };
     }
 
     #! Rejects the Future without the methods of a subclass; see @ref endRequest()
@@ -1144,12 +1160,16 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     private bool processEnd() {
         if (redirecting) {
             if (auth_retry) {
-                attempt_cause = "auth_replay";
-                attempt_cause_reason = sprintf("http_%d", response.status_code ?? 401);
+                if (attempt_cb) {
+                    attempt_cause = "auth_replay";
+                    attempt_cause_reason = sprintf("http_%d", response.status_code ?? 401);
+                }
                 resendRequest();
             } else {
-                attempt_cause = "redirect";
-                attempt_cause_reason = sprintf("http_%d", response.status_code ?? 300);
+                if (attempt_cb) {
+                    attempt_cause = "redirect";
+                    attempt_cause_reason = sprintf("http_%d", response.status_code ?? 300);
+                }
                 followRedirect();
             }
             return False;
@@ -1329,7 +1349,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             return;
         }
         attempt_reported = True;
-        hash<auto> ep = HttpClientAttemptScope::extractEndpoint(rf ? rf.getOrigin() : url);
+        hash<auto> ep = http_client_extract_attempt_endpoint(rf ? rf.getOrigin() : url);
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
         push pending_attempts, <HttpClientAttemptInfo>{
             "host": ep.host,
@@ -1348,12 +1368,16 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             return;
         }
         attempt_reported = True;
-        hash<auto> ep = HttpClientAttemptScope::extractEndpoint(rf ? rf.getOrigin() : url);
+        hash<auto> ep = http_client_extract_attempt_endpoint(rf ? rf.getOrigin() : url);
         int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
+        *int observed_status = (response && response.status_code) ? response.status_code.toInt() : NOTHING;
         push pending_attempts, <HttpClientAttemptInfo>{
             "host": ep.host,
             "port": ep.port,
-            "send_state": HttpClientAttemptScope::classifyFailedSendState(stream, ex),
+            "http_status": observed_status,
+            "send_state": exists observed_status
+                ? "completely_sent"
+                : http_client_classify_failed_send_state(stream, ex),
             "error_code": ex.err,
             "duration_ms": dur_ms,
             "cause": attempt_cause,

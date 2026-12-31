@@ -27,7 +27,6 @@
 %modern
 
 %requires(reexport) QoreLlmTypes >= 1.7
-%requires HttpClientIo >= 1.53
 %requires reflection
 
 %requires json

@@ -649,6 +649,14 @@ public hashdecl LlmRequestOptions {
     /** @since QoreLlmTypes 1.7
     */
     *string attempt_cause_reason;
+    #! Optional per-call transport attempt sink set by @ref QoreLlmUtils::LlmBackend "LlmBackend" (qore#9838)
+    /** Receives plain transport attempt hashes (such as @ref HttpClientIo::HttpClientAttemptInfo) from
+        HTTP-based providers for this single request only.  May be invoked on an async I/O thread for
+        asynchronous calls and must not block.
+
+        @since QoreLlmTypes 1.7
+    */
+    *code<nothing(hash<auto>)> transport_attempt_callback;
     #! Optional cancellation token for this call
     /** When the token is cancelled, a request not yet sent is not sent, a retry backoff wait ends, and a
         streaming request in flight has its connection closed at once so the provider stops generating the

@@ -340,8 +340,9 @@ if (state == HttpClientConnectionState::Draining) {
     @subsection httpclientio_v1_53 Version 1.53
     - added per-request physical HTTP attempt reporting via @ref HttpClientIo::HttpClientAttemptInfo
       "HttpClientAttemptInfo", @ref HttpClientIo::HttpClientRequestOptions::attempt_callback
-      "HttpClientRequestOptions::attempt_callback", and @ref HttpClientIo::HttpClientAttemptScope
-      "HttpClientAttemptScope" (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
+      "HttpClientRequestOptions::attempt_callback", and @ref HttpClientIo::HttpClientRequestPollOptions::attempt_callback
+      "HttpClientRequestPollOptions::attempt_callback"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection httpclientio_v1_52 Version 1.52
     - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
@@ -1177,124 +1178,54 @@ public namespace HttpClientIo {
         *string cause_reason;
     }
 
-    #! Thread-local stack of per-call transport attempt callbacks; module-private (qore#9838)
-    thread_local *list<*code<nothing(hash<HttpClientAttemptInfo>)>> http_client_attempt_sinks;
-
-    #! Per-call scope for capturing physical HTTP attempt facts on the current thread (qore#9838)
-    /** Never stored on a shared client or connection manager; scoped strictly to the current call via RAII.
-        Passing @ref nothing suppresses any outer sink for internal sub-requests such as OAuth2 token refreshes.
-
-        @since HttpClientIo 1.53
-    */
-    public class HttpClientAttemptScope {
-        private {
-            bool active = False;
+    #! Safely invokes a per-request attempt callback, ignoring any exception raised by it; module-private (qore#9838)
+    sub http_client_emit_attempt(*code<nothing(hash<HttpClientAttemptInfo>)> cb, hash<HttpClientAttemptInfo> info) {
+        if (!cb) {
+            return;
         }
-
-        #! Pushes \a callback (or @ref nothing to suppress) onto the current thread's attempt-sink stack
-        constructor(*code<nothing(hash<HttpClientAttemptInfo>)> callback) {
-            HttpClientAttemptScope::pushSink(callback);
-            active = True;
+        try {
+            cb(info);
+        } catch () {
         }
+    }
 
-        #! Pops the sink pushed by @ref constructor()
-        destructor() {
-            if (active) {
-                active = False;
-                HttpClientAttemptScope::popSink();
+    #! Extracts host and effective port from a URL (strips userinfo, path, query, fragment); module-private (qore#9838)
+    hash<auto> sub http_client_extract_attempt_endpoint(string url) {
+        try {
+            hash<UrlInfo> u = parse_url(url);
+            hash<auto!> rv = {};
+            if (u.host.val()) {
+                rv.host = u.host;
             }
-        }
-
-        #! Returns the currently active thread-local attempt callback, or @ref nothing if none is active
-        static *code<nothing(hash<HttpClientAttemptInfo>)> current() {
-            if (!http_client_attempt_sinks) {
-                return NOTHING;
-            }
-            return http_client_attempt_sinks.last();
-        }
-
-        #! Pushes a sink onto the current thread's stack
-        static pushSink(*code<nothing(hash<HttpClientAttemptInfo>)> callback) {
-            try {
-                if (!http_client_attempt_sinks) {
-                    http_client_attempt_sinks = (callback,);
-                } else {
-                    push http_client_attempt_sinks, callback;
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "DESTRUCTOR-ERROR") {
-                    rethrow;
+            if (exists u.port) {
+                rv.port = u.port;
+            } else if (u.host.val()) {
+                string proto = (u.protocol ?? "").lwr();
+                if (proto == "https" || proto == "wss") {
+                    rv.port = 443;
+                } else if (proto == "http" || proto == "ws") {
+                    rv.port = 80;
                 }
             }
+            return rv;
+        } catch () {
+            return {};
         }
+    }
 
-        #! Pops the top sink from the current thread's stack
-        static popSink() {
-            if (!http_client_attempt_sinks) {
-                return;
-            }
-            try {
-                if (http_client_attempt_sinks.size() <= 1) {
-                    remove http_client_attempt_sinks;
-                } else {
-                    pop http_client_attempt_sinks;
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "DESTRUCTOR-ERROR") {
-                    rethrow;
-                }
-            }
+    #! Determines send_state for a failed physical attempt; module-private (qore#9838)
+    string sub http_client_classify_failed_send_state(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
+        if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
+                && ex.arg.request_sent === False) {
+            return "nothing_sent";
         }
-
-        #! Safely invokes \a cb with \a info, ignoring any exception raised by the callback
-        static emit(*code<nothing(hash<HttpClientAttemptInfo>)> cb, hash<HttpClientAttemptInfo> info) {
-            if (!cb) {
-                return;
-            }
-            try {
-                cb(info);
-            } catch () {
-            }
+        if (!stream || !stream.isSubmitted()) {
+            return "nothing_sent";
         }
-
-        #! Extracts host and effective port from a URL (strips userinfo, path, query, fragment)
-        static hash<auto> extractEndpoint(string url) {
-            try {
-                hash<UrlInfo> u = parse_url(url);
-                hash<auto!> rv = {};
-                if (u.host.val()) {
-                    rv.host = u.host;
-                }
-                if (exists u.port) {
-                    rv.port = u.port;
-                } else if (u.host.val()) {
-                    string proto = (u.protocol ?? "").lwr();
-                    if (proto == "https" || proto == "wss") {
-                        rv.port = 443;
-                    } else if (proto == "http" || proto == "ws") {
-                        rv.port = 80;
-                    }
-                }
-                return rv;
-            } catch () {
-                return {};
-            }
+        if (ex.err == "SOCKET-SEND-ERROR") {
+            return "partly_sent";
         }
-
-        #! Determines send_state for a failed physical attempt
-        static string classifyFailedSendState(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
-            if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
-                    && ex.arg.request_sent === False) {
-                return "nothing_sent";
-            }
-            if (!stream || !stream.isSubmitted()) {
-                return "nothing_sent";
-            }
-            if (ex.err == "SOCKET-SEND-ERROR") {
-                return "partly_sent";
-            }
-            return "unknown";
-        }
+        return "unknown";
     }
 
     #! Options of a request of @ref HttpClientConnectionManager::request() and
@@ -1359,7 +1290,10 @@ public namespace HttpClientIo {
         *bool redirect_passthru;
 
         #! Optional per-request callback receiving @ref HttpClientAttemptInfo for each physical wire attempt
-        /** @since HttpClientIo 1.53
+        /** For asynchronous requests (@ref HttpClientConnectionManager::requestAsync() and poll operations), this
+            callback may be invoked on an async I/O controller thread and must not block or perform waiting I/O.
+
+            @since HttpClientIo 1.53
         */
         *code<nothing(hash<HttpClientAttemptInfo>)> attempt_callback;
 

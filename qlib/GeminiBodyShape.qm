@@ -2925,11 +2925,14 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
                 cancel_ids += addRequestCancelHandler(opts, sub () { stream.cancel(); });
             }
             : NOTHING;
+        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
+            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+            : NOTHING;
         HttpClientStreamingIo::SseStreamReader reader;
         try {
             reader = withRetry(HttpClientStreamingIo::SseStreamReader sub () {
                 return rest_client.restSseReaderWithTimeout("POST", path, hdr, json_body,
-                    remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                    remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream, attempt_cb);
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -3279,15 +3282,18 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         ensureRestClient();
         string path = getRequestPath(opts);
         *hash<auto> hdr = getTransportHeaders(opts);
+        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
+            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+            : NOTHING;
         hash<auto> retry_info;
         try {
             hash<auto> resp = withRetry(hash<auto> sub () {
                 if (opts.cancellation) {
                     return rest_client.restDoCancellableRequestTarget("POST", <RestClient::RestRequestTarget>{"path": path},
-                        body, hdr, getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
+                        body, hdr, getRequestTimeoutMs(opts), getRequestCancelRegistration(opts), attempt_cb);
                 }
                 return rest_client.restPostWithTimeout(path, body, hdr,
-                    getRequestTimeoutMs(opts));
+                    getRequestTimeoutMs(opts), attempt_cb);
             }, opts, \retry_info);
             return resp + {"retry": retry_info};
         } catch (hash<ExceptionInfo> ex) {
