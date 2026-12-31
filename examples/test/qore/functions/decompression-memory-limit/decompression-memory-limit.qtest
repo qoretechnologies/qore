@@ -417,12 +417,20 @@ class DecompressionMemoryLimitTest inherits QUnit::Test {
             }
         }
         foreach int l in (limit, 0) {
-            # data after the end, in a call of its own
+            # non-frame data after the end of a frame, in a call of its own
             checkFailed(l, "data after the end", hash<auto> sub () {
                 TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
                 s.write(good);
-                return twice(sub () { s.write(good); }, sub () { s.close(); });
+                return twice(sub () { s.write(<00>); }, sub () { s.close(); });
             });
+            # a second frame whose window exceeds the sandbox limit fails and stays failed
+            if (l) {
+                checkFailed(l, "second frame refused window", hash<auto> sub () {
+                    TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
+                    s.write(good);
+                    return twice(sub () { s.write(<28b52ffd005809000058>); }, sub () { s.close(); });
+                }, "SANDBOX-MEMORY-LIMIT");
+            }
             # data that ends in the header
             checkFailed(l, "end in the header", hash<auto> sub () {
                 TransformInputStream s(new BinaryInputStream(good.substr(0, 5)),
@@ -628,13 +636,16 @@ class DecompressionMemoryLimitTest inherits QUnit::Test {
             }
             assertEq(0, sm.getMemoryUsage(), label);
         }
-        # a frame that is skipped, without and with data
+        # a frame that is skipped, without and with data; another Zstd frame may follow (RFC 8878)
         foreach binary b in (<502a4d1800000000>, <5f2a4d1803000000616263>) {
             foreach int limit in (0, 1024 * 1024) {
                 assertEq(binary(), call(limit, binary sub () { return unzstdStream(new SingleByteStream(b)); }));
                 assertEq(binary(), call(limit, binary sub () { return unzstdStream(new BinaryInputStream(b)); }));
-                assertThrows("ZSTD-ERROR", "extra bytes", \p.callFunction(), ("call", binary sub () {
+                assertEq(binary("a"), call(limit, binary sub () {
                     return unzstdStream(new BinaryInputStream(b + zstd("a")));
+                }));
+                assertThrows("ZSTD-ERROR", \p.callFunction(), ("call", binary sub () {
+                    return unzstdStream(new BinaryInputStream(b + <00>));
                 }));
             }
         }

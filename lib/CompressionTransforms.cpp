@@ -655,6 +655,19 @@ public:
             return std::make_pair(0, 0);
         }
 
+        // empty non-EOF input is a no-op when at a frame boundary
+        if (src && !srcLen && !started && !header_size) {
+            failed = false;
+            return std::make_pair(0, 0);
+        }
+
+        // clean EOF at a frame boundary after at least one complete frame
+        if (!src && has_frame && !started && !header_size) {
+            finished = true;
+            failed = false;
+            return std::make_pair(0, 0);
+        }
+
         ZSTD_inBuffer input = { src, static_cast<size_t>(src ? srcLen : 0), 0 };
         ZSTD_outBuffer output = { dst, static_cast<size_t>(dstLen), 0 };
 
@@ -668,7 +681,7 @@ public:
                     return std::make_pair(input.pos, 0);
                 }
             } else {
-                // the data ends in the header
+                // the data ends in the header (or before any frame at all)
                 pending = header_size;
                 started = true;
             }
@@ -700,13 +713,12 @@ public:
             return std::make_pair(0, 0);
         }
 
-        // result == 0 means frame is completely decoded
+        // result == 0 means the current frame is completely decoded and flushed; another frame may follow (RFC 8878)
         if (result == 0) {
-            if (input.pos < input.size) {
-                xsink->raiseException("ZSTD-ERROR", "Unexpected extra bytes at the end of compressed data stream");
-                return std::make_pair(0, 0);
-            }
-            finished = true;
+            has_frame = true;
+            started = false;
+            header_size = 0;
+            format = QoreZstdDecoderMemory::Format::Current;
         } else if (!src && output.pos == 0) {
             xsink->raiseException("ZSTD-ERROR", "Unexpected end of compressed data stream");
             return std::make_pair(0, 0);
@@ -725,6 +737,8 @@ private:
     QoreZstdDecoderMemory::Format format = QoreZstdDecoderMemory::Format::Current;
     // set when the header is complete, or when the data does not start as a frame of the present format
     bool started = false;
+    // set once at least one frame has been completely decoded
+    bool has_frame = false;
     // set after an exception: when the decoder has refused a header, it looks for an old format at the start of each
     // later input, and a header that was collected cannot be given again, so the stream cannot go on
     bool failed = false;
