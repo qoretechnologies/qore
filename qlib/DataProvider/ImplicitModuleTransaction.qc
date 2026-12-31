@@ -38,12 +38,12 @@ hashdecl ModuleRollbackInfo {
     without affecting closures from previous successful loads.
 
     @par Usage in tryLoad():
-    @code
+    @code{.py}
     int sp = ImplicitModuleTransaction::savepoint();
     try {
         load_module(name);
         ImplicitModuleTransaction::commit(sp);
-    } catch (...) {
+    } catch (hash<ExceptionInfo> ex) {
         ImplicitModuleTransaction::rollback(sp);
     }
     @endcode

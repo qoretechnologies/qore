@@ -35,9 +35,9 @@ public namespace DataProvider {
 %requires DpqlWebSocket
 
 DataProvider::DpqlWebSocketHandler handler();
-HttpServer server({"port": 8080});
-server.addHandler("/ws/dpql", handler);
-server.start();
+HttpServer server();
+server.setHandler("dpql", "/ws/dpql", NOTHING, handler);
+server.addListener(<HttpListenerOptionInfo>{"service": 8080});
     @endcode
 
     @see DpqlWebSocketConnection
