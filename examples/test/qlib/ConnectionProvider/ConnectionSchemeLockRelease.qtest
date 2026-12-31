@@ -274,11 +274,12 @@ auto sub snapshot(int revision) {
         };
         # a pending scheme too: its initialization takes the locks that a registered scheme does not need
         string pending = sprintf("lock-release-check-%d", ++seq);
-        ConnectionSchemeCache::registerPendingScheme(pending, sub () {
-            ConnectionSchemeCache::registerScheme(pending, HttpConnection::ConnectionScheme);
-        });
         code<nothing()> ask_pending = sub () {
             try {
+                # here and not in the calling thread, which would wait without a limit for a lock that is kept
+                ConnectionSchemeCache::registerPendingScheme(pending, sub () {
+                    ConnectionSchemeCache::registerScheme(pending, HttpConnection::ConnectionScheme);
+                });
                 answer.push(exists ConnectionSchemeCache::getScheme(pending) ? "ok" : "no scheme");
             } catch (hash<ExceptionInfo> ex) {
                 answer.push(ex.err + ": " + ex.desc);
