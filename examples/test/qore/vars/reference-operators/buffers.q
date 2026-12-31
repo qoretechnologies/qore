@@ -5,7 +5,9 @@
 
 # == and != when a buffer is found through a reference<int>, a reference<float> or a reference<bool>, a variable or a
 # class member: the elements are compared, as without a declared type, and the result is a buffer.  A row stands beside
-# its twin ("... twin"), the same code with the type reference<auto>.  See ../reference-operators.qtest
+# its twin ("... twin"), the same code with the type reference<auto>.  The call of a function that returns a reference
+# gives the reference itself, not the buffer that it names, and the result is a bool.  See
+# ../reference-operators.qtest
 
 %modern
 
@@ -83,6 +85,24 @@ string sub member_int_twin() {
     GlobalValue = 1;
     MemberIntTwin m(\GlobalValue);
     return m.compare() + show(m.r == 2) + show(2 != m.r);
+}
+
+# returns a reference; the variable holds an int then
+reference<int> sub get_reference() {
+    return \GlobalValue;
+}
+
+# puts a buffer behind the reference and returns the other operand
+int sub two() {
+    GlobalValue = new buffer<int64>((1, 2, 3));
+    return 2;
+}
+
+string sub call_int() {
+    GlobalValue = 1;
+    string rv = show(get_reference() == two());
+    GlobalValue = 1;
+    return rv + show(get_reference() != two());
 }
 
 string sub compare_float(reference<float> r) {
@@ -226,6 +246,7 @@ row("int: variable", \variable_int());
 row("int: class member", \member_int());
 row("int: variable, twin", \variable_int_twin());
 row("int: class member, twin", \member_int_twin());
+row("int: call", \call_int());
 row("float: variable", \variable_float());
 row("float: class member", \member_float());
 row("float: variable, twin", \variable_float_twin());

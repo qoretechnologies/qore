@@ -499,6 +499,20 @@ string sub optional() {
     return at_optional(\add_optional());
 }
 
+# a variable declared int that has no value; the reference is a variable of the same function
+string sub no_value() {
+    int n;
+    reference<int> r = \n;
+    string rv = show(r += 1.5);
+    int n2;
+    reference<int> r2 = \n2;
+    rv += show(r2 += "5");
+    int n3;
+    reference<int> r3 = \n3;
+    rv += show(r3 += True);
+    return rv + show(n) + show(n2) + show(n3);
+}
+
 # an lvalue declared as a union
 our union<int, float> GlobalUnion;
 
@@ -575,5 +589,6 @@ row("return ++r, twin", \returned_twin_all());
 row("r = r + 1, *= and /=", \by_value_all());
 row("r = r + 1, *= and /=, twin", \by_value_twin_all());
 row("*int without a value", \optional());
+row("int without a value", \no_value());
 row("union<int, float>", \union_value());
 row("union<int, float>, twin", \union_value_twin());

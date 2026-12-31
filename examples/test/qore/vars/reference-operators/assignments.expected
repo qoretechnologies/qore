@@ -29,5 +29,6 @@ return ++r, twin: integer:4.0 integer:4.0 RUNTIME-TYPE-ERROR float:4.5
 r = r + 1, *= and /=: float:4.5 float:7.0 float:1.5 float:1.5
 r = r + 1, *= and /=, twin: float:4.5 float:7.0 float:1.5 float:1.5
 *int without a value: integer:1.0 integer:5.0 integer:1.0 integer:1.0
+int without a value: integer:1.0 integer:5.0 integer:1.0 integer:1.0 integer:5.0 integer:1.0
 union<int, float>: integer:2.0 integer:2.0 integer:3.0 integer:3.0
 union<int, float>, twin: float:1.5 float:2.0 float:3.5 float:3.5
