@@ -240,9 +240,11 @@ class SandboxCheckStateChangeTest inherits QUnit::Test {
         # the hook runs on the thread that registers, with its cancellation deferred: the stop is pending when the
         # application is recorded
         list<auto> stops = ();
+        int stopped_tid = 0;
         DataProviderActionCatalog::dbgSetPublicationHooks(NOTHING, sub (list<string> apps, *list<string> reserved) {
             if (apps[0] == second) {
                 int tid = gettid();
+                stopped_tid = tid;
                 Queue stopped();
                 background sub () {
                     cancel_thread(tid);
@@ -253,7 +255,7 @@ class SandboxCheckStateChangeTest inherits QUnit::Test {
         });
         on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
         Queue done();
-        background sub () {
+        int reader = background sub () {
             try {
                 DataProviderActionCatalog::getApp(first);
             } catch (hash<ExceptionInfo> ex) {
@@ -267,6 +269,7 @@ class SandboxCheckStateChangeTest inherits QUnit::Test {
         string result = done.get(Limit);
         # the stop is raised at the next cancellation point, if the thread reaches one
         assertTrue(inlist(result, ("THREAD-CANCELLED", "no error")), result);
+        assertEq(reader, stopped_tid, "premise: the reader's thread registered the applications");
         assertEq(("stopped",), stops, "premise: the thread was stopped while it registered the second application");
         assertEq(second, DataProviderActionCatalog::getAppEx(second).name, "premise: the application is registered");
         DataProviderSandboxCheck check();

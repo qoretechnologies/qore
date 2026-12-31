@@ -7431,12 +7431,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Removes an app from @ref external_io_module_apps, whichever modules it is recorded under
-    /** The catalog lock is held
+    /** The catalog lock is held.  No cancellation point: a stop of the thread is raised when the app is removed from
+        all of its modules, and not between them, while the caller has not removed the app itself yet
     */
     private:internal static removeExternalIoModuleApp(string app) {
-        foreach string module_name in (keys external_io_module_apps) {
-            DataProviderActionCatalog::removeExternalIoModuleAppFor(app, module_name);
-        }
+        defer_thread_cancel(sub () {
+            foreach string module_name in (keys external_io_module_apps) {
+                DataProviderActionCatalog::removeExternalIoModuleAppFor(app, module_name);
+            }
+        });
     }
 
     #! Removes an app from @ref external_io_module_apps for one module; the catalog lock is held
