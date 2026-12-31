@@ -1389,6 +1389,15 @@ DLLLOCAL void swap_toplevel_code_parse_options(const QoreParseOptions& po, const
 */
 DLLLOCAL void set_toplevel_code_parse_options(const QoreParseOptions& po);
 
+//! Sets the runtime parse options of the thread for the lowered code of a function, method or closure that follows
+//! (QoreIROpcode::SetCodeParseOptions)
+/** The code of a module compiled ahead of time also keeps the restrictions that the module inherited from the Program
+    that loaded it, as the options that the function starts with have them (attachAOTEntryStatementBlock()).  The
+    options are restored by the runtime's call of the function; code whose options change is never called directly by
+    native code (qore_ir_call_keeps_parse_options()).  As when a function is entered, the RuntimeConfig is unchanged.
+*/
+DLLLOCAL void set_function_parse_options(const QoreParseOptions& po);
+
 //! Restores the runtime statement, location and parse options saved by swap_toplevel_code_parse_options()
 DLLLOCAL void restore_toplevel_code_parse_options(const AbstractStatement* stmt, const QoreProgramLocation* loc,
     const QoreParseOptions& po);

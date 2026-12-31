@@ -163,8 +163,8 @@ public:
         //! the virtual implicit arguments and element of the block that declares the handler, which it runs in at
         //! every exit, also one in a loop nested in the block that has its own (qore#6383)
         VirtualImplicitContext virtual_implicit;
-        //! the statement that declares the handler, whose parse options its code runs with, in top-level code whose
-        //! statements have different options; nullptr otherwise (see QoreIRLowering::top_level_code_parse_options)
+        //! the statement that declares the handler, whose parse options its code runs with, in code whose statements
+        //! have different options; nullptr otherwise (see QoreIRLowering::code_parse_options_vary)
         const AbstractStatement* code_po_statement = nullptr;
         //! where the handler's own locals are released when an exception leaves the handler: the statement that
         //! encloses the block that declares the handler, or nullptr for the root block of the function (the caller's
@@ -1448,10 +1448,18 @@ private:
         a handler compiled to an IR function of its own is the root block of that function, which has none (#5870)
     */
     bool handler_body = false;
-    //! True if the code lowered is top-level code whose statements have different parse options, which sets the
-    //! options of each statement (QoreIROpcode::SetCodeParseOptions): its handlers run with the options of the
-    //! statements that declare them (InlineHandler::code_po_statement, qore#6293)
-    bool top_level_code_parse_options = false;
+    //! True if the statements of the code lowered do not all have the same parse options: the code sets the options of
+    //! each statement (emitCodeParseOptions()), and its handlers run with the options of the statements that declare
+    //! them (InlineHandler::code_po_statement, qore#6293)
+    bool code_parse_options_vary = false;
+    //! With code_parse_options_vary: true for a function, method or closure, false for top-level code
+    bool code_parse_options_function = false;
+
+    //! Sets the options of a statement, if the statements of the code do not all have the same (code_parse_options_vary)
+    /** Called before each statement, and where a statement goes on with its own expressions after a block of it: at the
+        condition or the iterator of a loop.  The AST interpreter restores the options of the statement there.
+    */
+    void emitCodeParseOptions(const AbstractStatement* stmt);
     //! true while the block cleanups of a return statement in a try statement of a handler body (handler_body) are
     //! lowered: the value of the return (handover_try_value) is handed to the function that the handler runs for when
     //! the walk leaves the outermost try statement of the handler, as the AST interpreter's try statement gives the

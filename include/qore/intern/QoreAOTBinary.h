@@ -604,7 +604,8 @@ constexpr uint32_t QORE_AOT_BINARY_MAGIC = 0x44524F51;
 //!      - top-level code whose statements have different parse options sets the options of each statement where they
 //!        change with a SetCodeParseOptions instruction (QoreIROpcode::SetCodeParseOptions, 439: the options as four
 //!        32-bit ConstInt words), whose native code calls qore_rt_set_code_parse_options(); the AOT runtime identity
-//!        changes with the runtime entry (qore#6293)
+//!        changes with the runtime entry (qore#6293); in a function it has a fifth operand and calls
+//!        qore_rt_set_function_parse_options()
 //! v43 (batch AC; one format version for the format changes of the batch, one line each):
 //!      - the encoded metadata is followed by the XXH64 checksum (seed 0, u64 little-endian) of all of its bytes,
 //!        and the header flags have QORE_AOT_FLAG_METADATA_CHECKSUM; the reader checks it before it reads anything

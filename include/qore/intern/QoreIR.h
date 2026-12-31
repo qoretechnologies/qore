@@ -1170,13 +1170,17 @@ enum class QoreIROpcode : uint16_t {
     */
     HandlerReturn = 438,
 
-    //! Sets the parse options that the top-level code runs with from here on (qore#6293)
-    /** Operands: the options as four 32-bit words, from the lowest (ConstInt).  The lowering of top-level code emits it at
-        the start of the code and before each statement whose options differ from those of the statement before it
-        (other than in options that only the parser reads), when the statements do not all have the same options, as
-        when files with different options are parsed into one Program: the AST interpreter runs each statement with
-        its own options.  The options are those of the thread (its runtime parse options) and of its RuntimeConfig,
-        which the caller of the top-level code saves and restores; see qore_rt_set_code_parse_options().
+    //! Sets the parse options that the code runs with from here on (qore#6293)
+    /** Operands: the options as four 32-bit words, from the lowest (ConstInt), and a fifth (ConstInt 1) in the code of a
+        function, method or closure.  Emitted when the statements of the code do not all have the same options, as when
+        files with different options are parsed into one Program, or with a parse directive between two statements: the
+        AST interpreter runs each statement with its own options.  The lowering emits it before each statement, and
+        where a statement goes on with its own expressions after a block of it (QoreIRLowering::emitCodeParseOptions()).
+
+        In top-level code, the options are those of the thread (its runtime parse options) and of its RuntimeConfig,
+        which the caller of the code saves and restores; see qore_rt_set_code_parse_options().  In a function they are
+        those of the thread, which the runtime's call of the function saves and restores, with the restrictions that the
+        module of the code inherited when it was loaded; see qore_rt_set_function_parse_options().
     */
     SetCodeParseOptions = 439,
 

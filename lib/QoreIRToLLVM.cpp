@@ -2345,7 +2345,8 @@ bool QoreIRToLLVM::isSelfRecursiveVariant(const AbstractQoreFunctionVariant* var
     if (!variant || !current_ir_func || !current_ir_func->source_variant) {
         return false;
     }
-    return variant == current_ir_func->source_variant;
+    return variant == current_ir_func->source_variant
+        && qore_ir_call_keeps_parse_options(*current_ir_func, variant);
 }
 
 thread_local constinit std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs = nullptr;
@@ -38922,7 +38923,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         call_return_kind = callee_info.return_kind;
                     }
                 }
-            } else if (direct_inst->is_self_recursive && direct_inst->variant != nullptr
+            } else if (direct_inst->is_self_recursive && isSelfRecursiveVariant(direct_inst->variant)
                     && isFastFunctionCallEligible(direct_inst->variant)) {
                 // Lightweight path for self-recursive calls: skip ProgramThreadCountContextHelper,
                 // ArgvContextHelper, and return type coercion overhead
@@ -51022,7 +51023,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::SetCodeParseOptions: {
-            // the top-level code runs its statements with their own options, as the AST interpreter does (qore#6293)
+            // the code runs its statements with their own options, as the AST interpreter does (qore#6293)
             llvm::Value* words[4];
             for (unsigned i = 0; i < 4; ++i) {
                 llvm::Value* val = getVal(inst->operands[i].id, error);
@@ -51031,7 +51032,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 words[i] = ensureIntTypeInline(val, inst->operands[i].id);
             }
-            auto helper = module.getOrInsertFunction("qore_rt_set_code_parse_options",
+            auto helper = module.getOrInsertFunction(
+                inst->operands.size() > 4 ? "qore_rt_set_function_parse_options" : "qore_rt_set_code_parse_options",
                 llvm::FunctionType::get(void_type, {i64_type, i64_type, i64_type, i64_type}, false));
             builder->CreateCall(helper, {words[0], words[1], words[2], words[3]});
             return true;

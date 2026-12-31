@@ -2831,12 +2831,13 @@ static inline QoreValue getIRValue(const IRValueSlots& values, QoreIRValue id) {
 }
 
 //! The IR interpreter's QoreIROpcode::SetCodeParseOptions (qore#6293)
-/** In a function of its own, so that the code of execute() does not grow for an instruction that only top-level code
-    whose statements have different options has
+/** In a function of its own, so that the code of execute() does not grow for an instruction that only code whose
+    statements have different options has
 */
 static __attribute__((noinline, cold)) void qore_ir_set_code_parse_options(const QoreIRInstruction* inst,
         const IRValueSlots& values) {
-    qore_rt_set_code_parse_options(getIRValue(values, inst->operands[0]).getAsBigInt(),
+    auto set_options = inst->operands.size() > 4 ? qore_rt_set_function_parse_options : qore_rt_set_code_parse_options;
+    set_options(getIRValue(values, inst->operands[0]).getAsBigInt(),
         getIRValue(values, inst->operands[1]).getAsBigInt(), getIRValue(values, inst->operands[2]).getAsBigInt(),
         getIRValue(values, inst->operands[3]).getAsBigInt());
 }

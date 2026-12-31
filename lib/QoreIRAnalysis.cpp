@@ -14380,8 +14380,8 @@ bool qore_ir_call_keeps_parse_options(const QoreIRFunction& caller, const Abstra
         return false;
     }
     if (caller.source_variant == callee) {
-        // code that calls itself
-        return true;
+        // code that calls itself: the options differ at the call only if they change inside the code
+        return caller.run_parse_options_known;
     }
     const UserVariantBase* uvb = callee->getUserVariantBase();
     const QoreParseOptions* po = uvb && caller.run_parse_options_known ? uvb->getUniformParseOptions() : nullptr;

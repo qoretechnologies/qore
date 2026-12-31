@@ -53,7 +53,7 @@ string sub set_last_stmt(string label) {
     return "try { l[-1] = 7; printf(\"" + label + "=%y\n\", l); } catch (hash<ExceptionInfo> ex) { printf(\"" + label
         + "=%s\n\", ex.err); }\n";
 }
-run_case("language-option", ("%modern\nlist<int> l = (1, 2, 3);\n%no-negative-offsets\n" + set_last_stmt("off")
+run_case("language-option", ("%new-style\nlist<int> l = (1, 2, 3);\n" + set_last_stmt("off")
     + "%negative-offsets\n" + set_last_stmt("on"),));
 
 # the top-level code of this program: a restriction and an option that allows more after a statement; the on_exit

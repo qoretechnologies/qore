@@ -104,6 +104,15 @@ compares the options of the body with those in effect
 them, and the entries that run only operations on numbers need none (native leaves, the
 call-reference entries of AOT code).
 
+A body whose statements have different options sets them itself: the lowering emits
+`SetCodeParseOptions` before each of its statements, and where a statement goes on with its
+own expressions after a block of it, as at the condition of a loop
+(`QoreIRLowering::emitCodeParseOptions()`); other bodies have no such instruction.  In a
+function it sets the options of the thread, and keeps the restrictions that a module
+compiled ahead of time inherited when it was loaded (`set_function_parse_options()`); the
+runtime's call restores the options of the calling code.  A function whose options change
+inside it is therefore never called directly, by itself neither.
+
 A JIT batch also takes the user static methods of its Program as callees (qore#5697).
 `collectBatchCallees()` collects the target of a `CallStaticDirect` (the instruction or
 an `Invoke` of it) whose method is static, of a class without type arguments, with a
