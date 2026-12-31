@@ -33,6 +33,9 @@
 
 %exec-class ServerLoopTest
 
+# Successful waits end on the event. Only a missing event should reach this deadline.
+const HangGuard = 60s;
+
 #! Tests the server loop: background indexing with progress reports, cancellation, error responses and the
 #! message connection
 class ServerLoopTest inherits QUnit::Test {
@@ -400,7 +403,7 @@ class ServerLoopTest inherits QUnit::Test {
 
         # Keep the input pipe open so main() must stop because of the exit notification, not EOF.
         client.send(makeNotification("exit"));
-        assertEq(0, done.waitForZero(10s), "main loop exits before input is closed");
+        assertEq(0, done.waitForZero(HangGuard), "main loop exits before input is closed");
         assertEq(1, exitCode, "exit before initialize returns status 1");
         assertEq("", responseData, "no response is sent to an exit notification");
     }
@@ -596,7 +599,7 @@ class ServerLoopTest inherits QUnit::Test {
         QLS::LspConnection client(new StringInputStream(""), input.getOutputStream());
         client.send(makeRequest("initialize", {"processId": getpid(), "capabilities": {}}, 1));
         # Queue timeouts only guard against deadlock. The worker must still be outstanding at the reply.
-        hash<auto> init = replies.get(30s);
+        hash<auto> init = replies.get(HangGuard);
         assertEq(1, init.id);
         assertTrue(exists init.result.capabilities);
         assertTrue(server.loading(), "initialize replied before the cold metadata build completed");
@@ -608,11 +611,11 @@ class ServerLoopTest inherits QUnit::Test {
             "languageId": "qore", "text": "%modern\nprintf(\"ok\");\n"}}));
         client.send(makeRequest("textDocument/hover", {"textDocument": {"uri": uri},
             "position": {"line": 1, "character": 3}}, 2));
-        hash<auto> hover = replies.get(30s);
+        hash<auto> hover = replies.get(HangGuard);
         assertEq(2, hover.id);
         assertRegex("printf", make_json(hover.result.contents));
         client.send(makeRequest("shutdown", NOTHING, 3));
-        assertEq(3, replies.get(30s).id);
+        assertEq(3, replies.get(HangGuard).id);
         client.send(makeNotification("exit"));
         done.waitForZero();
         assertEq(0, status);
@@ -700,7 +703,7 @@ class ColdServer inherits QLS::QLSServer {
     }
 
     bool loading() {
-        return metadataLoadingCounter.getCount() == 1 && !entered.waitForZero(30s);
+        return metadataLoadingCounter.getCount() == 1 && !entered.waitForZero(HangGuard);
     }
 
     releaseLoader() {

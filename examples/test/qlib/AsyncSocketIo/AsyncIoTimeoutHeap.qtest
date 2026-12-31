@@ -124,6 +124,8 @@ class ZeroHintPollOperation inherits Qore::AbstractPollOperation<auto> {
 
 class AsyncIoTimeoutHeapTest inherits QUnit::Test {
     public {
+        # The event ends each wait. Bound a missing event on a busy runner.
+        const HangGuard = 60s;
         const Waits = 50;
         const Requests = 100;
         #! the entries the heap can hold beyond twice the number of operations before it is compacted
@@ -139,7 +141,7 @@ class AsyncIoTimeoutHeapTest inherits QUnit::Test {
 
     #! Returns the number of timeout heap entries over all I/O threads
     private int getTimeoutEntries() {
-        assertTrue(AsyncIoController::waitForProcessing(5s));
+        assertTrue(AsyncIoController::waitForProcessing(HangGuard));
         int rv = 0;
         map rv += $1.timeouts, AsyncIoController::getInfo().threads;
         return rv;
@@ -147,7 +149,7 @@ class AsyncIoTimeoutHeapTest inherits QUnit::Test {
 
     #! Returns the largest timeout heap and that thread's number of operations
     private hash<auto> getLargestHeap() {
-        assertTrue(AsyncIoController::waitForProcessing(5s));
+        assertTrue(AsyncIoController::waitForProcessing(HangGuard));
         hash<auto> rv = {"timeouts": 0, "ops": 0};
         foreach hash<auto> thread in (AsyncIoController::getInfo().threads) {
             if (thread.timeouts > rv.timeouts) {
@@ -171,11 +173,11 @@ class AsyncIoTimeoutHeapTest inherits QUnit::Test {
             AsyncIoController::cancelByOwner("timeout-heap-worker");
         }
 
-        assertEq(1, polled.get(10s), "first wait");
+        assertEq(1, polled.get(HangGuard), "first wait");
         int before = getTimeoutEntries();
         for (int i = 2; i <= Waits; ++i) {
             notifier.notify();
-            assertEq(i, polled.get(10s));
+            assertEq(i, polled.get(HangGuard));
         }
         int after = getTimeoutEntries();
         # one entry per continuePoll() result used to be pushed: Waits more entries
@@ -183,8 +185,8 @@ class AsyncIoTimeoutHeapTest inherits QUnit::Test {
             after));
 
         notifier.notify();
-        assertEq(Waits + 1, polled.get(10s));
-        hash<SocketPollResultInfo> res = result_queue.get(10s);
+        assertEq(Waits + 1, polled.get(HangGuard));
+        hash<SocketPollResultInfo> res = result_queue.get(HangGuard);
         assertFalse(boolean(res.canceled));
         assertNothing(res.ex);
     }
@@ -203,10 +205,10 @@ class AsyncIoTimeoutHeapTest inherits QUnit::Test {
             AsyncIoController::cancelByOwner("timeout-heap-zero-hint");
         }
 
-        assertEq(1, polled.get(10s), "first continuePoll() call");
+        assertEq(1, polled.get(HangGuard), "first continuePoll() call");
         # the operation was not continued before: no I/O event ever arrives for it
-        assertEq(2, polled.get(30s), "a hint of 0 continues the operation without an I/O event");
-        hash<SocketPollResultInfo> res = result_queue.get(10s);
+        assertEq(2, polled.get(HangGuard), "a hint of 0 continues the operation without an I/O event");
+        hash<SocketPollResultInfo> res = result_queue.get(HangGuard);
         assertFalse(boolean(res.canceled), "the operation completes");
         assertNothing(res.ex);
     }

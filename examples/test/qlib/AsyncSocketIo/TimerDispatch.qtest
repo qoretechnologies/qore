@@ -10,6 +10,9 @@
 
 %exec-class TimerDispatchTest
 
+# Successful waits end on the event. Only a missing event should reach this deadline.
+const HangGuard = 60s;
+
 public class TimerDispatchTest inherits QUnit::Test {
     constructor() : Test("TimerDispatchTest", "1.0") {
         addTestCase("closure udata fires off I/O thread", \closureFiresOffIoThread());
@@ -55,11 +58,11 @@ public class TimerDispatchTest inherits QUnit::Test {
             delete obj;
         }, owner);
 
-        assertEq(0, started.waitForZero(10s),
-            "owner-tagged timer callback did not start within 10s");
+        assertEq(0, started.waitForZero(HangGuard),
+            "owner-tagged timer callback did not start before the guard expired");
         # If the dispatcher self-deadlocks, destructed never reaches zero and
         # this times out — a deterministic failure rather than an infinite hang.
-        assertEq(0, destructed.waitForZero(30s),
+        assertEq(0, destructed.waitForZero(HangGuard),
             "self-draining destructor deadlocked the dispatcher worker: "
             "flushCallbacksByOwner() waited for its own in-flight callback");
     }
@@ -93,7 +96,7 @@ public class TimerDispatchTest inherits QUnit::Test {
         # would wait for it.
         ctrl.addTimer(now_us() + 10ms, sub () {
             startedB.dec();
-            aHoldsLock.waitForZero(30s);
+            aHoldsLock.waitForZero(HangGuard);
             AutoLock bl(shared);   # blocks while A holds `shared`
             bDone.dec();
         }, owner);
@@ -107,19 +110,19 @@ public class TimerDispatchTest inherits QUnit::Test {
         # be queued while A runs.  B discarded never completes.
         ctrl.addTimer(now_us() + 10ms, sub () {
             startedA.dec();
-            startedB.waitForZero(30s);
+            startedB.waitForZero(HangGuard);
             AutoLock al(shared);
             aHoldsLock.dec();      # B may now race for `shared` (it will block)
             delete obj;            # destructor -> flushCallbacksByOwner(owner)
         }, owner);
 
-        assertEq(0, startedA.waitForZero(10s), "callback A did not start within 10s");
-        assertEq(0, startedB.waitForZero(10s), "callback B did not start within 10s");
+        assertEq(0, startedA.waitForZero(HangGuard), "callback A did not start before the guard expired");
+        assertEq(0, startedB.waitForZero(HangGuard), "callback B did not start before the guard expired");
         # Both must complete: the destructor's drain must not block holding `shared`
         # (else A and B deadlock), and B must then acquire `shared` and finish.
-        assertEq(0, destructed.waitForZero(30s),
+        assertEq(0, destructed.waitForZero(HangGuard),
             "self-draining destructor holding a sibling lock deadlocked the dispatcher");
-        assertEq(0, bDone.waitForZero(30s),
+        assertEq(0, bDone.waitForZero(HangGuard),
             "sibling callback never acquired the lock (dispatcher deadlock)");
     }
 
@@ -144,7 +147,7 @@ public class TimerDispatchTest inherits QUnit::Test {
         }, owner);
 
         # wait until the callback is actually running (fired + dispatched to a worker)
-        assertEq(0, started.waitForZero(10s), "owner-tagged timer callback did not start within 10s");
+        assertEq(0, started.waitForZero(HangGuard), "owner-tagged timer callback did not start before the guard expired");
 
         # flush must block for the remainder of the callback's 1s sleep
         int t0 = clock_get_monotonic_us();
@@ -190,7 +193,7 @@ public class TimerDispatchTest inherits QUnit::Test {
             fire_tid = gettid();
             cnt.dec();
         });
-        assertEq(0, cnt.waitForZero(10s), "timer closure did not fire within 10s");
+        assertEq(0, cnt.waitForZero(HangGuard), "timer closure did not fire before the guard expired");
         assertNeq(0, fire_tid, "closure did not record its tid");
         assertNeq(caller_tid, fire_tid, "closure must run on a dispatcher worker, not the caller");
     }
@@ -207,7 +210,7 @@ public class TimerDispatchTest inherits QUnit::Test {
             cnt.dec();
         };
         ctrl.addTimer(now_us() + 50ms, cb);
-        assertEq(0, cnt.waitForZero(10s), "timer funcref did not fire within 10s");
+        assertEq(0, cnt.waitForZero(HangGuard), "timer funcref did not fire before the guard expired");
         assertNeq(caller_tid, fire_tid, "funcref must run on a dispatcher worker, not the caller");
     }
 }
