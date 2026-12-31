@@ -58,6 +58,11 @@
 #   stops-worker.q pair <reserved|own>
 #       an HTTP/1.1 request of a TLS listener stops its QUIC listener while the TLS listener stops, whose stop has
 #       reserved that of the QUIC listener; or the QUIC listener's stop has a thread of its own, and is waited for
+#   stops-worker.q deleted-pair <tls|quic|quic-reserved>
+#       the stop of a TLS listener runs the stop of its QUIC listener, which waits for an HTTP/3 request, and one of the
+#       two listeners is deleted: "tls": the request stops listener B, one of whose requests waits for the stop of the
+#       TLS listener; "quic": the request stops the TLS listener; "quic-reserved": the same when stopListenerIDNoWait()
+#       has reserved the stop of the QUIC listener before
 #   stops-worker.q release
 #       the last reference to the server is released while stopListenerIDNoWait() stops a TCP listener that has a QUIC
 #       listener
@@ -354,6 +359,9 @@ class StopsWorker {
                 break;
             case "pair":
                 pairTest(ARGV[1]);
+                break;
+            case "deleted-pair":
+                deletedPairTest(ARGV[1]);
                 break;
             case "release":
                 releaseTest();
@@ -1202,6 +1210,88 @@ class StopsWorker {
         printf("listeners: %d\n", server.getListeners().size());
         client.waitForZero(HangGuard);
         remove ql.before_stop;
+    }
+
+    private deletedPairTest(string deleted) {
+        list<CallHandler> h = map new CallHandler(), xrange(2);
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        server.listen();
+        hash<HttpListenerOptionInfo> own_only = <HttpListenerOptionInfo>{"own_handlers_only": True};
+        hash<auto> b = server.listen(False, False, own_only);
+        server.addHandlerToListenerID(b.id, "call", <HttpHandlerConfigInfo>{"path": "", "handler": h[1]});
+        server.setDefaultHandler("call", h[0]);
+        hash<auto> tls = server.listen(True, True);
+        int quic = (select (map $1.toInt(), keys server.getListeners()), $1 > tls.id)[0];
+        HeldListener l = server.held{deleted == "tls" ? tls.id : quic};
+        server.clearHeld();
+        Counter go(1);
+        if (deleted == "quic-reserved") {
+            # the first call of stop(), for stopListenerIDNoWait(), is held before the stop; the stop of the TLS
+            # listener makes the second one, which stops the listener
+            l.before_stop = sub (int n) {
+                if (!n) {
+                    go.waitForZero(HangGuard);
+                }
+            };
+            server.stopListenerIDNoWait(quic);
+            if (l.begun.waitForZero(HangGuard)) {
+                throw "TEST-ERROR", "the stop of the QUIC listener was not called";
+            }
+        }
+        # the listener that the HTTP/3 request stops
+        int target = deleted == "tls" ? b.id : tls.id;
+        list<Counter> clients = (startRequest(h[0], "h3", tls.port, True),);
+        printf("protocol: %s\n", h[0].http_version);
+        # the request of B waits for the stop of the TLS listener once this is zero
+        Counter waits(1);
+        # the hook is called for a call that would wait: the HTTP/3 request must not; it is recorded, and does not wait,
+        # so that the test fails instead of hanging
+        Queue state();
+        call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook", bool sub (HttpServer s, int lid) {
+            if (lid == target) {
+                state.push("waits");
+                return True;
+            }
+            waits.dec();
+            return False;
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook");
+        # the stop of the QUIC listener has begun, which waits for the HTTP/3 request
+        Counter stopping(1);
+        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener x) {
+            if (x.getID() == quic) {
+                stopping.dec();
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook");
+        server.stopListenerIDNoWait(tls.id);
+        if (stopping.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the stop of the QUIC listener did not begin";
+        }
+        if (deleted == "tls") {
+            clients += startRequest(h[1], "h1", b.port);
+            server.stopListenerIDNoWait(b.id);
+            h[1].call = sub () { server.stopListenerID(tls.id); };
+            h[1].go.dec();
+            if (waits.waitForZero(HangGuard)) {
+                throw "TEST-ERROR", "the request does not wait for the stop of the TLS listener";
+            }
+        }
+        delete l;
+        h[0].call = sub () {
+            server.stopListenerID(target);
+            state.push("does not wait");
+        };
+        h[0].go.dec();
+        report("HTTP/3 request", state);
+        report("its result", h[0].results);
+        go.dec();
+        if (deleted == "tls") {
+            report("request of B", h[1].results);
+        }
+        map $1.waitForZero(HangGuard), clients;
+        server.stop();
+        printf("listeners: %d\n", server.getListeners().size());
     }
 
     private unbegunServerTest() {

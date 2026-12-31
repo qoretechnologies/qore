@@ -298,7 +298,8 @@ A request that waits for the stop of the server gives up its counts first (`rele
 server keeps a call for each of its listeners that does so (`request_releases`), also for a listener that was deleted
 while it stops. A request that waits for the stop of another listener keeps its count, and `beginListenerStopWait()`
 records the wait (`stop_waits`), as does `beginStopInRequest()` for a stop that runs in the request: a wait that would
-close a circle of requests and stops is not made, and the call returns.
+close a circle of requests and stops is not made, and the call returns. In that search a request of a QUIC
+listener counts as one of its TCP listener too, also when one of the two was deleted (`quic_listener_map`).
 
 Every stop of a listener is reserved in `stopListenerAccepting()`, however it started, so a later blocking stop waits
 for it. The server refuses upgrades on a draining listener while `listeners_draining` is set (`draining_lids`, filled in

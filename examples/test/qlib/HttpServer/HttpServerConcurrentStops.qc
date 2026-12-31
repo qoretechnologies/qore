@@ -130,6 +130,13 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             addPartCase(3, "jit: " + label, \pairTest(), ("jit", stop));
             addPartCase(4, "tiered: " + label, \pairTest(), ("tiered", stop));
         }
+        foreach string deleted in (("tls", "quic", "quic-reserved")) {
+            string label = "an HTTP/3 request stops a listener when one of its TLS/QUIC pair was deleted: " + deleted;
+            addPartCase(1, "ast: " + label, \deletedPairTest(), ("ast", deleted));
+            addPartCase(2, "ir: " + label, \deletedPairTest(), ("ir", deleted));
+            addPartCase(3, "jit: " + label, \deletedPairTest(), ("jit", deleted));
+            addPartCase(4, "tiered: " + label, \deletedPairTest(), ("tiered", deleted));
+        }
         # the waits of a request that has the only handler thread
         foreach string stop in (("server", "listener")) {
             string label = "another request gets a handler thread while a request waits: " + stop;
@@ -276,6 +283,14 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
         }
         check(runWorker(mode, "pair", stop), sprintf("protocol: h1\nQUIC listener: %s\nrequest: returned\n"
             "stop: returned\nlisteners: 1\n", stop == "own" ? "stopped" : "not stopped"));
+    }
+
+    private deletedPairTest(string mode, string deleted) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that a request waits for a stop");
+        }
+        check(runWorker(mode, "deleted-pair", deleted), "protocol: h3\nHTTP/3 request: does not wait\n"
+            "its result: returned\n" + (deleted == "tls" ? "request of B: returned\n" : "") + "listeners: 0\n");
     }
 
     private unbegunServerTest(string mode) {

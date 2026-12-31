@@ -6309,13 +6309,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # by key: a pair iterator raises an exception for a listener that was deleted
         foreach string lid in (keys listeners) {
             try {
-                *HttpListener l = listeners{lid};
+                # first the call that does not need the listener, which can be deleted at any time
                 *code<bool(bool)> check = request_releases{lid};
-                if (l ? l.isRequestOfListener() : (check && check(False))) {
+                *HttpListener l = listeners{lid};
+                if ((check && check(False)) || (l && l.isRequestOfListener())) {
                     push own, lid;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # a listener that is deleted meanwhile has no request to wait for
+                # the listener was deleted meanwhile
                 if (Priv::is_interrupt_exception(ex)) {
                     rethrow;
                 }
@@ -6324,6 +6325,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # a stop of the request's own listener does not wait for the request
         if (!own || inlist(id, own)) {
             return True;
+        }
+        # a request of a QUIC listener is one of its TCP listener as well, whose stop can wait for it:
+        # isRequestOfListener() does not tell so if one of the two listeners was deleted
+        foreach string lid in (keys quic_listener_map) {
+            *int qid = quic_listener_map{lid};
+            if (exists qid && inlist(string(qid), own) && !inlist(lid, own)) {
+                if (lid == id) {
+                    return False;
+                }
+                push own, lid;
+            }
         }
         Mutex lck_pin = stop_waits_lck;
         return defer_thread_cancel(bool sub () {
