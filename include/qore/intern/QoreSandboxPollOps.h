@@ -173,6 +173,69 @@ public:
     DLLLOCAL explicit qore_sandbox_manager_ops(const QoreSandboxManager& r) : b(const_cast<QoreSandboxManager*>(&r)) {
     }
 
+    //! Notes that the current thread has found the interrupt that is requested
+    /** The time of the host's code that sandboxed code called starts with it, once for each interrupt and
+        thread, whatever Programs the thread enters and leaves meanwhile
+
+        @param known set to true if the thread had found it before (for a composition: that of any member)
+        @param added set to true if the thread had not found it before (for a composition: that of any member)
+
+        @return the monotonic time in microseconds at which the time of the code of the host ends, or INT64_MAX if no
+        interrupt is requested any more
+    */
+    DLLLOCAL static int64 noteInterruptFoundImpl(const QoreSandboxManager* b, bool& known, bool& added);
+    DLLLOCAL int64 noteInterruptFound(bool& known, bool& added) {
+        return noteInterruptFoundImpl(b, known, added);
+    }
+
+    //! Returns true if the current thread has found the interrupt that is requested, or started after it
+    DLLLOCAL static bool isInterruptFoundImpl(const QoreSandboxManager* b);
+    DLLLOCAL bool isInterruptFound() {
+        return isInterruptFoundImpl(b);
+    }
+
+    //! Starts the rest of the current thread in an interrupted sandbox: the interrupt has been reported to its code
+    /** See "Calls after an exceeded limit" in design/sandbox-resource-limits.md.  A thread that started after
+        the interrupt was requested has nothing to clean up and gets no calls
+    */
+    DLLLOCAL static void startInterruptRestImpl(const QoreSandboxManager* b);
+    DLLLOCAL void startInterruptRest() {
+        startInterruptRestImpl(b);
+    }
+
+    //! Returns true if the interrupt that is requested has been reported to the code of the current thread
+    DLLLOCAL static bool isInterruptReportedImpl(const QoreSandboxManager* b);
+    DLLLOCAL bool isInterruptReported() {
+        return isInterruptReportedImpl(b);
+    }
+
+    //! Returns the monotonic time in microseconds at which the rest of the current thread ends
+    /** @return INT64_MAX if the rest has not started
+    */
+    DLLLOCAL static int64 getInterruptRestDeadlineImpl(const QoreSandboxManager* b);
+    DLLLOCAL int64 getInterruptRestDeadline() {
+        return getInterruptRestDeadlineImpl(b);
+    }
+
+    //! Takes a call of user code from the rest of the current thread; returns false if nothing is left of it
+    /** The rest ends with the interrupt (clearInterrupt())
+    */
+    DLLLOCAL static bool takeInterruptRestCallImpl(const QoreSandboxManager* b);
+    DLLLOCAL bool takeInterruptRestCall() {
+        return takeInterruptRestCallImpl(b);
+    }
+
+    //! Calls \a f with the rest of the current thread for the requested interrupt, or nullptr if it has none
+    /** The rest exists only during the call: another thread can clear the interrupt afterwards.  For a composition,
+        \a f is called for each member with an interrupt requested until it returns false
+
+        @return true if each call of \a f returned true
+
+        @param create create the rest if the thread has none and the interrupt is requested
+    */
+    template <typename F>
+    DLLLOCAL static bool withInterruptRest(const QoreSandboxManager* b, bool create, F f);
+
     //! Counts a new thread governed by this sandbox; raises THREAD-CREATION-FAILURE at the thread limit unless
     //! \a limit_reached is given
     /** @param xsink exception sink

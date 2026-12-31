@@ -32,6 +32,8 @@
       runs when the Program ends with the pool in a global variable, after the pool is deleted, stopped, or stopped
       with stopWait(), when the callback is replaced, and when a task of the pool deletes it with tasks queued just
       before the process ends;
+    - an exception of the thread entry handlers of a callback's Program is reported (after the exception of the task for
+      the error callback);
     - a callback that refers to its own pool does not keep the process from ending once the pool is stopped.
     The children stop their pools from a task of their own where tasks must stay queued (no test hook is needed).
 */
@@ -81,6 +83,51 @@ foreach int i in (1..3) {
 }
 go.dec();
 for (int i = 0; i < 6; ++i) {
+    printf(\"%s\\n\", q.get(HangTimeout));
+}
+";
+
+        const HandlerChild = "%modern
+const HangTimeout = 30s;
+# a global variable: the callbacks use it in the threads of the pools
+our Queue q();
+sub note(string what) {
+    q.push(what);
+}
+# the Program of the callbacks
+Program p(PO_NEW_STYLE);
+p.importFunction(\"note\");
+# (each kind of callback gets other arguments)
+p.parse(\"code sub get(string what, bool rv) {\"
+    \" return bool sub (auto task, auto data, auto ex) { note(what); return rv; }; }\", \"handlers\");
+hash<string, code> cb = map {$1: p.callFunction(\"get\", $1, $1 == \"handled\")},
+    (\"raised\", \"handled\", \"own\", \"pool\");
+# the handler raises an exception each time that a thread leaves the Program
+int left = 0;
+p.setThreadEntryHandler(sub () { }, sub () {
+    throw sprintf(\"LEAVE-ERROR-%d\", ++left), \"exit handler\";
+});
+# a pool whose only thread runs a task that raises an exception, for the error callback
+sub fail(string what, code callback) {
+    ThreadPool pool(1);
+    pool.setTaskErrorCallback(callback);
+    pool.submit(sub () { throw \"TASK-ERROR-\" + what, \"task\"; });
+    pool.stopWait();
+}
+fail(\"raised\", cb.raised);
+fail(\"handled\", cb.handled);
+# the callbacks of canceled tasks
+Counter go(1);
+ThreadPool tp(1);
+tp.setTaskCancelCallback(cb.pool);
+tp.submit(sub () {
+    go.waitForZero(HangTimeout);
+    delete tp;
+});
+tp.submit(sub () { }, cb.own);
+tp.submit(sub () { });
+go.dec();
+for (int i = 0; i < 5; ++i) {
     printf(\"%s\\n\", q.get(HangTimeout));
 }
 ";
@@ -159,6 +206,7 @@ printf(\"end\\n\");
     constructor() : QUnit::Test("ThreadPool task cancel callback in child processes", "1.0") {
         addTestCase("an exception of a cancel callback is reported before the next cancellation, and contained",
             \errorTest());
+        addTestCase("an exception of the thread entry handlers of a callback's Program is reported", \handlerTest());
         addTestCase("the callback is released while its Program runs", \teardownTest());
         addTestCase("a callback that refers to its stopped pool does not keep the process from ending",
             \cycleTest());
@@ -189,6 +237,15 @@ printf(\"end\\n\");
         # both exceptions are reported, each one once
         list<string> errs = (r.err =~ x/(OWN-CANCEL-CALLBACK-ERROR|POOL-CANCEL-CALLBACK-ERROR)/g) ?? ();
         assertEq(("OWN-CANCEL-CALLBACK-ERROR", "POOL-CANCEL-CALLBACK-ERROR"), errs, r.err);
+    }
+
+    handlerTest() {
+        hash<auto> r = run("handlers", HandlerChild);
+        assertEq(0, r.rc, "the child ends normally: " + r.err);
+        assertEq("raised\nhandled\nown\npool\npool\n", r.out, r.err);
+        # each exception is reported once and in this order; a handled exception of a task is not reported
+        assertEq(("TASK-ERROR-raised", "LEAVE-ERROR-1", "LEAVE-ERROR-2", "LEAVE-ERROR-3", "LEAVE-ERROR-4",
+            "LEAVE-ERROR-5"), (r.err =~ x/((?:TASK|LEAVE)-ERROR-\w+)/g) ?? (), r.err);
     }
 
     teardownTest() {

@@ -1804,6 +1804,15 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
     return initHashIntern(h, init, nullptr, xsink);
 }
 
+QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::checkInitCall(ExceptionSink* xsink) const {
+    if (!xsink) {
+        return 0;
+    }
+    // both check the stack; a hash whose members are code counts as a call for the limits of the sandbox, and not also as
+    // a container of a nested value, which could refuse what the calls after a limit are for
+    return hasCodeInit() ? check_user_call(xsink) : q_check_stack(xsink);
+}
+
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink) const {
     return initHashInternImpl<false>(h, init, overrides, xsink, {});
@@ -1817,8 +1826,7 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
-    // also counts the hash for the limits of the sandbox (see q_check_stack())
-    if (xsink && q_check_stack(xsink)) {
+    if (checkInitCall(xsink)) {
         return -1;
     }
 
@@ -2019,8 +2027,7 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
 
 int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
         bool values_prechecked) const {
-    // also counts the hash for the limits of the sandbox (see q_check_stack())
-    if (xsink && q_check_stack(xsink)) {
+    if (checkInitCall(xsink)) {
         return -1;
     }
 

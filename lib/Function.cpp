@@ -14257,6 +14257,11 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
 
     // Fall through to AST execution (bypass the tiered check)
     qore_trace_ast_tier(name);
+    // the call is a cancellation point for the limits and the interrupt of the sandbox: the IR interpreter and native
+    // code check at their entry, the AST interpreter is checked here
+    if (check_user_call(xsink)) {
+        return QoreValue();
+    }
     QoreValue val{};
     const LocalVar* instantiated_selfid = nullptr;
     if (self && signature.selfid) {
@@ -14389,7 +14394,6 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
     }
 
     QoreValue val{};  // value-initialized to NOTHING (bits=0)
-#ifdef QORE_MANAGE_STACK
     // Strategic stack-guard check at the user-code call chokepoint.  The
     // per-statement check in AbstractStatement::exec() can be too coarse for
     // recursion through deeply-layered call machinery (e.g. cross-Program or
@@ -14401,10 +14405,10 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
     // growth to a single call's setup, so deep recursion raises a catchable
     // STACK-LIMIT-EXCEEDED instead of crashing the process — without enlarging
     // the stack guard.
-    if (check_stack(xsink)) {
+    // the call is a cancellation point for the limits and the interrupt of the sandbox as well
+    if (check_user_call(xsink)) {
         return val;
     }
-#endif
     if (statements) {
         // RAII so uninstantiateSelf() runs even on C++ exception unwind through
         // statements->exec() (e.g., a JNI bridge re-throw); without this, the

@@ -282,6 +282,9 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
         }
     }
     sandbox_helper.emplace(c.sandbox);
+    if (enter) {
+        pch.noteSandboxApplied();
+    }
     caller_scope.emplace(&c.caller);
     return 0;
 }

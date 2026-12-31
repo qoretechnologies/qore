@@ -755,7 +755,9 @@ each call that the thread is in (`visit_thread_call_sandboxes()`).
 **Cost**: while no interrupt is requested of any manager, a check does not look for a sandbox at all (see "Cost of a
 check"), with one sandbox or several.  While one is requested somewhere in the process, a check of code in a sandbox
 that is not itself interrupted makes the walk over the calls of its thread in addition to the lookup of the governing
-manager.  A capture makes the walk once, and allocates only if there is an enclosing sandbox.
+manager.  Each call of user code is such a check (see "Calls after an exceeded limit" in
+[sandbox-resource-limits.md](sandbox-resource-limits.md)).  A capture makes the walk once, and allocates only if there
+is an enclosing sandbox.
 
 ### `qore_cancel_thread()` Implementation
 
@@ -900,7 +902,8 @@ The check raises what the element limits raise, with two differences:
 - it is not limited to the operators, so the exception names the operation, or `"nested value"` for `q_check_stack()`.
 
 A deferral of the cancellation suppresses it as well, and the destructor of a trusted class completes in spite of an
-interrupt, as with `qore_check_cancel()`.
+interrupt, as with `qore_check_cancel()`.  An exit block of trusted code has the time of its cleanup first (see
+`QoreSandboxInterruptCleanup`); a long operation in it ends after that.
 
 Conversions that copy a value (`copy_strip_complex_types()`, `auto_cast()` and others) use `QoreSharedCopies`: after
 100000 copied elements, a container that is in the value more than once is copied once, and the copy is shared as the
@@ -1261,7 +1264,15 @@ point at each iteration, so on a cancelled thread it raises the cancellation aga
 the cleanup (a `map` expression is not one, in any execution mode: it stops only for a limit of sandboxed code, in
 that code itself, see "Element limits").  A waiter registers itself in a
 synchronized method before it waits and the cleanup pushes only while a waiter is registered, so no
-wakeup is lost and the queue does not grow without one:
+wakeup is lost and the queue does not grow without one (see the example below).
+
+A sandbox's limit or interrupt bounds such cleanup, but does not skip it: each call of user code is a
+check point for them, and code of the host has calls of its own from the moment at which its thread
+finds the limit, before the limit is reported as well, so its cleanup methods run (see "Calls after an
+exceeded limit" in `sandbox-resource-limits.md`).  Cleanup that needs more than 1000 calls and more than
+one second can be ended by the exception.
+
+The cleanup method of such a waiter:
 
 ```qore
 synchronized leave(int token) {

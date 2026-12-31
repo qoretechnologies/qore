@@ -974,6 +974,42 @@ public:
 #define UCONV(f) (reinterpret_cast<UserConstructorVariant*>(f))
 #define UCONV_const(f) (reinterpret_cast<const UserConstructorVariant*>(f))
 
+//! The call of a destructor written in Qore that the release of an object makes
+/** With uncontrolled APIs, a sandbox has a second budget for its cleanup (qore#9788), and the destructors of objects
+    that exist when it is used up are not skipped.  The calls that are left then are shared by all of them, so the call
+    of the destructor itself is not one of these: check_user_call() grants it once a time limit of the sandbox of its
+    Program has ended and the end of its cleanup is certain, unless a memory limit is exceeded as well (see
+    check_user_call_limits_pending()).
+    What the destructor calls is counted as for any other code
+*/
+class QoreDestructorEntryHelper {
+public:
+    DLLLOCAL QoreDestructorEntryHelper();
+    DLLLOCAL ~QoreDestructorEntryHelper();
+
+    QoreDestructorEntryHelper(const QoreDestructorEntryHelper&) = delete;
+    QoreDestructorEntryHelper& operator=(const QoreDestructorEntryHelper&) = delete;
+};
+
+//! The entry into the Program of its class that the call of a destructor makes
+/** An entry into a sandboxed Program is refused when the sandbox's second budget for its cleanup is used up
+    (qore#9788), but not that of a destructor: the objects that exist then are released as well.  Its loops and waits
+    end at once
+*/
+class QoreDestructorProgramHelper {
+public:
+    //! @param pgm the Program of the class, or nullptr if the call enters none
+    DLLLOCAL explicit QoreDestructorProgramHelper(const QoreProgram* pgm);
+    DLLLOCAL ~QoreDestructorProgramHelper();
+
+    QoreDestructorProgramHelper(const QoreDestructorProgramHelper&) = delete;
+    QoreDestructorProgramHelper& operator=(const QoreDestructorProgramHelper&) = delete;
+
+private:
+    //! true if the thread has the mark of this call
+    bool marked = false;
+};
+
 class UserDestructorVariant : public DestructorMethodVariant, public UserVariantBase {
 protected:
 public:
@@ -1017,6 +1053,7 @@ public:
         assert(!signature.getReturnTypeInfo() || signature.getReturnTypeInfo() == nothingTypeInfo);
         // an object that the code releases is deleted before the code goes on (qore#10306)
         RObject::DestructorCodeHelper dch;
+        QoreDestructorEntryHelper entry;
         eval("destructor", 0, self, xsink, getClassPriv()).discard(xsink);
     }
 };

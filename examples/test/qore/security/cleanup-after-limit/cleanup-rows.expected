@@ -43,6 +43,23 @@ memory: on_error, exception, lock free: SANDBOX-MEMORY-LIMIT; cleaned, lock free
 memory: on_error, exception, lock held: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
 memory: destructor, exception, lock free: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
 memory: destructor, exception, lock held: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+wall: many calls in the cleanup, on_exit: SANDBOX-TIMEOUT; all calls, lock free; in time
+wall: many calls in the cleanup, destructor: SANDBOX-TIMEOUT; all calls, lock free; in time
+cpu: many calls in the cleanup, on_exit: SANDBOX-TIMEOUT; all calls, lock free; in time
+cpu: many calls in the cleanup, destructor: SANDBOX-TIMEOUT; all calls, lock free; in time
+memory: many calls in the cleanup, on_exit: SANDBOX-MEMORY-LIMIT; all calls, lock free; in time
+memory: many calls in the cleanup, destructor: SANDBOX-MEMORY-LIMIT; all calls, lock free; in time
+interrupt: many calls in the cleanup, on_exit: PROGRAM-INTERRUPTED; all calls, lock free; in time
+interrupt: many calls in the cleanup, destructor: PROGRAM-INTERRUPTED; all calls, lock free; in time
+wall: calls after a cleanup that was left normally: SANDBOX-TIMEOUT; cleaned, lock free; in time
+interrupt: calls after a cleanup that was left normally: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+wall: calls of the sandbox's code in the cleanup: SANDBOX-TIMEOUT; SANDBOX-TIMEOUT all calls, lock free; at most 1000; in time
+memory: calls of the sandbox's code in the cleanup: SANDBOX-MEMORY-LIMIT; SANDBOX-MEMORY-LIMIT all calls, lock free; at most 1000; in time
+interrupt: calls of the sandbox's code in the cleanup: PROGRAM-INTERRUPTED; PROGRAM-INTERRUPTED all calls, lock free; at most 1000; in time
+wall: calls of an outer cleanup after the time: SANDBOX-TIMEOUT; 200 calls begun, lock free; in time
+interrupt: calls of an outer cleanup after the time: PROGRAM-INTERRUPTED; 200 calls begun, lock free; in time
+memory: another thread of the call ends while the cleanup goes on: returned; SANDBOX-MEMORY-LIMIT ended, lock free; in time
+memory: a thread of the outer call ends while the cleanup of the inner one goes on: returned; SANDBOX-MEMORY-LIMIT ended, lock free; in time
 wall first, the other limit in the cleanup: SANDBOX-TIMEOUT, wall_time_limit; begun, lock free; in time
 cpu first, the other limit in the cleanup: SANDBOX-TIMEOUT, cpu_time_limit; begun, lock free; in time
 two cleanups share the time: SANDBOX-TIMEOUT; first second, lock free; in time

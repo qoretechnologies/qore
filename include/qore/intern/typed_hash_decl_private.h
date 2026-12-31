@@ -1673,6 +1673,12 @@ protected:
     */
     template <typename Init>
     DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, Init init) const;
+    //! the check before the members are initialized: member initializers that are code count as a call of user code
+    /** @see check_user_call()
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int checkInitCall(ExceptionSink* xsink) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
     //! implements initMembersInPlace()

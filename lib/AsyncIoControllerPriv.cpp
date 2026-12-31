@@ -5467,6 +5467,11 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
         if (async_item.sandbox_ctx && (async_item.sandbox_ctx->manager || async_item.sandbox_ctx->policy_manager
                 || async_item.sandbox_ctx->isolation)) {
             sandbox_guard.emplace(*async_item.sandbox_ctx);
+            // the code that submitted the operation pays for its steps after a limit or an interrupt; the end of the
+            // operation is cleanup of the code that the operation belongs to, which has calls of its own for it
+            if (pgm_guard && async_item.type != DT_ABORT && async_item.type != DT_ON_COMPLETE) {
+                pgm_guard->noteSandboxApplied();
+            }
         }
         // the item runs for code that is sandboxed or acts for sandboxed code also where its context has no sandbox
         // to apply (module code acting for sandboxed code): its exceptions are raised for that code (qore#7286)
@@ -15350,8 +15355,19 @@ void AsyncIoControllerPriv::cancelHandedBack(PollInfo& pinfo, bool inline_on_com
         QoreModuleCleanupDelegateHelper cleanup_delegate(async_io_module_cleanup_delegate(sandbox_ctx));
         // the work of an operation that the cleanup canceled cannot start new asynchronous work (qore#7027)
         ModuleCleanupAsyncCallbackHelper cleanup_callback(async_io_module_cleanup_canceled(sandbox_ctx));
+        ExceptionSink pgm_guard_xsink;
+        std::unique_ptr<ProgramThreadCountContextHelper> pgm_guard;
         std::unique_ptr<QoreSandboxContextHelper> sandbox_guard;
         if (sandbox_ctx && (sandbox_ctx->manager || sandbox_ctx->policy_manager || sandbox_ctx->isolation)) {
+            // the Program of the operation is entered before the sandbox is applied, as on a worker: its abort() and
+            // onComplete() are the cleanup of its owner, which has calls of its own for them after a limit, unless
+            // sandboxed code that is over its limit makes this call: then it pays for them
+            if (pinfo.spop_obj) {
+                pgm_guard.reset(new ProgramThreadCountContextHelper);
+                pgm_guard->set(&pgm_guard_xsink, pinfo.spop_obj->getProgram(), true);
+                // after a failure each method enters the Program itself, and the failure there is its exception
+                pgm_guard_xsink.clear();
+            }
             sandbox_guard.reset(new QoreSandboxContextHelper(*sandbox_ctx));
         }
         // and for the application of the operation: what it submits belongs to that application (qore#7010)

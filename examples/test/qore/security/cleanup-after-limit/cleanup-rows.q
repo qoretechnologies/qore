@@ -30,6 +30,11 @@ class InDestructor {
     destructor() { usleep(1ms); c(); }
 }
 sub in_destructor(code c) { InDestructor o(c); while (True) {} }
+# calls without a loop that would take years
+sub branch(int n, Counter made) {
+    made.inc();
+    if (n) { branch(n - 1, made); branch(n - 1, made); }
+}
 # the destructor of the builtin class calls cleanup() in the Program of the class
 class Resource inherits AbstractThreadResource {
     private { code c; }
@@ -84,6 +89,24 @@ string first = first_sandbox();
 sub spin(int ms) {
     date end = now_us() + milliseconds(ms);
     while (now_us() < end) {}
+}
+
+#! a call of user code
+int sub step(int i) {
+    return i + 1;
+}
+
+#! makes n calls, one in the other: calls are check points of their own, and no loop or wait is reached
+int sub steps(int n) {
+    return n ? steps(n - 1) + 1 : 0;
+}
+
+#! calls that would take years
+sub branch(int n) {
+    if (n) {
+        branch(n - 1);
+        branch(n - 1);
+    }
 }
 
 class Row {
@@ -165,6 +188,16 @@ class Row {
         while (True) {}
     }
 
+    #! allocates until the sandbox uses the given number of bytes
+    /** The number includes up to 256 KB that the thread has reserved and gives back at its next check: a target must be
+        further above the limit that it exceeds
+    */
+    fill(int bytes) {
+        while (sm.getMemoryUsage() < bytes) {
+            data += strmul("x", 10000);
+        }
+    }
+
     #! frees the memory
     free() {
         data = ();
@@ -180,6 +213,16 @@ class Row {
         g.enter(); g.exit();
         q.push(1);
         note("cleaned");
+    }
+
+    #! makes calls for two seconds: longer than calls go on outside of a cleanup, and more of them
+    calls() {
+        int n = 0;
+        date end = now_us() + 2s;
+        while (now_us() < end || n < 5000) {
+            n = step(n);
+        }
+        note(n >= 5000 ? "all calls" : sprintf("%d calls", n));
     }
 
     note(string text) {
@@ -540,6 +583,135 @@ foreach string kind in ("wall", "cpu", "memory") {
         add_ends(kind);
     }
 }
+
+# the calls of a cleanup are granted while it has time, like its loops and waits
+sub add_calls(string kind, string form, code c) {
+    add(kind + ": many calls in the cleanup, " + form, string sub (Row r) {
+        r.setLimit(kind);
+        code call = sub () { c(r, kind); };
+        string err = kind == "interrupt" ? interrupt(r, call) : r.call(call);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(2000, CleanupTime + 4000));
+    });
+}
+sub calls_on_exit(Row r, string kind) {
+    on_exit r.calls();
+    r.exceed(kind);
+}
+sub calls_destructor(Row r, string kind) {
+    Holder h(sub () { r.calls(); });
+    r.exceed(kind);
+}
+foreach string kind in ("wall", "cpu", "memory", "interrupt") {
+    add_calls(kind, "on_exit", \calls_on_exit());
+    add_calls(kind, "destructor", \calls_destructor());
+}
+
+# the limit is found in the cleanup first, and stays pending: the calls after it end as if there had been no cleanup
+sub add_calls_after(string kind) {
+    add(kind + ": calls after a cleanup that was left normally", string sub (Row r) {
+        r.setLimit(kind);
+        code call = sub () {
+            on_exit_normal(r, kind);
+            branch(60);
+            r.note("NO END");
+        };
+        string err = kind == "interrupt" ? interrupt(r, call) : r.call(call);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(Limit, 4000));
+    });
+}
+map add_calls_after($1), ("wall", "interrupt");
+
+# code of the sandbox gets the calls that it has outside of a cleanup, and the cleanup goes on after it
+sub add_sandbox_calls(string kind) {
+    add(kind + ": calls of the sandbox's code in the cleanup", string sub (Row r) {
+        r.setLimit(kind);
+        Counter made();
+        code call = sub () {
+            on_exit {
+                # calls of the cleanup itself take nothing from those of the sandbox's code
+                map step($1), xrange(1100);
+                try {
+                    r.getProgram().callFunction("branch", 60, made);
+                } catch (hash<ExceptionInfo> ex) {
+                    r.note(ex.err);
+                }
+                r.calls();
+            }
+            r.exceed(kind);
+        };
+        string err = kind == "interrupt" ? interrupt(r, call) : r.call(call);
+        int n = made.getCount();
+        return sprintf("%s; %s; %s; %s", err, r.left(), n >= 100 && n <= 1000 ? "at most 1000" : sprintf("%d calls", n),
+            r.took(2000, CleanupTime + 4000));
+    });
+}
+map add_sandbox_calls($1), ("wall", "memory", "interrupt");
+
+# after the time, a cleanup further out has the calls of the code of the host
+sub add_outer_calls(string kind) {
+    add(kind + ": calls of an outer cleanup after the time", string sub (Row r) {
+        r.setLimit(kind);
+        code call = sub () {
+            on_exit { r.note("begun"); branch(60); r.note("NO END"); }
+            on_exit r.note(sprintf("%d calls", steps(200)));
+            on_exit while (True) {}
+            r.exceed(kind);
+        };
+        string err = kind == "interrupt" ? interrupt(r, call) : r.call(call);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 4000));
+    });
+}
+map add_outer_calls($1), ("wall", "interrupt");
+
+# the limit is found in the cleanup first, which goes on; the other threads of the call end meanwhile
+sub add_other_thread(string name, int limit, code c) {
+    add("memory: " + name, string sub (Row r) {
+        r.getManager().setMemoryLimit(limit);
+        string err = r.call(sub () {
+            Counter ready(1);
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                try {
+                    ready.dec();
+                    while (True) {}
+                } catch (hash<ExceptionInfo> ex) {
+                    r.note(ex.err);
+                }
+            }();
+            ready.waitForZero();
+            c(r, ended);
+        });
+        return sprintf("%s; %s; %s", err, r.left(), r.took(0, 15000));
+    });
+}
+sub wait_other(Row r, Counter ended) {
+    r.note(ended.waitForZero(20s) ? "STILL RUNNING" : "ended");
+}
+sub exceed_in_cleanup(Row r, Counter ended) {
+    int i = 1;
+    on_exit { r.fill(4900000); wait_other(r, ended); }
+    ++i;
+}
+# the inner limit first, then in the same cleanup the outer one, which is the thread's
+sub exceed_two_in_cleanup(Row r, Counter ended) {
+    Row inner("inner", string sub (Row i) { return ""; });
+    inner.setLimit("memory");
+    inner.getProgram().callFunction("call", sub () {
+        int i = 1;
+        on_exit {
+            r.fill(4500000);
+            usleep(1ms);
+            r.fill(5000000);
+            wait_other(r, ended);
+        }
+        ++i;
+    });
+}
+add_other_thread("another thread of the call ends while the cleanup goes on", 4 * 1024 * 1024,
+    \exceed_in_cleanup());
+add_other_thread("a thread of the outer call ends while the cleanup of the inner one goes on", 4600000,
+    \exceed_two_in_cleanup());
 
 # the limit that ended the call is the one that is reported, also when the sandbox's other limit (in milliseconds) and
 # the time of the cleanups end after it, in the cleanup

@@ -1,0 +1,354 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The calls that compiled (qcc) code makes in a sandbox call are cancellation points for the limits and the interrupt of
+# the sandbox, and its exit handlers run also when no more calls can be made; see SandboxCallLimits.qc for the
+# other execution modes.  The compiled code is code of the host here: sandboxed code never runs as compiled code
+# (sandbox-aot-tenant.qtest)
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires Util
+%requires FsUtil
+%exec-class SandboxCallLimitsAotTest
+
+class SandboxCallLimitsAotTest inherits QUnit::Test {
+    private {
+        *string qcc_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-call-limits-aot-");
+        #! the compiled module
+        string qmod;
+    }
+
+    const Guard = 60s;
+    const WallMs = 50;
+
+    #! 2^N calls of compiled code: many times longer than the limit
+    const Depth = 32;
+
+    const ModuleName = "CallLimitsAotProbe";
+
+    const ModuleSource = "%modern
+module CallLimitsAotProbe {
+    version = \"1.0\";
+    desc = \"call limits probe\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace CallLimitsAotProbe {
+    public int sub func(int n) {
+        return n ? func(n - 1) + func(n - 1) : 0;
+    }
+
+    public class Calls {
+        int method(int n) {
+            return n ? method(n - 1) + method(n - 1) : 0;
+        }
+
+        static int smethod(int n) {
+            return n ? Calls::smethod(n - 1) + Calls::smethod(n - 1) : 0;
+        }
+    }
+
+    public int sub method(int n) {
+        Calls c();
+        return c.method(n);
+    }
+
+    public int sub smethod(int n) {
+        return Calls::smethod(n);
+    }
+
+    public int sub closure(int n) {
+        code<int (int)> c;
+        c = int sub (int i) { return i ? c(i - 1) + c(i - 1) : 0; };
+        return c(n);
+    }
+
+    public int sub handler(int n) {
+        on_exit {
+            if (n) {
+                handler(n - 1);
+            }
+        }
+        return n ? handler(n - 1) : 0;
+    }
+
+    public class Made {
+        constructor(int n) {
+            if (n) {
+                Made a(n - 1);
+                Made b(n - 1);
+            }
+        }
+    }
+
+    public int sub made(int n) {
+        Made m(n);
+        return 0;
+    }
+
+    public int sub caught(int n) {
+        try {
+            throw \"X\";
+        } catch () {
+            if (n) {
+                return caught(n - 1) + caught(n - 1);
+            }
+        }
+        return 0;
+    }
+
+    #! makes its calls while the memory limit is exceeded, if there is one
+    public int sub memory(int n) {
+        list<string> l();
+        try {
+            for (int i = 0; i < 1000000; ++i) {
+                l += \"x\" + i;
+            }
+        } catch () {
+        }
+        return func(n);
+    }
+
+    public class State {
+        public {
+            RWLock rw();
+            int left = 0;
+            int calls = 0;
+        }
+    }
+
+    sub count(State s) {
+        ++s.calls;
+    }
+
+    #! each block releases its lock and then makes calls until the rest is used up
+    public int sub cleanup(int n, State s) {
+        s.rw.readLock();
+        ++s.left;
+        on_exit {
+            s.rw.readUnlock();
+            --s.left;
+            count(s);
+            count(s);
+            count(s);
+            count(s);
+            count(s);
+        }
+        if (n) {
+            return cleanup(n - 1, s);
+        }
+        while (True) {
+        }
+        return 0;
+    }
+
+    sub spend(State s, int n) {
+        count(s);
+        # as many calls, only a few levels deep: a debug build needs too much of a stack of 8 MB for 1000 levels
+        if (n) {
+            int half = (n - 1) / 2;
+            spend(s, half);
+            if (n - 1 - half) {
+                spend(s, n - 2 - half);
+            }
+        }
+    }
+
+    #! goes on without calls once the rest is used up; large enough for parts of it to be outlined
+    public int sub outlined(int n, State s) {
+        try {
+            while (True) {
+            }
+        } catch () {
+        }
+        # until the time for the calls of trusted code ends, and then the calls for its cleanup
+        try {
+            func(60);
+        } catch () {
+        }
+        try {
+            spend(s, 2000);
+        } catch () {
+        }
+        s.calls = 0;
+        if (n > 0) {
+            s.calls += n * 2;
+            s.left += s.calls % 3;
+            s.calls -= n * 2;
+        }
+        if (n > 1) {
+            s.calls += n * 3;
+            s.left += s.calls % 4;
+            s.calls -= n * 3;
+        }
+        if (n > 2) {
+            s.calls += n * 4;
+            s.left += s.calls % 5;
+            s.calls -= n * 4;
+        }
+        if (n > 3) {
+            s.calls += n * 5;
+            s.left += s.calls % 6;
+            s.calls -= n * 5;
+        }
+        if (n > 4) {
+            s.calls += n * 6;
+            s.left += s.calls % 7;
+            s.calls -= n * 6;
+        }
+        if (n > 5) {
+            s.calls += n * 7;
+            s.left += s.calls % 8;
+            s.calls -= n * 7;
+        }
+        if (n > 6) {
+            s.calls += n * 8;
+            s.left += s.calls % 9;
+            s.calls -= n * 8;
+        }
+        if (n > 7) {
+            s.calls += n * 9;
+            s.left += s.calls % 10;
+            s.calls -= n * 9;
+        }
+        if (n > 8) {
+            s.calls += n * 10;
+            s.left += s.calls % 11;
+            s.calls -= n * 10;
+        }
+        if (n > 9) {
+            s.calls += n * 11;
+            s.left += s.calls % 12;
+            s.calls -= n * 11;
+        }
+        if (n > 10) {
+            s.calls += n * 12;
+            s.left += s.calls % 13;
+            s.calls -= n * 12;
+        }
+        if (n > 11) {
+            s.calls += n * 13;
+            s.left += s.calls % 14;
+            s.calls -= n * 13;
+        }
+        return n;
+    }
+}
+";
+
+    #! outlines parts of nearly each body to functions of their own
+    const OutlineEnv = "QORE_AOT_OUTLINE_FN_MIN_INSTS=10 QORE_AOT_OUTLINE_FN_MIN_BLOCKS=3 "
+        "QORE_AOT_OUTLINE_FN_TARGET_INSTS=16";
+
+    constructor() : QUnit::Test("sandbox call limits in compiled code", "1.0", \ARGV) {
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        qcc_bin = TestInterpreter::qcc_compiler();
+        map addTestCase("compiled code: " + $1, \formTest(), $1), ("func", "method", "smethod", "closure", "handler",
+            "made", "caught");
+        addTestCase("compiled code: memory limit", \memoryTest());
+        addTestCase("compiled code: each exit handler runs", \cleanupTest());
+        addTestCase("compiled code: outlined parts are no calls", \outlinedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!qcc_bin) {
+            return;
+        }
+        string src = tmp.path + DirSep + ModuleName + ".qm";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ModuleSource);
+        f.close();
+        on_exit unlink(src);
+        qmod = tmp.path + DirSep + ModuleName + ".qmod";
+        string compile_out = backquote(sprintf("%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s --module "
+            "-o %s %s 2>&1", OutlineEnv, libqore_dir, libqore_dir, libqore_dir, qcc_bin, qmod, src));
+        if (!is_file(qmod)) {
+            throw "COMPILE-ERROR", compile_out;
+        }
+        # trusted code loads the compiled module by path
+        load_module(qmod);
+    }
+
+    private checkCompiler() {
+        if (!qcc_bin) {
+            testSkip(sprintf("the in-tree qcc executable is not available in %y; set QCC to test compiled code",
+                libqore_dir));
+        }
+    }
+
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%requires " + ModuleName + "
+int sub t(string form, int n) { return call_function(\"CallLimitsAotProbe::\" + form, n); }
+int sub o(int n, object s) { return CallLimitsAotProbe::outlined(n, s); }
+int sub c(int n, object s) { return CallLimitsAotProbe::cleanup(n, s); }", "tenant");
+        return p;
+    }
+
+    formTest(string form) {
+        checkCompiler();
+        SandboxManager sm();
+        sm.setWallTimeLimit(WallMs);
+        Program p = tenant(sm);
+        assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("t", form, Depth), "time limit");
+        assertEq(0, p.callFunction("t", form, 3), "the next call");
+
+        sm.setWallTimeLimit(0);
+        Counter running(1);
+        background sub () {
+            running.waitForZero(Guard);
+            usleep(20ms);
+            sm.requestInterrupt();
+        }();
+        running.dec();
+        assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("t", form, Depth), "interrupt");
+        sm.clearInterrupt();
+        assertEq(0, p.callFunction("t", form, 3), "after the interrupt");
+    }
+
+    memoryTest() {
+        checkCompiler();
+        SandboxManager sm();
+        sm.setMemoryLimit(16 * 1024 * 1024);
+        Program p = tenant(sm);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("t", "memory", Depth));
+        sm.setMemoryLimit(0);
+        assertEq(0, p.callFunction("t", "memory", 3), "the next call");
+    }
+
+    cleanupTest() {
+        checkCompiler();
+        SandboxManager sm();
+        sm.setWallTimeLimit(WallMs);
+        Program p = tenant(sm);
+        object s = create_object("CallLimitsAotProbe::State");
+        assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("c", 600, s));
+        assertEq(0, s.left);
+        assertEq(0, s.rw.numReaders());
+        # trusted code loaded the module, so its cleanup is not limited to the 1000 calls of sandboxed code
+        assertGt(1000, s.calls);
+    }
+
+    outlinedTest() {
+        checkCompiler();
+        SandboxManager sm();
+        sm.setWallTimeLimit(WallMs);
+        Program p = tenant(sm);
+        object s = create_object("CallLimitsAotProbe::State");
+        # the call ends by itself: nothing in it is a cancellation point once the rest is used up
+        assertEq(20, p.callFunction("o", 20, s));
+        assertGt(0, s.left, "each part ran");
+    }
+}
