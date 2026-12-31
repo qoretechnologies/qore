@@ -2128,31 +2128,44 @@ bool QoreSandboxBudgetStack::hasEndingCleanupFor(const QoreSandboxManager* own,
         const QoreSandboxManager* creator) const {
     for (const Frame& frame : frames) {
         const QoreSandboxCallBudget* b = frame.budget;
-        if (b->isCleanup() && !b->lost_kinds && !b->isOver()
-                && (b->limits.wall_time_ms > 0 || b->limits.cpu_time_ms > 0)
-                && (qore_sandbox_budget_of(b->manager, own) || qore_sandbox_budget_of(b->manager, creator))) {
+        if (isEndingCleanup(b) && (qore_sandbox_budget_of(b->manager, own)
+                || qore_sandbox_budget_of(b->manager, creator))) {
             return true;
         }
     }
     return false;
 }
 
+bool QoreSandboxBudgetStack::isEndingCleanup(const QoreSandboxCallBudget* b) {
+    return b->isCleanup() && !b->lost_kinds && !b->isOver()
+        && (b->limits.wall_time_ms > 0 || b->limits.cpu_time_ms > 0);
+}
+
+bool QoreSandboxBudgetStack::cleanupEnds(const QoreSandboxCallBudget* b1) const {
+    const QoreSandboxCallBudget* b2 = b1->getCleanupBudget();
+    return b2 && (b2->isOver() || (isEndingCleanup(b2) && hasBudgetOnFrames(b2)));
+}
+
 bool QoreSandboxBudgetStack::hasEndingCleanupForAll(const QoreSandboxManager* own,
         const QoreSandboxManager* creator, const QoreProgramDeletionBudgetScope* del_scope) const {
-    bool rv = false;
-    const QoreSandboxManager* mgrs[2] = {own, creator};
-    for (const QoreSandboxManager* sm : mgrs) {
-        if (!sm) {
-            continue;
-        }
-        // first: a thread that the cleanup started has this budget, but not the one that ended before
-        if (hasEndingCleanupFor(sm, nullptr)) {
-            rv = true;
-        } else if (findExpiredFor(sm, nullptr, del_scope)) {
+    // a thread that the cleanup started has this budget, but not the one that ended before
+    if (!hasEndingCleanupFor(own, creator)) {
+        return false;
+    }
+    // each budget that has expired, also those of the members of a combined sandbox: each member has its own
+    for (const Frame& frame : frames) {
+        if (isExpiredFor(frame.budget, own, creator) && !cleanupEnds(frame.budget)) {
             return false;
         }
     }
-    return rv;
+    for (const QoreProgramDeletionBudgetScope* s = del_scope; s; s = s->getPrev()) {
+        for (const QoreSandboxCallBudget* b : s->getBudgets()) {
+            if (isExpiredFor(b, own, creator) && !cleanupEnds(b)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 QoreSandboxBudgetStack::CleanupAttach QoreSandboxBudgetStack::attachCleanup(int tid, QoreSandboxCallBudget* b1,

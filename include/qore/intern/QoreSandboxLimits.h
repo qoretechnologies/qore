@@ -766,9 +766,10 @@ public:
     */
     DLLLOCAL bool hasEndingCleanupFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const;
 
-    //! Returns true if each of \a own and \a creator whose budget has expired has such a budget, and one of them has it
+    //! Returns true if \a own or \a creator has such a budget, and the cleanup after each of their expired budgets ends
     /** One alone is not enough: the budget of the other sandbox can be much longer, and code whose own time has ended
-        could create objects until then
+        could create objects until then.  A combined sandbox has a budget for each of its members, and a sandbox can
+        have several that have expired (see attachCleanupOrCheckRefuse())
     */
     DLLLOCAL bool hasEndingCleanupForAll(const QoreSandboxManager* own, const QoreSandboxManager* creator,
             const QoreProgramDeletionBudgetScope* del_scope) const;
@@ -1131,6 +1132,12 @@ private:
     //! Returns true if \a b is an expired or used-up budget of \a own or \a creator that is not one for the cleanup
     DLLLOCAL static bool isExpiredFor(const QoreSandboxCallBudget* b, const QoreSandboxManager* own,
             const QoreSandboxManager* creator);
+
+    //! Returns true if \a b is a budget for the cleanup that runs and is certain to end (see hasEndingCleanupFor())
+    DLLLOCAL static bool isEndingCleanup(const QoreSandboxCallBudget* b);
+
+    //! Returns true if the budget for the cleanup after \a b1, which has expired, is over or ends by itself here
+    DLLLOCAL bool cleanupEnds(const QoreSandboxCallBudget* b1) const;
 
     //! The results of attachCleanup()
     enum class CleanupAttach { Done, Refused, Lost };
