@@ -390,6 +390,14 @@ module of the qoretechnologies repositories uses it or the functions that take i
 `q_get_format_bounds()` and the bounded `sprintf()` functions).  A module that uses them and was built with earlier 2.4
 headers must be rebuilt together with the library.
 
+`QoreFile::hasAcl()` adds an exported nonvirtual member function under API 2.4 (#10326).
+
+The functions of `AbstractSmartLock` and `RWLock` that take the internal mutex (`get_tid()`, `cond_count()`, the lock
+owner queries and the destructor of `AbstractSmartLock`) are exported instead of inline under API 2.4 (#9941).  The
+layout and the virtual functions are unchanged.  A module built with the earlier headers keeps its own copies of the
+previous code and works as before; it uses a lock that a thread of the parent held at a `fork()` in the child only
+after it is rebuilt.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
