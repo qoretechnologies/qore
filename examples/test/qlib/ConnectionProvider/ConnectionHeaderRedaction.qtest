@@ -2021,6 +2021,17 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         checkHeaders(rc_mixed, {"X-A": "<redacted>", "X-B": "<redacted>", "X-C": "<redacted>", "X-Z": "visible"},
             "mixed encodings");
 
+        # nested too deeply for a comparison with the options that were redacted last: only this header is redacted,
+        # also when the same options are redacted again
+        RestConnection rc_deep("hidden-deep", "test", baseRestUrl(), {}, {
+            "token": l,
+            "headers": {
+                "X-A": nestedHash(40000, l),
+                "X-Z": "visible",
+            },
+        });
+        checkHeaders(rc_deep, {"X-A": "<redacted>", "X-Z": "visible"}, "nested deeply");
+
         # a header name that holds a secret, or that is not plain text: the option is redacted as a whole
         CustomSecretRestConnection rc_name("hidden-name", "test", baseRestUrl(), {}, {
             "threshold_secret": a,

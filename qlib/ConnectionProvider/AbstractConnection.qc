@@ -1348,7 +1348,9 @@ conn.checkSandboxAccess(True);
                     "ctx": redaction_cache.ctx,
                     "sources": sources,
                     # the redaction of the same header options with the same forms gives the same result
-                    "out": redaction_cache.hdr_in === hdr_in ? redaction_cache.hdr_out : NOTHING,
+                    "out": AbstractConnection::sameHeaderOptions(redaction_cache.hdr_in, hdr_in)
+                        ? redaction_cache.hdr_out
+                        : NOTHING,
                 };
             }
         }
@@ -1367,6 +1369,24 @@ conn.checkSandboxAccess(True);
         AutoLock al(redaction_cache_lock);
         redaction_cache = {"sources": sources, "ctx": ctx};
         return {"ctx": ctx, "sources": sources};
+    }
+
+    #! Returns True if two values of the header options are the same, with the same types
+    /** Values that are nested too deeply to be compared with the stack of the thread are taken as different: the header
+        options are then redacted again, and do not count as options whose check fails
+
+        @param kept the header options that were redacted last, if any
+        @param hdr_in the header options to redact
+    */
+    private:internal static bool sameHeaderOptions(*hash<auto> kept, hash<auto> hdr_in) {
+        try {
+            return kept === hdr_in;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                rethrow;
+            }
+        }
+        return False;
     }
 
     #! Keeps the header options redacted with the forms of the sensitive values (see getHeaderRedactionContext())
