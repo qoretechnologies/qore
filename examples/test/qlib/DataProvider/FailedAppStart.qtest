@@ -67,9 +67,16 @@ class FailedAppStartTest inherits QUnit::Test {
         addTestCase("an action that runs while the app is removed", \runningTest());
         addTestCase("lazy actions that run while the app is removed", \runningLazyTest());
         addTestCase("callbacks that ran do not run again", \callbacksTest());
+        addTestCase("the module registers an action again whose callbacks ran", \callbacksAgainTest());
+        addTestCase("an action of two modules stays if the load of one of them fails", \twoModulesTest(), True);
+        addTestCase("an action that two modules registered directly stays if the load of one of them fails",
+            \twoModulesTest(), False);
+        addTestCase("an action of two modules goes if the load of both fails", \twoFailedModulesTest());
+        addTestCase("a start that fails before it registers the app", \failedBeforeTest());
         addTestCase("the modules of the app stay its owners", \ownerTest());
         addTestCase("sandboxed code between the starts", \sandboxTest());
         addTestCase("a module that refuses the app itself keeps its other apps usable", \claimTest());
+        addTestCase("a module that names no actions of its own", \noActionsTest());
         addTestCase("the claim ends with the next start", \claimEndTest());
         addTestCase("the claim ends with a pending registration of other code", \claimOtherPendingTest());
         addTestCase("what the catalog knows of the app stays refused", \claimedAppTest());
@@ -401,6 +408,135 @@ class FailedAppStartTest inherits QUnit::Test {
         assertThrows("ACTION-ERROR", "already registered", \DataProviderActionCatalog::registerAction(), action);
     }
 
+    callbacksAgainTest() {
+        # the output type is resolved, the options are, or both
+        foreach list<bool> resolved in (((True, False), (False, True), (True, True))) {
+            string label = sprintf("%y", resolved);
+            string app = newApp();
+            hash<DataProviderActionInfo> action = getAction(app, "other");
+            action.get_output_type = AbstractDataProviderType sub () {
+                count(app, "output");
+                return new HashDataType("result");
+            };
+            action.get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+                count(app, "options");
+                info.options.opt = <ActionOptionInfo>{
+                    "display_name": "Option",
+                    "short_desc": "Option",
+                    "desc": "Option",
+                    "type": AbstractDataProviderType::get(StringType),
+                };
+            };
+            if (!resolved[0]) {
+                remove action.get_output_type;
+            }
+            if (!resolved[1]) {
+                remove action.get_dynamic_options;
+            }
+            code own = sub () { DataProviderActionCatalog::registerAction(action); };
+            failStart(app, sub () {
+                loadOther(app, own);
+                checkCompleted(app, resolved, "before the failure: " + label);
+            });
+            startApp(app);
+            checkCompleted(app, resolved, "after the next start: " + label);
+            # the same registration once more, by the code of the module, and by that of another one
+            own();
+            loadOther(app, own);
+            checkCompleted(app, resolved, "registered again: " + label);
+        }
+    }
+
+    #! checks that an action has what its callbacks built, and that each of them ran once
+    private checkCompleted(string app, list<bool> resolved, string label) {
+        # the options are built for a reader that asks for them
+        DataProviderActionCatalog::checkAppActionOptions(app, "other");
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppAction(app, "other");
+        assertEq(resolved[0] ? "result" : NOTHING, action.output_type ? action.output_type.getName() : NOTHING, label);
+        assertEq(resolved[1] ? ("opt",) : NOTHING, action.options ? keys action.options : NOTHING, label);
+        assertEq((int(resolved[0]), int(resolved[1])), (getRuns(app, "output"), getRuns(app, "options")), label);
+    }
+
+    twoModulesTest(bool deferred) {
+        string app = newApp();
+        startApp(app);
+        string second;
+        string first = makeModule(sub () {
+            if (deferred) {
+                pending(app, "other");
+                DataProviderActionCatalog::getAppAction(app, "other");
+            } else {
+                regAction(app, "other");
+            }
+            second = loadOther(app, sub () { regAction(app, "other"); });
+            removeFailed(app, Own);
+            throw "INIT-FAILED", "after the failed start";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app), "it waits for the other module");
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+        assertEq(("other",), contributions(second, app));
+        assertEq((), contributions(first, app), "it does not belong to the module whose load failed");
+        assertEq((), failures(app));
+
+        # both modules own it after another failed start
+        string app2 = newApp();
+        startApp(app2);
+        list<string> mods = map loadOther(app2, sub () { regAction(app2, "other"); }), xrange(2);
+        removeFailed(app2, Own);
+        startApp(app2);
+        assertEq((("other",), ("other",)), (map contributions($1, app2), mods));
+    }
+
+    twoFailedModulesTest() {
+        string app = newApp();
+        startApp(app);
+        string outer = makeModule(sub () {
+            pending(app, "other");
+            DataProviderActionCatalog::getAppAction(app, "other");
+            string inner = makeModule(sub () {
+                regAction(app, "other");
+                removeFailed(app, Own);
+                throw "INIT-FAILED", "after the failed start";
+            });
+            assertEq("INIT-FAILED", loadModule(inner));
+            assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app), "premise: it waits for the outer module");
+            throw "INIT-FAILED", "after the load of the other module failed";
+        });
+        assertEq("INIT-FAILED", loadModule(outer));
+        assertFalse(DataProviderActionCatalog::hasOpenRegistrations(app));
+        startApp(app);
+        assertEq(Own, actionsOf(app));
+    }
+
+    failedBeforeTest() {
+        string app = newApp();
+        int starts = 0;
+        loadOther(app, sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                ++starts;
+                assertNothing(removeFailed(app, Own));
+                throw "START-FAILED", "before the app is registered";
+            });
+        });
+        loadOther(app, sub () { pending(app, "other"); });
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertEq(1, starts);
+        assertEq(0, getRuns(app, "other"));
+        assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app));
+        startApp(app);
+        assertEq(("other",) + Own, actionsOf(app));
+        assertEq(1, getRuns(app, "other"));
+    }
+
+    #! returns the names of the actions of an app that belong to a module, sorted
+    private list<string> contributions(string mod, string app) {
+        return sort(map $1.action,
+            (select DataProviderActionCatalog::getPresentationContributionsForModule(mod),
+                $1.app.name == app)[0].actions ?? ());
+    }
+
     ownerTest() {
         foreach bool registered in ((False, True)) {
             string app = newApp();
@@ -476,6 +612,23 @@ class FailedAppStartTest inherits QUnit::Test {
         string mod = loadWithApp(app, NOTHING, sub () { regApp(uncontrolled, {"external_io": True}); });
         removeFailed(app, Own, True);
         assertEq(Denied, moduleAccess(mod));
+    }
+
+    noActionsTest() {
+        # the caller names no actions, with and without an app that the start registered
+        foreach *hash<auto> attributes in ((NOTHING, {})) {
+            foreach bool claim in ((True, False)) {
+                string label = sprintf("registered: %y, claim: %y", attributes, claim);
+                string app = newApp();
+                string mod = loadWithApp(app, attributes);
+                loadOther(app, sub () { pending(app, "other"); });
+                removeFailed(app, NOTHING, claim);
+                assertEq(claim || exists attributes ? NOTHING : Denied, moduleAccess(mod), label);
+                assertTrue(DataProviderActionCatalog::hasOpenRegistrations(app), label);
+                startApp(app);
+                assertEq(("other",) + Own, actionsOf(app), label);
+            }
+        }
     }
 
     claimEndTest() {
