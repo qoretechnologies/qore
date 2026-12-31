@@ -245,6 +245,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - aot-dependency-domains (#6351): its checks load modules from source and compiled with qcc in child
         #   processes, as a module is loaded once in a process
         # - library-module-trust (qore#8287): likewise, each load order of each module in a child process of its own
+        # - restricted-module-dependency: its checks load modules from source and compiled with qcc in child processes
+        #   that set their own execution modes, as a module is loaded once in a process
         # - WebSocketAsyncTextEncoding (#6619): each case runs in a child process with a default encoding of its own
         # - WebSocketHandlerRestrictedTimers (#6836, batch AO): a sandboxed restricted Program loads the modules first
         #   in child processes that set their own execution modes and in a qcc executable, as a module is loaded once
@@ -389,6 +391,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/AOTDumpInfoAmbientDate.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
+                                 "examples/test/qore/classes/SandboxManager/restricted-module-dependency.qtest",
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",
                                  "examples/test/qore/security/method-call-program-context.qtest",
                                  "examples/test/qore/security/caller-ambient-repeated.qtest",

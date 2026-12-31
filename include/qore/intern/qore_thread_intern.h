@@ -2082,10 +2082,19 @@ DLLLOCAL void qore_caller_sandbox_refs(QoreSandboxManager*& sm, QoreSandboxManag
 #define QORE_NO_PROGRAM_ID (~(qore_program_id_t)0)
 
 //! Returns the ID of the Program of the code running on the current thread, for the modules that it chooses
-/** That is the Program of the code that loaded library code while it is initialized; QORE_NO_PROGRAM_ID if there
+/** That is the Program of the code that loaded library code while it is initialized, and for the code of a module that
+    such code chose the Program that the module belongs to (qore_module_owner_program_id()); QORE_NO_PROGRAM_ID if there
     is none; see QoreAbstractModule::isTenantChosen()
 */
 DLLLOCAL qore_program_id_t qore_caller_owner_program_id();
+
+//! Returns the ID of the Program that the code of a module that the code running on the current thread chooses acts for
+/** The Program of that code, or, if it is itself the code of such a module, the Program that its module belongs to.
+    QORE_NO_PROGRAM_ID, so that the code of the module acts for the module's own Program only, if the code can choose
+    modules for more than one caller: any other module, library code included, code that is not restricted itself
+    but loads a module for restricted code, and code that runs for restricted code of another Program
+*/
+DLLLOCAL qore_program_id_t qore_module_owner_program_id();
 
 //! Returns true while library code that code that is not trusted loaded is initialized on the current thread
 /** see QoreModuleInitSandboxBarrierHelper
@@ -6816,6 +6825,8 @@ private:
     const ProgramThreadCountContextHelper* switch_ctx = nullptr;
     //! see getPreviousSwitch()
     const QoreCallerSandboxHelper* previous_switch = nullptr;
+    //! the Program that the restricted callers hidden before belong to (see qore_restricted_callers_owner())
+    qore_program_id_t previous_callers_owner = ~(qore_program_id_t)0;
 };
 
 //! The generation of the sandbox managers of all Programs: incremented after a manager is set on any Program

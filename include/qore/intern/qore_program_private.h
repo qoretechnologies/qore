@@ -3529,6 +3529,14 @@ public:
     */
     bool library_module = false;
 
+    //! the ID of the Program that the code of this module's Program acts for when it chooses modules
+    /** Set for the Program of a module that code with no sandbox that is not trusted chose
+        (QoreModuleManager::setModuleOwnerProgram()), before the module's code is parsed or initialized, and never
+        changed afterwards; QORE_NO_PROGRAM_ID otherwise: the code acts for its own Program then.  See
+        qore_caller_owner_program_id()
+    */
+    qore_program_id_t module_owner_pgm_id = QORE_NO_PROGRAM_ID;
+
     //! the name of the module whose Program this is, set once when the module is registered (qore#7302)
     /** Written once before \c module_name_set is set with release semantics and never changed afterwards, so that the
         caller walk (qore_get_immediate_caller()) reads it without a lock once it has read the flag with acquire

@@ -145,6 +145,7 @@ gate - lib/thread.cpp qore_module_load_requester_id  # names the Program that re
 gate - lib/thread.cpp qore_module_path_chooser_is_restricted  # decides whether a file named by its path is library code for the code that names it
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
+gate - lib/thread.cpp qore_restricted_callers_owner  # names the Program that all restricted code on the call stack belongs to, for the owner of a module
 gate - lib/thread.cpp qore_sandbox_call_governed_intern
 gate - lib/thread.cpp qore_sandbox_limit_caps
 gate - lib/thread.cpp qore_scope_creator_is_restricted

@@ -4799,6 +4799,19 @@ c();               # the host's user name: a closure that the host's code handed
       that is not trusted and that has the same sandbox, or, for code with no sandbox, that runs in the same %Program:
       a later request for its name from other code, library code included, and a reload raise \c LOAD-MODULE-ERROR,
       naming the module and its file
+    .
+    The code of a module that code with no sandbox loaded itself counts as code of the %Program that loaded the
+    module, so such a module can require or load another one from the same place.  It counts as code of the module's own
+    %Program instead:
+    - while it runs for restricted or sandboxed code of another %Program, or in a thread or for an object or call
+      reference that restricted code started or created: a module that it loads then is not given to the %Program that
+      loaded the first module, and it cannot use the modules of that %Program
+    - if other code loaded the module for the %Program (library code, or trusted code that the %Program calls), or if
+      the module was loaded into a %Program container.  A compiled module that requires another module from outside the
+      directories of library code cannot be loaded this way
+    .
+    A function of a %Program that loads a module whose name or path another %Program gives it must check it first, for
+    example against a fixed list, as the module that it loads can then be a module of its own %Program.
 
     @subsection sandbox_native_code The Trust Model of Native Code
     Native code (a binary module, and the native code of a module compiled with \c qcc) runs with the privileges of

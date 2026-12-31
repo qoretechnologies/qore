@@ -1199,6 +1199,17 @@ public:
     */
     DLLLOCAL bool isTrustedModuleDir(const char* dir) const;
 
+    //! Records the Program that the code of the module being loaded acts for in the module's new Program
+    /** For a module that code with no sandbox that is not trusted chose: a module that the module's code requires or
+        loads is then a module of that Program, as one that the Program's own code loads (see
+        qore_module_owner_program_id() and mayUseTenantModule()).  Called for a Program that the load created, not for
+        a Program container, before the module's code is parsed and before its requirements are loaded
+
+        @param module_pgm the module's new Program
+        @param feature the module's feature name
+    */
+    DLLLOCAL void setModuleOwnerProgram(QoreProgram& module_pgm, const char* feature) const;
+
     //! Gives the Program of an AOT module being initialized the sandbox that the Program of its source module gets
     /** As for a source module (see loadSeparatedModule()), a module that is not library code (see
         isTrustedModulePath()) is governed by the sandbox of the Program loading it, or of the sandboxed code that

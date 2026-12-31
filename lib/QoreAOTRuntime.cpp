@@ -13509,6 +13509,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
         local_pgm->waitForTerminationAndDeref(nullptr);
         return err;
     }
+    // before the module's requirements are loaded, as for a source module
+    QMM.setModuleOwnerProgram(*local_pgm, mod_name);
     // the module's Program is governed by the sandbox that its source module's Program would get, before its
     // source is parsed in it and before any of its code runs (issue #5913)
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
@@ -14451,6 +14453,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
         local_pgm->waitForTerminationAndDeref(nullptr);
         return err;
     }
+    // before the module's requirements are loaded, as for a source module
+    QMM.setModuleOwnerProgram(*local_pgm, mod_name);
     // the module's Program is governed by the sandbox that its source module's Program would get, before its
     // recorded module commands are replayed in it and before any of its code runs (issue #5913)
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
@@ -16950,6 +16954,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
         local_pgm->waitForTerminationAndDeref(nullptr);
         return err;
     }
+    // before the module's requirements are loaded, as for a source module
+    QMM.setModuleOwnerProgram(*local_pgm, mod_name);
     // the module's Program is governed by the sandbox that its source module's Program would get, before its
     // recorded module commands are replayed in it and before any of its code runs (issue #5913)
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,

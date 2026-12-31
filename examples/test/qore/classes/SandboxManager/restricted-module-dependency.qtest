@@ -1,0 +1,416 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes of its own binary in every execution mode
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+
+%exec-class RestrictedModuleDependencyTest
+
+#! A module that restricted code loads from its own directory can require another module of that directory
+/** A module that code with restricted functional domains and no sandbox loads from outside the module path is given
+    only to the code of the same Program.  The code of such a module acts for that Program: a module that it requires
+    is the Program's own as well, whether the module is loaded from its source or compiled, and whichever of them is
+    requested first.  Other code does not get the modules, neither trusted code nor another restricted Program, also
+    not through a module of its own or a function that the first Program gives it.
+
+    Modules are process-wide, so each check runs in a child process of its own.
+*/
+class RestrictedModuleDependencyTest inherits QUnit::Test {
+    public {
+        #! the modules in the order in which they are compiled: name -> the directives and the code
+        const Modules = {
+            "RdBase": ("", "string sub rd_base() { return \"base\"; }"),
+            "RdMiddle": ("%requires RdBase\n", "string sub rd_middle() { return \"middle \" + rd_base(); }"),
+            "RdTop": ("%requires RdMiddle\n", "string sub rd_top() { return \"top \" + rd_middle(); }"),
+            "RdReexport": ("%requires(reexport) RdBase\n", "string sub rd_reexport() { return \"reexport\"; }"),
+            "RdLoader": ("", "string sub rd_load(string name) { load_module(name); return \"loader \" + name; }"),
+            "RdOther": ("%requires RdBase\n", "string sub rd_other() { return \"other \" + rd_base(); }"),
+        };
+
+        #! the execution modes of the child
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        #! the child: each argument after the directory is a Program that is parsed and called, in this order
+        /** the format of an argument: <tt>\<label\>:\<modules, separated with commas\>:\<expression\></tt>; the Program
+            \c "host" has no restrictions, every other one has no process control
+        */
+        const Child = "%new-style
+%no-child-restrictions
+string dir = shift ARGV;
+list<object> programs = ();
+while (*string arg = shift ARGV) {
+    list<string> l = arg.split(\":\");
+    Program p(l[0] == \"host\" ? PO_NEW_STYLE : (PO_NEW_STYLE | PO_NO_PROCESS_CONTROL));
+    # the Programs live until the end
+    push programs, p;
+    try {
+        string src = sprintf(\"%%append-module-path \\\"%s\\\"\\n\", dir);
+        map src += sprintf(\"%%requires %s\\n\", $1), l[1].split(\",\");
+        src += \"string sub own_load(string name) { load_module(name); return name; }\\n\";
+        p.parse(src + sprintf(\"string sub get() { return %s; }\\n\", l[2]), l[0]);
+        printf(\"%s: %s\\n\", l[0], p.callFunction(\"get\"));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s: %s\\n\", l[0], ex.err, ex.desc);
+    }
+}
+";
+
+        #! the child for functions that Program \c p gives to Program \c q
+        /** the arguments after the directory: \c restricted for a Program \c q with no process control, or \c sandboxed
+            for one with a sandbox and without parse restrictions, whose sandbox trusts its code with \c trusted; then
+            the steps, in the format <tt>\<label\>:\<module\></tt>: \c p and \c q load the module themselves, and with
+            \c module and \c own, \c q calls the function of a module of \c p, or a function of \c p, that loads it.
+            With \c direct, a function of \c p has it loaded by the function of its module, which it calls without a
+            reference: a reference that \c p creates to a function of a module carries the restrictions of \c p, so
+            the module would not be a module of \c p whoever calls it.  With \c handed, \c q calls that function of \c p,
+            with \c bridge through a closure of the host, and with \c build through a trusted build of the host
+        */
+        const HandedChild = "%new-style
+%no-child-restrictions
+string dir = shift ARGV;
+string kind = shift ARGV;
+bool sandboxed = kind != \"restricted\";
+string src = sprintf(\"%%append-module-path \\\"%s\\\"\\n\", dir)
+    + \"string sub own_load(string name) { load_module(name); return \\\"loaded\\\"; }\\n\";
+Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+p.parse(src + \"%requires RdLoader\\ncode sub give() { return \\\\rd_load(); }\\n\"
+    + \"code sub give_own() { return \\\\own_load(); }\\n\"
+    + \"string sub direct(string name) { rd_load(name); return \\\"loaded\\\"; }\\n\"
+    + \"code sub give_direct() { return \\\\direct(); }\\n\", \"p\");
+Program q(sandboxed ? PO_NEW_STYLE : (PO_NEW_STYLE | PO_NO_PROCESS_CONTROL));
+q.parse(src + \"string sub use(code c, string name) { c(name); return \\\"loaded\\\"; }\\n\", \"q\");
+if (sandboxed) {
+    # the module files must be readable for the code of q
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(True);
+    if (kind == \"trusted\") {
+        sm.setUncontrolledApiPolicy(True);
+    }
+    q.setSandboxManager(sm);
+}
+code bridge = string sub (string name) { return p.callFunction(\"direct\", name); };
+code build = SandboxManager::createTrustedBuildCall(bridge);
+while (*string step = shift ARGV) {
+    int pos = step.find(\":\");
+    string label = step.substr(0, pos);
+    string mod = step.substr(pos + 1);
+    try {
+        string result;
+        switch (label) {
+            case \"p\": result = p.callFunction(\"own_load\", mod); break;
+            case \"q\": result = q.callFunction(\"own_load\", mod); break;
+            case \"module\": result = q.callFunction(\"use\", p.callFunction(\"give\"), mod); break;
+            case \"own\": result = q.callFunction(\"use\", p.callFunction(\"give_own\"), mod); break;
+            case \"direct\": result = p.callFunction(\"direct\", mod); break;
+            case \"handed\": result = q.callFunction(\"use\", p.callFunction(\"give_direct\"), mod); break;
+            case \"bridge\": result = q.callFunction(\"use\", bridge, mod); break;
+            case \"build\": result = q.callFunction(\"use\", build, mod); break;
+            default: throw \"TEST-ERROR\", label;
+        }
+        printf(\"%s: %s\\n\", label, result);
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s: %s\\n\", label, ex.err, ex.desc);
+    }
+}
+";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        string qlib_dir = realpath(get_script_dir() + "/../../../../../qlib");
+
+        TmpDir tmp("qore-restricted-module-dependency-");
+        #! the directory with the sources
+        string src_dir;
+        #! the directory with the compiled modules only
+        string mod_dir;
+        #! a directory with modules that Program \c q names by their paths
+        string foreign_dir;
+        #! the directory of library code: in the module path of the process
+        string lib_dir;
+        #! the child script
+        string child;
+        #! the child script for a function that another Program calls
+        string handed_child;
+        #! the execution mode of the child
+        string exec_mode = "ast";
+        #! True once the small modules are compiled
+        bool compiled = False;
+    }
+
+    constructor() : QUnit::Test("RestrictedModuleDependency", "1.0", \ARGV) {
+        src_dir = tmp.path + "/src";
+        mod_dir = tmp.path + "/mod";
+        lib_dir = tmp.path + "/lib";
+        child = tmp.path + "/child.q";
+        mkdir(src_dir);
+        mkdir(mod_dir);
+        mkdir(lib_dir);
+        foreign_dir = tmp.path + "/foreign";
+        mkdir(foreign_dir);
+        writeFile(foreign_dir + "/RdForeign.qm", moduleSource("RdForeign", "",
+            "string sub rd_foreign() { return \"foreign\"; }"));
+        writeFile(foreign_dir + "/RdForeignUser.qm", moduleSource("RdForeignUser", "%requires RdBase\n",
+            "string sub rd_foreign_user() { return rd_base(); }"));
+        writeFile(child, Child);
+        handed_child = tmp.path + "/handed-child.q";
+        writeFile(handed_child, HandedChild);
+        foreach string mod in (keys Modules) {
+            writeFile(src_dir + "/" + mod + ".qm", moduleSource(mod, Modules{mod}[0], Modules{mod}[1]));
+        }
+
+        addTestCase("source modules", \testSource());
+        addTestCase("source modules, other code", \testSourceOther());
+        addTestCase("source modules, loaded by library code", \testLibraryLoad());
+        addTestCase("compiled modules", \testCompiled());
+        addTestCase("compiled modules, other code", \testCompiledOther());
+        addTestCase("DpqlWebSocket, compiled", \testDpqlWebSocket());
+        set_return_value(main());
+    }
+
+    testSource() {
+        foreach exec_mode in (ExecModes) {
+            checkModules(src_dir);
+        }
+    }
+
+    testSourceOther() {
+        foreach exec_mode in (ExecModes) {
+            checkOther(src_dir);
+        }
+    }
+
+    #! modules that a function of a library module loads for different Programs are not modules of one Program
+    testLibraryLoad() {
+        writeFile(lib_dir + "/RdLibrary.qm", moduleSource("RdLibrary", "",
+            "string sub rd_library_load(string path) { load_module(path); return \"loaded\"; }"));
+        foreach string mod in ("RdFirst", "RdSecond") {
+            writeFile(src_dir + "/" + mod + ".qm", moduleSource(mod,
+                sprintf("%%append-module-path \"%s\"\n%%requires RdBase\n", src_dir),
+                sprintf("string sub %s() { return rd_base(); }", mod.lwr())));
+        }
+        foreach exec_mode in (ExecModes) {
+            string out = run(src_dir, sprintf("p:RdLibrary:rd_library_load(\"%s/RdFirst.qm\")", src_dir),
+                sprintf("q:RdLibrary:rd_library_load(\"%s/RdSecond.qm\")", src_dir));
+            assertEq("p: loaded", line(out, "p"), exec_mode + ": " + out);
+            assertRegex("^q: .*cannot use module 'RdBase'", line(out, "q") ?? "", exec_mode + ": " + out);
+        }
+    }
+
+    testCompiled() {
+        compileModules();
+        foreach exec_mode in (ExecModes) {
+            checkModules(mod_dir);
+        }
+    }
+
+    testCompiledOther() {
+        compileModules();
+        foreach exec_mode in (ExecModes) {
+            checkOther(mod_dir);
+        }
+    }
+
+    #! a module of the library with a requirement: copies of DpqlWebSocket and WebSocketHandler with names of their own
+    testDpqlWebSocket() {
+        mkdir(src_dir + "/RdDpqlWebSocket");
+        writeFile(src_dir + "/RdWebSocketHandler.qm", replaceOnce(
+            ReadOnlyFile::readTextFile(qlib_dir + "/WebSocketHandler.qm"),
+            "\nmodule WebSocketHandler {", "\nmodule RdWebSocketHandler {"));
+        writeFile(src_dir + "/RdDpqlWebSocket/RdDpqlWebSocket.qm", replaceOnce(replaceOnce(
+            ReadOnlyFile::readTextFile(qlib_dir + "/DpqlWebSocket/DpqlWebSocket.qm"),
+            "\nmodule DpqlWebSocket {", "\nmodule RdDpqlWebSocket {"),
+            "\n%requires WebSocketHandler >= 2.0\n", "\n%requires RdWebSocketHandler\n"));
+        foreach string name in ("DpqlWebSocketConnection.qc", "DpqlWebSocketHandler.qc", "DpqlApi.asyncapi.yaml") {
+            copy_file(qlib_dir + "/DpqlWebSocket/" + name, src_dir + "/RdDpqlWebSocket/" + name);
+        }
+        foreach string mod in ("RdWebSocketHandler", "RdDpqlWebSocket") {
+            compile(mod);
+        }
+        foreach exec_mode in (ExecModes) {
+            assertEq("p: loaded\n", run(mod_dir, "p:RdDpqlWebSocket:\"loaded\""), exec_mode);
+        }
+    }
+
+    private checkModules(string dir) {
+        # a requirement of a requirement
+        assertEq("p: top middle base\n", run(dir, "p:RdTop:rd_top()"), exec_mode + ": chain");
+        # the Program requests the requirement of its module itself, after the module and before it
+        assertEq("p: middle base, base\n", run(dir, "p:RdMiddle,RdBase:rd_middle() + \", \" + rd_base()"),
+            exec_mode + ": module first");
+        assertEq("p: middle base, base\n", run(dir, "p:RdBase,RdMiddle:rd_middle() + \", \" + rd_base()"),
+            exec_mode + ": requirement first");
+        assertEq("p: reexport, base\n", run(dir, "p:RdReexport:rd_reexport() + \", \" + rd_base()"),
+            exec_mode + ": reexport");
+        # the code of a module loads another module at run time, which the Program then requests itself
+        assertEq("p: loader RdBase, RdBase\n",
+            run(dir, "p:RdLoader:rd_load(\"RdBase\") + \", \" + own_load(\"RdBase\")"), exec_mode + ": run time");
+    }
+
+    #! other code gets neither the module nor its requirement, also not through a module of its own
+    private checkOther(string dir) {
+        string out = run(dir, "p:RdMiddle:rd_middle()", "q:RdBase:rd_base()", "r:RdMiddle:rd_middle()",
+            "s:RdOther:rd_other()", "host:RdBase:rd_base()", "p2:RdTop:rd_top()");
+        assertEq("p: middle base", line(out, "p"), exec_mode + ": " + out);
+        hash<string, string> refused = {
+            "q": "RdBase",
+            "r": "RdMiddle",
+            "s": "RdBase",
+            "host": "RdBase",
+            "p2": "RdMiddle",
+        };
+        foreach string label in (keys refused) {
+            assertRegex("^" + label + ": .*cannot use module '" + refused{label} + "'", line(out, label) ?? "",
+                exec_mode + ": " + out);
+        }
+
+        # nor a module that the code of a module loaded at run time
+        out = run(dir, "p:RdLoader:rd_load(\"RdBase\")", "q:RdBase:rd_base()");
+        assertEq("p: loader RdBase", line(out, "p"), exec_mode + ": " + out);
+        assertRegex("^q: .*cannot use module 'RdBase'", line(out, "q") ?? "", exec_mode + ": " + out);
+
+        # a module that q names to a function of a module of p is not a module of p, nor of q
+        out = runScript(handed_child, dir, "restricted 'module:RdBase' 'q:RdBase' 'p:RdBase'");
+        assertEq("module: loaded", line(out, "module"), exec_mode + ": " + out);
+        checkRefused(out, "q", "RdBase");
+        checkRefused(out, "p", "RdBase");
+        checkHanded(dir, "restricted");
+        # a sandbox alone makes q other code, too
+        checkHanded(dir, "sandboxed");
+
+        # the same function of p gives p a module when p has it called, and not when q calls it, also if q is code that
+        # its sandbox trusts and a trusted build hides
+        string path = foreign_dir + "/RdForeign.qm";
+        out = runScript(handed_child, dir, "restricted " + shellQuote("direct:" + path) + " 'p:RdForeign'");
+        assertEq("direct: loaded", line(out, "direct"), exec_mode + ": " + out);
+        assertEq("p: loaded", line(out, "p"), exec_mode + ": " + out);
+        foreach string args in ("restricted handed", "restricted bridge", "sandboxed handed", "trusted handed",
+                "trusted build") {
+            (string kind, string label) = args.split(" ");
+            out = runScript(handed_child, dir, kind + " " + shellQuote(label + ":" + path) + " 'p:RdForeign'");
+            assertEq(label + ": loaded", line(out, label), exec_mode + ", " + args + ": " + out);
+            checkRefused(out, "p", "RdForeign");
+        }
+        # a module of the directory as well, in its source or compiled form
+        out = runScript(handed_child, dir, "restricted 'direct:RdBase' 'p:RdBase' 'q:RdBase'");
+        assertEq("direct: loaded", line(out, "direct"), exec_mode + ": " + out);
+        assertEq("p: loaded", line(out, "p"), exec_mode + ": " + out);
+        checkRefused(out, "q", "RdBase");
+        out = runScript(handed_child, dir, "restricted 'handed:RdBase' 'p:RdBase' 'q:RdBase'");
+        assertEq("handed: loaded", line(out, "handed"), exec_mode + ": " + out);
+        checkRefused(out, "p", "RdBase");
+        checkRefused(out, "q", "RdBase");
+    }
+
+    #! a function of a module of \c p, or of \c p itself, that loads a module that \c q names
+    private checkHanded(string dir, string kind) {
+        # a file that q names by its path is not a module of p
+        string path = foreign_dir + "/RdForeign.qm";
+        string out = runScript(handed_child, dir, kind + " " + shellQuote("module:" + path) + " 'p:RdForeign'");
+        assertEq("module: loaded", line(out, "module"), exec_mode + ": " + out);
+        checkRefused(out, "p", "RdForeign");
+
+        # the function does not give q a module that p has
+        out = runScript(handed_child, dir, kind + " 'p:RdBase' 'module:RdBase'");
+        assertEq("p: loaded", line(out, "p"), exec_mode + ": " + out);
+        checkRefused(out, "module", "RdBase");
+
+        # nor does the code of a file that q names get it, also if a function of p itself loads the file
+        path = foreign_dir + "/RdForeignUser.qm";
+        foreach string label in ("module", "own") {
+            out = runScript(handed_child, dir, kind + " 'p:RdBase' " + shellQuote(label + ":" + path));
+            assertEq("p: loaded", line(out, "p"), exec_mode + ": " + out);
+            checkRefused(out, label, "RdBase");
+        }
+    }
+
+    #! checks that the step or Program with the given label did not get the module
+    private checkRefused(string out, string label, string mod) {
+        assertRegex("^" + label + ": .*cannot use module '" + mod + "'", line(out, label) ?? "",
+            exec_mode + ": " + out);
+    }
+
+    #! compiles the small modules once
+    private compileModules() {
+        if (compiled) {
+            return;
+        }
+        foreach string mod in (keys Modules) {
+            compile(mod);
+        }
+        compiled = True;
+    }
+
+    #! returns the output of the child for the given Programs
+    private string run(string dir, ...) {
+        return runScript(child, dir, foldl $1 + " " + $2, (map shellQuote($1), argv));
+    }
+
+    #! returns the output of a child script for the module directory and further quoted arguments
+    private string runScript(string script, string dir, string args = "") {
+        string err = tmp.path + "/stderr";
+        int rc;
+        string out = backquote(sprintf("QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 %s %s -b --exec-mode=%s %s %s %s 2>%s",
+            env(lib_dir + ":"), shellQuote(qore_bin), exec_mode, shellQuote(script), shellQuote(dir), args,
+            shellQuote(err)), \rc);
+        assertEq(0, rc, exec_mode + ": the child ends without an error: " + out + ReadOnlyFile::readTextFile(err));
+        return out;
+    }
+
+    #! returns the line of the output for the Program with the given label
+    private static *string line(string out, string label) {
+        return (select out.split("\n"), $1.startsWith(label + ": "))[0];
+    }
+
+    #! compiles a module of the source directory without its source
+    private compile(string mod) {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        string src = src_dir + "/" + (is_dir(src_dir + "/" + mod) ? mod + "/" : "") + mod + ".qm";
+        int rc;
+        string output = backquote(sprintf("%s %s --module --strip-source -O0 -o %s %s 2>&1", env(mod_dir + ":"),
+            shellQuote(qcc_bin), shellQuote(mod_dir + "/" + mod + ".qmod"), shellQuote(src)), \rc);
+        assertEq(0, rc, mod + ": " + output);
+    }
+
+    #! the environment of a child with the given start of the module path
+    private string env(string first) {
+        string libdir = shellQuote(libqore_dir);
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libdir, libdir,
+            libdir, shellQuote(first + qlib_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")));
+    }
+
+    private static string moduleSource(string name, string directives, string code_text) {
+        return sprintf("%smodule %s {\n    version = \"1.0\";\n    desc = \"test module\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n    url = \"https://qore.org\";\n    license = \"MIT\";\n}\n"
+            "public %s\n", directives, name, code_text);
+    }
+
+    #! replaces text that must be there once, so that a changed module header fails here
+    private static string replaceOnce(string text, string from, string to) {
+        if (text.find(from) < 0 || text.find(from) != text.rfind(from)) {
+            throw "TEST-ERROR", sprintf("%y is not in the text once", from);
+        }
+        return replace(text, from, to);
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
