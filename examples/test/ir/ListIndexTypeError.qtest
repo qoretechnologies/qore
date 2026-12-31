@@ -1,0 +1,29 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include exec-mode-output-test.qc
+
+%exec-class ListIndexTypeErrorTest
+
+#! A write to a list index of an lvalue whose type takes no list raises the same exception in every execution mode
+/** The compiled modes raise the exception of the AST interpreter, and the keys that the write created on its way are
+    removed again, so that the container holds what it held before the write.
+*/
+class ListIndexTypeErrorTest inherits ExecModeOutputTest {
+    constructor() : ExecModeOutputTest("ListIndexTypeError",
+            ReadOnlyFile::readTextFile(get_script_dir() + "/ListIndexTypeError.qr"),
+            ReadOnlyFile::readTextFile(get_script_dir() + "/ListIndexTypeError.expected"),
+            "checks the exception of a list index of an lvalue that takes no list", NOTHING, NOTHING,
+            ("-O0", "-O3")) {
+    }
+}

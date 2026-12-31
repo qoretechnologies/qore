@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a write to a list index of an lvalue whose type takes no list: the exception and what the container holds after it.
+# The functions return auto, so that the types are not known when the program is parsed.  See ListIndexTypeError.qtest
+
+%modern
+
+hashdecl Numbers {
+    int num = 3;
+}
+
+auto sub ints() {
+    hash<string, int> h = {"a": 7};
+    return h;
+}
+
+auto sub nested() {
+    hash<string, hash<string, int>> h = {"m": ints()};
+    return h;
+}
+
+auto sub numbers() {
+    return <Numbers>{};
+}
+
+sub row(string label, code c) {
+    printf("%s: %s\n", label, c());
+}
+
+string sub missing_key() {
+    auto h = ints();
+    try {
+        h.k[0] = 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s: %y", ex.err, ex.desc, h);
+    }
+    return sprintf("no exception: %y", h);
+}
+
+string sub existing_key() {
+    auto h = ints();
+    try {
+        h.a[0] = 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s: %y", ex.err, ex.desc, h);
+    }
+    return sprintf("no exception: %y", h);
+}
+
+string sub dynamic_index(int i) {
+    auto h = ints();
+    try {
+        h.k[i] = 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s: %y", ex.err, ex.desc, h);
+    }
+    return sprintf("no exception: %y", h);
+}
+
+string sub compound() {
+    auto h = ints();
+    try {
+        h.k[0] += 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s: %y", ex.err, ex.desc, h);
+    }
+    return sprintf("no exception: %y", h);
+}
+
+string sub two_keys() {
+    auto h = nested();
+    try {
+        h.n.k[0] = 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s: %y", ex.err, ex.desc, h);
+    }
+    return sprintf("no exception: %y", h);
+}
+
+string sub member() {
+    auto h = numbers();
+    try {
+        h.num[0] = 1;
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s: %y", ex.err, ex.desc, h);
+    }
+    return sprintf("no exception: %y", h);
+}
+
+# a key whose type takes a list
+string sub control() {
+    auto h = {"a": (7, 8)};
+    h.a[0] = 1;
+    return sprintf("%y", h);
+}
+
+row("missing key", \missing_key());
+row("existing key", \existing_key());
+row("dynamic index", string sub () { return dynamic_index(1); });
+row("compound assignment", \compound());
+row("two keys", \two_keys());
+row("hashdecl member", \member());
+row("control", \control());
