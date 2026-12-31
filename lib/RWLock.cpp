@@ -310,6 +310,8 @@ int RWLock::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_m
     while (tid >= 0 || (tid == Lock_Unlocked && num_readers)) {
         int64 wait_ms = timeout_ms;
         if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
+            // a release can have woken this thread, and readers have the lock now: others can wait for the same
+            qore_smart_lock_ops(this).passSignalOn();
             return -1;
         }
         ++waiting;
