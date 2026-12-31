@@ -235,6 +235,8 @@ public:
 };
 
 QoreSQLStatement::QoreSQLStatement(Datasource* ds, void* data, DatasourceStatementHelper* dsh, unsigned char status) : SQLStatement(ds, data), dsh(dsh->helperRefSelf()), status(status), data_generation(qore_fork_get_generation()) {
+   // the result set that a driver returns has its output
+   output_ready = status >= STMT_EXECED;
    qore_ds_private::get(*ds)->setStatementKeepLock(this);
    forkRegister();
 }
@@ -262,6 +264,8 @@ bool QoreSQLStatement::dropInheritedData() {
         if (data) {
             priv->data = nullptr;
             status = STMT_IDLE;
+            // the statement that the child prepares has the values that are bound to this one
+            rebind_after_describe = bind_args || placeholder_args || value_args;
             validp = false;
             priv->ds = nullptr;
         }
@@ -283,6 +287,16 @@ int QoreSQLStatement::rebindAfterDescribe(ExceptionSink* xsink) {
         return 0;
     }
     const qore_dbi_private* drv = qore_dbi_private::get(*priv->ds->getDriver());
+    // the driver is given them, so they count for the next bind; see startExecution()
+    if (bind_args) {
+        given_values = std::max(given_values, bind_args->size());
+    }
+    if (placeholder_args) {
+        given_placeholders = std::max(given_placeholders, placeholder_args->size());
+    }
+    if (value_args) {
+        given_values = std::max(given_values, value_args->size());
+    }
     // an error counts also if the driver returns 0
     if ((bind_args && (drv->stmt_bind(this, *bind_args, xsink) || *xsink))
         || (placeholder_args && (drv->stmt_bind_placeholders(this, *placeholder_args, xsink) || *xsink))
@@ -292,6 +306,7 @@ int QoreSQLStatement::rebindAfterDescribe(ExceptionSink* xsink) {
         return -1;
     }
     rebind_after_describe = false;
+    rebound = true;
     return 0;
 }
 
@@ -321,15 +336,12 @@ int QoreSQLStatement::checkOutput(const char* action, ExceptionSink* xsink) cons
 int QoreSQLStatement::startExecution(ExceptionSink* xsink) {
     assert(!bind_failed);
     output_ready = false;
-    const size_t values = getNumValues();
-    const size_t placeholders = placeholder_args ? placeholder_args->size() : 0;
-    if (values < given_values || placeholders < given_placeholders) {
+    if (!rebound && (getNumValues() < given_values
+        || (placeholder_args ? placeholder_args->size() : 0) < given_placeholders)) {
         // the statement is prepared and bound again as after a describe() that closed it (issue #6690)
         if (closeIntern(xsink, true) || *xsink || prepareIntern(xsink) || rebindAfterDescribe(xsink)) {
             return -1;
         }
-        given_values = values;
-        given_placeholders = placeholders;
     }
     return 0;
 }
@@ -341,6 +353,13 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
     // every action that executes the statement or reads its result is refused after a failed bind: a driver can run
     // the query when the first row is read.  The number of affected rows of an execution that ended stays available
     if (stat > STMT_PREPARED && !(status >= STMT_EXECED && !strcmp(action, "affectedRows")) && checkBound(xsink)) {
+        return -1;
+    }
+
+    // the driver freed the result with the lost connection
+    if (stat > STMT_PREPARED && status >= STMT_EXECED && result_lost) {
+        xsink->raiseException("SQLSTATEMENT-ERROR", "SQLStatement::%s() called, but the statement has no result: its "
+            "connection was lost; execute it first", action);
         return -1;
     }
 
@@ -392,8 +411,8 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
             return 0;
 
         if (stat == STMT_PREPARED && status == STMT_DEFINED) {
-            // the statement is executed again with the values bound to it; bind() replaces all of them
-            if (closeIntern(xsink, strcmp(action, "bind"))) {
+            // the statement is executed again with the values bound to it; see startBindAll()
+            if (closeIntern(xsink, true)) {
                 return -1;
             }
             return prepareIntern(xsink) || rebindAfterDescribe(xsink) ? -1 : 0;
@@ -463,6 +482,9 @@ void QoreSQLStatement::transactionDone(bool clear, bool close, ExceptionSink* xs
     // called by the thread that holds the connection, which is the thread that uses the statement; driver data of a
     // connection that an ancestor of this process opened is given up without calling the driver
     if (dropInheritedData()) {
+        if (close) {
+            discardBoundValues(xsink);
+        }
         return;
     }
     if (priv->data) {
@@ -474,8 +496,9 @@ void QoreSQLStatement::transactionDone(bool clear, bool close, ExceptionSink* xs
             status = STMT_IDLE;
         }
         else { // otherwise, any handles are freed but the local data stays in place
-            // the output buffers are among them
+            // the output buffers and the result are among them
             output_ready = false;
+            result_lost = true;
             qore_dbi_private::get(*priv->ds->getDriver())->stmt_free(this, xsink);
         }
     }
@@ -511,6 +534,17 @@ void QoreSQLStatement::storeBindArgs(const QoreListNode& l, ExceptionSink* xsink
     // bind() sets every position, so the values given to bindPlaceholders() and bindValues() before are replaced
     discardBoundValues(xsink);
     bind_args = l.listRefSelf();
+}
+
+int QoreSQLStatement::startBindAll(DBActionHelper& dba, const char* action, ExceptionSink* xsink) {
+    if (status == STMT_IDLE || status == STMT_DEFINED) {
+        bind_failed = STMT_BIND_ALL;
+        discardBoundValues(xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    return checkStatus(xsink, dba, STMT_PREPARED, action);
 }
 
 int QoreSQLStatement::closeIntern(ExceptionSink* xsink, bool keep_values) {
@@ -559,7 +593,9 @@ int QoreSQLStatement::prepareIntern(ExceptionSink* xsink) {
     //assert(!stmtds);
     given_values = prepare_args ? prepare_args->size() : 0;
     given_placeholders = 0;
+    rebound = false;
     output_ready = false;
+    result_lost = false;
     int rc = qore_dbi_private::get(*priv->ds->getDriver())->stmt_prepare(this, str, prepare_args, xsink);
     if (!rc) {
         status = STMT_PREPARED;
@@ -612,8 +648,9 @@ int QoreSQLStatement::bind(const QoreListNode& l, ExceptionSink* xsink) {
     if (!dba)
         return -1;
 
-    if (checkStatus(xsink, dba, STMT_PREPARED, "bind"))
+    if (startBindAll(dba, "bind", xsink)) {
         return -1;
+    }
 
     int rc = bindIntern(STMT_BIND_ALL, l, [&] (const qore_dbi_private& drv) {
         return drv.stmt_bind(this, l, xsink);
@@ -696,7 +733,7 @@ int QoreSQLStatement::exec(const QoreListNode* args, ExceptionSink* xsink) {
         return -1;
     }
 
-    if (checkStatus(xsink, dba, STMT_PREPARED, "exec")) {
+    if (bind_values ? startBindAll(dba, "exec", xsink) : checkStatus(xsink, dba, STMT_PREPARED, "exec")) {
         return -1;
     }
 
@@ -802,7 +839,9 @@ int QoreSQLStatement::execIntern(DBActionHelper& dba, ExceptionSink* xsink) {
 #endif
     if (!rc) {
         status = STMT_EXECED;
-        output_ready = true;
+        // a driver can return 0 with an error raised
+        output_ready = !*xsink;
+        result_lost = false;
     }
 
     //printd(5, "QoreSQLStatement::execIntern() this: %p ds: %p: %s\n", this, priv->ds, str.getBuffer());
@@ -833,8 +872,10 @@ int QoreSQLStatement::execDescribeIntern(DBActionHelper& dba, ExceptionSink* xsi
 
     int rc = qore_dbi_private::get(*priv->ds->getDriver())->stmt_exec_describe(this, xsink);
     // the output buffers are not filled: output_ready stays false
-    if (!rc)
+    if (!rc) {
         status = STMT_EXECED;
+        result_lost = false;
+    }
 
     //printd(5, "QoreSQLStatement::execIntern() this: %p ds: %p: %s\n", this, priv->ds, str.getBuffer());
 
@@ -991,6 +1032,12 @@ bool QoreSQLStatement::currentThreadInTransaction(ExceptionSink* xsink) {
 }
 
 int QoreSQLStatement::close(ExceptionSink* xsink) {
+    // values that are bound to a statement without a connection; released after the statement's lock, as releasing them
+    // can run a destructor
+    ReferenceHolder<QoreListNode> old_bind(xsink);
+    ReferenceHolder<QoreListNode> old_placeholders(xsink);
+    ReferenceHolder<QoreListNode> old_values(xsink);
+
     // no connection is made to close the statement: a statement that holds none has no driver data to free, so a
     // closed datasource is not opened again, and a pool does not give the thread a connection, only to close it
     DBActionHelper dba(*this, xsink, DAH_NOCHANGE, false);
@@ -1000,6 +1047,13 @@ int QoreSQLStatement::close(ExceptionSink* xsink) {
         }
         // the statement's lock is held here
         bind_failed = 0;
+        rebind_after_describe = false;
+        old_bind = bind_args;
+        bind_args = nullptr;
+        old_placeholders = placeholder_args;
+        placeholder_args = nullptr;
+        old_values = value_args;
+        value_args = nullptr;
         return 0;
     }
 

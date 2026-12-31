@@ -87,6 +87,11 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
     A commit, a rollback or a lost connection does not end it.  SQLStatement::affectedRows() still returns the number
     of the last execution.  Some drivers bind the values only when the statement is executed: with them the execution
     raises the error, and the next one binds all values again.
+
+    A bind of every position replaces the values before it also when it fails before the driver is called, for example
+    because the statement cannot be prepared again.  After a lost connection the result of the last execution is gone:
+    every method that reads it, also SQLStatement::affectedRows(), raises a \c SQLSTATEMENT-ERROR exception until the
+    statement is executed again.
     @endparblock
 
     Here is an example executing a select statement:

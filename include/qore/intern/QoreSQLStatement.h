@@ -88,15 +88,21 @@ protected:
     */
     unsigned char bind_failed = 0;
     // if the statement has the output of an execution
-    /** Set only by a successful execution, and cleared before the driver is called to bind anything, to execute the
-        statement or to prepare it, and when a lost connection frees the statement, while the status can stay
-        STMT_EXECED
+    /** Set only by a successful execution, and for a statement that a driver creates for a result set; cleared before
+        the driver is called to bind anything, to execute the statement or to prepare it, and when a lost connection
+        frees the statement, while the status can stay STMT_EXECED
     */
     bool output_ready = false;
+    // if a lost connection freed the result of the last execution, while the status stays as it is: nothing is read
+    // from the driver until the statement is executed again
+    bool result_lost = false;
     // the largest numbers of values and of placeholders that the driver's prepared statement was given, also by a bind
-    // that failed; see startExecution()
+    // that failed and by a bind of the kept values; see startExecution()
     size_t given_values = 0;
     size_t given_placeholders = 0;
+    // if the driver's statement was given nothing but the kept values since it was prepared: preparing it again would
+    // change nothing; see startExecution()
+    bool rebound = false;
     // the lock of the datasource that the statement uses (sql_statement_private::ds)
     /** The datasource that the statement uses is what makes the statement a thread's (issue #2334): a statement of a
         DatasourcePool is used by the thread that holds that connection, and an action in another thread raises
@@ -125,6 +131,14 @@ protected:
     DLLLOCAL void discardBoundValues(ExceptionSink* xsink);
     //! keeps the values given to bind() or exec() as the values bound to every position (issue #6690)
     DLLLOCAL void storeBindArgs(const QoreListNode& l, ExceptionSink* xsink);
+    //! gets the statement ready for a bind of every position
+    /** If the driver's statement will be prepared again, the values bound before are discarded first: they are not
+        bound again only to be replaced, and an error of one of them does not refuse the new ones.  The bind counts as
+        failed from there on, so that the statement is not executed without values if it is not reached
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int startBindAll(DBActionHelper& dba, const char* action, ExceptionSink* xsink);
     //! releases the values given to bind() or exec() once both kinds were bound after them: none of them is bound then
     DLLLOCAL void discardReplacedArgs(ExceptionSink* xsink);
     //! raises an exception and returns -1 if the last bind of the statement failed
@@ -142,6 +156,7 @@ protected:
     DLLLOCAL int bindIntern(unsigned char kind, const QoreListNode& l, B bind, ExceptionSink* xsink) {
         bind_failed |= kind;
         output_ready = false;
+        rebound = false;
         size_t& given = kind == STMT_BIND_PLACEHOLDERS ? given_placeholders : given_values;
         given = std::max(given, l.size());
         // an error counts also if the driver returns 0
@@ -158,7 +173,10 @@ protected:
     }
     //! prepares the driver's statement again if it was given more values or placeholders before than it has now
     /** A driver can bind only as many positions as there are values; the statement that is prepared again has nothing
-        at the others.  What is bound now is bound to it again
+        at the others.  What is bound now is bound to it again.
+
+        The values given to prepare() count as well, so a statement prepared with more values than it is executed with
+        is prepared twice after each result that was read: this costs time, and changes nothing else
 
         @return 0 for success, -1 if an exception was raised and the statement must not be executed
     */

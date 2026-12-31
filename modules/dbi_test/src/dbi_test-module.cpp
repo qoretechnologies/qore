@@ -1326,6 +1326,10 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
             xsink->raiseException("DBI-TEST-STMT-EXEC-ERROR", "injected statement exec failure");
             return -1;
         }
+        if (conn->faultIs("stmt-exec-rc0")) {
+            xsink->raiseException("DBI-TEST-STMT-EXEC-ERROR", "injected statement exec failure");
+            return 0;
+        }
         if (conn->refused("executing a statement", xsink)) {
             return -1;
         }
@@ -1515,7 +1519,7 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
         "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"tx-state\" (a "
         "commit or a rollback fails if the driver does not see a transaction), \"abort-on-exec\", "
         "\"store-abort\" (the server executes a statement and the connection is lost before the answer), "
-        "\"abort-on-commit\", \"stmt-exec\", \"stream\", "
+        "\"abort-on-commit\", \"stmt-exec\", \"stmt-exec-rc0\" (the same with the return value 0), \"stream\", "
         "\"bulk-unavailable\", \"bulk-begin\", \"bulk-rows\", \"commit-done\" (the commit fails "
         "after the server has committed), \"commit-rc0\" (the commit fails with an exception and the return value "
         "0), \"rollback-rc0\" (the same for a rollback), \"rollback-once\" (the first rollback on the connection "

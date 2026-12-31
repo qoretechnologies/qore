@@ -1719,7 +1719,8 @@
     @par A Statement Whose Bind Failed Is Not Executed
     After an error of a bind, also of placeholder specifications alone, an
     @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it is bound again; see
-    @ref sqlstatement_failed_bind "A Bind That Fails".
+    @ref sqlstatement_failed_bind "A Bind That Fails".  The output and the rows are those of the last execution:
+    reading the output after a new bind or a failed execution, or anything after a lost connection, raises an error.
 
     @par SQLStatement Executions Start a Server Transaction
     @parblock
