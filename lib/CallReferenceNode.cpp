@@ -3500,6 +3500,13 @@ StaticMethodCallReferenceNode::StaticMethodCallReferenceNode(const QoreProgramLo
     //  n_method->getClass()->getName(), n_method->getName());
     //printd(5, "StaticMethodCallReferenceNode::StaticMethodCallReferenceNode() this: %p calling
     //  QoreProgram::depRef() pgm: %p\n", this, pgm);
+    // the type arguments of a generic receiver can be types of another Program; their declarations are referenced
+    // first, as this can fail
+    const QoreParameterizedClassTypeInfo* pti = receiver_type_info
+        ? QoreTypeInfo::getParameterizedClassType(receiver_type_info) : nullptr;
+    if (pti) {
+        receiver_type_decls.add(receiver_type_info);
+    }
     // make a weak reference to the Program - a strong reference (QoreProgram::ref()) could cause a recursive
     // reference
     pgm->depRef();
@@ -3508,7 +3515,7 @@ StaticMethodCallReferenceNode::StaticMethodCallReferenceNode(const QoreProgramLo
     // the Program releases those values with their own reference counts, so this does not make a recursive reference
     const qore_class_private* receiver_cls = nullptr;
     if (receiver_type_info) {
-        if (const QoreParameterizedClassTypeInfo* pti = QoreTypeInfo::getParameterizedClassType(receiver_type_info)) {
+        if (pti) {
             receiver_cls = qore_class_private::get(*pti->getBaseClass());
         } else if (const QoreClass* rcls = QoreTypeInfo::getUniqueReturnClass(receiver_type_info)) {
             receiver_cls = qore_class_private::get(*rcls);

@@ -345,7 +345,7 @@ class FutureStateWriterTest(unittest.TestCase):
             self.assertIn("storeChecked(", body, "qore_future_private::%s must store through storeChecked()" % name)
         # every Future object of the library records itself as a guard of its state
         impl = (LIB / "QC_FutureImpl.qpp").read_text(encoding="utf-8")
-        self.assertRegex(impl, r"getFromFuture\(future\)->setFutureObject\(rv\)")
+        self.assertRegex(impl, r"getFromFuture\(future\)->setFutureObject\(\*rv\)")
 
 
 #! the qpp sources of the debugging API and their classes
