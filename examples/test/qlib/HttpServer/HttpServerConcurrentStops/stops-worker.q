@@ -45,6 +45,29 @@ const HangGuard = 20s;
 #! how long an event is waited for that does not come when the calls run one after the other
 const EventWait = 2s;
 
+#! Counts the objects of this script's own classes, which hold one of these each
+/** The last callback of a connection can release its listener when the stop of the server has returned.  The members of
+    an object are released after its destructors, so that no code of its class runs any more when the count is lower
+*/
+class LiveObject {
+    private:internal {
+        static Counter live(0);
+    }
+
+    constructor() {
+        live.inc();
+    }
+
+    destructor() {
+        live.dec();
+    }
+
+    #! waits until none is left; returns True if there are any after the time of the hang guard
+    static bool wait() {
+        return live.waitForZero(HangGuard) != 0;
+    }
+}
+
 #! A listener whose stop() can be observed and held
 class HeldListener inherits HttpListener {
     public {
@@ -58,6 +81,7 @@ class HeldListener inherits HttpListener {
 
     private {
         Sequence calls(0);
+        LiveObject live();
     }
 
     constructor(HttpServer server, code handle_request, int id, Sequence sessions,
@@ -88,6 +112,10 @@ class HeldServer inherits HttpServer {
         Counter deleting(1);
         #! the destructor waits until this reaches zero, if it is set
         *Counter destructor_go;
+    }
+
+    private {
+        LiveObject live();
     }
 
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
@@ -163,6 +191,10 @@ class StopsWorker {
                 break;
             default:
                 throw "ARG-ERROR", sprintf("unknown case: %y", ARGV[0]);
+        }
+        # the code of this script's classes cannot run when its Program has been deleted at the end of the script
+        if (LiveObject::wait()) {
+            printf("servers or listeners are left\n");
         }
     }
 
