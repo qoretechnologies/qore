@@ -1327,6 +1327,32 @@ public:
         return rv;
     }
 
+    //! Returns the current thread's plain scalar slot for one native store (qore#10440)
+    /** A fixed slot holds the scalar itself. No reference, node ownership, conversion or lock can be involved.
+        Resolve it anew on each access so that calls, debugging and unwinding observe every completed store.
+    */
+    DLLLOCAL QoreLValueGeneric* tryScalarSlot(const QoreValue& store) const {
+        if ((typeInfo != bigIntTypeInfo && typeInfo != floatTypeInfo && typeInfo != boolTypeInfo)
+                || closure_use || read_only || is_self || name == "self" || refTypeInfo) {
+            return nullptr;
+        }
+        LocalVarValue* slot = get_var();
+        if (!slot || slot->finalized || slot->block_cleared || slot->frame_boundary || slot->hidden) {
+            return nullptr;
+        }
+        QoreLValueGeneric& v = slot->val;
+        if (!v.fixed_type || !v.assigned || v.static_assignment || v.is_closure) {
+            return nullptr;
+        }
+        if (typeInfo == bigIntTypeInfo) {
+            return v.type == QV_Int && QoreValue::fitsInline(v.v.i) && store.isInt() ? &v : nullptr;
+        }
+        if (typeInfo == floatTypeInfo) {
+            return v.type == QV_Float && store.isFloat() ? &v : nullptr;
+        }
+        return v.type == QV_Bool && store.isBool() ? &v : nullptr;
+    }
+
     //! Returns the variable's value on the current thread if it has one
     /** @param needs_deref set to true if the caller must dereference the value returned
         @param xsink for exceptions

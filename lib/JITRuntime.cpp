@@ -4138,8 +4138,26 @@ extern "C" DLLEXPORT void qore_rt_assign_local_no_coerce(LocalVar* var, uint64_t
     qore_rt_assign_local_impl(var, value, xsink, false, false);
 }
 
+// Keep the full slot check out of the path for strings, containers and other non-scalar stores.
+static QORE_INTERN_NOINLINE void qore_rt_assign_scalar_or_fallback(LocalVar* var, uint64_t value,
+        ExceptionSink* xsink) {
+    if (var && !qore_rt_store_flags && !*xsink) {
+        QoreValue val = fromBits(value);
+        if (QoreLValueGeneric* slot = var->tryScalarSlot(val)) {
+            // The old and new values are immediate, so there is nothing to discard.
+            slot->assignAssume(val);
+            return;
+        }
+    }
+    qore_rt_assign_local_impl(var, value, xsink, false, true);
+}
+
 extern "C" DLLEXPORT void qore_rt_assign_local_no_coerce_eval_weak(LocalVar* var, uint64_t value,
         ExceptionSink* xsink) {
+    QoreValue val = fromBits(value);
+    if (val.isFloat() || val.isInt() || val.isBool()) {
+        return qore_rt_assign_scalar_or_fallback(var, value, xsink);
+    }
     qore_rt_assign_local_impl(var, value, xsink, false, true);
 }
 
