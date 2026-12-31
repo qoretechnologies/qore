@@ -145,6 +145,9 @@ class ColumnarMissingValues {
 */
 public class ColumnarExpressionFilter {
     private:internal {
+        #! A float holds each integer below this one
+        const MaxFloatInt = 9007199254740992;
+
         #! Operations that can have no value even if all their arguments have one, and the one that needs no column
         const MissingResultOps = {
             DP_OP_LIST_CONTAINS: True,
@@ -1736,6 +1739,11 @@ public class ColumnarExpressionFilter {
         if (vector.typeCode() != NT_BUFFER && vector.typeCode() != NT_LIST) {
             return;
         }
+        if (isNativeBufferComparisonOperator(op) && isFloatValue(value)
+                && (by_value || (vector.typeCode() == NT_LIST && vector[0].typeCode() == NT_STRING))) {
+            return new buffer<bool>(compareTextsToNumber(
+                vector.typeCode() == NT_LIST ? vector : vector.toList(), op, value));
+        }
         list<bool> mask = ();
         foreach auto raw in (vector) {
             auto operand = value;
@@ -1753,6 +1761,52 @@ public class ColumnarExpressionFilter {
             push mask, compareScalar(raw, op, operand);
         }
         return new buffer<bool>(mask);
+    }
+
+    #! Returns @ref True for a number that is the same number as a float
+    private static bool isFloatValue(auto value) {
+        switch (value.typeCode()) {
+            case NT_INT:
+                return value < MaxFloatInt && value > -MaxFloatInt;
+            case NT_FLOAT:
+                # not for NaN and infinite values
+                return value - value == 0.0;
+        }
+        return False;
+    }
+
+    #! Returns the values with each short text that is a number as a float; all other values are returned unchanged
+    /** This is the text that dp_text_numbers() takes as short text.  It has up to 15 digits, so different numbers are
+        different floats in the same order, and a comparison with a float, or with an integer that a float holds, has
+        the result of the exact comparison.  All checks are in one expression, as a call for each value costs more than
+        the check.
+    */
+    private static list<auto> getTextsAsFloats(list<auto> values) {
+        return map $1.typeCode() == NT_STRING && $1.size() <= 15 && $1.isEncodingValid()
+            && $1 =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)\z/ ? float($1) : $1, values;
+    }
+
+    #! Compares texts with one number, and returns the result for each text
+    /** @param values the texts; other values in the list are compared as well
+        @param op one of the operators of isNativeBufferComparisonOperator()
+        @param value a number for which isFloatValue() returns @ref True
+    */
+    private static list<bool> compareTextsToNumber(list<auto> values, string op, auto value) {
+        float n = value.toFloat();
+        list<auto> floats = getTextsAsFloats(values);
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+                return map $1.typeCode() == NT_FLOAT ? $1 == n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_NE:
+                return map $1.typeCode() == NT_FLOAT ? $1 != n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_GT:
+                return map $1.typeCode() == NT_FLOAT ? $1 > n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_GE:
+                return map $1.typeCode() == NT_FLOAT ? $1 >= n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_LT:
+                return map $1.typeCode() == NT_FLOAT ? $1 < n : compareScalar($1, op, value), floats;
+        }
+        return map $1.typeCode() == NT_FLOAT ? $1 <= n : compareScalar($1, op, value), floats;
     }
 
     #! Compares two vectors and returns a dense boolean mask
@@ -1788,6 +1842,15 @@ public class ColumnarExpressionFilter {
         if (lhs.size() != rhs.size()) {
             throw "EXPRESSION-FILTER-ERROR", sprintf(
                 "cannot compare expression vectors with different lengths: %d and %d", lhs.size(), rhs.size());
+        }
+
+        # an integer or a float is compared with short text as with a float; a decimal number needs the exact number
+        if (by_value && isNativeBufferComparisonOperator(op) && !isDecimalOperand(lhs) && !isDecimalOperand(rhs)) {
+            if (isText(lhs)) {
+                lhs = getTextsAsFloats(lhs.toList());
+            } else {
+                rhs = getTextsAsFloats(rhs.toList());
+            }
         }
 
         list<bool> mask = ();

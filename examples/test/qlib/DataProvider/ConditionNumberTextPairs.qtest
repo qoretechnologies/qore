@@ -133,6 +133,7 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
         addTestCase("text with an invalid encoding", \invalidTextTest());
 %ifndef NoDataframe
         addTestCase("blocks of columns", \blockTest());
+        addTestCase("columns with all kinds of text", \textColumnTest());
 %endif
         set_return_value(main());
     }
@@ -341,6 +342,109 @@ public class ConditionNumberTextPairsTest inherits QUnit::Test {
                     label + "DataFrame");
                 auto found = ColumnarExpressionFilter::filterBufferColumns(records, exp);
                 assertEq(e.value ? 1 : 0, found.getColumn("id").size(), label + "columns");
+            }
+        }
+    }
+
+    #! Checks that both kinds of blocks give the rows that single records give
+    private checkBlocks(DataFrame::DataFrame df, list<hash<auto>> rows, hash<DataProviderExpression> exp,
+            string label) {
+        list<int> expected = map $1.id, rows, AbstractDataProvider::evalGenericCondition($1, exp);
+        assertEq(expected, (map int($1.id), ColumnarExpressionFilter::filterDataFrame(df, exp).toRecords()) ?? (),
+            label + "DataFrame");
+        auto found = ColumnarExpressionFilter::filterBufferColumns(df.toColumnarResult(), exp).getColumn("id");
+        assertEq(expected, (map int($1), found.typeCode() == NT_LIST ? found : found.toList()) ?? (),
+            label + "columns");
+    }
+
+    #! Texts of all kinds in one column are compared with a number as in single records
+    /** The texts that are numbers in short form are compared in another way than the other ones
+    */
+    textColumnTest() {
+        list<string> texts = map $1.text, Pairs;
+        texts += (
+            # numbers in short form, with up to 15 characters, and with one more
+            "5", "-5", "+.5", "-.5", "7.", "0", "-0", "123456789012345", "999999999999999", "0.1234567890123",
+            "99999999999999.", "1234567890123456", "9007199254740991", "9007199254740992", "0.12345678901234",
+            "12345678901234567", "281474976710655", "281474976710656", "281474976710657",
+            # leading zeros in 15 and in 16 characters
+            "000000000000005", "0000000000000005", "-00000000000005", "-000000000000005", "00.5",
+            # exponents, and numbers that no float or no number holds
+            "5e0", "5E0", "50e-1", "1e400", "-1e400", "1e-400", "1e999999999999", "-1e999999999999",
+            "1e-999999999999",
+            # white space and other text
+            " 5", "5 ", "5\n", "\n5", "5\t", " 5.0000000000000000", "+", "-", ".", "", "+-5", "5.5.5", "0x5", "5,5",
+            "nan", "NaN", "inf", "-inf", "true",
+            # text with an invalid encoding
+            binary_to_string(<ff65>, "UTF-8"), binary_to_string(<31ff6535>, "UTF-8"),
+        );
+        list<auto> values = (0, 5, -5, 281474976710656, 9007199254740991, 9007199254740992, 9007199254740993,
+            -9007199254740992, 9223372036854775807, 0.0, 5.0, 0.1, 0.1234567890123, 5.5, 1e15, 1e16, 1e300,
+            @inf@, -@inf@, @nan@);
+
+        hash<auto> columns = {
+            "all": texts,
+            "with a missing value": ("5", NOTHING) + texts,
+            # only one text is no number in short form
+            "one exponent": ("4", "5", "5.0", "5e0", "6"),
+            "one long text": ("4", "5", "5.0", "5.00000000000000", "6"),
+            "one other text": ("4", "5", "5.0", "abc", "6"),
+        };
+        foreach hash<auto> i in (columns.pairIterator()) {
+            list<auto> column = i.value;
+            list<hash<auto>> rows = map ("id": $#, "any": $1), column;
+            DataFrame::DataFrame df({"id": (map $1.id, rows), "any": column});
+            foreach auto value in (values) {
+                foreach string op in ("==", "!=", "<", "<=", ">", ">=", "between", "in", "not in", "not ==") {
+                    checkBlocks(df, rows, getExpression(op, "any", value),
+                        sprintf("%s: %s %y: ", i.key, op, value));
+                }
+            }
+        }
+
+        # calculated texts; if the first one is missing, each is compared on its own
+        list<auto> valid = map $1, texts, $1.isEncodingValid();
+        columns = {
+            "trim": valid,
+            "trim, with a missing value": ("5", NOTHING) + valid,
+            "trim, the first value is missing": (NOTHING, "5") + valid,
+        };
+        foreach hash<auto> i in (columns.pairIterator()) {
+            list<auto> column = i.value;
+            list<hash<auto>> rows = map ("id": $#, "any": $1), column;
+            DataFrame::DataFrame df({"id": (map $1.id, rows), "any": column});
+            foreach auto value in (values) {
+                foreach string op in ("==", "!=", "<", "<=", ">", ">=") {
+                    checkBlocks(df, rows, <DataProviderExpression>{
+                        "exp": op,
+                        "args": (
+                            <DataProviderExpression>{
+                                "exp": DP_FUNC_TRIM,
+                                "args": (<DataProviderFieldReference>{"field": "any"},),
+                            },
+                            value,
+                        ),
+                    }, sprintf("%s: %s %y: ", i.key, op, value));
+                }
+            }
+        }
+
+        # a column of texts with a column of numbers, on both sides
+        foreach string type in ("int", "float") {
+            foreach auto value in (values) {
+                if ((type == "int") != (value.typeCode() == NT_INT)) {
+                    continue;
+                }
+                list<hash<auto>> rows = map ("id": $#, "any": $1, "n": value), texts;
+                DataFrame::DataFrame df({"id": (map $1.id, rows), "any": texts, "n": (map value, texts)});
+                foreach string op in ("==", "!=", "<", "<=", ">", ">=") {
+                    foreach list<string> fields in ((("any", "n"), ("n", "any"))) {
+                        checkBlocks(df, rows, <DataProviderExpression>{
+                            "exp": op,
+                            "args": map <DataProviderFieldReference>{"field": $1}, fields,
+                        }, sprintf("%s %s %s with %y: ", fields[0], op, fields[1], value));
+                    }
+                }
             }
         }
     }
