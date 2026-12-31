@@ -31,6 +31,7 @@
 %requires SqlUtil
 %requires MssqlSqlUtilBase
 %requires FreetdsSqlUtil
+%requires ./MssqlTestIsolation.qm
 
 %try-module freetds
 %define NoFreetds
@@ -104,7 +105,8 @@ public class FreetdsDateLiteralTest inherits QUnit::Test {
         if (!connstr) {
             return;
         }
-        ds = new Datasource(connstr);
+        # the run uses a database of its own where the login can create one
+        ds = new Datasource(MssqlRunDatabase::getConnectionString(connstr, "FreetdsDateLiteral"));
         tname = sprintf("dt_lit_%d_%d", getpid(), rand() % 1000000);
         ds.exec("create table %s ("
             "id int not null primary key, "
@@ -126,6 +128,7 @@ public class FreetdsDateLiteralTest inherits QUnit::Test {
             ds.close();
             delete ds;
         }
+        MssqlRunDatabase::teardown();
     }
 
     testOfflineSqlText() {

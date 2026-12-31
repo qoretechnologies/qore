@@ -30,6 +30,7 @@
 %requires DataProvider
 %requires SqlUtil
 %requires DbDataProvider
+%requires ../SqlUtil/PgsqlTestIsolation.qm
 
 %try-module sqlite3
 %define NoSqlite3
@@ -856,18 +857,17 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
         if (!connstr) {
             testSkip("QORE_DB_CONNSTR_PGSQL is not set");
         }
+        # the run uses a schema of its own, which is dropped after the connection is closed
+        PgsqlRunSchema::setup(connstr, "DbTableDataProviderQuery");
+        on_exit PgsqlRunSchema::teardown();
         Datasource pgds(connstr);
-        string tname = sprintf("dpq_pg_%d_%d", getpid(), rand() % 1000000);
-        pgds.exec("create table %s (id integer primary key, grp integer, price numeric(10, 2), "
-            "label text, ts timestamptz, d date, t time)", tname);
         on_exit {
-            try {
-                pgds.exec("drop table if exists %s", tname);
-                pgds.commit();
-            } catch () {
-            }
+            pgds.rollback();
             pgds.close();
         }
+        string tname = "dpq_pg";
+        pgds.exec("create table %s (id integer primary key, grp integer, price numeric(10, 2), "
+            "label text, ts timestamptz, d date, t time)", tname);
         pgds.exec("insert into %s (id, grp, price, label, ts, d, t) values "
             "(1, 10, 15.50, 'Alpha', '2026-01-01T10:00:00Z', '2026-01-01', '10:00:00'), "
             "(2, 10, 25.00, 'alpha', '2026-01-01T11:00:00+01:00', '2026-01-02', '11:00:00'), "
