@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - named time zones, missing civil days and daylight saving transitions
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires WorkCalendar
+%requires QUnit
+%exec-class WorkCalendarTest
+
+class WorkCalendarTest inherits QUnit::Test {
+    constructor() : Test("WorkCalendar", "1.0") {
+        addTestCase("local time transitions", \transitions());
+        addTestCase("calendar precedence and immutable copies", \precedence());
+        addTestCase("positive and negative arithmetic", \arithmetic());
+        addTestCase("strict configuration and dates", \invalid());
+        addTestCase("gap and overlap endpoints", \boundaries());
+        addTestCase("shared calendar and restricted Program", \shared());
+        addTestCase("calendar identifier", \identifier());
+        set_return_value(main());
+    }
+
+    private WorkCalendar calendar(string region) {
+        return new WorkCalendar(<WorkCalendarInfo>{"id": "test", "time_zone": region});
+    }
+
+    transitions() {
+        # Independent UTC expectations for gaps and overlaps.
+        foreach auto row in ((
+            ("Europe/Prague", "2020-03-29", "02:30:00", 2020-03-29T01:00:00Z, True, False),
+            ("Europe/Prague", "2020-10-25", "02:30:00", 2020-10-25T00:30:00Z, False, True),
+            ("Europe/Dublin", "2020-03-29", "01:30:00", 2020-03-29T01:00:00Z, True, False),
+            ("Europe/Dublin", "2020-10-25", "01:30:00", 2020-10-25T00:30:00Z, False, True),
+            ("Australia/Lord_Howe", "2020-10-04", "02:12:34", 2020-10-03T15:30:00Z, True, False),
+            ("Australia/Lord_Howe", "2020-04-05", "01:45:00", 2020-04-04T14:45:00Z, False, True),
+            ("America/Sao_Paulo", "2018-11-04", "00:00:00", 2018-11-04T03:00:00Z, True, False)
+        )) {
+            WorkCalendar c = calendar(row[0]);
+            hash<WorkTimeInfo> r = c.resolve(row[1], row[2]);
+            assertEq(row[3].getEpochSeconds(), r.instant.getEpochSeconds(), row[0]);
+            assertEq(row[4], r.moved);
+            assertEq(row[5], r.ambiguous);
+            assertEq(row[1], c.localDay(r.instant));
+        }
+        WorkCalendar apia = calendar("Pacific/Apia");
+        assertEq(WorkDayReason::Nonexistent, apia.dayInfo("2011-12-30").reason);
+        assertFalse(apia.isWorkingDay("2011-12-30"));
+        assertEq("2012-01-02", apia.addWorkingDays("2011-12-29", 1));
+        assertThrows("WORK-CALENDAR-TIME", \apia.resolve(), ("2011-12-30", "06:00:00"));
+    }
+    precedence() {
+        hash<WorkCalendarInfo> info = <WorkCalendarInfo>{"id": "test", "time_zone": "Europe/Prague",
+            "holidays": {"2027-01-01": "New Year", "2027-01-02": "Holiday", "2027-01-03": "Sunday"},
+            "extra_days": ("2027-01-02",)};
+        WorkCalendar c(info);
+        WorkCalendar other = c.copy();
+        info.extra_days = ();
+        info.holidays = {};
+        info.weekend = (1, 2);
+        foreach WorkCalendar cal in ((c, other)) {
+            assertEq(WorkDayReason::Weekday, cal.dayInfo("2026-12-31").reason);
+            assertEq(WorkDayReason::Holiday, cal.dayInfo("2027-01-01").reason);
+            assertEq("New Year", cal.dayInfo("2027-01-01").holiday_name);
+            assertEq(WorkDayReason::ExtraDay, cal.dayInfo("2027-01-02").reason);
+            assertEq(NOTHING, cal.dayInfo("2027-01-02").holiday_name);
+            assertEq(WorkDayReason::Holiday, cal.dayInfo("2027-01-03").reason);
+            assertEq(WorkDayReason::Weekend, cal.dayInfo("2027-01-09").reason);
+            assertEq("2027-01-02", cal.addWorkingDays("2026-12-31", 1));
+            hash<WorkDayInfo> result = cal.dayInfo("2027-01-01");
+            result.working = True;
+            assertFalse(cal.isWorkingDay("2027-01-01"));
+        }
+        WorkCalendar apia(<WorkCalendarInfo>{"id": "x", "time_zone": "Pacific/Apia",
+            "extra_days": ("2011-12-30",)});
+        assertFalse(apia.isWorkingDay("2011-12-30"));
+    }
+
+    arithmetic() {
+        WorkCalendar c(<WorkCalendarInfo>{"id": "test", "time_zone": "Europe/Prague",
+            "holidays": {"2027-01-01": "New Year"}});
+        assertEq("2027-01-04", c.addWorkingDays("2026-12-31", 1));
+        assertEq("2026-12-31", c.addWorkingDays("2027-01-04", -1));
+        assertEq("2027-01-03", c.addWorkingDays("2027-01-03", 0));
+        assertEq("2027-01-04", c.nthWorkingDay(2027, 1, 1));
+        assertEq("2027-01-29", c.nthWorkingDay(2027, 1, -1));
+        assertEq("2024-02-01", c.nthWorkingDay(2024, 2, -21));
+        assertEq("2024-02-29", c.nthWorkingDay(2024, 2, -1));
+        assertEq("2024-02-28", c.nthWorkingDay(2024, 2, -2));
+        assertEq("2024-03-01", c.addWorkingDays("2024-02-28", 2));
+        assertEq("2020-03-30", c.addWorkingDays("2020-03-27", 1));
+        assertEq("2020-10-23", c.addWorkingDays("2020-10-26", -1));
+        assertEq("2027-01-04", c.localDay(2027-01-03T23:00:00Z));
+        assertEq(2027-01-04T05:00:00Z, c.resolve("2027-01-04", "06:00:00").instant);
+        WorkCalendar all(<WorkCalendarInfo>{"id": "test", "time_zone": "UTC", "weekend": ()});
+        assertEq("2100-03-01", all.addWorkingDays("2100-02-28", 1));
+        assertEq("2000-02-29", all.addWorkingDays("2000-02-28", 1));
+        assertEq("9999-12-31", all.nthWorkingDay(9999, 12, -1));
+        assertThrows("WORK-CALENDAR-RANGE", \all.addWorkingDays(), ("9999-12-31", 1));
+        assertThrows("WORK-CALENDAR-RANGE", \all.addWorkingDays(), ("0001-01-01", -1));
+        assertThrows("WORK-CALENDAR-RANGE", \all.addWorkingDays(), ("2000-01-01", 36600));
+        assertThrows("WORK-CALENDAR-RANGE", \all.addWorkingDays(), ("2000-01-01", -36600));
+        foreach int n in ((0, 22, -22)) {
+            assertThrows("WORK-CALENDAR-RANGE", \c.nthWorkingDay(), (2024, 2, n));
+        }
+    }
+
+    identifier() {
+        hash<WorkCalendarInfo> opts = <WorkCalendarInfo>{"id": "", "time_zone": "UTC"};
+        assertThrows("WORK-CALENDAR-CONFIG", sub () { new WorkCalendar(opts); });
+        opts.id = "0";
+        WorkCalendar c(opts);
+        opts.id = "changed";
+        assertEq("0", c.id());
+        WorkCalendar other = c.copy();
+        assertEq("0", other.id());
+        assertEq("test", calendar("Etc/GMT+12").id());
+    }
+
+    invalid() {
+        WorkCalendar c = calendar("UTC");
+        foreach string day in (("2021-02-29", "1900-02-29", "2020-04-31", "2020-13-01", "0000-01-01",
+                "2020-2-01", "2020-01-01\n", "2020-01-01T00:00:00")) {
+            assertThrows("WORK-CALENDAR-DAY", \c.dayInfo(), (day,));
+        }
+        foreach string time in (("1:00:00", "24:00:00", "12:60:00", "23:59:60", "00:00:00Z")) {
+            assertThrows("WORK-CALENDAR-TIME", \c.resolve(), ("2024-01-01", time));
+        }
+        assertThrows("WORK-CALENDAR-DAY", \c.localDay(), (1D,));
+        assertThrows("WORK-CALENDAR-CONFIG", "NoSuch/Zone", \calendar(), ("NoSuch/Zone",));
+        foreach string region in (("", "/usr/share/zoneinfo/UTC", "/etc/passwd", "/etc/does-not-exist",
+                "../etc/passwd", "./Europe/Prague", "Europe//Prague", "UTC/", "UTC\n", "UTC" + chr(0))) {
+            assertThrows("WORK-CALENDAR-CONFIG", \calendar(), (region,));
+        }
+        hash<WorkCalendarInfo> opts = <WorkCalendarInfo>{"id": "test", "time_zone": "UTC"};
+        foreach auto weekend in (((0,), (8,), (6, 6), (1, 2, 3, 4, 5, 6, 7))) {
+            opts.weekend = weekend;
+            assertThrows("WORK-CALENDAR-CONFIG", sub () { new WorkCalendar(opts); });
+        }
+        opts.weekend = (5, 6);
+        WorkCalendar fri_sat(opts);
+        assertFalse(fri_sat.isWorkingDay("2027-01-01"));
+        assertTrue(fri_sat.isWorkingDay("2027-01-03"));
+        opts.holidays = {"2023-02-29": "bad"};
+        assertThrows("WORK-CALENDAR-DAY", "holiday '2023-02-29'", sub () { new WorkCalendar(opts); });
+        opts.holidays = {};
+        opts.extra_days = ("bad",);
+        assertThrows("WORK-CALENDAR-DAY", "extra day 'bad'", sub () { new WorkCalendar(opts); });
+    }
+
+    boundaries() {
+        WorkCalendar c = calendar("Europe/Prague");
+        assertEq(2020-03-29T00:59:59Z, c.resolve("2020-03-29", "01:59:59").instant);
+        assertTrue(c.resolve("2020-03-29", "02:00:00").moved);
+        assertFalse(c.resolve("2020-03-29", "03:00:00").moved);
+        assertTrue(c.resolve("2020-10-25", "02:00:00").ambiguous);
+        assertFalse(c.resolve("2020-10-25", "03:00:00").ambiguous);
+        WorkCalendar utc = calendar("UTC");
+        assertTrue(utc.isWorkingDay("1970-01-01"));
+        assertEq("1970-01-01", utc.localDay(1970-01-01T00:00:00Z));
+        assertEq(0, utc.resolve("1970-01-01", "00:00:00").instant.getEpochSeconds());
+        assertEq(-1, utc.resolve("1969-12-31", "23:59:59").instant.getEpochSeconds());
+    }
+
+    shared() {
+        WorkCalendar c = calendar("Europe/Prague");
+        list<int> tids = ();
+        Queue results();
+        for (int i = 0; i < 4; ++i) {
+            int tid = background sub () {
+                results.push(c.resolve(c.addWorkingDays("2020-03-27", 1), "06:00:00").instant);
+            }();
+            tids += tid;
+        }
+        foreach int tid in (tids) {
+            thread_join(tid);
+            assertEq(2020-03-30T04:00:00Z, results.get(5000));
+        }
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL | PO_NO_LOCALE_CONTROL
+            | PO_NO_UNCONTROLLED_APIS | PO_NO_TERMINAL_IO);
+        p.parse("%requires WorkCalendar\nstring sub run_cal() { WorkCalendar c(<WorkCalendarInfo>{"
+            "\"id\":\"x\", \"time_zone\":\"Europe/Prague\"}); return c.addWorkingDays(\"2020-03-27\", 1); }",
+            "calendar");
+        assertEq("2020-03-30", p.callFunction("run_cal"));
+    }
+}

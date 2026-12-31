@@ -2753,6 +2753,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       describe
 
     @section dataprovider_v3_74 DataProvider v3.74
+    - added @ref DataProvider::AbstractClock, @ref DataProvider::SystemClock and
+      @ref DataProvider::ManualClock for deadlines and tests with controlled time
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
       @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
       hash counts in each place where it is used

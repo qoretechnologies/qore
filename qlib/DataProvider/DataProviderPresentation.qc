@@ -1162,8 +1162,18 @@ string desc = DataProviderPresentation::describeMessageId(
         the types whose fields have been asked for their texts, which happens once per action; another visit only goes
         on to the types below. A field must give the same texts each time that it is asked in one call.
 
+        @param messages destination for the extracted messages
+        @param catalog_app name of the application in the catalog
+        @param action name of the action being visited
+        @param option name of the option whose type is being visited
+        @param type current type in the traversal
+        @param field_path field names from the option to the current type
+        @param union_path identities of the union alternatives on the current path
+        @param type_path identities on the active path used to cut recursion
         @param option_types the types of the option above the first field layer, or @ref nothing in that part of the
         option, where the messages are identified by the option
+        @param type_seen identities visited for each set of option types
+        @param type_texts identities whose own field texts have already been extracted for each action
     */
     private static addTypeMessages(reference<hash<auto>> messages,
             string catalog_app, string action, string option,

@@ -3168,7 +3168,11 @@ hash<DataProviderActionInfo> sub find_action(string app, string action) {
     }
 
     #! Records an initialization failure (see reportInitializationFailure()); the identity is valid
-    /** @param module_context the module path that the failure gives, if any
+    /** @param kind category of initialization failure
+        @param app application whose initialization failed
+        @param action affected action, if any
+        @param ex exception describing the failure
+        @param module_context the module path that the failure gives, if any
         @param plain @ref True if \a ex is a copy as plain data already (see runForFailure()), which is not copied
         again: a stop of the thread that interrupted a second copy would replace the argument by
         \c "<value that cannot be copied>"
@@ -8899,7 +8903,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Returns an action for checkAppActionOptions()
-    /** @param own_job if the caller is the job that builds the options: it gets the action as it is registered, also
+    /** @param app registered application name
+        @param action registered action name
+        @param resolve_output_type whether the lookup should resolve the action's output type
+        @param own_job if the caller is the job that builds the options: it gets the action as it is registered, also
         when it cannot be determined whether a sandbox governs the thread (see takeOwnJob()); the getters would give it
         a callback that acts for a reader (see readerAction()), which would ask for the options that the job builds
     */
@@ -9676,6 +9683,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** The callbacks that have not been attempted, and, if @p scoped, those that failed whose retry is due (see
         isOutputTypeRetryDue())
 
+        @param scope_apps applications to consider, or all applications when omitted
+        @param scope_action action to consider, or all actions when omitted
+        @param scoped include failed callbacks whose retry time has arrived
         @param retries set to the keys returned that are retries of callbacks that failed
     */
     private:internal static *list<string> getUnattemptedOutputTypes(*softlist<string> scope_apps,
@@ -10144,6 +10154,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         registration that the completed action replaces is kept, so that registering it again is a duplicate
         registration (qore#8861).
 
+        @param app registered application name
+        @param action registered action name
+        @param registered action definition captured before calling the options callback
+        @param info action definition completed by the callback
         @param already_published @ref True if the caller published \a info already (see getActionPublication())
     */
     private:internal static publishDynamicOptions(string app, string action, hash<DataProviderActionInfo> registered,
@@ -10210,7 +10224,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Retains the failure of an output-type callback; the catalog lock must be held
-    /** @param plain @ref True if \a ex was copied as plain data already (see
+    /** @param app registered application name
+        @param action registered action name
+        @param get_output_type callback whose identity is checked against the current registration
+        @param ex exception raised while resolving or publishing the output type
+        @param plain @ref True if \a ex was copied as plain data already (see
         DataProviderSandboxState::toPlainFailure()), before the catalog lock was taken: the failure of a callback is; a
         failure that the catalog raises under its lock (a refused publication) is copied here
 
