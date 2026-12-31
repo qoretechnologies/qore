@@ -83,6 +83,10 @@ const FailSaveDesc = "the dispatch context of the queued task cannot be saved";
 #! the error line of the exception that a task raises in the pool's thread when its dispatch context cannot be saved
 const FailSaveError = "TEST-ERROR: " + FailSaveDesc;
 
+#! The error that a task raises in the pool's worker instead of its runner's call (see PoolController::refuse_next_task)
+const RefusedTaskDesc = "the worker does not call the runner of the task";
+const RefusedTaskError = "TEST-ERROR: " + RefusedTaskDesc;
+
 #! True in a thread whose last save of a dispatch context failed on purpose (ListenerTarget::fail_next_save), until a
 #! cancel of a request's preparation in the thread reads it
 thread_local *bool save_failed_in_thread;
@@ -468,6 +472,9 @@ class PoolController inherits HttpAsyncSocketIoController {
         Queue deleted_handling();
         #! set by the test: the next submission of a task to the handler pool fails (qore#8600)
         bool fail_next_submit;
+        #! set by the test: the runner of the next task submitted to the handler pool is never called: the task raises
+        #! an exception in the pool's worker instead, as one that the worker cannot run
+        bool refuse_next_task;
     }
 
     private {
@@ -553,6 +560,11 @@ class PoolController inherits HttpAsyncSocketIoController {
         if (fail_next_submit) {
             fail_next_submit = False;
             throw "TEST-ERROR", "the task cannot be submitted";
+        }
+        if (refuse_next_task) {
+            refuse_next_task = False;
+            # the pool has the handoff of the task, as for any task
+            task = sub () { throw "TEST-ERROR", RefusedTaskDesc; };
         }
         HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
         submitted.push("submitted");
@@ -734,6 +746,21 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             addTestCase(sprintf("%s: a request whose task cannot be submitted, whose target is deleted in the cancel "
                 "of its preparation, logs no error for it", kind), \deletedTargetInSubmitFailureTest(), kind);
         }
+        addTestCase("h1: a request whose task's runner is never called ends its count, and its listener stops",
+            \refusedDispatchTest());
+        foreach string kind in ("h2", "h3") {
+            addTestCase(sprintf("%s: a request whose task's runner is never called cancels its preparation once",
+                kind), \refusedMultiplexedTest(), kind);
+        }
+        foreach bool terminal in (False, True) {
+            addTestCase(sprintf("a task of %s whose runner is never called %s", terminal
+                ? "submitToHandlerPoolOrGiveBack()" : "submitToHandlerPool()", terminal ? "runs once" : "is dropped"),
+                \refusedTaskTest(), terminal);
+        }
+        addTestCase("h1: a request whose task's runner is never called can stop the controller in the cancel of its "
+            "preparation", \refusedDispatchStopTest());
+        addTestCase("a task whose runner is never called and whose code must run once can stop the server",
+            \refusedTaskStopTest());
         set_return_value(main());
     }
 
@@ -766,6 +793,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         list<string> unhandled = ();
         int abort_req_errors = 0;
         int fail_save_errors = 0;
+        int refused_task_errors = 0;
         for (int i = 0; i < lines.size(); ++i) {
             if (lines[i] =~ /^unhandled QORE/) {
                 string error = lines[i + 1] ?? "";
@@ -773,6 +801,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                     ++abort_req_errors;
                 } else if (error == FailSaveError) {
                     ++fail_save_errors;
+                } else if (error == RefusedTaskError) {
+                    ++refused_task_errors;
                 } else {
                     unhandled += lines[i] + "\n" + error;
                 }
@@ -786,6 +816,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq(3, abort_req_errors, "the error of the request on /abortreq is raised three times: " + err);
         # the dispatch contexts that the multiplexed cases make fail (qore#7011): one per case
         assertEq(4, fail_save_errors, "the error of each failed dispatch context is raised once: " + err);
+        # the tasks whose runner is never called: one per case, reported once although their work has ended
+        assertEq(7, refused_task_errors, "the error of each task whose runner is never called is raised once: " + err);
         # QUnit exits with the number of the cases that failed, and reports each on a line of its own
         assertEq(0, rc, "the exit status of the child: " + out + err);
         assertEq((), (select out.split("\n"), $1 =~ /^(FAILURE|ERROR): /), "no case failed: " + out);
@@ -2098,5 +2130,197 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         delete ctl;
         assertEq(0, sig.cancel_failed.size(), "the deletion of the target in the cancel logs no error: "
             + (sig.cancel_failed.size() ? sig.cancel_failed.get() : ""));
+    }
+
+    #! the pool's worker cannot run the task of an HTTP/1.1 request: its dispatch ends without the request, so that the
+    #! stop of its listener does not wait for it
+    refusedDispatchTest() {
+        StopHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        srv.setHandler("stop", "", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+
+        ctl.refuse_next_task = True;
+        Socket s();
+        on_exit s.close();
+        s.connect("127.0.0.1:" + li.port, HangTimeout);
+        s.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        HttpServer::HttpListenerInterface l = srv.lt.req_listener.get(HangTimeout);
+        assertEq("submitted", ctl.submitted.get(HangTimeout), "the task of the request is submitted");
+        assertFalse(ctl.refuse_next_task, "the runner of the request's task is not called");
+        assertEq(0, l.getDispatchCounter().waitForZero(HangTimeout), "the count of the request ends");
+        assertEq("SOCKET-CLOSED", readToEnd(s), "the connection of the request is closed");
+        assertEq("/req", srv.lt.canceled.get(HangTimeout), "the preparation of the request is canceled");
+        assertEq(0, srv.lt.canceled.size(), "the preparation of the request is canceled once");
+        assertEq(0, h.handled.size(), "the handler of the request does not run");
+
+        # the stop of the listener has nothing to wait for
+        Counter stopped(1);
+        *hash<ExceptionInfo> stop_err;
+        background sub () {
+            on_exit stopped.dec();
+            try {
+                srv.stopListenerID(li.id);
+            } catch (hash<ExceptionInfo> ex) {
+                stop_err = ex;
+            }
+        }();
+        assertEq(0, stopped.waitForZero(HangTimeout), "the stop of the listener returns");
+        assertNothing(stop_err, "the stop of the listener raises no exception");
+        assertEq(0, ctl.getActive().getCount(), "no task counts as active");
+    }
+
+    #! the pool's worker cannot run the task of an HTTP/2 or HTTP/3 request: its preparation is canceled once and its
+    #! handler does not run
+    /** @param kind \c "h2" or \c "h3"
+    */
+    refusedMultiplexedTest(string kind) {
+        StopHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        srv.setHandler("stop", "", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        if (kind == "h3") {
+            opts.http_version = "auto";
+        }
+        int port = srv.addListener(opts).port;
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+        ctl.refuse_next_task = True;
+        if (kind == "h2") {
+            RawHttp2Client c(port);
+            on_exit c.close();
+            c.get("/req");
+            assertEq("/req", srv.lt.canceled.get(HangTimeout), "the preparation of the request is canceled");
+            # its connection is closed, as that of a request whose task the pool cancels
+            c.waitClosed(HangTimeout);
+        } else {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h3",
+                "accept_all_certs": True,
+                "request_timeout": HangTimeout,
+                "connect_timeout": HangTimeout,
+            });
+            on_exit delete mgr;
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/req",
+                port));
+            on_exit stream.cancel();
+            # the request, which gets no response, waits in a thread of its own
+            background sub () {
+                try {
+                    stream.request("GET", "/req");
+                } catch () {
+                }
+            }();
+            assertEq("/req", srv.lt.canceled.get(HangTimeout), "the preparation of the request is canceled");
+        }
+        assertFalse(ctl.refuse_next_task, "the runner of the request's task is not called");
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            stopServer(srv);
+        }();
+        assertEq(0, stopped.waitForZero(HangTimeout), "the stop of the server returns");
+        assertEq(0, srv.lt.canceled.size(), "the preparation of the request is canceled once");
+        assertEq(0, h.handled.size(), "the handler of the request does not run");
+    }
+
+    #! the pool's worker cannot run a task of the controller: ordinary code is dropped, and code that must run once runs
+    #! once; its target, which only the task holds, is destroyed once
+    refusedTaskTest(bool terminal) {
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+        Queue ran();
+        Queue destroyed();
+        ctl.refuse_next_task = True;
+        ctl.submitWith(new LifetimeTarget(NOTHING, destroyed), sub () {
+            ran.push("ran");
+        }, terminal);
+        assertFalse(ctl.refuse_next_task, "the runner of the task is not called");
+        assertEq(-1, destroyed.get(HangTimeout), "the target of the code is destroyed");
+        if (terminal) {
+            assertEq("ran", ran.get(HangTimeout), "the code runs");
+        }
+        # the pool serves the next task
+        ctl.submitWith(new NoTarget(), sub () { ran.push("next"); }, False);
+        assertEq("next", ran.get(HangTimeout), terminal ? "the code runs once" : "the code does not run");
+        assertEq(0, destroyed.size(), "the target is destroyed once");
+        assertEq(0, ctl.getActive().waitForZero(HangTimeout), "no task counts as active");
+    }
+
+    #! as refusedDispatchTest(): the cancel of the request's preparation runs in the pool's worker, which counts as
+    #! active, and stops the controller there, as the code of a task can: the stop does not wait for its own worker
+    refusedDispatchStopTest() {
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        StopHandler h();
+        srv.setHandler("stop", "", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+        Counter active = ctl.getActive();
+        Queue in_cancel();
+        srv.lt.req_cancel_hook = sub () {
+            in_cancel.push(active.getCount());
+            ctl.stop();
+            in_cancel.push("stopped");
+        };
+        ctl.refuse_next_task = True;
+        Socket s();
+        on_exit s.close();
+        s.connect("127.0.0.1:" + port, HangTimeout);
+        s.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        HttpServer::HttpListenerInterface l = srv.lt.req_listener.get(HangTimeout);
+        assertEq(1, in_cancel.get(HangTimeout), "the worker counts as active in the cancel");
+        assertEq("stopped", in_cancel.get(HangTimeout), "the stop of the controller returns");
+        assertEq(0, l.getDispatchCounter().waitForZero(HangTimeout), "the count of the request ends");
+        assertEq("SOCKET-CLOSED", readToEnd(s), "the connection of the request is closed");
+        assertEq(0, active.waitForZero(HangTimeout), "no task counts as active");
+        assertEq(0, h.handled.size(), "the handler of the request does not run");
+    }
+
+    #! as refusedTaskTest(): the code that must run once stops the server in the pool's worker
+    refusedTaskStopTest() {
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+        Counter active = ctl.getActive();
+        Queue ran();
+        ctl.refuse_next_task = True;
+        ctl.submitWith(new NoTarget(), sub () {
+            ran.push(active.getCount());
+            stopServer(srv);
+            ran.push("stopped");
+        }, True);
+        assertEq(1, ran.get(HangTimeout), "the worker counts as active while the code runs");
+        assertEq("stopped", ran.get(HangTimeout), "the stop of the server returns");
+        assertEq(0, active.waitForZero(HangTimeout), "no task counts as active");
+        assertEq(0, ran.size(), "the code runs once");
     }
 }
