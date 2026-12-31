@@ -1651,7 +1651,7 @@ static QoreValue f_dbg_pending_placeholder_release(const QoreListNode* params, R
     return QoreValue();
 }
 
-//! Arms a hold of the next backquote() that starts a process with posix_spawn() or fork(): it waits after it created
+//! Arms a hold of the next backquote() that starts a process with posix_spawn(): it waits after it created
 //! the pipe of the output, and before it starts the command, until dbg_backquote_release() (qore#8641)
 static QoreValue f_dbg_backquote_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG

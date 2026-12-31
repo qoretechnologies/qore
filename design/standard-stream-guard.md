@@ -200,7 +200,7 @@ and can be disabled.
 - The remaining direct opens of the library run only at process startup, before a sandbox can exist (the
   relocation check of the `qore` command, `qore_ensure_standard_fds()`, the `/etc/TIMEZONE` read on Solaris), or on
   Windows, or in debug test code (`lib/ql_debug.cpp`); the `popen()` fallback of `backquote()` is used only where
-  neither `posix_spawn()` nor `fork()` is available.
+  `posix_spawn()` is not available.
 - A descriptor that the host itself put on a closed standard number before the activation is open, so the reopening
   leaves it; it is the host's (a File that holds it is refused to restricted code as described above).
 - `check_terminal_io()` stays keyed on the object.

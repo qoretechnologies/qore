@@ -792,17 +792,18 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
     if (q_check_no_nul(command->c_str(), command->size(), "command", "commands", "SYSTEM-ERROR", xsink)) {
         return -1;
     }
-    // the child runs in its own process group when a sandbox governs the thread, so that interrupting the sandbox
-    // ends the whole command; this is not a policy check, and a system-policy capability does not change it
-    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
-    const bool use_pgroup = (bool)governing;
 #ifndef _Q_WINDOWS
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     if (smh && !smh->checkFilesystemAccess("/bin/sh", QSEC_EXECUTE, xsink)) {
         return -1;
     }
 #endif
-#if defined(QORE_SYSTEM_POSIX_SPAWN) || (defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING))
+#ifdef QORE_SYSTEM_POSIX_SPAWN
+    // the child runs in its own process group when a sandbox governs the thread, so that interrupting the sandbox
+    // ends the whole command; this is not a policy check, and a system-policy capability does not change it
+    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+    const bool use_pgroup = (bool)governing;
+
     // waits for the process to exit; the wait ends at once when the thread is cancelled or the Program is interrupted
     auto wait_for_process = [&xsink, use_pgroup](pid_t pid, bool pgroup_ok) -> int {
         int status = 0;
@@ -813,9 +814,7 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
         }
         return qore_child_exit_code(status);
     };
-#endif
 
-#ifdef QORE_SYSTEM_POSIX_SPAWN
     pid_t spawn_pid = -1;
     int spawn_rc = 0;
     posix_spawnattr_t attr;
@@ -862,45 +861,6 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
     // command was executed (calling setpgid() here instead fails once the child has ended, ESRCH on macOS, and would
     // kill only the child)
     return wait_for_process(spawn_pid, use_pgroup);
-#elif defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING)
-    // fallback for platforms without posix_spawn(): fork(), enable all signals, then execl(); in a multithreaded
-    // process, the child of fork() may only call async-signal-safe functions before the command is executed
-    pid_t pid;
-    bool pgroup_ok = false;
-    // the child gets a copy of the environment, which it passes to the command: the library's fork handlers hold
-    // the environment lock while the process is copied
-    pid = fork();
-    if (!pid) {
-        if (use_pgroup) {
-            setpgid(0, 0);
-        }
-
-        sigset_t empty;
-        sigemptyset(&empty);
-        sigprocmask(SIG_SETMASK, &empty, nullptr);
-        signal(SIGINT, SIG_DFL);
-        signal(SIGQUIT, SIG_DFL);
-
-        // exec pgm like system(): sh -c "command"
-        execl("/bin/sh", "sh", "-c", command->c_str(), NULL);
-        qore_stderr_printf("execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
-            strerror(errno));
-        _Exit(-1);
-        //qore_exit_process(-1);
-    }
-    if (pid == -1) {
-        xsink->raiseErrnoException("SYSTEM-ERROR", errno, "cannot start '/bin/sh' to execute the command");
-        return -1;
-    }
-    // the child makes itself the leader of a new process group as well, so that the group exists whichever of the
-    // two calls is made first: EACCES means the child has executed the command, and ESRCH (macOS) that it has ended,
-    // after its own call
-    if (use_pgroup && (setpgid(pid, pid) == 0 || errno == EACCES || errno == ESRCH)) {
-        pgroup_ok = true;
-    }
-
-    // wait for child to exit with interrupt checking
-    return wait_for_process(pid, pgroup_ok);
 #elif defined(HAVE_SYSTEM)
     // the command gets a copy of the environment, which must not change while it is copied; the C library's
     // system() copies it and waits for the command, so the environment cannot change until the command exits

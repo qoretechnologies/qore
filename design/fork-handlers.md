@@ -10,9 +10,9 @@ hold that lock when they start and exit.
 
 The library therefore registers its process-wide locks with fork handlers (`include/qore/intern/QoreForkHandlers.h`,
 `lib/QoreForkHandlers.cpp`). One set of `pthread_atfork()` handlers runs them for every `fork()` in the process,
-whoever calls it: Qore's `fork()`, the `fork()` fallbacks of `system()` and the backquote operator, and native code
-in modules or the embedding program. `posix_spawn()` does not run them (glibc, musl and macOS implement it without
-the fork handlers), so `system()` and the backquote operator are not affected.
+whoever calls it: Qore's `fork()`, and native code in modules or the embedding program. `posix_spawn()`, which
+`system()` and the backquote operator use, does not run them (glibc, musl and macOS implement it without the fork
+handlers).
 
 ## How a handler works
 
