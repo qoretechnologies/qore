@@ -381,12 +381,12 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     - The time that a callback or a stream of the caller takes to process received data or to give data to send does not
       count.
     - A request without any data fails when the timeout has passed at the earliest: data that arrived in time but was
-      not read yet, as on a loaded machine, is looked for first.  With a timeout below five seconds, this takes no
-      longer than the timeout and one second (a timeout of 100 milliseconds ends the request within 200 milliseconds,
-      one of four seconds within five seconds); with a longer timeout, it takes five seconds at most.  So a very short
-      timeout can end a request on a loaded machine although its data has arrived.  A method that reads the next part
-      of a response, such as @ref readHTTPChunk(), does not look for it: it fails when the timeout has passed, and
-      the next call returns what has arrived meanwhile.
+      not read yet, as on a loaded machine, is looked for first.  With a timeout below five seconds, this takes at
+      most as long as the timeout again, and never more than one second (a timeout of 100 milliseconds ends the request
+      within 200 milliseconds, one of four seconds within five seconds); with a longer timeout, it takes five seconds
+      at most.  So a very short timeout can end a request on a loaded machine although its data has arrived.  A method
+      that reads the next part of a response, such as @ref readHTTPChunk(), does not look for it: it fails when the
+      timeout has passed, and the next call returns what has arrived meanwhile.
     - The data of a request is its header, its body, and the interim (1xx) responses, header, body and trailers of the
       response.  A message of the connection, such as an HTTP/2 \c PING or \c WINDOW_UPDATE frame, is none.
     - Making a connection is limited by the connect timeout, and the wait of a persistent client for its connection by

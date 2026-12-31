@@ -3,7 +3,8 @@
 # test-platform: macos - the deadline of a request on the I/O controller while data arrives on a loopback socket
 # Copyright 2026 Qore Technologies, s.r.o.
 
-/*  The token request of RestClientIo ends with the timeout of the client, whether a token signer signs it or not.
+/*  The token request of RestClientIo ends with the timeout of the client, whether a token signer signs it, sealed
+    credentials make it, or neither.
 
     The token server sends one part of its answer at a time, with a pause that is much shorter than the timeout: a limit
     for the time without data never ends such a request, only a deadline does.  The server ends an endless answer when
@@ -18,6 +19,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires json
+%requires ../../TestCertificates.qm
 
 %exec-class SignedTokenRequestDeadlineTest
 
@@ -36,6 +38,18 @@ const Pause = 100ms;
 const Signature = "invented-signature";
 const Header = "X-Signature";
 
+#! Code that gets a client from the test and makes a token request with it
+const BorrowerCode = "
+hash<auto> sub getToken(object client) {
+    try {
+        client.getNewToken();
+        return {'token': client.getToken()};
+    } catch (hash<ExceptionInfo> ex) {
+        return {'err': ex.err, 'desc': ex.desc};
+    }
+}
+";
+
 #! A server on 127.0.0.1 that sends the answer to a token request in parts
 class SlowTokenServer {
     public {
@@ -46,16 +60,18 @@ class SlowTokenServer {
         Socket listener();
         Counter running();
         int port;
+        bool tls;
         bool stopped = False;
         Mutex m();
         list<hash<auto>> requests = ();
     }
 
-    constructor() {
+    constructor(bool tls = False) {
+        self.tls = tls;
         listener.bindINET("127.0.0.1", "0", True);
         listener.listen();
         port = listener.getSocketInfo().port;
-        url = sprintf("http://127.0.0.1:%d", port);
+        url = sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", port);
         running.inc();
         on_error running.dec();
         background accept();
@@ -99,6 +115,11 @@ class SlowTokenServer {
     private:internal serve(Socket s) {
         on_exit running.dec();
         try {
+            if (tls) {
+                s.setCertificate(TestCertificates::CertPem);
+                s.setPrivateKey(TestCertificates::KeyPem);
+                s.upgradeServerToSSL(Guard);
+            }
             hash<auto> hdr = s.readHTTPHeader(Guard);
             string body = s.recv(hdr."content-length".toInt(), Guard);
             {
@@ -125,6 +146,11 @@ class SlowTokenServer {
             case "/endless-header":
                 s.send(start);
                 sendEndless(s, "X-Part: 1\r\n");
+                break;
+
+            # no answer; the wait ends when the client closes the connection
+            case "/silent":
+                s.recv(1, Guard);
                 break;
 
             # a whole answer in parts
@@ -161,17 +187,23 @@ class SlowTokenServer {
 class SignedTokenRequestDeadlineTest inherits QUnit::Test {
     private {
         SlowTokenServer server();
+        SlowTokenServer tls_server(True);
     }
 
     constructor() : QUnit::Test("SignedTokenRequestDeadline", "1.0", \ARGV) {
         addTestCase("an answer without an end", \endlessTest());
         addTestCase("a slow answer within the timeout", \slowTest());
         addTestCase("answers that are refused", \refusedTest());
+        addTestCase("sealed credentials: an answer without an end", \sealedEndlessTest());
+        addTestCase("sealed credentials: a slow answer within the limits", \sealedSlowTest());
+        addTestCase("sealed credentials: answers that are refused", \sealedRefusedTest());
+        addTestCase("the network policy of a borrower applies to the token request", \borrowerTest());
         set_return_value(main());
     }
 
     globalTearDown() {
         server.stop();
+        tls_server.stop();
     }
 
     private RestClientIo getClient(string path, bool signed, timeout limit) {
@@ -208,7 +240,7 @@ class SignedTokenRequestDeadlineTest inherits QUnit::Test {
 
     #! The deadline of the client ends the request while data arrives, with the error that it has without a signer too
     endlessTest() {
-        foreach string path in (("/endless-body", "/endless-header")) {
+        foreach string path in (("/endless-body", "/endless-header", "/silent")) {
             foreach bool signed in ((True, False)) {
                 string label = sprintf("%s, signed: %y", path, signed);
                 int start = clock_get_monotonic_us();
@@ -249,6 +281,120 @@ class SignedTokenRequestDeadlineTest inherits QUnit::Test {
         }
         foreach bool signed in ((True, False)) {
             assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", getError("/redirect", signed, Guard).err);
+        }
+    }
+
+    #! Returns a client whose token requests are made with sealed credentials
+    private RestClientIo getSealedClient(string path, timeout limit, timeout creds_limit) {
+        return new RestClientIo({
+            "url": server.url,
+            "timeout": limit,
+            "connect_timeout": Guard,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_sealed_credentials": new SealedOAuth2Credentials({
+                "client_id": "id",
+                "client_secret": "invented-secret",
+                "token_url": tls_server.url + path,
+                "grant_types": "client_credentials",
+                "ssl_trust_store": new SSLTrustStore((new SSLCertificate(TestCertificates::CertPem),)),
+                "timeout": creds_limit,
+                "connect_timeout": Guard,
+            }),
+        });
+    }
+
+    #! Makes a token request with sealed credentials; returns the error, if any
+    private *hash<ExceptionInfo> getSealedError(string path, timeout limit, timeout creds_limit) {
+        tls_server.take();
+        *hash<ExceptionInfo> rv;
+        try {
+            getSealedClient(path, limit, creds_limit).getNewToken();
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex;
+        }
+        assertEq((path,), (map $1.path, tls_server.take()), "one request, " + path);
+        return rv;
+    }
+
+    #! The shorter one of the client's timeout and the credentials' timeout ends the request while data arrives
+    sealedEndlessTest() {
+        foreach string path in (("/endless-body", "/endless-header", "/silent")) {
+            foreach hash<auto> i in (({"client": Limit, "creds": Guard}, {"client": Guard, "creds": Limit},
+                    {"client": 0, "creds": Limit}, {"client": Limit, "creds": 0})) {
+                string label = sprintf("%s, client: %y, credentials: %y", path, i.client, i.creds);
+                int start = clock_get_monotonic_us();
+                *hash<ExceptionInfo> ex = getSealedError(path, i.client, i.creds);
+                int us = clock_get_monotonic_us() - start;
+                assertEq("OAUTH2-SEALED-ERROR", ex.err, label);
+                assertRegex("\\(HTTPCLIENT-TIMEOUT\\)$", ex.desc, label);
+                assertTrue(us >= Limit.durationMicroseconds(), label + ": not before the timeout");
+                assertTrue(us < EndsWithin.durationMicroseconds(), label + ": ended by the timeout");
+                assertFalse(sprintf("%s %y", ex.desc, ex.arg).find("invented-secret") >= 0,
+                    label + ": no secret in the error");
+            }
+        }
+    }
+
+    #! An answer that ends in time gives the token
+    sealedSlowTest() {
+        foreach timeout limit in ((Guard, 0)) {
+            tls_server.take();
+            RestClientIo client = getSealedClient("/slow", limit, Guard);
+            client.getNewToken();
+            assertEq("token-1", client.getToken(), sprintf("limit: %y", limit));
+            assertEq(1, tls_server.take().size());
+        }
+    }
+
+    #! The errors name the status and the error code of the answer; a redirect is not followed
+    sealedRefusedTest() {
+        *hash<ExceptionInfo> ex = getSealedError("/refused", Guard, Guard);
+        assertEq("OAUTH2-SEALED-ERROR", ex.err);
+        assertRegex("failed with HTTP status 401 \\(OAuth2 error \"invalid_client\"\\)$", ex.desc);
+        assertEq({"status_code": 401}, ex.arg);
+        ex = getSealedError("/redirect", Guard, Guard);
+        assertEq("OAUTH2-SEALED-ERROR", ex.err);
+        assertRegex("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.desc);
+    }
+
+    #! Returns a Program with the borrower's code
+    private Program getBorrower(int parse_options, *bool allowed) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | parse_options);
+        if (exists allowed) {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            if (allowed) {
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }
+            p.setSandboxManager(sm);
+        }
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    #! A client lent by the test connects for the borrower that makes the token request, signed or sealed
+    borrowerTest() {
+        foreach bool sealed in ((False, True)) {
+            code<RestClientIo()> get_client = RestClientIo sub () {
+                return sealed ? getSealedClient("/slow", Guard, Guard) : getClient("/slow", True, Guard);
+            };
+            SlowTokenServer target = sealed ? tls_server : server;
+            target.take();
+            foreach hash<auto> i in (({"label": "allowed", "program": getBorrower(0, True)},
+                    # a lent client can be used without the right to use the network
+                    {"label": "restricted from NETWORK", "program": getBorrower(PO_NO_NETWORK)})) {
+                assertEq({"token": "token-1"}, i.program.callFunction("getToken", get_client()),
+                    sprintf("sealed: %y, %s", sealed, i.label));
+                assertEq(1, target.take().size());
+            }
+            hash<auto> rv = getBorrower(0, False).callFunction("getToken", get_client());
+            if (sealed) {
+                assertEq("OAUTH2-SEALED-ERROR", rv.err);
+                assertRegex("\\(NETWORK-ACCESS-DENIED\\)$", rv.desc);
+            } else {
+                assertEq("NETWORK-ACCESS-DENIED", rv.err);
+            }
+            assertEq((), target.take(), "no request reached the server");
         }
     }
 }

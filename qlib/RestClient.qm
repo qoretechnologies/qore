@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.58";
+    version = "2.59";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,10 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_59 RestClient v2.59
+    - @ref RestClient::SealedOAuth2Credentials::requestToken() "SealedOAuth2Credentials::requestToken()" accepts a
+      limit for the whole request
 
     @section restclientv2_58 RestClient v2.58
     - @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" sets every OAuth2 option that it
@@ -8834,7 +8838,8 @@ public final class SealedOAuth2Credentials {
           information (see @ref Qore::SandboxManager::callerMayReadExternalInfo()
           "SandboxManager::callerMayReadExternalInfo()"), those that TLS connections trusted by default when
           such code first created an object without them are used; only one of them can be given
-        - \c timeout: the I/O timeout of a token request (default: 30 seconds)
+        - \c timeout: the I/O timeout of a token request (default: 30 seconds): the time without data; for a token
+          request that has a limit for the whole request (see requestToken()), also the longest limit
         - \c connect_timeout: the connect timeout of a token request (default: 30 seconds)
 
         @throw OAUTH2-SEALED-ERROR an option is missing or invalid, or no CA certificates are given by code that may
@@ -8982,8 +8987,13 @@ public final class SealedOAuth2Credentials {
         (\c client_id, \c client_secret, client assertions) and the arguments of an alternate token endpoint are
         replaced or removed
         @param proxy the URL of a proxy, used only as an HTTPS \c CONNECT tunnel
+        @param limit if given, the whole response must be received within this time and within the \c timeout of the
+        credentials, whichever is shorter; 0 or less: only the \c timeout of the credentials limits the whole request.
+        If not given, there is no limit for the whole request: the \c timeout of the credentials limits the time
+        without data.  With a limit, the response must be JSON or form-encoded, and the error of a redirect response
+        does not give the HTTP status (since %RestClient 2.59)
 
-        @return the deserialized response body
+        @return the token fields of the response (@ref TokenResponseFields)
 
         @throw OAUTH2-SEALED-ERROR the grant type cannot use the secret, or the request failed: the exception gives
         the HTTP status (also as the \c status_code key of its argument, if the token endpoint answered) and the
@@ -8991,7 +9001,10 @@ public final class SealedOAuth2Credentials {
         password and the values of its sensitive query parameters masked (see
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
     */
-    hash<auto> requestToken(hash<auto> form, *string proxy) {
+    hash<auto> requestToken(hash<auto> form, *string proxy, *timeout limit) {
+        if (exists limit) {
+            return requestTokenWithin(form, proxy, limit);
+        }
         hash<auto> info;
         hash<auto> hdr;
         RestClient rc = getClient(\form, \hdr, proxy);
@@ -9006,9 +9019,62 @@ public final class SealedOAuth2Credentials {
             if (ex.err == "OAUTH2-SEALED-ERROR") {
                 rethrow;
             }
-            throw "OAUTH2-SEALED-ERROR", errorText(info, ex),
+            throw "OAUTH2-SEALED-ERROR", errorText(info, ex.err),
                 info."response-code" ? {"status_code": info."response-code"} : NOTHING;
         }
+    }
+
+    #! Makes a token request that ends within the given limit and the timeout of the credentials; see requestToken()
+    /** The request runs on the asynchronous I/O controller, which has a deadline for the whole operation.  The
+        controller gets the operation of the client itself, whose steps need no callback worker of the controller: this
+        method can run in callbacks that use all of them
+    */
+    private:internal hash<auto> requestTokenWithin(hash<auto> form, *string proxy, int limit) {
+        int limit_ms = limit > 0 && timeout_ms > 0 ? min(limit, timeout_ms) : max(limit, timeout_ms);
+        # with no limit at all, there is no deadline
+        *int deadline = limit_ms > 0 ? clock_get_monotonic_us() + limit_ms * 1000 : NOTHING;
+        *hash<auto> resp;
+        try {
+            hash<auto> hdr;
+            RestClient rc = getClient(\form, \hdr, proxy);
+            AbstractPollOperation op = startPollIntern(rc, form, hdr);
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": info.socket,
+                    "spop": op,
+                    # rounded up, so that the request does not end before the deadline; a negative value means none
+                    "to": exists deadline
+                        ? milliseconds(max(deadline - clock_get_monotonic_us() + 999, 0) / 1000)
+                        : -1,
+                    "owner": "restclient-sealed-token:" + get_object_unique_hash(self),
+                });
+                if (result.ex) {
+                    throw result.ex.err == "SOCKET-TIMEOUT" ? "HTTPCLIENT-TIMEOUT" : result.ex.err, result.ex.desc;
+                }
+                if (result.canceled) {
+                    throw "HTTPCLIENT-CANCELLED", "the token request was canceled";
+                }
+            }
+            resp = (new SealedOAuth2PollOperation(rc, op, client_secret)).getOutput();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OAUTH2-SEALED-ERROR") {
+                rethrow;
+            }
+            throw "OAUTH2-SEALED-ERROR", errorText(NOTHING, ex.err);
+        }
+        # the output has only the token fields of the response, or only its error code
+        if (resp."code" / 100 != 2) {
+            throw "OAUTH2-SEALED-ERROR", errorText({
+                "response-code": resp."code",
+                "response-body": resp."response-body",
+            }, "REST-RESPONSE-ERROR"), {"status_code": resp."code"};
+        }
+        hash<auto> body = parse_json(resp."response-body");
+        if (!RestDiagnostics::isToken(body.access_token)) {
+            throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
+                getDiagnosticTokenUrl()), {"status_code": resp."code"};
+        }
+        return body;
     }
 
     #! Returns the token fields of a token response (@ref TokenResponseFields)
@@ -9030,9 +9096,17 @@ public final class SealedOAuth2Credentials {
     AbstractPollOperation startPollRequestToken(hash<auto> form, *string proxy) {
         hash<auto> hdr;
         RestClient rc = getClient(\form, \hdr, proxy);
-        hdr."Content-Type" = MimeTypeFormUrlEncoded;
-        return new SealedOAuth2PollOperation(rc, rc.startPollSendRecv("POST", "", mime_get_form_urlencoded_string(form),
-            hdr), client_secret);
+        return new SealedOAuth2PollOperation(rc, startPollIntern(rc, form, hdr), client_secret);
+    }
+
+    #! Starts a token request; its operation gives the whole response
+    /** @param rc the client that makes the request; see getClient()
+        @param form the form arguments of the request, as getClient() prepared them
+        @param hdr the headers of the request, as getClient() prepared them
+    */
+    private:internal static AbstractPollOperation startPollIntern(RestClient rc, hash<auto> form, hash<auto> hdr) {
+        return rc.startPollSendRecv("POST", "", mime_get_form_urlencoded_string(form),
+            hdr + {"Content-Type": MimeTypeFormUrlEncoded});
     }
 
     #! Returns a client for a token request and prepares its form arguments and headers
@@ -9076,7 +9150,10 @@ public final class SealedOAuth2Credentials {
     }
 
     #! Returns the text of the error of a token request: the HTTP status and the OAuth2 error code, never the secret
-    private:internal string errorText(*hash<auto> info, hash<ExceptionInfo> ex) {
+    /** @param info the \c "response-code" and \c "response-body" of the response, if there was one
+        @param err the error code of the request, given if the response has no OAuth2 error code
+    */
+    private:internal string errorText(*hash<auto> info, string err) {
         string rv = sprintf("the OAuth2 token request to %y failed", getDiagnosticTokenUrl());
         if (info."response-code") {
             rv += sprintf(" with HTTP status %d", info."response-code");
@@ -9097,7 +9174,7 @@ public final class SealedOAuth2Credentials {
         if (error_code.val()) {
             rv += sprintf(" (OAuth2 error %y)", error_code);
         } else {
-            rv += sprintf(" (%s)", ex.err);
+            rv += sprintf(" (%s)", err);
         }
         return rv;
     }
