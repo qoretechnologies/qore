@@ -76,7 +76,17 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
         }
         foreach hash<auto> i in ((
             {"name": "a listener is deleted while its stop runs", "call": \deletedTest()},
-            {"name": "the server stops a listener that stopListenerID() did not stop", "call": \cancelledTest()},
+            {"name": "stopListenerID() stops the listener when its thread is cancelled", "call": \cancelledTest()},
+            {"name": "a listener whose stop() does not call the base method", "call": \unbegunTest()},
+            {"name": "the server stops a listener whose stop() does not call the base method",
+                "call": \unbegunServerTest()},
+            {"name": "the server's stop ends when the stop() of a listener raises an exception",
+                "call": \unbegunErrorTest()},
+            {"name": "the controller stops a listener whose stop() does not call the base method",
+                "call": \unbegunControllerTest()},
+            {"name": "a listener whose stop() does not call the base method loses its last handler",
+                "call": \unbegunHandlerTest()},
+            {"name": "a request that stops another listener waits until it is removed", "call": \waitsTest()},
             {"name": "the server is released while a listener with a QUIC listener stops", "call": \releaseTest()},
         )) {
             addPartCase(1, "ast: " + i.name, i.call, "ast");
@@ -90,6 +100,31 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             addPartCase(2, "ir: " + label, \crossTest(), ("ir", order));
             addPartCase(3, "jit: " + label, \crossTest(), ("jit", order));
             addPartCase(4, "tiered: " + label, \crossTest(), ("tiered", order));
+        }
+        foreach int n in ((2, 3)) {
+            string label = sprintf("requests of %d listeners stop the next listener each", n);
+            addPartCase(1, "ast: " + label, \mutualTest(), ("ast", n));
+            addPartCase(2, "ir: " + label, \mutualTest(), ("ir", n));
+            addPartCase(3, "jit: " + label, \mutualTest(), ("jit", n));
+            addPartCase(4, "tiered: " + label, \mutualTest(), ("tiered", n));
+        }
+        foreach list<string> args in ((
+            ("direct", "first"), ("direct", "second"), ("both", "first"), ("handler", "first"), ("handler", "second"),
+            ("server", "first"), ("server", "second"), ("io", "first"), ("io", "second"),
+        )) {
+            string label = sprintf("a request that runs the stop itself and another one stop each other's listeners: "
+                "%s, %s", args[0], args[1]);
+            addPartCase(1, "ast: " + label, \inlineTest(), ("ast", args[0], args[1]));
+            addPartCase(2, "ir: " + label, \inlineTest(), ("ir", args[0], args[1]));
+            addPartCase(3, "jit: " + label, \inlineTest(), ("jit", args[0], args[1]));
+            addPartCase(4, "tiered: " + label, \inlineTest(), ("tiered", args[0], args[1]));
+        }
+        foreach string stop in (("reserved", "own")) {
+            string label = sprintf("a request stops the QUIC listener of its TLS listener, which stops: %s", stop);
+            addPartCase(1, "ast: " + label, \pairTest(), ("ast", stop));
+            addPartCase(2, "ir: " + label, \pairTest(), ("ir", stop));
+            addPartCase(3, "jit: " + label, \pairTest(), ("jit", stop));
+            addPartCase(4, "tiered: " + label, \pairTest(), ("tiered", stop));
         }
         foreach string how in (("listener", "partner")) {
             string label = how + ": stopListenerID() returns when the listener has been removed";
@@ -141,8 +176,63 @@ class HttpServerConcurrentStopsBase inherits QUnit::Test {
             "listeners: 0\n");
     }
 
+    private unbegunTest(string mode) {
+        foreach string call in ("stopListenerID", "stopListener", "stopListenerIDNoWait") {
+            check(runWorker(mode, "unbegun", call), sprintf("first: %s\nsecond: HTTP-SERVER-ERROR\n"
+                "again: HTTP-SERVER-ERROR\nlistener: not stopped\nwith the base method: returned\n"
+                "listener: stopped\nlisteners: 1\n",
+                call == "stopListenerIDNoWait" ? "returned" : "HTTP-SERVER-ERROR"));
+        }
+    }
+
     private cancelledTest(string mode) {
-        check(runWorker(mode, "cancelled"), "listener: not stopped\nserver: returned\nlisteners: 0\n");
+        check(runWorker(mode, "cancelled"), "stopListenerID: returned\nlistener: stopped\n"
+            "again: INVALID-LISTENER-ERROR\nserver: returned\nlisteners: 0\n");
+    }
+
+    private mutualTest(string mode, int n) {
+        check(runWorker(mode, "mutual", n.toString()), (foldl $1 + $2, (map sprintf("request %d: returned\n", $1),
+            xrange(n))) + "listeners: returned\nlisteners: 0\n");
+    }
+
+    private inlineTest(string mode, string how, string order) {
+        check(runWorker(mode, "inline", how, order), "request 0: returned\nrequest 1: returned\nlisteners: returned\n"
+            "listeners: 0\n");
+    }
+
+    private waitsTest(string mode) {
+        check(runWorker(mode, "waits"), "the stopped listener: served: True stopped: True listed: False\n"
+            "request 0: returned\nrequest 1: returned\n");
+    }
+
+    private pairTest(string mode, string stop) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that the stop has made its reservations");
+        }
+        check(runWorker(mode, "pair", stop), sprintf("protocol: h1\nQUIC listener: %s\nrequest: returned\n"
+            "stop: returned\nlisteners: 1\n", stop == "own" ? "stopped" : "not stopped"));
+    }
+
+    private unbegunServerTest(string mode) {
+        check(runWorker(mode, "unbegun", "server"), "server: returned\nstopped: 3 of 3\nlisteners: 0\n");
+    }
+
+    private unbegunErrorTest(string mode) {
+        map check(runWorker(mode, "unbegun", $1.key), $1.value + "THREADPOOL-ERROR\nstopped: 3 of 3\n"), {
+            "error": "server: TEST-ERROR\nserver: stopped, handler pool: ",
+            # an error that is named as an interruption does not end the stop half-way either; the caller that waits
+            # for the stop does not get it, as another thread was interrupted
+            "interruption": "server: returned\nserver: stopped, handler pool: ",
+        }.pairIterator();
+    }
+
+    private unbegunControllerTest(string mode) {
+        check(runWorker(mode, "unbegun", "controller"), "stopListenerID: HTTP-SERVER-ERROR\nlistener: stopped\n");
+    }
+
+    private unbegunHandlerTest(string mode) {
+        check(runWorker(mode, "unbegun", "handler"), "remove: HTTP-SERVER-ERROR\nstopListenerID: returned\n"
+            "listener: stopped\n");
     }
 
     private releaseTest(string mode) {
