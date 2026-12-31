@@ -162,6 +162,10 @@ qclass AbstractConnectionPool [dom=THREAD_CLASS; arg=ConnectionPool* cp; ns=Qore
     body completes (i.e., after all member assignments).  The base constructor does
     not call init() automatically because subclass members needed by createResource()
     are not yet assigned when the base constructor runs.
+
+    @note If the constructor of a subclass raises an exception, no destructor of the object is run, as for every class,
+    and @ref destroyResource() is not called: the resources that @ref init() or @ref acquire() created are released with
+    the object, so that their own destructors run.
 */
 AbstractConnectionPool::constructor(*hash<ConnectionPoolOptions> options) [flags=NAMED_ARGS] {
     // Extract and validate options

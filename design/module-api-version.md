@@ -113,6 +113,10 @@ makes the record, also one built before #8670 (a record made by the module would
 private data pointer names a class of the library's own (`QoreExternalProgramContextPriv`), with no
 change of the class's layout or of a mangled name, so the API stays 2.4.
 
+`AbstractDestructorPrivateData` (qore/AbstractPrivateData.h, feature macro `_QORE_HAS_DESTRUCTOR_PRIVATE_DATA`) adds an
+exported class under API 2.4, which private data inherits beside `AbstractPrivateData`; the layout and the virtual
+functions of `AbstractPrivateData` do not change, and a module built with the previous headers does not use it.
+
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.
 

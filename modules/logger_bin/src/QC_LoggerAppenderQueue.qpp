@@ -69,9 +69,12 @@ qclass LoggerAppenderQueue [ns=Qore::Logger; arg=QoreLoggerAppenderQueue* q; int
 LoggerAppenderQueue::constructor() {
     Queue* queue = new Queue(-1);
     ReferenceHolder<QoreObject> q(new QoreObject(QC_QUEUE, getProgram(), queue), xsink);
+    // the member holds the object that the private data points to, so it is set first
+    if (self->setMemberValue("q", QC_LOGGERAPPENDERQUEUE, q->objectRefSelf(), xsink)) {
+        return;
+    }
     self->setPrivate(CID_LOGGERAPPENDERQUEUE,
         new QoreLoggerAppenderQueue(self, *q, *queue, LOGGER_QUEUE_DEFAULT_MAX_BYTES));
-    self->setValue("q", q.release(), xsink);
 }
 
 //! Destroys the object
@@ -113,8 +116,11 @@ LoggerAppenderQueue::constructor(softint max_bytes) {
     }
     Queue* queue = new Queue(-1);
     ReferenceHolder<QoreObject> q(new QoreObject(QC_QUEUE, getProgram(), queue), xsink);
+    // the member holds the object that the private data points to, so it is set first
+    if (self->setMemberValue("q", QC_LOGGERAPPENDERQUEUE, q->objectRefSelf(), xsink)) {
+        return;
+    }
     self->setPrivate(CID_LOGGERAPPENDERQUEUE, new QoreLoggerAppenderQueue(self, *q, *queue, effective_max));
-    self->setValue("q", q.release(), xsink);
 }
 
 //! Adds appender event with optional timeout for backpressure

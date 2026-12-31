@@ -1,0 +1,330 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - RTTI of the library's interface class in a binary module (dynamic_cast across dylibs)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class FailedConstructorTest
+
+class Shared {
+    public {
+        #! the names of the objects that were deleted, in order
+        static Queue deleted();
+        #! the messages that the appenders processed, in order
+        static Queue messages();
+        #! what the constructors that fail give to other code
+        static hash<auto> kept = {};
+    }
+
+    static list<auto> take(Queue q) {
+        list<auto> rv = ();
+        while (!q.empty()) {
+            rv += q.get();
+        }
+        return rv;
+    }
+}
+
+class TestAppender inherits LoggerAppenderWithLayout {
+    private {
+        string my_name;
+    }
+
+    constructor(string name, *LoggerLayout layout)
+            : LoggerAppenderWithLayout(name, layout ?? new LoggerLayoutPattern("%m")) {
+        my_name = name;
+    }
+
+    destructor() {
+        Shared::deleted.push(my_name);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            Shared::messages.push(my_name + ": " + params);
+        }
+    }
+}
+
+class TestLayout inherits LoggerLayoutPattern {
+    constructor() : LoggerLayoutPattern("[%m]") {
+    }
+
+    destructor() {
+        Shared::deleted.push("layout");
+    }
+}
+
+class TestFilter inherits LoggerFilter {
+    destructor() {
+        Shared::deleted.push("filter");
+    }
+
+    int eval(LoggerEvent event) {
+        return ACCEPT;
+    }
+}
+
+#! has the method that the constructor of LoggerEvent calls
+class NamedObject {
+    private {
+        string my_name;
+    }
+
+    constructor(string name) {
+        my_name = name;
+    }
+
+    destructor() {
+        Shared::deleted.push(my_name);
+    }
+
+    string getName() {
+        return my_name;
+    }
+}
+
+#! deletes the event while the appender processes it
+class DeletingFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        delete event;
+        return ACCEPT;
+    }
+}
+
+class Arg {
+    private {
+        string my_name;
+    }
+
+    constructor(string name) {
+        my_name = name;
+    }
+
+    destructor() {
+        Shared::deleted.push(my_name);
+    }
+}
+
+class FailedLogger inherits Logger {
+    constructor(bool with_child) : Logger("parent", "INFO") {
+        TestAppender a("appender");
+        a.open();
+        addAppender(a);
+        if (with_child) {
+            Logger child("child", "INFO");
+            child.setParent(self);
+            Shared::kept = {"parent": self, "child": child};
+        }
+        throw "FAILED", "constructor";
+    }
+}
+
+#! deletes the RestrictedLogger that wraps it in a call through that object
+class DeletingLogger inherits Logger {
+    constructor() : Logger("deleting", "INFO") {
+    }
+
+    destructor() {
+        Shared::deleted.push("logger");
+    }
+
+    info(string message) {
+        delete Shared::kept.restricted;
+        Shared::messages.push(sprintf("%s: deleted %d", message, Shared::deleted.size()));
+    }
+}
+
+class FailedAppender inherits TestAppender {
+    constructor(Logger logger) : TestAppender("failed", new TestLayout()) {
+        addFilter(new TestFilter());
+        open();
+        logger.addAppender(self);
+        Shared::kept.appender = self;
+        throw "FAILED", "constructor";
+    }
+}
+
+class FailedQueue inherits LoggerAppenderQueue {
+    constructor(LoggerAppender appender) {
+        appender.setQueue(self);
+        Shared::kept.queue = self;
+        throw "FAILED", "constructor";
+    }
+}
+
+class FailedEvent inherits LoggerEvent {
+    constructor(Logger logger) : LoggerEvent(logger, LoggerLevel::getLevelInfo(), "%y", (new Arg("argument"),)) {
+        Shared::kept.event = self;
+        throw "FAILED", "constructor";
+    }
+}
+
+#! Objects of the classes whose constructor failed, which other code goes on using
+/** The destructor of such an object is not run, but what its private data uses stays until nobody uses the private
+    data any more, as for other objects
+*/
+class FailedConstructorTest inherits QUnit::Test {
+    private {
+        #! set when the first test case has shown that the appender of a parent logger stays
+        bool stays = False;
+    }
+
+    constructor() : QUnit::Test("logger classes with a constructor that fails", "1.0", \ARGV) {
+        addTestCase("a logger that is the parent of another one", \parentTest());
+        addTestCase("a logger that nobody else has", \loggerTest());
+        addTestCase("an appender that a logger has", \appenderTest());
+        addTestCase("the queue of an appender", \queueTest());
+        addTestCase("an event", \eventTest());
+        addTestCase("an event that is deleted while it is processed", \deletedEventTest());
+        addTestCase("a RestrictedLogger that is deleted in a call", \restrictedTest());
+        addTestCase("copies", \copyTest());
+        addTestCase("an event of a logger that is not a Logger", \eventLoggerTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        Shared::kept = {};
+        Shared::deleted.clear();
+        Shared::messages.clear();
+    }
+
+    parentTest() {
+        assertThrows("FAILED", "constructor", sub () { new FailedLogger(True); });
+        Shared::kept.child.info("1");
+        assertEq(("appender: 1",), Shared::take(Shared::messages));
+        delete Shared::kept.parent;
+        # the child still passes its events to the appender; if this fails, it must not
+        assertEq((), Shared::take(Shared::deleted), "the appender stays with the child");
+        stays = True;
+        Shared::kept.child.info("2");
+        assertEq(("appender: 2",), Shared::take(Shared::messages));
+        remove Shared::kept.child;
+        assertEq(("appender",), Shared::take(Shared::deleted), "the child was the last user");
+    }
+
+    loggerTest() {
+        assertThrows("FAILED", "constructor", sub () { new FailedLogger(False); });
+        assertEq(("appender",), Shared::take(Shared::deleted));
+    }
+
+    appenderTest() {
+        checkStays();
+        Logger logger("logger", "INFO");
+        assertThrows("FAILED", "constructor", sub () { new FailedAppender(logger); });
+        logger.info("1");
+        assertEq(("failed: [1]",), Shared::take(Shared::messages));
+        delete Shared::kept.appender;
+        assertEq((), Shared::take(Shared::deleted), "the layout and the filter stay with the logger");
+        remove Shared::kept.appender;
+        delete logger;
+        assertEq(("filter", "layout"), sort(Shared::take(Shared::deleted)));
+    }
+
+    queueTest() {
+        checkStays();
+        TestAppender a("queued");
+        assertThrows("FAILED", "constructor", sub () { new FailedQueue(a); });
+        a.open();
+        Logger logger("logger", "INFO");
+        logger.addAppender(a);
+        logger.info("1");
+        assertEq((), Shared::take(Shared::messages), "queued");
+        assertEq(2, Shared::kept.queue.size());
+        delete Shared::kept.queue;
+        # as for every queue that is deleted
+        logger.info("2");
+        assertEq(("queued: 2",), Shared::take(Shared::messages), "without the queue");
+    }
+
+    eventTest() {
+        Logger logger("logger", "INFO");
+        assertThrows("FAILED", "constructor", sub () { new FailedEvent(logger); });
+        remove Shared::kept.event;
+        assertEq(("argument",), Shared::take(Shared::deleted));
+    }
+
+    #! the event is deleted by a filter: the appender still formats it, with its level, arguments and logger
+    deletedEventTest() {
+        checkStays();
+        Logger logger("logger", "INFO");
+        TestAppender a("appender", new LoggerLayoutPattern("%p %c %m"));
+        a.addFilter(new DeletingFilter());
+        a.open();
+        logger.addAppender(a);
+        assertThrows("FAILED", "constructor", sub () { new FailedEvent(logger); });
+        LoggerEvent event = Shared::kept.event;
+        remove Shared::kept.event;
+        logger.logEvent(event);
+        list<auto> messages = Shared::take(Shared::messages);
+        assertEq(1, messages.size());
+        assertRegex("^appender: INFO logger ", messages[0]);
+        assertEq(("argument",), Shared::take(Shared::deleted), "the argument is released after the formatting");
+    }
+
+    #! the wrapped logger stays until the call through the deleted object has ended
+    restrictedTest() {
+        checkStays();
+        Shared::kept.restricted = new RestrictedLogger(new DeletingLogger());
+        RestrictedLogger r = Shared::kept.restricted;
+        r.info("call");
+        assertEq(("call: deleted 0",), Shared::take(Shared::messages));
+        assertEq(("logger",), Shared::take(Shared::deleted));
+    }
+
+    #! nothing is released twice when copies are deleted, and the source stays as it is
+    /** The copy of a logger, a queue or an event has no private data and is of no use
+    */
+    copyTest() {
+        Logger logger("logger", "INFO");
+        TestAppender a("appender");
+        a.open();
+        logger.addAppender(a);
+        LoggerAppenderQueue q();
+        LoggerEvent e(logger, LoggerLevel::getLevelInfo(), "%y", (new Arg("argument"),));
+        {
+            Logger logger_copy = logger.copy();
+            assertThrows("OBJECT-INCOMPATIBLE", sub () { logger_copy.getName(); });
+            LoggerAppender a_copy = a.copy();
+            assertNeq(a.uniqueHash(), a_copy.uniqueHash());
+            LoggerAppenderQueue q_copy = q.copy();
+            assertThrows("OBJECT-INCOMPATIBLE", sub () { q_copy.size(); });
+            LoggerEvent e_copy = e.copy();
+            assertThrows("OBJECT-INCOMPATIBLE", sub () { e_copy.getMessage(); });
+        }
+        # the destructor of the class of the test runs for the copy
+        assertEq(("appender",), Shared::take(Shared::deleted), "the copies are deleted");
+        logger.logEvent(e);
+        list<auto> messages = Shared::take(Shared::messages);
+        assertEq(1, messages.size());
+        assertRegex("^appender: .*argument", messages[0]);
+        assertEq(0, q.size());
+        assertThrows("RESTRICTED-LOGGER-ERROR", sub () { new RestrictedLogger(logger).copy(); });
+    }
+
+    #! what the other cases do with a deleted object would use released memory if the first one failed
+    private checkStays() {
+        if (!stays) {
+            testSkip("the appender of a parent logger did not stay");
+        }
+    }
+
+    #! the constructor takes any object with a name, and the event holds it
+    eventLoggerTest() {
+        NamedObject obj("named");
+        LoggerEvent event(obj, LoggerLevel::getLevelInfo(), "message");
+        assertEq("named", event.getCategoryName());
+        delete event;
+        assertEq("named", obj.getName(), "the event has released its own reference only");
+        # the last reference to the object is the event's
+        event = new LoggerEvent(new NamedObject("held"), LoggerLevel::getLevelInfo(), "message");
+        assertEq((), Shared::take(Shared::deleted));
+        delete event;
+        assertEq(("held",), Shared::take(Shared::deleted));
+    }
+}

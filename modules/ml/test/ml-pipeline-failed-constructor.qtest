@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# ml-pipeline-failed-constructor.qtest
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ml
+
+%exec-class MlPipelineFailedConstructorTest
+
+class TestScaler inherits ML::StandardScaler {
+    public {
+        static Queue deleted();
+    }
+
+    destructor() {
+        deleted.push(True);
+    }
+}
+
+class FailedPipeline inherits ML::MLPipeline {
+    public {
+        static *ML::MLPipeline kept;
+    }
+
+    constructor(bool keep) {
+        addStandardScaler("scaler", new TestScaler());
+        if (keep) {
+            kept = self;
+        }
+        throw "FAILED", "constructor";
+    }
+}
+
+#! A pipeline whose constructor failed
+class MlPipelineFailedConstructorTest inherits QUnit::Test {
+    private {
+        const X = ((1.0, 2.0), (2.0, 1.0), (3.0, 5.0));
+    }
+
+    constructor() : Test("MlPipelineFailedConstructor", "1.0", \ARGV) {
+        addTestCase("a pipeline that nobody else has", \releaseTest());
+        addTestCase("a pipeline that other code has", \keptTest());
+        addTestCase("a copy", \copyTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        TestScaler::deleted.clear();
+    }
+
+    releaseTest() {
+        assertThrows("FAILED", "constructor", sub () { new FailedPipeline(False); });
+        assertEq(1, TestScaler::deleted.size(), "the step is released once");
+    }
+
+    keptTest() {
+        assertThrows("FAILED", "constructor", sub () { new FailedPipeline(True); });
+        assertEq(0, TestScaler::deleted.size());
+        # the pipeline works as long as the other code has it
+        FailedPipeline::kept.fitMatrix(X);
+        assertEq(3, FailedPipeline::kept.transformMatrix(X).size());
+        assertEq(("scaler",), FailedPipeline::kept.getStepNames());
+        delete FailedPipeline::kept;
+        assertEq(1, TestScaler::deleted.size(), "the step is released once");
+    }
+
+    copyTest() {
+        ML::MLPipeline p();
+        p.addStandardScaler("scaler", new TestScaler());
+        assertThrows("COPY-ERROR", sub () { p.copy(); });
+        assertEq(0, TestScaler::deleted.size());
+        delete p;
+        assertEq(1, TestScaler::deleted.size());
+    }
+}

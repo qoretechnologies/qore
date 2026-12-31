@@ -90,6 +90,7 @@ ConnectionPool::ConnectionPool(QoreObject& obj, int min, int max,
 }
 
 ConnectionPool::~ConnectionPool() {
+    assert(released);
     assert(!warning_callback);
     assert(!warning_arg);
 }
@@ -371,12 +372,22 @@ void ConnectionPool::shutdown(ExceptionSink* xsink) {
 }
 
 void ConnectionPool::destructor(ExceptionSink* xsink) {
+    releaseAll(true, xsink);
+}
+
+void ConnectionPool::objectReleased(ExceptionSink* xsink) {
+    releaseAll(false, xsink);
+}
+
+void ConnectionPool::releaseAll(bool destroy, ExceptionSink* xsink) {
     std::vector<QoreObject*> to_destroy;
     ResolvedCallReferenceNode* cb = nullptr;
     QoreValue cb_arg;
 
     {
         AutoLocker al(this);
+        assert(!released);
+        released = true;
         valid = false;
         broadcast();
 
@@ -398,7 +409,8 @@ void ConnectionPool::destructor(ExceptionSink* xsink) {
     // cleanupIdle()'s behavior), then deref to release the reference
     for (QoreObject* resource : to_destroy) {
         if (resource) {
-            {
+            // a method of an object that has been deleted cannot be called
+            if (destroy) {
                 // destroyResource() can be Qore code: what it releases, also with an exception that it raises, is
                 // deleted at once, so that a chain of pools uses the stack, whose check bounds it, and the release of
                 // a chain of exceptions ends at its hard limit (qore#10306); the resource is data

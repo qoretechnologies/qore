@@ -729,6 +729,29 @@ void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
     });
 }
 
+void KeyList::releaseWithoutDestructor(ExceptionSink* xsink) const {
+    for (const auto& i : keymap) {
+        if (i.second.second || !i.second.first) {
+            continue;
+        }
+        if (AbstractDestructorPrivateData* d = dynamic_cast<AbstractDestructorPrivateData*>(i.second.first)) {
+            // a sink of its own, as for a destructor: the exception that ended the constructor is pending in xsink
+            ExceptionSink own;
+            // a cancellation and a program interrupt are held back, as in the destructor of a builtin class
+            QoreDestructorCancelHelper dch(false);
+            try {
+                d->objectReleased(&own);
+            } catch (const std::bad_alloc&) {
+                // the rest of the object is released all the same
+                qore_raise_allocation_failure(&own, "the release of an object whose destructor was not run");
+            }
+            if (xsink) {
+                xsink->assimilate(own);
+            }
+        }
+    }
+}
+
 void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid) {
     // the private data was detached from the object with its lock held, when the object was marked deleted: a thread
     // that takes the lock later finds none, also while it is freed here
@@ -8675,6 +8698,9 @@ bool QorePrivateDataScanner::scan(const QoreValue& value) {
 
 void QorePrivateDataScanner::contended() {
     rsh.containerContended(obj);
+}
+
+AbstractDestructorPrivateData::~AbstractDestructorPrivateData() {
 }
 
 bool AbstractScannablePrivateData::needsScan(const QoreValue& value) {

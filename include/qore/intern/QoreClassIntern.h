@@ -1684,6 +1684,12 @@ public:
 
 #define CONMF(f) (reinterpret_cast<ConstructorMethodFunction*>(f))
 
+#ifdef DEBUG
+//! Makes the next call of the builtin destructor of the class with the given name in the thread fail with an exception
+//! before it is entered; an empty name disarms it
+DLLLOCAL void qore_dbg_refuse_destructor(const char* cname);
+#endif
+
 // abstract class for destructor method functions
 class DestructorMethodFunction : public MethodFunctionBase {
 public:

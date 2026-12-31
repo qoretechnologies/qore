@@ -51,7 +51,7 @@ constexpr int EVENT_CLOSE = 3;
 class QoreLoggerAppenderQueue;
 class QoreLoggerAppenderWithLayout;
 
-class QoreLoggerAppender : public AbstractPrivateData {
+class QoreLoggerAppender : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     DLLLOCAL QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self);
 
@@ -122,6 +122,11 @@ public:
         private data can be referenced longer (by a Logger) and keeps using them
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
+
+    //! Does the same for an object that is deleted without its destructor (its constructor failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
 
     //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
     /** Takes the lock of the fields that it reads (values_m), which no thread holds for long, and not the lock of the

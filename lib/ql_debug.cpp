@@ -66475,6 +66475,15 @@ static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Makes the next call of the builtin destructor of the class with the given name in the thread fail with an exception
+//! before it is entered; an empty name disarms it
+static QoreValue f_dbg_refuse_destructor(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // a short string can be stored in the value
+    QoreStringDataHelper cname(get_param_value(params, 0));
+    qore_dbg_refuse_destructor(cname.c_str());
+    return QoreValue();
+}
+
 //! Makes a step of the next start of a background thread fail with std::bad_alloc (qore#8324)
 /** site 0: the creation of the thread's parameters in the starting thread; site 1: the instantiation of the n-th
     parameter (1 for the first) of the background helper in the new thread; -1 disarms all steps
@@ -69816,6 +69825,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");
+    qns.addBuiltinVariant("dbg_refuse_destructor", f_dbg_refuse_destructor, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name");
     qns.addBuiltinVariant("dbg_fail_background_start", f_dbg_fail_background_start,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site", bigIntTypeInfo, QoreValue((int64)1), "n");

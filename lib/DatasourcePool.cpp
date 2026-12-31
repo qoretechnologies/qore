@@ -626,6 +626,10 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
         freeDSIfHeld(ds, xsink);
     }
 
+    releaseValues(xsink);
+}
+
+void DatasourcePool::releaseValues(ExceptionSink* xsink) {
     ResolvedCallReferenceNode* old_wc = nullptr;
     QoreValue old_cb_arg;
     // the configuration's values, which the visitor reads under values_m only, are taken out under it and released
